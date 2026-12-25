@@ -99,6 +99,160 @@
    ]
   },
   "from": []
- }
+ },
+  {
+   "id": "CC-8801",
+   "clauses": [
+    "C2-A-173",
+    "C2-N-091"
+   ],
+   "why": "C2-A-173: The position is an optional range in UTF-8 bytes and an optional RFC 6901 path into the tree C2-N-091: The authored tree, the source record and the tree the Carve writer reads keep the uses.",
+   "summary": "a render loss on a snippet copy in a named slot has the path of the definition's node (carve-rs#6209)",
+   "kind": "render",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "extensions": [
+     {
+      "name": "carve.term",
+      "version": "1",
+      "required": false,
+      "slots": [
+       "text"
+      ]
+     },
+     {
+      "name": "ex.test",
+      "version": "1",
+      "required": false,
+      "slots": []
+     }
+    ],
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "q"
+       }
+      ]
+     },
+     {
+      "type": "snippet_definition",
+      "name": "s",
+      "children": [
+       {
+        "type": "inline_extension",
+        "name": "ex.test",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "link",
+          "href": "javascript:a",
+          "children": [
+           {
+            "type": "text",
+            "value": "l"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "inline_extension",
+        "name": "carve.term",
+        "version": "1",
+        "children": [],
+        "slots": {
+         "text": [
+          {
+           "type": "text",
+           "value": "a "
+          },
+          {
+           "type": "snippet_use",
+           "name": "s",
+           "mode": "inline"
+          }
+         ]
+        },
+        "fallback": [
+         {
+          "type": "text",
+          "value": "z"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "extensions": [
+     "carve.term"
+    ],
+    "renderers": {
+     "carve.term": "standard"
+    }
+   },
+   "expected": {
+    "html": "<p>q</p>\n<p><span class=\"term\">a <a href=\"\">l</a></span></p>",
+    "diagnostics": [
+     {
+      "code": "extension-fallback-rendered",
+      "path": "/children/1/children/0",
+      "channel": "render-loss",
+      "severity": "warning"
+     },
+     {
+      "code": "destination-denied",
+      "path": "/children/1/children/0/fallback/0/href",
+      "channel": "render-loss",
+      "severity": "error"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9141",
+   "clauses": [
+    "C2-A-173",
+    "C2-H-205",
+    "C2-X-035"
+   ],
+   "why": "C2-A-173: Every entry of the record has a code, a severity, a position, a message and a channel (C2-W-103). C2-H-205: In a render that is the order in which it reaches their constructs, so the entry of an extension node stands before the entries inside its fallback",
+   "summary": "the fallback of an extension panel is reported at the panel, not at its figure group (carve-php#7849)",
+   "kind": "render",
+   "input": ":::figure\n```img\n```\n^ #\n:::\n",
+   "options": {
+    "extensions": [
+     "carve.imgFence.img"
+    ]
+   },
+   "expected": {
+    "html": "<figure class=\"carve-figure-group\">\n  <figure class=\"carve-figure-panel\">\n    <pre><code class=\"language-img\"></code></pre>\n    <figcaption>#</figcaption>\n  </figure>\n</figure>",
+    "diagnostics": [
+     {
+      "code": "extension-fallback-rendered",
+      "path": "/children/0/children/0",
+      "line": 2,
+      "column": 1,
+      "endLine": 4,
+      "endColumn": 4,
+      "channel": "render-loss",
+      "severity": "warning"
+     }
+    ]
+   },
+   "from": []
+  }
  ]
 }

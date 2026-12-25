@@ -85,7 +85,7 @@ fn every_layout_clause_has_its_required_sidecar_facts() {
         });
     }
     gate.finish();
-    assert_eq!(checked, 42);
+    assert_eq!(checked, 44);
 }
 
 #[test]

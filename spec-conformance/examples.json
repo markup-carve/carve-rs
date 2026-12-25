@@ -85179,6 +85179,7 @@
     "C2-W-089",
     "C2-W-090",
     "C2-W-091",
+    "C2-W-166",
     "C2-W-125",
     "C2-W-092",
     "C2-W-093",
@@ -85315,6 +85316,7 @@
     "C2-W-089",
     "C2-W-090",
     "C2-W-091",
+    "C2-W-166",
     "C2-W-125",
     "C2-W-092",
     "C2-W-093",
@@ -85437,6 +85439,7 @@
     "C2-W-089",
     "C2-W-090",
     "C2-W-091",
+    "C2-W-166",
     "C2-W-125",
     "C2-W-092",
     "C2-W-093",
@@ -86609,7 +86612,8 @@
     "C2-W-137",
     "C2-W-138",
     "C2-W-143",
-    "C2-W-164"
+    "C2-W-164",
+    "C2-W-165"
    ],
    "clauseScope": "section",
    "kind": "lint",
@@ -93978,7 +93982,14 @@
               "children": [
                {
                 "type": "text",
-                "value": "a b"
+                "value": "a"
+               },
+               {
+                "type": "hard_break"
+               },
+               {
+                "type": "text",
+                "value": "b"
                }
               ]
              }
@@ -93996,7 +94007,7 @@
       ]
      }
     ],
-    "carve": "| a b |\n"
+    "carve": "| a\\ |\n+ b |\n"
    },
    "status": "verified",
    "reason": "the reference importer at carve-js next2 commit 0266e137 gives this tree and this source and reports the codes of the Reported line (import-html.md, conventions)"
@@ -96309,7 +96320,10 @@
     "C2-M-107",
     "C2-M-108",
     "C2-M-109",
-    "C2-M-110"
+    "C2-M-110",
+    "C2-M-122",
+    "C2-M-123",
+    "C2-M-124"
    ],
    "clauseScope": "section",
    "kind": "import",

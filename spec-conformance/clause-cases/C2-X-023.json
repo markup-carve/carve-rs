@@ -178,7 +178,7 @@
     "C2-X-023",
     "C2-X-049"
    ],
-   "why": "C2-X-023: A writer without the extension writes that source form only when the written text parses back to one core node of that form and name whose canonical content is `body`, and otherwise writes the fallback and reports `structure-unspellable`. The source form it writes reports no loss: it reads back as that core node, which a reader with the extension claims again, and it is an exception to the equality of C2-W-002. C2-X-049: The test needs the extension's matcher, so it is the test of a writer that has the extension registered; a writer without it follows C2-X-023.",
+   "why": "C2-X-023: A writer without the extension writes that source form only when the written text parses back to one core node of that form and name whose canonical content is `body`, and otherwise writes the fallback and reports `structure-unspellable`. For this comparison the canonical content has each hard-break block in the form the written text gives it, opener or class form (C2-W-081); every other spelling is the canonical one. The source form it writes reports no loss: it reads back as that core node, which a reader with the extension claims again, and it is an exception to the equality of C2-W-002. C2-X-049: The test needs the extension's matcher, so it is the test of a writer that has the extension registered; a writer without it follows C2-X-023.",
    "summary": "a writer without the extension writes the inline source form and reports no loss",
    "kind": "write",
    "tree": {
@@ -1004,6 +1004,1257 @@
    "options": {},
    "expected": {
     "carve": ":wiki[a ]\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8725",
+   "clauses": [
+    "C2-X-023",
+    "C2-W-006",
+    "C2-I-089"
+   ],
+   "why": "C2-X-023: A writer without the extension writes that source form only when the written text parses back to one core node of that form and name whose canonical content is `body`, and otherwise writes the fallback and reports `structure-unspellable`. C2-W-006: The test is made on the emitted bytes of the whole output. A construct is not tested alone, because an opener depends on the lines before it. C2-I-089: Its content is inline content, in which `[^` opens no footnote reference and `^[` no inline footnote, at any depth: in both the caret is text and the bracket an ordinary bracket, so `[^1]` and `^[b]` there are text and `[^1](u)` is a link.",
+   "summary": "an extension source with a note gives way to its fallback inside a note (carve-js#6751)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "extensions": [
+     {
+      "name": "carve.wiki",
+      "version": "1",
+      "required": false,
+      "slots": []
+     }
+    ],
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "inline_footnote",
+        "children": [
+         {
+          "type": "inline_extension",
+          "name": "carve.wiki",
+          "version": "1",
+          "children": [],
+          "fallback": [
+           {
+            "type": "text",
+            "value": "Page"
+           }
+          ],
+          "source": {
+           "form": "inline",
+           "name": "wiki",
+           "body": "Page^[abc]"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "^[Page]\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8726",
+   "clauses": [
+    "C2-X-023"
+   ],
+   "why": "C2-X-023: A writer without the extension writes that source form only when the written text parses back to one core node of that form and name whose canonical content is `body`, and otherwise writes the fallback and reports `structure-unspellable`.",
+   "summary": "an extension source with a reference label that is not canonical gives way to its fallback (carve-js#6751)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "extensions": [
+     {
+      "name": "carve.wiki",
+      "version": "1",
+      "required": false,
+      "slots": []
+     }
+    ],
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "inline_extension",
+        "name": "carve.wiki",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "[a][ x ]"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "f\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8727",
+   "clauses": [
+    "C2-X-023",
+    "C2-W-006"
+   ],
+   "why": "C2-X-023: A writer without the extension writes that source form only when the written text parses back to one core node of that form and name whose canonical content is `body`, and otherwise writes the fallback and reports `structure-unspellable`. C2-W-006: The test is made on the emitted bytes of the whole output. A construct is not tested alone, because an opener depends on the lines before it.",
+   "summary": "nine extension sources that a later code span breaks all give way to their fallback (carve-js#6751)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "extensions": [
+     {
+      "name": "carve.wiki",
+      "version": "1",
+      "required": false,
+      "slots": []
+     }
+    ],
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "inline_extension",
+        "name": "carve.wiki",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "carve.wiki",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "carve.wiki",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "carve.wiki",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "carve.wiki",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "carve.wiki",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "carve.wiki",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "carve.wiki",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "carve.wiki",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "f`c`\nf`c`\nf`c`\nf`c`\nf`c`\nf`c`\nf`c`\nf`c`\nf`c`\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/3",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/6",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/9",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/12",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/15",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/18",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/21",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/24",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8729",
+   "clauses": [
+    "C2-X-023",
+    "C2-W-006"
+   ],
+   "why": "C2-X-023: A writer without the extension writes that source form only when the written text parses back to one core node of that form and name whose canonical content is `body`, and otherwise writes the fallback and reports `structure-unspellable`. C2-W-006: The test is made on the emitted bytes of the whole output. A construct is not tested alone, because an opener depends on the lines before it.",
+   "summary": "a colon before a comment and a lost strong takes the backslash that keeps an extension source (carve-js#6758)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "extensions": [
+     {
+      "name": "carve.wiki",
+      "version": "1",
+      "required": false,
+      "slots": []
+     }
+    ],
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "AD:"
+       },
+       {
+        "type": "comment",
+        "form": "braced",
+        "value": "x"
+       },
+       {
+        "type": "strong",
+        "children": []
+       },
+       {
+        "type": "inline_extension",
+        "name": "carve.wiki",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "different"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "a"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "AD\\:{% x %}:wiki[a]\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/2",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8854",
+   "clauses": [
+    "C2-X-023"
+   ],
+   "why": "C2-X-023: A writer without the extension writes that source form only when the written text parses back to one core node of that form and name whose canonical content is `body`",
+   "summary": "a core extension with the same source does not hide one that does not read back (#8645)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "extensions": [
+     {
+      "name": "x.w",
+      "version": "1",
+      "required": false,
+      "slots": []
+     }
+    ],
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "inline_extension",
+        "name": "wiki",
+        "children": [
+         {
+          "type": "text",
+          "value": "`a"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "f`c`\n\n:wiki[`a]\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8855",
+   "clauses": [
+    "C2-X-023"
+   ],
+   "why": "C2-X-023: A writer without the extension writes that source form only when the written text parses back to one core node of that form and name whose canonical content is `body`",
+   "summary": "a source that reads back once the one before it is replaced stays (#8645)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "extensions": [
+     {
+      "name": "x.w",
+      "version": "1",
+      "required": false,
+      "slots": []
+     }
+    ],
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "!"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "d"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "!"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "!:wiki[d]`c`\n\n:wiki[`a]\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8856",
+   "clauses": [
+    "C2-X-023"
+   ],
+   "why": "C2-X-023: A writer without the extension writes that source form only when the written text parses back to one core node of that form and name whose canonical content is `body`",
+   "summary": "nine sources that do not read back in one paragraph beside a long one (#8645)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "extensions": [
+     {
+      "name": "x.w",
+      "version": "1",
+      "required": false,
+      "slots": []
+     }
+    ],
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "inline_extension",
+        "name": "x.w",
+        "version": "1",
+        "children": [],
+        "fallback": [
+         {
+          "type": "text",
+          "value": "f"
+         }
+        ],
+        "source": {
+         "form": "inline",
+         "name": "wiki",
+         "body": "`a"
+        }
+       },
+       {
+        "type": "code",
+        "value": "c"
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word x"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "f`c`\nf`c`\nf`c`\nf`c`\nf`c`\nf`c`\nf`c`\nf`c`\nf`c`\n\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word x\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/3"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/6"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/9"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/12"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/15"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/18"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/21"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/24"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8891",
+   "clauses": [
+    "C2-X-023",
+    "C2-W-079",
+    "C2-W-081"
+   ],
+   "why": "C2-X-023: The source form it writes reports no loss: it reads back as that core node, which a reader with the extension claims again C2-W-079: A hard break is written as a backslash at the end of the line.",
+   "summary": "a claimed hard-break div keeps a titled hard-break div in it, with a backslash at the line end (#8674, #8684)",
+   "kind": "format",
+   "input": "{.hardbreaks}\n:::: details\n{.hardbreaks}\n::: box \"t\"\na\nb\n:::\n::::\n",
+   "options": {
+    "extensions": [
+     "carve.details",
+     "carve.spoilerBlock"
+    ]
+   },
+   "expected": {
+    "carve": "{.hardbreaks}\n:::: details\n{.hardbreaks}\n::: box \"t\"\na\\\nb\n:::\n::::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8893",
+   "clauses": [
+    "C2-X-023",
+    "C2-W-005"
+   ],
+   "why": "C2-X-023: The source form it writes reports no loss: it reads back as that core node, which a reader with the extension claims again C2-W-005: Where the spelling a clause names would not parse back to the tree it was written from, the writer takes the smallest departure that restores the tree",
+   "summary": "a claimed titled hard-break div keeps the bare line ending behind a line comment (#8674)",
+   "kind": "format",
+   "input": "{.hardbreaks}\n::: spoiler \"t\"\na %% hi\nb\n:::\n",
+   "options": {
+    "extensions": [
+     "carve.details",
+     "carve.spoilerBlock"
+    ]
+   },
+   "expected": {
+    "carve": "{.hardbreaks}\n::: spoiler \"t\"\na %% hi\nb\n:::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8911",
+   "clauses": [
+    "C2-X-023",
+    "C2-W-081"
+   ],
+   "why": "C2-X-023: For this comparison the canonical content has each hard-break block in the form the written text gives it, opener or class form (C2-W-081)",
+   "summary": "a writer without the extension keeps a source that holds the hard-break opener below a class (#8684)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "extensions": [
+     {
+      "name": "carve.spoilerBlock",
+      "version": "1",
+      "required": false,
+      "slots": [
+       "title",
+       "body"
+      ]
+     }
+    ],
+    "children": [
+     {
+      "type": "block_extension",
+      "name": "carve.spoilerBlock",
+      "version": "1",
+      "children": [],
+      "slots": {
+       "title": [],
+       "body": [
+        {
+         "type": "div",
+         "children": [
+          {
+           "type": "paragraph",
+           "children": [
+            {
+             "type": "text",
+             "value": "term"
+            },
+            {
+             "type": "hard_break"
+            },
+            {
+             "type": "text",
+             "value": ": para"
+            }
+           ]
+          }
+         ],
+         "attrs": {
+          "classes": [
+           "details",
+           "hardbreaks"
+          ]
+         }
+        }
+       ]
+      },
+      "fallback": [
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "term"
+           },
+           {
+            "type": "hard_break"
+           },
+           {
+            "type": "text",
+            "value": ": para"
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "details",
+          "hardbreaks"
+         ]
+        }
+       }
+      ],
+      "source": {
+       "form": "div",
+       "name": "spoiler",
+       "body": "{.details}\n::: \\\nterm\n: para\n:::\n"
+      }
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": ":::: spoiler\n{.details}\n::: \\\nterm\n: para\n:::\n::::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8912",
+   "clauses": [
+    "C2-X-023",
+    "C2-W-081"
+   ],
+   "why": "C2-X-023: For this comparison the canonical content has each hard-break block in the form the written text gives it, opener or class form (C2-W-081)",
+   "summary": "a writer without the extension keeps a source that holds a hard-break div in the class form (#8684)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "extensions": [
+     {
+      "name": "carve.details",
+      "version": "1",
+      "required": false,
+      "slots": [
+       "title",
+       "body"
+      ]
+     }
+    ],
+    "children": [
+     {
+      "type": "block_extension",
+      "name": "carve.details",
+      "version": "1",
+      "children": [],
+      "slots": {
+       "title": [],
+       "body": [
+        {
+         "type": "block_extension",
+         "name": "carve.details",
+         "version": "1",
+         "children": [],
+         "slots": {
+          "title": [],
+          "body": [
+           {
+            "type": "paragraph",
+            "children": [
+             {
+              "type": "text",
+              "value": "term"
+             },
+             {
+              "type": "hard_break"
+             },
+             {
+              "type": "text",
+              "value": ": para"
+             }
+            ]
+           }
+          ]
+         },
+         "fallback": [
+          {
+           "type": "paragraph",
+           "children": [
+            {
+             "type": "text",
+             "value": "term"
+            },
+            {
+             "type": "hard_break"
+            },
+            {
+             "type": "text",
+             "value": ": para"
+            }
+           ]
+          }
+         ],
+         "source": {
+          "form": "div",
+          "name": "details",
+          "body": "term\\\n: para\n"
+         },
+         "attrs": {
+          "classes": [
+           "hardbreaks"
+          ]
+         }
+        }
+       ]
+      },
+      "fallback": [
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "term"
+           },
+           {
+            "type": "hard_break"
+           },
+           {
+            "type": "text",
+            "value": ": para"
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "details",
+          "hardbreaks"
+         ]
+        }
+       }
+      ],
+      "source": {
+       "form": "div",
+       "name": "details",
+       "body": "{.hardbreaks}\n::: details\nterm\\\n: para\n:::\n"
+      }
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": ":::: details\n{.hardbreaks}\n::: details\nterm\\\n: para\n:::\n::::\n",
     "diagnostics": [],
     "diagnosticsComplete": true
    },

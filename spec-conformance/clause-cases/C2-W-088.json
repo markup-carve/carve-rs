@@ -1347,7 +1347,7 @@
    "C2-W-088",
    "C2-I-118"
   ],
-  "why": "C2-W-088: After the optional quote-aware candidate, if readback still fails and a bracket run exceeds the C2-I-118 nesting cap, take the bulk candidate and escape each bracket beyond the cap in one linear pass over the run. Keep every escape that the bulk candidate already placed; the rescue only adds escapes and does not prune them after verification.",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
   "summary": "A source-less Markdown import with bracket runs beyond the inline cap keeps its link and literal text without loss",
   "kind": "write",
   "tree": {
@@ -1388,7 +1388,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "\\[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\\[\\[\\[x \\[[t](/v)]|\n\\| x |\\[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\\[\\[a\n",
+   "carve": "\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[x \\[[t](/v)\\]\\|\n\\| x \\|\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[\\[a\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -1400,7 +1400,7 @@
     "C2-W-088",
     "C2-W-091"
    ],
-   "why": "C2-W-088: In each text node, scan once for a literal double quote after an attribute key and equals sign whose apparent quoted value holds a `{` opener; escape that quote and keep every brace escape already placed inside the value.",
+   "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
    "summary": "a source-less parsed tree with two attribute-shaped quoted fragments keeps both literal text fields without loss",
    "kind": "write",
    "tree": {
@@ -1440,7 +1440,7 @@
    },
    "options": {},
    "expected": {
-    "carve": "\\{k=\\\"\\{\"} {q=\\\"\\{\"}\n",
+    "carve": "\\{k\\=\\\"\\{\"\\} \\{q\\=\\\"\\{\"\\}\n",
     "diagnostics": [],
     "diagnosticsComplete": true
    },
@@ -1452,7 +1452,7 @@
     "C2-W-088",
     "C2-W-091"
    ],
-   "why": "C2-W-088: A later bracket exposed by the failed fallback parse takes its backslash in this same candidate.",
+   "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
    "summary": "a source-less Djot literal-text tree with a shadowed link keeps its second bracket and attached attribute text",
    "kind": "write",
    "tree": {
@@ -1482,7 +1482,7 @@
    },
    "options": {},
    "expected": {
-    "carve": "= a�\n\n\\[x]\\[a�]{title=\"][\"}\n",
+    "carve": "= a�\n\n\\[x\\]\\[a�\\]\\{title\\=\\\"\\]\\[\\\"\\}\n",
     "diagnostics": [],
     "diagnosticsComplete": true
    },
@@ -1530,7 +1530,7 @@
    "C2-W-088",
    "C2-W-091"
   ],
-  "why": "C2-W-088: Replace its spelling with its authored source from the sidecar's `source` and byte range (C2-L-007, C2-L-012), keeping every earlier replacement, and take the first cumulative state whose emitted whole output reads back as the tree. C2-W-091: The ordered procedure of C2-W-088, including its reported-openers and authored-block fallbacks, gives one form for a tree and its available source-backed layout.",
+  "why": "C2-W-088: Replace its spelling with its authored source from the sidecar's `source` and byte range (C2-L-007, C2-L-012), keeping every earlier replacement, and take the first cumulative state whose emitted whole output reads back as the tree. C2-W-091: The ordered procedure of C2-W-088, including its reported-openers, authored-block and plain fallbacks, gives one form for a tree and its available source-backed layout.",
   "summary": "a code-span and link paragraph whose escape candidates fail readback keeps its authored source (carve#7701)",
   "kind": "format",
   "input": "``a[\\`a]()a`",
@@ -1783,8 +1783,8 @@
   "clauses": [
    "C2-W-088"
   ],
-  "why": "C2-W-088: If readback still fails, build one kind rescue candidate: take the bulk candidate and escape, in addition, every potential opener of every kind that the bare, the failed verify or the failed reported-openers-only fallback parse reported, in each leaf block where it was reported. ... Verify that complete candidate once; keep it if it reads back as the tree.",
-  "summary": "three `</#x>` texts: the fallback pairs the last two slashes, and the kind rescue escapes every slash and sigil, so the source-less tree reads back (carve#7872)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "three `</#x>` texts: the reported-openers-only fallback pairs the last two slashes, and the plain fallback escapes every punctuation character, so the source-less tree reads back (carve#7872)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -1803,7 +1803,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "\\<\\/\\#a> \\<\\/\\#b> \\<\\/\\#c>\n",
+   "carve": "\\<\\/\\#a\\> \\<\\/\\#b\\> \\<\\/\\#c\\>\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -1814,8 +1814,8 @@
   "clauses": [
    "C2-W-088"
   ],
-  "why": "C2-W-088: If readback still fails, build one kind rescue candidate: take the bulk candidate and escape, in addition, every potential opener of every kind that the bare, the failed verify or the failed reported-openers-only fallback parse reported, in each leaf block where it was reported. ... Verify that complete candidate once; keep it if it reads back as the tree.",
-  "summary": "three `</#x>` texts between words take the kind rescue too (carve#7872)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "three `</#x>` texts between words take the plain fallback too (carve#7872)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -1834,7 +1834,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "x \\<\\/\\#a> y \\<\\/\\#b> z \\<\\/\\#c>\n",
+   "carve": "x \\<\\/\\#a\\> y \\<\\/\\#b\\> z \\<\\/\\#c\\>\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -1845,8 +1845,8 @@
   "clauses": [
    "C2-W-088"
   ],
-  "why": "C2-W-088: If readback still fails, build one kind rescue candidate: take the bulk candidate and escape, in addition, every potential opener of every kind that the bare, the failed verify or the failed reported-openers-only fallback parse reported, in each leaf block where it was reported. ... Verify that complete candidate once; keep it if it reads back as the tree.",
-  "summary": "three `</#x>` texts in a heading take the kind rescue in the heading (carve#7872)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "three `</#x>` texts in a heading take the plain fallback in the heading (carve#7872)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -1866,7 +1866,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "== \\<\\/\\#a> \\<\\/\\#b> \\<\\/\\#c>\n",
+   "carve": "== \\<\\/\\#a\\> \\<\\/\\#b\\> \\<\\/\\#c\\>\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -1877,8 +1877,8 @@
   "clauses": [
    "C2-W-088"
   ],
-  "why": "C2-W-088: Parse this complete fallback candidate once. Keep it if it reads back. ... It runs only where every earlier candidate fails, so a form that reads back without it keeps its bytes.",
-  "summary": "two `</#x>` texts read back after the reported-openers-only fallback, so the kind rescue does not run and the fallback bytes stay (carve#7872)",
+  "why": "C2-W-088: Parse this complete fallback candidate once. Keep it if it reads back.",
+  "summary": "two `</#x>` texts read back after the reported-openers-only fallback, so the plain fallback does not run (carve#7872)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -1909,8 +1909,8 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: Keep every escape the bulk candidate already placed, and add the C2-W-125 repairs and the braced forms (C2-W-069, C2-W-070) that the failed verify or the failed reported-openers-only fallback parse asks for. Verify that complete candidate once; keep it if it reads back as the tree.",
-  "summary": "two lines that each hold a strong around `a </#x*}> b`: the kind rescue takes the row-five backslash the fallback parse asks for on the second line, so both lines read back (carve#7876)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "two lines that each hold a strong around `a </#x*}> b`: the plain fallback repairs both lines at once (carve#7876)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -1972,7 +1972,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{*a \\</\\#x\\*}> b*}\n{*a \\</\\#x\\*}> b*}\n",
+   "carve": "{*a \\<\\/\\#x\\*\\}\\> b*}\n{*a \\<\\/\\#x\\*\\}\\> b*}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -1985,7 +1985,7 @@
    "C2-W-125",
    "C2-W-069"
   ],
-  "why": "C2-W-088: Every row places here what it places in a round of the kind rescue; no placement waits for a later round.",
+  "why": "C2-W-088: Parse this complete fallback candidate once. Keep it if it reads back.",
   "summary": "an emphasis around a strong around `</#h>a`: the bare parse closes the emphasis at the slash of `</`, row five escapes that slash in the bulk candidate, and the strong keeps its bare form (carve#7876, carve#7900)",
   "kind": "write",
   "tree": {
@@ -2057,8 +2057,8 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: Otherwise compare its failed parse with the tree, add the C2-W-125 repairs and braced forms that this parse asks for, keep every escape and form already placed, and verify the complete candidate again. Repeat until the candidate reads back or a failed parse asks for no backslash or form that the candidate does not already hold; the remaining loss then stands.",
-  "summary": "a bare brace glued before a tag keeps the tag from forming; a repeated round takes the row-one backslash on the brace (carve#7876)",
+  "why": "C2-W-088: Parse this complete fallback candidate once. Keep it if it reads back.",
+  "summary": "a bare brace glued before a tag keeps the tag from forming; the reported-openers-only fallback takes the row-one backslash on the brace (carve#7876)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -2156,7 +2156,7 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: Every row places here what it places in a round of the kind rescue; no placement waits for a later round.",
+  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early, and to nodes that the proposed bulk escapes would change.",
   "summary": "a bare brace inside an emphasis reads on past its closer; the bulk candidate escapes the last brace inside the construct (row one), and the emphasis keeps its bare form (carve#7876, carve#7900)",
   "kind": "write",
   "tree": {
@@ -2238,8 +2238,8 @@
   "clauses": [
    "C2-W-088"
   ],
-  "why": "C2-W-088: The kind rescue comes last, so a form that reads back through its authored source keeps those bytes: it runs for a group that still does not read back after the authored-block fallback, or at once where no authored source is available, as for a supplied tree without a sidecar and every import.",
-  "summary": "a table cell whose escape candidates fail readback keeps its authored source; the kind rescue would escape every backtick (carve#7879)",
+  "why": "C2-W-088: The plain fallback comes last, so a form that reads back through its authored source keeps those bytes",
+  "summary": "a table cell whose escape candidates fail readback keeps its authored source; the plain fallback would escape every backtick (carve#7879)",
   "kind": "format",
   "input": "| ``a[\\`a]()a` |",
   "options": {},
@@ -2255,8 +2255,8 @@
   "clauses": [
    "C2-W-088"
   ],
-  "why": "C2-W-088: The kind rescue comes last, so a form that reads back through its authored source keeps those bytes: it runs for a group that still does not read back after the authored-block fallback, or at once where no authored source is available, as for a supplied tree without a sidecar and every import.",
-  "summary": "a footnote body whose escape candidates fail readback keeps its authored source; the kind rescue would escape every backtick (carve#7879)",
+  "why": "C2-W-088: The plain fallback comes last, so a form that reads back through its authored source keeps those bytes",
+  "summary": "a footnote body whose escape candidates fail readback keeps its authored source; the plain fallback would escape every backtick (carve#7879)",
   "kind": "format",
   "input": "[^n]\n\n[^n]: ``a[\\`a]()a`",
   "options": {},
@@ -2273,8 +2273,8 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: Each such comparison covers the whole group: where a node of the tree ends early or reads on in the failed parse, the comparison goes on from the next place where the failed parse and the candidate start a node at the same byte again, or start the same line of the leaf block again, and a round adds what the parse asks for at every such place.",
-  "summary": "five lines that each hold a strong around `a </#x*}> b`: one repeated round of the kind rescue adds the row-five backslash on every line that still lacks it, so the rounds do not grow with the lines (carve#7899)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "five lines that each hold a strong around `a </#x*}> b`: the plain fallback repairs every line at once, so the parses do not grow with the lines (carve#7899)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -2372,7 +2372,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{*a \\</\\#x\\*}> b*}\n{*a \\</\\#x\\*}> b*}\n{*a \\</\\#x\\*}> b*}\n{*a \\</\\#x\\*}> b*}\n{*a \\</\\#x\\*}> b*}\n",
+   "carve": "{*a \\<\\/\\#x\\*\\}\\> b*}\n{*a \\<\\/\\#x\\*\\}\\> b*}\n{*a \\<\\/\\#x\\*\\}\\> b*}\n{*a \\<\\/\\#x\\*\\}\\> b*}\n{*a \\<\\/\\#x\\*\\}\\> b*}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -2384,8 +2384,8 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: Each such comparison covers the whole group: where a node of the tree ends early or reads on in the failed parse, the comparison goes on from the next place where the failed parse and the candidate start a node at the same byte again, or start the same line of the leaf block again, and a round adds what the parse asks for at every such place.",
-  "summary": "one line of four strongs around `a </#x*}> b` with spaces between: the repeated round goes on behind each strong that ends early and repairs all of them at once (carve#7899)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "one line of four strongs around `a </#x*}> b` with spaces between: the plain fallback repairs all of them at once (carve#7899)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -2474,7 +2474,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{*a \\</\\#x\\*}> b*} {*a \\</\\#x\\*}> b*} {*a \\</\\#x\\*}> b*} {*a \\</\\#x\\*}> b*}\n",
+   "carve": "{*a \\<\\/\\#x\\*\\}\\> b*} {*a \\<\\/\\#x\\*\\}\\> b*} {*a \\<\\/\\#x\\*\\}\\> b*} {*a \\<\\/\\#x\\*\\}\\> b*}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -2502,13 +2502,13 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: A kind keeps the mark the reporting parse gives it: a brace that parse holds as a braced comment reports `{%`, not every brace.",
-  "summary": "a line-block line with a braced comment opener `{%` and a `{*` inside it: the kind rescue escapes every `{%` and no other brace, so the `{*` stays bare and no strong pairs (carve-js#6427)",
+  "why": "C2-W-088: The plain fallback comes last, so a form that reads back through its authored source keeps those bytes",
+  "summary": "a line-block line with a braced comment opener `{%` and a `{*` inside it keeps its authored source (carve-js#6427)",
   "kind": "format",
   "input": "::: |\n``}\\`*`\\{%{*%}\n",
   "options": {},
   "expected": {
-   "carve": "::: |\n\\`\\`}\\`*\\`\\{%{*%}\n:::\n"
+   "carve": "::: |\n``}\\`*`\\{%{*%}\n:::\n"
   },
   "from": []
  },
@@ -2518,13 +2518,13 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: Each repeated round also escapes each opener its failed parse reports, which can be a character the earlier escapes exposed, such as the next backtick of a run whose first backtick took the backslash, and every potential opener of the kind of that opener, in each leaf block where that parse reports it.",
-  "summary": "a line-block line led by a run of three backticks: each failed parse of the kind rescue reports the next backtick of the run, and each repeated round escapes it, until the run reads as text (carve-js#6427)",
+  "why": "C2-W-088: The plain fallback comes last, so a form that reads back through its authored source keeps those bytes",
+  "summary": "a line-block line led by a run of three backticks keeps its authored source (carve-js#6427)",
   "kind": "format",
   "input": "::: |\n```}\\`a``a`\n",
   "options": {},
   "expected": {
-   "carve": "::: |\n\\`\\`\\`}\\`a\\`\\`a\\`\n:::\n"
+   "carve": "::: |\n```}\\`a``a`\n:::\n"
   },
   "from": []
  },
@@ -2534,13 +2534,13 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: Each repeated round also escapes each opener its failed parse reports, which can be a character the earlier escapes exposed, such as the next backtick of a run whose first backtick took the backslash, and every potential opener of the kind of that opener, in each leaf block where that parse reports it.",
-  "summary": "a line block whose first line holds an emphasis around `{/]`: the repeated round escapes the star that the failed parse pairs with the second line (carve-js#6427)",
+  "why": "C2-W-088: The plain fallback comes last, so a form that reads back through its authored source keeps those bytes",
+  "summary": "a line block whose first line holds an emphasis around `{/]` keeps its authored source (carve-js#6427)",
   "kind": "format",
   "input": "::: |\n/{\\/]/}\\*/*\n\\`|\\`}`\\**`}*\"\"*\n",
   "options": {},
   "expected": {
-   "carve": "::: |\n{/\\{/]/}\\}\\*/*\n\\`|\\`}`\\**`}*\"\"*\n:::\n"
+   "carve": "::: |\n/{\\/]/}\\*/*\n\\`|\\`}`\\**`}*\"\"*\n:::\n"
   },
   "from": []
  },
@@ -2550,13 +2550,13 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: Each repeated round also escapes each opener its failed parse reports, which can be a character the earlier escapes exposed, such as the next backtick of a run whose first backtick took the backslash, and every potential opener of the kind of that opener, in each leaf block where that parse reports it.",
+  "why": "C2-W-088: The plain fallback comes last, so a form that reads back through its authored source keeps those bytes",
   "summary": "the line block of CC-3480 with an autolink `<a:b>` in place of the quotes (carve-js#6427)",
   "kind": "format",
   "input": "::: |\n/{\\/]/}\\*/*\n\\`|\\`}`\\**`}*\"<a:b>*\n",
   "options": {},
   "expected": {
-   "carve": "::: |\n{/\\{/]/}\\}\\*/*\n\\`|\\`}`\\**`}*\"<a:b>*\n:::\n"
+   "carve": "::: |\n/{\\/]/}\\*/*\n\\`|\\`}`\\**`}*\"<a:b>*\n:::\n"
   },
   "from": []
  },
@@ -2566,13 +2566,13 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: Each repeated round also escapes each opener its failed parse reports, which can be a character the earlier escapes exposed, such as the next backtick of a run whose first backtick took the backslash, and every potential opener of the kind of that opener, in each leaf block where that parse reports it.",
+  "why": "C2-W-088: The plain fallback comes last, so a form that reads back through its authored source keeps those bytes",
   "summary": "the line block of CC-3480 with an editorial comment `{#:#}` and a bracket (carve-js#6427)",
   "kind": "format",
   "input": "::: |\n/{\\/]/}\\/[/\n\\`{\\`}`\\**`}*\"{#:#}*\n",
   "options": {},
   "expected": {
-   "carve": "::: |\n{/\\{\\/]/}\\}\\/[/\n\\`{\\`}`\\**`}*\"{#:#}*\n:::\n"
+   "carve": "::: |\n/{\\/]/}\\/[/\n\\`{\\`}`\\**`}*\"{#:#}*\n:::\n"
   },
   "from": []
  },
@@ -2582,8 +2582,8 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: Each repeated round also escapes each opener its failed parse reports, which can be a character the earlier escapes exposed, such as the next backtick of a run whose first backtick took the backslash, and every potential opener of the kind of that opener, in each leaf block where that parse reports it.",
-  "summary": "a line-block line with a strong around `[{`, a backtick and an autolink: the repeated round escapes the opener its failed parse reports newly (carve-js#6427)",
+  "why": "C2-W-088: Parse this complete fallback candidate once. Keep it if it reads back.",
+  "summary": "a line-block line with a strong around `[{`, a backtick and an autolink reads back after the reported-openers-only fallback (carve-js#6427)",
   "kind": "format",
   "input": "::: |\n*[{*`\\*<a:b>*[\n",
   "options": {},
@@ -2953,7 +2953,7 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early, and to nodes that the proposed bulk escapes would change. ... Every row places here what it places in a round of the kind rescue; no placement waits for a later round.",
+  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early, and to nodes that the proposed bulk escapes would change.",
   "summary": "a row-six repair on the line that opened a heading joins the bulk candidate, so a later heading line keeps its bulk escape (carve#7975)",
   "kind": "format",
   "input": "\\# h #b\\-c\nx \\{#a} z\n\\# h #b\\-c\n",
@@ -2971,7 +2971,7 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early, and to nodes that the proposed bulk escapes would change. ... Every row places here what it places in a round of the kind rescue; no placement waits for a later round.",
+  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early, and to nodes that the proposed bulk escapes would change.",
   "summary": "a row-six repair on a line that opened a div, whose content the bare parse reads as attributes, joins the bulk candidate (carve#7975)",
   "kind": "format",
   "input": "\\::: h #b\\-c\n\\: d\n",
@@ -2989,7 +2989,7 @@
    "C2-W-088",
    "C2-W-125"
   ],
-  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early, and to nodes that the proposed bulk escapes would change. ... Every row places here what it places in a round of the kind rescue; no placement waits for a later round.",
+  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early, and to nodes that the proposed bulk escapes would change.",
   "summary": "a row-six repair on the content line of a heading below an attribute line joins the bulk candidate (carve#7975)",
   "kind": "format",
   "input": "\\# h\n\\{#a}\n\\# h #b\\-c\n",
@@ -3007,8 +3007,8 @@
    "C2-W-088",
    "C2-W-010"
   ],
-  "why": "C2-W-088: The same holds for a chain of closers: where the failed parse ends a node of the tree early at a braced closer `m}` that stands in a text node, the round escapes that closer and every later unescaped `m}` of the same mark in that text node and in each later text node that is a child of the node that closed early, up to the first `{m` of that mark in those text nodes that opens a node in the failed parse, since each of them ends the same node early once the one before it is escaped.",
-  "summary": "a superscript holding a superscript of `^}` and then six `^}` in one text node (Djot import): one repeated round of the kind rescue escapes every later `^}` of the text node at once (carve#8014)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "a superscript holding a superscript of `^}` and then six `^}` in one text node (Djot import): the plain fallback escapes every `^}` at once (carve#8014)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -3067,7 +3067,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{^{^\\^}^}\\^}\\^}\\^}\\^}\\^}\\^}^}\n",
+   "carve": "{^{^\\^\\}^}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}^}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -3079,8 +3079,8 @@
    "C2-W-088",
    "C2-W-010"
   ],
-  "why": "C2-W-088: The same holds for a chain of closers: where the failed parse ends a node of the tree early at a braced closer `m}` that stands in a text node, the round escapes that closer and every later unescaped `m}` of the same mark in that text node and in each later text node that is a child of the node that closed early, up to the first `{m` of that mark in those text nodes that opens a node in the failed parse, since each of them ends the same node early once the one before it is escaped.",
-  "summary": "the same chain with 256 `^}` in the text node: the bytes follow the same pattern and the rounds do not grow with the closers (carve#8014)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "the same text with 256 `^}`: the bytes follow the same pattern and the parses do not grow with the closers (carve#8014)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -3139,7 +3139,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{^{^\\^}^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}\\^}^}\n",
+   "carve": "{^{^\\^\\}^}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}\\^\\}^}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -3151,8 +3151,8 @@
    "C2-W-088",
    "C2-W-010"
   ],
-  "why": "C2-W-088: The same holds for a chain of closers: where the failed parse ends a node of the tree early at a braced closer `m}` that stands in a text node, the round escapes that closer and every later unescaped `m}` of the same mark in that text node and in each later text node that is a child of the node that closed early, up to the first `{m` of that mark in those text nodes that opens a node in the failed parse, since each of them ends the same node early once the one before it is escaped.",
-  "summary": "a list item whose superscript text holds a chain of `^}` up to a `{^`: the chain is escaped in one round, and the final `{^` of the item keeps its caret bare (carve#8014)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "a list item whose superscript text holds a row of `^}` up to a `{^`: the plain fallback escapes them all at once (carve#8014)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -3234,7 +3234,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "- ,{^{^\\^}w^}w\\^}\\^}\\^}\\^}w\\^}\\{^w^}\\{^\n",
+   "carve": "- \\,{^{^\\^\\}w^}w\\^\\}\\^\\}\\^\\}\\^\\}w\\^\\}\\{\\^w^}\\{\\^\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -3277,13 +3277,13 @@
   "clauses": [
    "C2-W-088"
   ],
-  "why": "C2-W-088: A kind keeps the mark the reporting parse gives it: a brace that parse holds as a braced comment reports `{%`, not every brace.",
-  "summary": "an imported line block whose code span runs pair across lines and whose braced comment openers `{%` are reported: every `{%` takes a backslash and no other brace, so `{}}` and the `{*` behind `{%` stay bare (markup-carve/carve#7984)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "an imported line block whose code span runs pair across lines and which holds braced comment openers `{%`: the plain fallback escapes both lines (markup-carve/carve#7984)",
   "kind": "import",
   "html": "<div class=\"line-block\">\n  <p>{}}<br>\n``}`*`{%{*%}<br>\n``}`*`{%{*%}</p>\n</div>",
   "options": {},
   "expected": {
-   "carve": "::: line-block\n{}}\\\n\\`\\`}\\`\\*\\`\\{%{\\*%}\\\n\\`\\`}\\`\\*\\`\\{%{\\*%}\n:::\n"
+   "carve": "::: line-block\n\\{\\}\\}\\\n\\`\\`\\}\\`\\*\\`\\{\\%\\{\\*\\%\\}\\\n\\`\\`\\}\\`\\*\\`\\{\\%\\{\\*\\%\\}\n:::\n"
   },
   "from": []
  },
@@ -3292,8 +3292,8 @@
   "clauses": [
    "C2-W-088"
   ],
-  "why": "C2-W-088: A kind keeps the mark the reporting parse gives it: a brace that parse holds as a braced comment reports `{%`, not every brace.",
-  "summary": "an imported line block whose first line opens a code span and holds a braced comment: the kind rescue escapes the backticks and the `{%`, and the `{*` of the next line stays bare (markup-carve/carve#7984)",
+  "why": "C2-W-088: Place all these escapes before the second, verify parse of the complete candidate in document context. Keep it if it reads back as the tree.",
+  "summary": "an imported line block whose first line opens a code span and holds a braced comment: the bulk candidate escapes the backticks and the `{%`, and the `{*` of the next line stays bare (markup-carve/carve#7984)",
   "kind": "import",
   "html": "<div class=\"line-block\"><p>`a`{%{*%}<br>{*</p></div>",
   "options": {},
@@ -3309,8 +3309,8 @@
    "C2-W-010",
    "C2-I-061"
   ],
-  "why": "C2-W-088: A `{m` that opens nothing there, such as an escaped one or one glued to its own closer (C2-I-061), does not end the chain, and the closer glued to it is text and is not escaped.",
-  "summary": "a superscript holding a superscript of `^}` and then `^}x{^^}` three times in one text node: each `{^^}` is glued and opens nothing, so the chain goes on past it and leaves its closer bare (carve#8023)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "a superscript holding a superscript of `^}` and then `^}x{^^}` three times in one text node takes the plain fallback (carve#8023)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -3343,7 +3343,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{^{^\\^}^}\\^}x{^^}\\^}x{^^}\\^}x{^^}^}\n",
+   "carve": "{^{^\\^\\}^}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}^}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -3356,8 +3356,8 @@
    "C2-W-010",
    "C2-I-061"
   ],
-  "why": "C2-W-088: A `{m` that opens nothing there, such as an escaped one or one glued to its own closer (C2-I-061), does not end the chain, and the closer glued to it is text and is not escaped.",
-  "summary": "a superscript holding a superscript of `^}` and then `^}x{^^}` 256 times in one text node: the chain goes on past every glued `{^^}`, so one repeated round escapes every `^}` behind it (carve#8023)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "the same with `^}x{^^}` 256 times: the parses do not grow with the repetitions (carve#8023)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -3390,7 +3390,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{^{^\\^}^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}\\^}x{^^}^}\n",
+   "carve": "{^{^\\^\\}^}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}\\^\\}x\\{\\^\\^\\}^}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -3402,8 +3402,8 @@
    "C2-W-088",
    "C2-W-010"
   ],
-  "why": "C2-W-088: A `{m` that opens nothing there, such as an escaped one or one glued to its own closer (C2-I-061), does not end the chain, and the closer glued to it is text and is not escaped.",
-  "summary": "a superscript holding a superscript of `^}` and then `^}{^x^}` three times in one text node: each `{^` is written escaped and opens nothing, so the chain goes on past it (carve#8023)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "a superscript holding a superscript of `^}` and then `^}{^x^}` three times in one text node takes the plain fallback (carve#8023)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -3436,7 +3436,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{^{^\\^}^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}^}\n",
+   "carve": "{^{^\\^\\}^}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}^}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -3448,8 +3448,8 @@
    "C2-W-088",
    "C2-W-010"
   ],
-  "why": "C2-W-088: A `{m` that opens nothing there, such as an escaped one or one glued to its own closer (C2-I-061), does not end the chain, and the closer glued to it is text and is not escaped.",
-  "summary": "a superscript holding a superscript of `^}` and then `^}{^x^}` 256 times in one text node: the chain goes on past every escaped `{^`, so one repeated round escapes every `^}` behind it (carve#8023)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "the same with `^}{^x^}` 256 times: the parses do not grow with the repetitions (carve#8023)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -3482,7 +3482,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{^{^\\^}^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}\\^}\\{^x\\^}^}\n",
+   "carve": "{^{^\\^\\}^}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}\\^\\}\\{\\^x\\^\\}^}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -3494,8 +3494,8 @@
    "C2-W-088",
    "C2-W-010"
   ],
-  "why": "C2-W-088: The same holds for a chain of closers: where the failed parse ends a node of the tree early at a braced closer `m}` that stands in a text node, the round escapes that closer and every later unescaped `m}` of the same mark in that text node and in each later text node that is a child of the node that closed early, up to the first `{m` of that mark in those text nodes that opens a node in the failed parse, since each of them ends the same node early once the one before it is escaped.",
-  "summary": "a superscript holding a superscript of `^}`, the text `^}`, and then a superscript of `x` and the text `^}` three times: the chain runs on through every later text child of the superscript that closed early, past the nested superscripts between them (carve#8031)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "a superscript holding a superscript of `^}`, the text `^}`, and then a superscript of `x` and the text `^}` three times: the plain fallback escapes every text child (carve#8031)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -3567,7 +3567,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{^{^\\^}^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}^}\n",
+   "carve": "{^{^\\^\\}^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}^}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -3579,8 +3579,8 @@
    "C2-W-088",
    "C2-W-010"
   ],
-  "why": "C2-W-088: The same holds for a chain of closers: where the failed parse ends a node of the tree early at a braced closer `m}` that stands in a text node, the round escapes that closer and every later unescaped `m}` of the same mark in that text node and in each later text node that is a child of the node that closed early, up to the first `{m` of that mark in those text nodes that opens a node in the failed parse, since each of them ends the same node early once the one before it is escaped.",
-  "summary": "a superscript holding a superscript of `^}`, the text `^}`, and then a superscript of `x` and the text `^}` 256 times: one repeated round escapes the `^}` of every later text child, so the rounds do not grow with the number of texts (carve#8031)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "the same with the superscript of `x` and the text `^}` 256 times: the parses do not grow with the number of texts (carve#8031)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -6941,7 +6941,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{^{^\\^}^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}{^x^}\\^}^}\n",
+   "carve": "{^{^\\^\\}^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}{^x^}\\^\\}^}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -6953,8 +6953,8 @@
    "C2-W-088",
    "C2-W-010"
   ],
-  "why": "C2-W-088: Other inline nodes between those text nodes do not end the chain, and a closer inside one of them, including a nested node of the same mark, belongs to that node and is not part of the chain.",
-  "summary": "a superscript holding a superscript of `^}`, the text `^}`, and then an emphasis of `x` and the text `y^}` three times: an emphasis between the text children does not end the chain (carve#8031)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "a superscript holding a superscript of `^}`, the text `^}`, and then an emphasis of `x` and the text `y^}` three times: the plain fallback escapes every text child (carve#8031)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -7026,7 +7026,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{^{^\\^}^}\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}^}\n",
+   "carve": "{^{^\\^\\}^}\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}^}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -7038,8 +7038,8 @@
    "C2-W-088",
    "C2-W-010"
   ],
-  "why": "C2-W-088: Other inline nodes between those text nodes do not end the chain, and a closer inside one of them, including a nested node of the same mark, belongs to that node and is not part of the chain.",
-  "summary": "a superscript holding a superscript of `^}`, the text `^}`, and then an emphasis of `x` and the text `y^}` 256 times: one repeated round escapes the `^}` of every later text child (carve#8031)",
+  "why": "C2-W-088: In each leaf block, inline title and caption that does not read back there, escape every ASCII punctuation character of each text node",
+  "summary": "the same with the emphasis of `x` and the text `y^}` 256 times: the parses do not grow with the number of texts (carve#8031)",
   "kind": "write",
   "tree": {
    "type": "document",
@@ -10400,7 +10400,7 @@
   },
   "options": {},
   "expected": {
-   "carve": "{^{^\\^}^}\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}{/x/}y\\^}^}\n",
+   "carve": "{^{^\\^\\}^}\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}{/x/}y\\^\\}^}\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -10900,12 +10900,12 @@
     "C2-W-125"
    ],
    "why": "C2-W-088: In text written by this procedure, a backslash it does not place is a defect, and so is a missing one",
-   "summary": "the brace behind a braced emphasis that holds a braced opener takes no backslash (carve#8499)",
+   "summary": "an emphasis that holds a braced opener keeps its braces, and the plain fallback escapes the brace behind it (carve#8499)",
    "kind": "import",
    "html": "<p><em>{/ x</em>}</p>",
    "options": {},
    "expected": {
-    "carve": "{/\\{/ x/}}\n"
+    "carve": "{/\\{\\/ x/}\\}\n"
    },
    "from": []
   },
@@ -10934,12 +10934,12 @@
     "C2-W-125"
    ],
    "why": "C2-W-088: In text written by this procedure, a backslash it does not place is a defect, and so is a missing one",
-   "summary": "the brace behind an emphasis of two braced openers takes no backslash (carve#8499)",
+   "summary": "an emphasis of two braced openers takes the plain fallback, which escapes the marks and leaves the pair without braces (carve#8499)",
    "kind": "import",
    "html": "<p><em>{/{/</em>}/ A</p>",
    "options": {},
    "expected": {
-    "carve": "{/\\{/\\{//}}/ A\n"
+    "carve": "/\\{\\/\\{\\//\\}\\/ A\n"
    },
    "from": []
   },
@@ -11336,6 +11336,3029 @@
    "options": {},
    "expected": {
     "carve": "[^e]: ---->\n- a\n\n  - +\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8766",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: A block opener at the start of a line has a line kind: its first character, or the delimiter behind an ordered marker's digits or letters.",
+   "summary": "a leading pipe below a code span over two lines takes its backslash (#8606)",
+   "kind": "format",
+   "input": "`\n>`*[\n|*[^\n{]|",
+   "options": {},
+   "expected": {
+    "carve": "`\n>`*[\n\\|*[^{]|\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8767",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: A block opener at the start of a line has a line kind: its first character, or the delimiter behind an ordered marker's digits or letters.",
+   "summary": "the pipe below a code span over two lines takes its backslash in a quote (#8606)",
+   "kind": "format",
+   "input": "> `\n> >`*[\n> |*[^\n> {]|",
+   "options": {},
+   "expected": {
+    "carve": "> `\n> >`*[\n> \\|*[^{]|\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8768",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-075"
+   ],
+   "why": "C2-W-088: A block opener at the start of a line has a line kind: its first character, or the delimiter behind an ordered marker's digits or letters.",
+   "summary": "the pipe takes its backslash below a full reference whose text keeps a bare pipe (#8606)",
+   "kind": "format",
+   "input": "[x\n| abc][ k]\n`\n>`*[\n|*[^\n{]|\n\n[k]: /u\n",
+   "options": {},
+   "expected": {
+    "carve": "[x\n| abc][ k]\n`\n>`*[\n\\|*[^{]|\n\n[k]: /u\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8769",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: A block opener at the start of a line has a line kind: its first character, or the delimiter behind an ordered marker's digits or letters.",
+   "summary": "a leading pipe below a math span over two lines takes its backslash (#8606)",
+   "kind": "format",
+   "input": "$`\nx`*[\n|*[^\n{]|",
+   "options": {},
+   "expected": {
+    "carve": "$`\nx`*[\n\\|*[^{]|\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8770",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-125"
+   ],
+   "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early, and to nodes that the proposed bulk escapes would change.",
+   "summary": "a star and a brace are escaped in one candidate around a dash, and the authored closing escapes go (#8444)",
+   "kind": "format",
+   "input": "*--{k=\"v\"\\}\\*",
+   "options": {},
+   "expected": {
+    "carve": "\\*--\\{k=\"v\"}*\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8771",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-092"
+   ],
+   "why": "C2-W-088: A block opener behind another block's marker on the same line and a C2-W-125 backslash take their own escape and give no kind.",
+   "summary": "a quote mark behind a list marker takes its own backslash below a code span over two lines (#8449)",
+   "kind": "format",
+   "input": "> - `\n`\n- >",
+   "options": {},
+   "expected": {
+    "carve": "> - `\n>   `\n>   \\- \\>\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8772",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-092"
+   ],
+   "why": "C2-W-088: A block opener behind another block's marker on the same line and a C2-W-125 backslash take their own escape and give no kind.",
+   "summary": "in a footnote the quote mark behind the list marker is escaped and the hash below stays bare (#8449)",
+   "kind": "format",
+   "input": "[^x]: n`\n`\n- >\n#",
+   "options": {},
+   "expected": {
+    "carve": "[^x]: n`\n  `\n  \\- \\>\n  #\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8773",
+   "clauses": [
+    "C2-W-088",
+    "C2-B-091"
+   ],
+   "why": "C2-W-088: A block opener behind another block's marker on the same line and a C2-W-125 backslash take their own escape and give no kind.",
+   "summary": "a list marker behind a quote mark takes its own backslash below an attribute line (#8456)",
+   "kind": "format",
+   "input": "{a}\n [x]: u\n>\n> - a",
+   "options": {},
+   "expected": {
+    "carve": "{a}\n\\[x]: u\n\\>\n\\> \\- a\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8848",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-125"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets.",
+   "summary": "a link that opens on a bracket of its own label reports the bracket kind (#8458)",
+   "kind": "format",
+   "input": "^[[\\[]()",
+   "options": {},
+   "expected": {
+    "carve": "^\\[[\\[]()\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8849",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-125"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets.",
+   "summary": "a link that opens on a bracket of its own label behind a literal backtick (#8458)",
+   "kind": "format",
+   "input": "^[`[\\[x]()",
+   "options": {},
+   "expected": {
+    "carve": "^\\[`[\\[x]()\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+  "id": "CC-8869",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: Thus an escape placed only by the bulk-kind step is absent",
+  "summary": "a balanced bracket pair in link text behind an escaped caret stays bare when only the reported openers are escaped (carve#8659)",
+  "kind": "format",
+  "input": "\\^[[x] [^](/u) [^b](/u)\n",
+  "options": {},
+  "expected": {
+   "carve": "\\^[[x] \\[^](/u) [^b](/u)\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-8870",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: Thus an escape placed only by the bulk-kind step is absent",
+  "summary": "the writer leaves a balanced bracket pair in link text behind a caret bare when only the reported openers are escaped (carve#8659)",
+  "kind": "write",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "children": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "value": "^"
+      },
+      {
+       "type": "link",
+       "href": "/u",
+       "children": [
+        {
+         "type": "text",
+         "value": "[x] [^"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "value": " "
+      },
+      {
+       "type": "footnote_ref",
+       "key": "b",
+       "namespace": "footnote"
+      },
+      {
+       "type": "text",
+       "value": "(/u)"
+      }
+     ]
+    }
+   ]
+  },
+  "options": {},
+  "expected": {
+   "carve": "\\^[[x] \\[^](/u) [^b](/u)\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+   "id": "CC-8873",
+   "clauses": [
+    "C2-W-088",
+    "C2-I-089"
+   ],
+   "why": "C2-W-088: In text written by this procedure, a backslash it does not place is a defect, and so is a missing one",
+   "summary": "a caret link keeps no backslash that only the next link needs (carve#8608)",
+   "kind": "format",
+   "input": "^[a [\\^[b]](u) [\\^[b]](u) z",
+   "options": {},
+   "expected": {
+    "carve": "^[a [^[b]](u) [\\^[b]](u) z\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8874",
+   "clauses": [
+    "C2-W-088",
+    "C2-I-089"
+   ],
+   "why": "C2-W-088: In text written by this procedure, a backslash it does not place is a defect, and so is a missing one",
+   "summary": "two caret links lose their backslashes before a third that keeps its own (carve#8608)",
+   "kind": "format",
+   "input": "^[a [\\^b](u) [\\^[b]](/u) [\\^c](t)",
+   "options": {},
+   "expected": {
+    "carve": "^[a [^b](u) [^[b]](/u) [\\^c](t)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8875",
+   "clauses": [
+    "C2-W-088",
+    "C2-I-089"
+   ],
+   "why": "C2-W-088: In text written by this procedure, a backslash it does not place is a defect, and so is a missing one",
+   "summary": "a caret link in one list item loses its backslash beside an escaped bracket in another (carve#8608)",
+   "kind": "format",
+   "input": "- [x\\]y](u)\n- ^[a [\\^[b]](/u) \\*t*",
+   "options": {},
+   "expected": {
+    "carve": "- [x\\]y](u)\n- ^[a [^[b]](/u) \\*t*\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8876",
+   "clauses": [
+    "C2-W-088",
+    "C2-I-089"
+   ],
+   "why": "C2-W-088: In text written by this procedure, a backslash it does not place is a defect, and so is a missing one",
+   "summary": "two attribute blocks behind a caret span join beside a pending text note (carve-rs#6196)",
+   "kind": "format",
+   "input": "^[[\\^]{.c}{.c}[^][]{[{}",
+   "options": {},
+   "expected": {
+    "carve": "^[[\\^]{.c .c}[^][]{[{}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8927",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-092"
+   ],
+   "why": "C2-W-088: In text written by this procedure, a backslash it does not place is a defect, and so is a missing one",
+   "summary": "a heading sign above an escaped row in a span takes the plain fallback (carve-rs#6240)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "attrs": {
+         "classes": [
+          "k"
+         ]
+        },
+        "children": [
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "# h"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "| x |"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "children": [
+           {
+            "type": "text",
+            "value": "e"
+           }
+          ],
+          "type": "emphasis"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "[[]]"
+         }
+        ],
+        "type": "span"
+       }
+      ],
+      "type": "paragraph"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "[\n\\# h\n\\| x \\|\n/e/\n\\[\\[\\]\\]]{.k}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8928",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-092"
+   ],
+   "why": "C2-W-088: In text written by this procedure, a backslash it does not place is a defect, and so is a missing one",
+   "summary": "a heading sign directly behind a row in a span takes the plain fallback (carve-rs#6240)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "attrs": {
+         "classes": [
+          "k"
+         ]
+        },
+        "children": [
+         {
+          "type": "text",
+          "value": "a"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "| x |"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "# h"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "[[]]"
+         }
+        ],
+        "type": "span"
+       }
+      ],
+      "type": "paragraph"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "[a\n\\| x \\|\n\\# h\n\\[\\[\\]\\]]{.k}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8933",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-125"
+   ],
+   "why": "C2-W-088: escape only the individual openers reported by either the bare or the failed verify parse, not every potential opener of their kinds ... Thus an escape placed only by the bulk-kind step is absent, while an opener exposed by that step can still take its backslash.",
+   "summary": "an empty bracket pair in link text behind an escaped caret stays bare, and the lone caret bracket after it takes the backslash (carve#8692)",
+   "kind": "format",
+   "input": "\\^[[][^]()(/u){.clsk=\"a b\"=}\n",
+   "options": {},
+   "expected": {
+    "carve": "\\^[[]\\[^]()(\\/u){.clsk=\"a b\"=}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8915",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Thus a bare footnote containing an emphasis and a code span reports all three kinds when none is on the tree, and their potential openers are escaped together before the verify parse.",
+   "summary": "a bracket before the caret of link text takes its backslash where the bare text opens a reference in front of the link (carve-php#7780)",
+   "kind": "format",
+   "input": "[\\][x[^](u)\n",
+   "options": {},
+   "expected": {
+    "carve": "\\[][x\\[^](u)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8975",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-092"
+   ],
+   "why": "C2-W-092: A paragraph line is tested for reading as a block opener or as an interrupter",
+   "summary": "the row below a heading marker in a span of a heading takes the plain fallback (carve#8698)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "attrs": {
+         "classes": [
+          "k"
+         ]
+        },
+        "children": [
+         {
+          "type": "text",
+          "value": "a"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "# h"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "| x |"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "b"
+         }
+        ],
+        "type": "span"
+       }
+      ],
+      "generatedId": "a-h-x-b",
+      "level": 2,
+      "type": "heading"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "== [a\n   \\# h\n   \\| x \\|\n   b]{.k}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8976",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-092"
+   ],
+   "why": "C2-W-092: A paragraph line is tested for reading as a block opener or as an interrupter",
+   "summary": "the row below a list marker in a span of a term takes the plain fallback (carve#8698)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "attrs": {
+           "classes": [
+            "k"
+           ]
+          },
+          "children": [
+           {
+            "type": "text",
+            "value": "a"
+           },
+           {
+            "type": "soft_break"
+           },
+           {
+            "type": "text",
+            "value": "- r"
+           },
+           {
+            "type": "soft_break"
+           },
+           {
+            "type": "text",
+            "value": "| x |"
+           },
+           {
+            "type": "soft_break"
+           },
+           {
+            "type": "text",
+            "value": "b"
+           }
+          ],
+          "type": "span"
+         }
+        ],
+        "type": "definition_term"
+       }
+      ],
+      "type": "definition_list"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": ":: [a\n   \\- r\n   \\| x \\|\n   b]{.k}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8977",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: covers the whole group: behind a difference it goes on from the next line of the leaf block where the parse and the tree start the same node again",
+   "summary": "closers that end a strong early in a long line take the plain fallback (carve-php#7792)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": ". "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": ". "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": ". "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": ". "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": ". "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": ". "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": ". "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": ",}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": ". "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": ",}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": ",}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": ". "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": ",}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": ",}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": ",}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": ",}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": ". "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": ",}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": ",}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": ". "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "type": "text",
+        "value": " "
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "y *}"
+         }
+        ],
+        "type": "strong"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": ",}"
+         }
+        ],
+        "type": "strong"
+       }
+      ],
+      "type": "paragraph"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "{*y \\*\\}*}\\. {*y \\*\\}*}\\. {*y \\*\\}*}\\. {*y \\*\\}*}\\. {*y \\*\\}*}\\. {*y \\*\\}*}\\. {*y \\*\\}*}\\. *\\,\\}*\\. {*y \\*\\}*}{*y \\*\\}*}*\\,\\}*{*\\,\\}*}{*y \\*\\}*}{*y \\*\\}*}{*y \\*\\}*}\\. *\\,\\}*{*y \\*\\}*}*\\,\\}*{*\\,\\}*}{*y \\*\\}*}*\\,\\}*{*y \\*\\}*}\\. {*y \\*\\}*}{*y \\*\\}*}*\\,\\}*{*\\,\\}*}\\. {*y \\*\\}*} {*y \\*\\}*}{*y \\*\\}*}*\\,\\}*\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8979",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-092"
+   ],
+   "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report",
+   "summary": "a heading sign behind a table row in a span reports its kind, so the one above the row takes a backslash too (carve#8698)",
+   "kind": "import",
+   "html": "<span class=k>a\n# h\n| x |\n# t</span>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "span",
+        "attrs": {
+         "classes": [
+          "k"
+         ]
+        },
+        "children": [
+         {
+          "type": "text",
+          "value": "a"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "# h"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "| x |"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "# t"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "carve": "[a\n\\# h\n\\| x |\n\\# t]{.k}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9037",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets.",
+   "summary": "a brace of another sort in front of the reported ones takes the plain fallback with them (carve#8709)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "{=x {t {t {=x {=x {=x {=x {=x {=x "
+         },
+         {
+          "children": [
+           {
+            "type": "text",
+            "value": "a"
+           }
+          ],
+          "type": "strong"
+         },
+         {
+          "type": "text",
+          "value": " {=x {=x {=x z"
+         }
+        ],
+        "type": "highlight"
+       }
+      ],
+      "type": "paragraph"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "{=\\{\\=x \\{t \\{t \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x *a* \\{\\=x \\{\\=x \\{\\=x z=}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9038",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets.",
+   "summary": "a brace of another sort between the reported ones takes the plain fallback with them (carve#8709)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "{=x {=x {=x {=x {=x {=x "
+         },
+         {
+          "children": [
+           {
+            "type": "text",
+            "value": "a"
+           }
+          ],
+          "type": "superscript"
+         },
+         {
+          "type": "text",
+          "value": " {=x {=x {=x {^a {^a {=x {=x {=x {=x {=x {=x z"
+         }
+        ],
+        "type": "highlight"
+       }
+      ],
+      "type": "paragraph"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "{=\\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x {^a^} \\{\\=x \\{\\=x \\{\\=x \\{\\^a \\{\\^a \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x z=}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9039",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets.",
+   "summary": "a run of brackets past the inline cap takes the plain fallback (carve#8702)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "type": "text",
+        "value": "[[^[[[^[[[^[[[^[[[^[*/}^[x]"
+       }
+      ],
+      "type": "paragraph"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "\\[\\[\\^\\[\\[\\[\\^\\[\\[\\[\\^\\[\\[\\[\\^\\[\\[\\[\\^\\[\\*\\/\\}\\^\\[x\\]\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9040",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block",
+   "summary": "the kind of a reported bracket takes the caret label at the end of the same link (carve-js#6839)",
+   "kind": "format",
+   "input": "[\\[x[^](u)\n",
+   "options": {},
+   "expected": {
+    "carve": "[\\[x\\[^](u)\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9041",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block",
+   "summary": "the kind of a reported bracket takes the caret label of another link in the block (carve-js#6839)",
+   "kind": "format",
+   "input": "[\\[x](u) [y[^](u)\n",
+   "options": {},
+   "expected": {
+    "carve": "[\\[x](u) [y\\[^](u)\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8989",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets.",
+   "summary": "two paragraphs that each need a repair both take the plain fallback (carve#8709)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "children": [
+           {
+            "type": "text",
+            "value": "{=x {_u {=x {^a {^a {=x {=x {=x {=x {=x {=x {=x {=x {=x z"
+           }
+          ],
+          "type": "highlight"
+         }
+        ],
+        "type": "paragraph"
+       },
+       {
+        "children": [
+         {
+          "children": [
+           {
+            "type": "text",
+            "value": "{^a {^a {^a {^a {^a {^a {^a {=x {^a {^a {^a {^a {^a {^a z"
+           }
+          ],
+          "type": "superscript"
+         }
+        ],
+        "type": "paragraph"
+       }
+      ],
+      "type": "block_quote"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "> {=\\{\\=x \\{\\_u \\{\\=x \\{\\^a \\{\\^a \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x z=}\n>\n> {^\\{\\^a \\{\\^a \\{\\^a \\{\\^a \\{\\^a \\{\\^a \\{\\^a \\{\\=x \\{\\^a \\{\\^a \\{\\^a \\{\\^a \\{\\^a \\{\\^a z^}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9042",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets.",
+   "summary": "two braces before a letter between braces that need a repair take the plain fallback (carve#8709)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "{=x {t {t {=x {=x {=x {=x {=x {=x "
+         },
+         {
+          "children": [
+           {
+            "type": "text",
+            "value": "a"
+           }
+          ],
+          "type": "strong"
+         },
+         {
+          "type": "text",
+          "value": " {=x {=x {=x z"
+         }
+        ],
+        "type": "highlight"
+       }
+      ],
+      "type": "paragraph"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "{=\\{\\=x \\{t \\{t \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x *a* \\{\\=x \\{\\=x \\{\\=x z=}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9043",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets.",
+   "summary": "two superscript braces between braces that need a repair take the plain fallback (carve#8709)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "{=x {=x {=x {=x {=x {=x "
+         },
+         {
+          "children": [
+           {
+            "type": "text",
+            "value": "a"
+           }
+          ],
+          "type": "superscript"
+         },
+         {
+          "type": "text",
+          "value": " {=x {=x {=x {^a {^a {=x {=x {=x {=x {=x {=x z"
+         }
+        ],
+        "type": "highlight"
+       }
+      ],
+      "type": "paragraph"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "{=\\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x {^a^} \\{\\=x \\{\\=x \\{\\=x \\{\\^a \\{\\^a \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x \\{\\=x z=}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9017",
+   "clauses": [
+    "C2-W-088",
+    "C2-B-067",
+    "C2-W-117"
+   ],
+   "why": "C2-W-088: In text written by this procedure, a backslash it does not place is a defect, and so is a missing one",
+   "summary": "the text of a description list that no term opens keeps its escapes (carve#8716)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "definition_list",
+      "children": [
+       {
+        "type": "definition_term",
+        "children": [
+         {
+          "type": "text",
+          "value": ""
+         }
+        ]
+       },
+       {
+        "type": "definition_description",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "*b*"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": ": \\*b*\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9075",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-075"
+   ],
+   "why": "C2-W-088: The label of a collapsed or shortcut reference still folds to its key (C2-W-075), so its key takes no backslash from this step",
+   "summary": "a collapsed reference beside three `</#x>` texts keeps its label bare after the plain fallback, so its key stays the same (carve#8757)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "a.b"
+         }
+        ],
+        "href": "/u",
+        "key": "a.b",
+        "namespace": "link",
+        "refForm": "collapsed",
+        "type": "link"
+       },
+       {
+        "type": "text",
+        "value": " </#a> </#b> </#c>"
+       }
+      ],
+      "type": "paragraph"
+     },
+     {
+      "href": "/u",
+      "key": "a.b",
+      "namespace": "link",
+      "type": "link_reference_definition"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "[a.b][] \\<\\/\\#a\\> \\<\\/\\#b\\> \\<\\/\\#c\\>\n\n[a.b]: /u\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9066",
+   "clauses": ["C2-W-088"],
+   "why": "C2-W-088: it runs for a group that still does not read back after the authored-block fallback",
+   "summary": "an authored block with a caret bracket behind an escaped note opener keeps its blank (carve-rs#6208)",
+   "kind": "format",
+   "input": "\\^[a [^ *b*](/u) [^[b]](/u)\n",
+   "options": {},
+   "expected": {"carve": "\\^[a [^ *b*](/u) [^[b]](/u)\n", "diagnostics": [], "diagnosticsComplete": true},
+   "from": []
+  },
+  {
+   "id": "CC-9067",
+   "clauses": ["C2-W-088", "C2-W-146"],
+   "why": "C2-W-088: it runs for a group that still does not read back after the authored-block fallback",
+   "summary": "a restored block that starts with a pipe takes no backslash on it (carve-rs#6208)",
+   "kind": "format",
+   "input": "| \\^[ [^[%%]](/u) *t*\n",
+   "options": {},
+   "expected": {"carve": "| \\^[ [^[%%]](/u) *t*\n", "diagnostics": [], "diagnosticsComplete": true},
+   "from": []
+  },
+  {
+   "id": "CC-9057",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-092"
+   ],
+   "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report",
+   "summary": "a code fence and a colon fence behind it in a span of a heading both take a backslash (carve#8727)",
+   "kind": "import",
+   "html": "<h2><span class=k>a\n```\n::: d</span></h2>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "heading",
+      "level": 2,
+      "children": [
+       {
+        "type": "span",
+        "children": [
+         {
+          "type": "text",
+          "value": "a"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "```"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "::: d"
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "k"
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "carve": "== [a\n   \\```\n   \\::: d]{.k}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9058",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-092"
+   ],
+   "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report",
+   "summary": "two list markers in a span of a heading in an item both take a backslash (carve#8727)",
+   "kind": "import",
+   "html": "<ul><li><h3><span class=k>a\n1. r\n1. r</span></h3></li></ul>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "list",
+      "children": [
+       {
+        "type": "list_item",
+        "children": [
+         {
+          "type": "heading",
+          "level": 3,
+          "children": [
+           {
+            "type": "span",
+            "children": [
+             {
+              "type": "text",
+              "value": "a"
+             },
+             {
+              "type": "soft_break"
+             },
+             {
+              "type": "text",
+              "value": "1. r"
+             },
+             {
+              "type": "soft_break"
+             },
+             {
+              "type": "text",
+              "value": "1. r"
+             }
+            ],
+            "attrs": {
+             "classes": [
+              "k"
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       }
+      ],
+      "marker": {
+       "kind": "bullet",
+       "char": "-"
+      },
+      "spacing": "tight"
+     }
+    ],
+    "carve": "- === [a\n      1\\. r\n      1\\. r]{.k}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9059",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-125"
+   ],
+   "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report",
+   "summary": "two emphases that each hold a slash behind an unclosed brace keep their text (carve#8732)",
+   "kind": "import",
+   "html": "|=<a|\nSee </#fig-x-a>.\n{*x <em>/}</em> <em>/}</em>\n|= A |= B |\n|={>^} A |\n\n> ![a](a.png)",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "|="
+       },
+       {
+        "type": "span",
+        "children": [
+         {
+          "type": "text",
+          "value": "."
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "{*x "
+         },
+         {
+          "type": "emphasis",
+          "children": [
+           {
+            "type": "text",
+            "value": "/}"
+           }
+          ]
+         },
+         {
+          "type": "text",
+          "value": " "
+         },
+         {
+          "type": "emphasis",
+          "children": [
+           {
+            "type": "text",
+            "value": "/}"
+           }
+          ]
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "|= A |= B |"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "|={>^} A |"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "> ![a](a.png)"
+         }
+        ],
+        "attrs": {
+         "keyValues": [
+          [
+           "see",
+           ""
+          ]
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "carve": "\\|\\=[\\.\n\\{\\*x {/\\/\\}/} {/\\/\\}/}\n\\|\\= A \\|\\= B \\|\n\\|\\=\\{\\>\\^\\} A \\|\n\\> \\!\\[a\\]\\(a\\.png\\)]{see}\n",
+    "diagnostics": [
+     "import-attribute-dropped",
+     "import-attribute-dropped",
+     "import-element-mapped",
+     "import-whitespace-normalized"
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9092",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-069",
+    "C2-W-166"
+   ],
+   "why": "C2-W-088: Where such blocks, titles and captions together hold a text node inside a reference and one outside, escape the texts inside their references first and verify the complete candidate; if it does not read back, escape every text of each block, title or caption that still does not read back, and of no other",
+   "summary": "a reference that alone does not read back takes the plain fallback, with the braces the candidate parse asked for, and the text `hi!` behind it keeps its form (carve#8757)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "<-"
+         },
+         {
+          "glyph": "—",
+          "kind": "em_dash",
+          "source": "---",
+          "type": "smart_punctuation"
+         }
+        ],
+        "key": "a",
+        "namespace": "link",
+        "refForm": "full",
+        "type": "link"
+       },
+       {
+        "type": "text",
+        "value": " hi!"
+       }
+      ],
+      "type": "paragraph"
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "children": [
+         {
+          "type": "emphasis",
+          "children": [
+           {
+            "type": "text",
+            "value": "{/ x"
+           }
+          ]
+         },
+         {
+          "type": "text",
+          "value": "}"
+         }
+        ],
+        "key": "a",
+        "namespace": "link",
+        "refForm": "full",
+        "type": "link"
+       },
+       {
+        "type": "text",
+        "value": " hi!"
+       }
+      ]
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "[\\<\\----][a] hi!\n\n[{/\\{\\/ x/}\\}][a] hi!\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9093",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-166"
+   ],
+   "why": "C2-W-088: Where such blocks, titles and captions together hold a text node inside a reference and one outside, escape the texts inside their references first and verify the complete candidate; if it does not read back, escape every text of each block, title or caption that still does not read back, and of no other",
+   "summary": "a paragraph reads back once its reference is escaped and keeps the text `hi!`, while the other paragraph of the quote still needs the plain fallback (carve#8757)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "children": [
+           {
+            "type": "text",
+            "value": "<-"
+           },
+           {
+            "glyph": "—",
+            "kind": "em_dash",
+            "source": "---",
+            "type": "smart_punctuation"
+           }
+          ],
+          "key": "a",
+          "namespace": "link",
+          "refForm": "full",
+          "type": "link"
+         },
+         {
+          "type": "text",
+          "value": " hi!"
+         }
+        ],
+        "type": "paragraph"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "<-"
+         },
+         {
+          "glyph": "—",
+          "kind": "em_dash",
+          "source": "---",
+          "type": "smart_punctuation"
+         }
+        ],
+        "type": "paragraph"
+       }
+      ],
+      "type": "block_quote"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "> [\\<\\----][a] hi!\n>\n> \\<\\----\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9110",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-166",
+    "C2-B-015"
+   ],
+   "why": "C2-W-088: Whether a block reads back is decided for the block alone: write it in the form of the candidate without the blocks beside it and parse it with the definitions of the document, so a block that splits or swallows the next one does not take its neighbors along",
+   "summary": "a paragraph `[a] hi!` behind one that splits reads back alone with the definition of `a`, an item `[b]: /u!` reads back alone in a list item, where it is no definition, and a cell `- task!` reads back in its table; all three keep their form, and the line `- x` below a paragraph of an item is escaped, since it opens a list there (carve#8757)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "block_quote",
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "intro"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "```"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "%%%"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "***"
+         }
+        ]
+       },
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "link",
+          "href": "/u",
+          "key": "a",
+          "namespace": "link",
+          "refForm": "shortcut",
+          "children": [
+           {
+            "type": "text",
+            "value": "a"
+           }
+          ]
+         },
+         {
+          "type": "text",
+          "value": " hi!"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "list",
+      "marker": {
+       "char": "-",
+       "kind": "bullet"
+      },
+      "spacing": "tight",
+      "children": [
+       {
+        "type": "list_item",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "[b]: /u!"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "list_item",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "<-"
+           },
+           {
+            "type": "smart_punctuation",
+            "glyph": "—",
+            "kind": "em_dash",
+            "source": "---"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "list_item",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "intro"
+           },
+           {
+            "type": "soft_break"
+           },
+           {
+            "type": "text",
+            "value": "```"
+           },
+           {
+            "type": "soft_break"
+           },
+           {
+            "type": "text",
+            "value": "%%%"
+           },
+           {
+            "type": "soft_break"
+           },
+           {
+            "type": "text",
+            "value": "- x"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "table",
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ],
+      "children": [
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "<-"
+               },
+               {
+                "type": "smart_punctuation",
+                "glyph": "—",
+                "kind": "em_dash",
+                "source": "---"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "- task!"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "link_reference_definition",
+      "namespace": "link",
+      "key": "a",
+      "href": "/u"
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "> intro\n> \\`\\`\\`\n> \\%\\%\\%\n> \\*\\*\\*\n>\n> [a] hi!\n\n- [b]: /u!\n- \\<\\----\n- intro\n  \\`\\`\\`\n  \\%\\%\\%\n  \\- x\n\n| \\<\\---- | - task! |\n\n[a]: /u\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9111",
+   "clauses": [
+    "C2-W-088",
+    "C2-B-169",
+    "C2-W-166"
+   ],
+   "why": "C2-W-088: In each row with a cell that does not read back, go through the runs of backticks on each of its written lines from the last to the first, and escape every backtick of a run in a text node that a run behind it on that line would close",
+   "summary": "two cells that each read back alone, but whose backtick runs pair across the `|` between them, are escaped, and the paragraphs around the table keep their form; in the second table the last run of the row stays bare, since nothing behind it would close it (carve#8757)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "block_quote",
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "hi!"
+         }
+        ]
+       },
+       {
+        "type": "table",
+        "columns": [
+         {
+          "type": "table_column"
+         },
+         {
+          "type": "table_column"
+         }
+        ],
+        "children": [
+         {
+          "type": "table_body",
+          "children": [
+           {
+            "type": "table_row",
+            "children": [
+             {
+              "type": "table_cell",
+              "header": false,
+              "children": [
+               {
+                "type": "cell_paragraph",
+                "children": [
+                 {
+                  "type": "text",
+                  "value": "``"
+                 }
+                ]
+               }
+              ]
+             },
+             {
+              "type": "table_cell",
+              "header": false,
+              "children": [
+               {
+                "type": "cell_paragraph",
+                "children": [
+                 {
+                  "type": "text",
+                  "value": "<--``"
+                 }
+                ]
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "ho!"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "table",
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ],
+      "children": [
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "$`"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "`"
+               },
+               {
+                "type": "underline",
+                "children": [
+                 {
+                  "type": "text",
+                  "value": "$$"
+                 }
+                ]
+               },
+               {
+                "type": "text",
+                "value": "`"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "--->_"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "emphasis",
+                "children": [
+                 {
+                  "type": "text",
+                  "value": "{%$`](u)"
+                 }
+                ]
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "> hi!\n>\n> | \\`\\` | \\<\\-\\-\\`\\` |\n>\n> ho!\n\n| $\\` | \\`{_$$_}\\` | -\\-->_ | /{%$`](u)/ |\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9112",
+   "clauses": [
+    "C2-W-088",
+    "C2-B-169"
+   ],
+   "why": "C2-W-088: In each row with a cell that does not read back, go through the runs of backticks on each of its written lines from the last to the first, and escape every backtick of a run in a text node that a run behind it on that line would close",
+   "summary": "the backtick runs of two cells pair only once the reference and the second cell are escaped, so the cells are compared again after that (carve#8757)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ],
+      "children": [
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "link",
+                "key": "a",
+                "namespace": "link",
+                "refForm": "full",
+                "children": [
+                 {
+                  "type": "text",
+                  "value": "<-"
+                 },
+                 {
+                  "type": "smart_punctuation",
+                  "kind": "em_dash",
+                  "glyph": "—",
+                  "source": "---"
+                 }
+                ],
+                "href": "/u"
+               },
+               {
+                "type": "text",
+                "value": " `"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "`` <-"
+               },
+               {
+                "type": "smart_punctuation",
+                "kind": "em_dash",
+                "glyph": "—",
+                "source": "---"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "link_reference_definition",
+      "key": "a",
+      "namespace": "link",
+      "href": "/u"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "| [\\<\\----][a] \\` | \\`\\` \\<\\---- |\n\n[a]: /u\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9113",
+   "clauses": [
+    "C2-W-088",
+    "C2-B-046",
+    "C2-W-080"
+   ],
+   "why": "C2-W-088: the item of a first block keeps its task state, and no container keeps other attributes",
+   "summary": "the first paragraph `[x] hi!` of an open task item and a paragraph of a hard-break block read back alone, so neither is escaped beside a paragraph that fails (carve#8757)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "list",
+      "marker": {
+       "kind": "bullet",
+       "char": "-"
+      },
+      "spacing": "tight",
+      "children": [
+       {
+        "type": "list_item",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "[x] hi!"
+           }
+          ]
+         }
+        ],
+        "task": {
+         "mark": " "
+        }
+       },
+       {
+        "type": "list_item",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "<-"
+           },
+           {
+            "type": "smart_punctuation",
+            "kind": "em_dash",
+            "glyph": "—",
+            "source": "---"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "div",
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "hi!"
+         },
+         {
+          "type": "hard_break"
+         },
+         {
+          "type": "text",
+          "value": "there"
+         }
+        ]
+       },
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "<-"
+         },
+         {
+          "type": "smart_punctuation",
+          "kind": "em_dash",
+          "glyph": "—",
+          "source": "---"
+         }
+        ]
+       }
+      ],
+      "attrs": {
+       "classes": [
+        "hardbreaks"
+       ]
+      }
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "- [ ] [x] hi!\n- \\<\\----\n\n::: \\\nhi!\nthere\n\n\\<\\----\n:::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9114",
+   "clauses": [
+    "C2-W-088",
+    "C2-B-169",
+    "C2-B-223",
+    "C2-W-166"
+   ],
+   "why": "C2-W-088: In each row with a cell that does not read back, go through the runs of backticks on each of its written lines from the last to the first, and escape every backtick of a run in a text node that a run behind it on that line would close",
+   "summary": "a backtick on the continuation line of a cell stays bare, since the runs that pair stand on the line above; runs that a code span would close are escaped; the caption of a table is read without its rows; and a backtick in a link destination counts as no closer, so the third cell of the last table is escaped as a whole (carve#8757)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "children": [
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "a"
+               },
+               {
+                "type": "hard_break"
+               },
+               {
+                "type": "text",
+                "value": "x`"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           },
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "``"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           },
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "<--``"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           }
+          ],
+          "type": "table_row"
+         }
+        ],
+        "type": "table_body"
+       }
+      ],
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ],
+      "type": "table"
+     },
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "children": [
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "hi!``"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           },
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "hi!``"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           },
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "hi!"
+               },
+               {
+                "type": "code",
+                "value": "`"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           }
+          ],
+          "type": "table_row"
+         }
+        ],
+        "type": "table_body"
+       }
+      ],
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ],
+      "type": "table"
+     },
+     {
+      "caption": {
+       "children": [
+        {
+         "children": [
+          {
+           "type": "text",
+           "value": "cap!"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "caption"
+      },
+      "children": [
+       {
+        "children": [
+         {
+          "children": [
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "```"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           },
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "``"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           },
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "```"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           }
+          ],
+          "type": "table_row"
+         }
+        ],
+        "type": "table_body"
+       }
+      ],
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ],
+      "type": "table"
+     },
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "children": [
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "a!`"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           },
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "<--`"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           },
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "a!`"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           },
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "children": [
+                 {
+                  "type": "text",
+                  "value": "a"
+                 }
+                ],
+                "href": "x`",
+                "type": "link"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           }
+          ],
+          "type": "table_row"
+         }
+        ],
+        "type": "table_body"
+       }
+      ],
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ],
+      "type": "table"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "| a\\ | \\`\\` | \\<\\-\\-\\`\\` |\n+ x` | | |\n\n| hi!\\`\\` | hi!\\`\\` | hi\\!`` ` `` |\n\n| \\`\\`\\` | \\`\\` | ``` |\n^ cap!\n\n| a!\\` | \\<-\\-\\` | a\\!\\` | [a](x`) |\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9049",
+   "clauses": [
+    "C2-W-088",
+    "C2-B-024",
+    "C2-W-033"
+   ],
+   "why": "C2-W-088: In text written by this procedure, a backslash it does not place is a defect, and so is a missing one",
+   "summary": "a plain lazy line below two lazy item lines keeps its authored form",
+   "kind": "format",
+   "input": "::: foo\n> - [\n- ][]\n- b\n",
+   "options": {},
+   "expected": {
+    "carve": "::: foo\n> - [\n- ][]\n- b\n:::\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9128",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets.",
+   "summary": "the text in the line behind a line of one hard break stays text (carve#8742)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "line_block",
+      "children": [
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "hard_break"
+         }
+        ]
+       },
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "text",
+          "value": "a--"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "::: |\n\\\na-\\-\n:::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9134",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets.",
+   "summary": "a span that starts with a caret keeps its form behind a text note, without a loss (carve#8740)",
+   "kind": "write",
+   "tree": {
+    "astVersion": "3.0",
+    "children": [
+     {
+      "children": [
+       {
+        "type": "text",
+        "value": "{"
+       },
+       {
+        "key": "{.x}=[a",
+        "namespace": "footnote",
+        "type": "footnote_ref"
+       },
+       {
+        "type": "text",
+        "value": "(u)^[[a]"
+       },
+       {
+        "attrs": {
+         "keyValues": [
+          [
+           "k",
+           "v"
+          ]
+         ]
+        },
+        "children": [
+         {
+          "type": "text",
+          "value": "^{t=\"^[\"}^[a]"
+         }
+        ],
+        "type": "span"
+       },
+       {
+        "type": "text",
+        "value": "["
+       }
+      ],
+      "type": "paragraph"
+     }
+    ],
+    "type": "document"
+   },
+   "options": {},
+   "expected": {
+    "carve": "{[^{.x}=[a](u)^[[a][^{t=\"^[\"}^[a]]{k=v}[\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9144",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-166"
+   ],
+   "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report",
+   "summary": "a note opener before a backtick and a link whose text starts with a bracket take their escapes (carve#8786)",
+   "kind": "import",
+   "html": "<p>^[`<a href=\"\">[x</a></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "children": [
+       {
+        "type": "text",
+        "value": "^[`"
+       },
+       {
+        "children": [
+         {
+          "type": "text",
+          "value": "[x"
+         }
+        ],
+        "href": "",
+        "type": "link"
+       }
+      ],
+      "type": "paragraph"
+     }
+    ],
+    "carve": "^\\[`[\\[x]()\n",
     "diagnostics": [],
     "diagnosticsComplete": true
    },
