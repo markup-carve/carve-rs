@@ -301,7 +301,7 @@ impl CarveWriter {
         opts: &WriteOptions,
         mut written: WriterResult,
     ) -> WriterResult {
-        use crate::write::independent_losses::{merge, replace_spans};
+        use crate::write::independent_losses::{Written, merge, replace_spans};
         if !written
             .diagnostics
             .iter()
@@ -321,6 +321,8 @@ impl CarveWriter {
         let Ok(alone) = Self::write_base(&plain, &options) else {
             return written;
         };
+        // The repair can change the lines of `written`, so the control takes it too.
+        let alone = Self::repair_code(&plain, &options, alone);
         let arena = crate::Arena::new();
         let original = tree.document().in_arena(&arena);
         let document = plain.document().in_arena(&arena);
@@ -328,9 +330,14 @@ impl CarveWriter {
             crate::view::V::Doc(&original),
             crate::view::V::Doc(&document),
             &spans,
-            &written.output,
-            written.diagnostics,
-            alone.diagnostics,
+            Written {
+                source: &written.output,
+                losses: written.diagnostics,
+            },
+            Written {
+                source: &alone.output,
+                losses: alone.diagnostics,
+            },
         );
         written
     }

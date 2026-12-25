@@ -62,6 +62,7 @@ mod repair;
 mod source_places;
 mod state;
 mod table;
+mod taken_blocks;
 mod trim;
 mod typed;
 pub(crate) mod unhosted_fields;
