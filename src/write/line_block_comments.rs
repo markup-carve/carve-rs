@@ -85,6 +85,44 @@ fn is_skipped(node: V<'_>) -> bool {
     is_empty_mark || is_caps || leaves_nothing(node)
 }
 
+/// Whether a line comment behind `node` is a lazy line without a change to `node`. A quick test: `false` decides nothing.
+fn is_solid(node: V<'_>, in_caps: bool) -> bool {
+    match kind(node) {
+        NodeKind::Text => {
+            let value = text(node);
+            let content = value.trim_end_matches([' ', '\t']);
+            let is_trimmed = in_caps && content.len() < value.len();
+            !(content.is_empty() || content.ends_with('\n') || is_trimmed)
+        }
+        NodeKind::SmallCaps => {
+            let is_empty = |node: &V<'_>| plain_value(*node).is_some_and(str::is_empty);
+            let last = children(node).iter().rev().find(|node| !is_empty(node));
+            last.is_some_and(|last| is_solid(last, true))
+        }
+        NodeKind::Code | NodeKind::Link | NodeKind::Image => true,
+        _ => is_bare_mark(node) && !children(node).iter().all(leaves_nothing),
+    }
+}
+
+/// Whether the line `nodes` holds no line comment but the lazy ones at its end, so nothing changes.
+fn is_settled(nodes: Arr<'_>, contained: bool) -> bool {
+    let end = nodes.iter().rposition(|node| !is_line_comment(node));
+    let end = end.map_or(0, |at| at + 1);
+    let head = || numbered(nodes).take(end).map(|(_, node)| node);
+    let is_lazy = || contained && head().next_back().is_some_and(|last| is_solid(last, false));
+    (end == nodes.len() || is_lazy()) && !head().any(holds_line_comment)
+}
+
+fn holds_line_comment(node: V<'_>) -> bool {
+    let mut holds = is_line_comment(node);
+    if !holds && kind(node) != NodeKind::Text {
+        for_each_slot(node, false, &mut |nodes, _, _| {
+            holds = holds || nodes.iter().any(holds_line_comment);
+        });
+    }
+    holds
+}
+
 impl LineBlockComments {
     /// [`LineBlockComments::of`] of a tree whose sources all read back.
     pub(crate) fn in_tree(doc: V<'_>) -> Option<Self> {
@@ -228,6 +266,9 @@ impl LineBlockComments {
     }
 
     fn line(&mut self, nodes: Arr<'_>, slot: String, contained: bool) {
+        if is_settled(nodes, contained) {
+            return;
+        }
         let end = if contained {
             self.content_end(nodes, &slot)
         } else {
