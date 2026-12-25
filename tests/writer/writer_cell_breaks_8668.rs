@@ -27,7 +27,7 @@ fn every_break_in_a_cell_is_reported() -> Result<(), Error> {
         (
             vec![json!([comment("line", "x"), soft(), b])],
             "| %% x b |\n",
-            vec![(FIELD, "/0/value"), (NODE, "/1"), (NODE, "/2")],
+            vec![(FIELD, "/0/value"), (NODE, "/1"), (FIELD, "/2/value")],
         ),
         // C2-W-067: each lost break is a space of its own.
         (
