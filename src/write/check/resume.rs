@@ -65,7 +65,7 @@ fn resume_lines<'t>(
     if c.procedure != RepairProcedure::StageB || kind(e) != NodeKind::Paragraph {
         return;
     }
-    // A copy: the comparison below resyncs on `c.source` too.
+    // A handle of its own: the comparison below resyncs on `c.source` too.
     let source = c.source.clone().unwrap_or_default();
     let mut lines = LineStarts::new(roots, &source);
     let nodes = refs(children(e));
