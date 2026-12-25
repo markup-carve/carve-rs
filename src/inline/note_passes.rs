@@ -91,6 +91,18 @@ pub(super) struct Notes {
     /// Whether a hidden note is read ahead of the pass, which settles nothing: the pass settles
     /// the notes in source order.
     pub(super) ahead: bool,
+    pub(super) short: ShortRead,
+}
+
+/// A first pass over a part may stop in an open note that holds a caret pair: the next pass reads
+/// that note anew, and where it closes in the part, what stands behind did not matter.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ShortRead {
+    #[default]
+    No,
+    Stopped,
+    /// The later passes need what stands behind.
+    Failed,
 }
 
 /// What one pass read of the notes.
@@ -99,6 +111,8 @@ pub(super) struct PassNotes {
     /// Every note opened in this pass in source order, with its end when it closed.
     pub(super) read: Vec<(usize, Option<usize>)>,
     pub(super) caret_in_note: bool,
+    /// Whether this first pass stopped short (`ShortRead`).
+    pub(super) stopped_short: bool,
     /// Whether a note closed with a caret pair inside that opened.
     pub(super) nested: bool,
     /// What the note that stayed open reads.
@@ -135,6 +149,12 @@ impl Notes {
         Some(note.end.map_or(TextForm::Unclosed, |_| TextForm::Closed))
     }
 
+    /// Whether some pass closed the note at `start`.
+    pub(super) fn has_closed(&self, start: usize) -> bool {
+        let candidate = self.candidates.as_ref().and_then(|notes| notes.get(&start));
+        candidate.is_some_and(Option::is_some) || matches!(self.text_form(start), Some(TextForm::Closed))
+    }
+
     /// Whether the caret pair at `at` stands in the span of a note that is text.
     pub(super) fn covers(&self, at: usize) -> bool {
         self.texts.covers(at) || self.added.covers(at)
@@ -165,6 +185,10 @@ impl Notes {
     /// The note at `start` does not close. A pass tells so in source order.
     pub(super) fn keep_as_text(&mut self, start: usize) {
         let end = self.candidates.as_mut().and_then(|notes| notes.remove(&start)).flatten();
+        // A caret pair behind may still close the note, and then the note spans that far.
+        if end.is_none() && self.short == ShortRead::Stopped {
+            self.short = ShortRead::Failed;
+        }
         self.added.push(start, end);
     }
 

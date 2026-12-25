@@ -64,6 +64,18 @@ pub(super) struct AltRead {
     pub(super) last_kept: Option<usize>,
     /// The first `%%` kept that no image covers so far.
     pub(super) loose: Option<usize>,
+    /// The open images: all of them, those that opened in front of the loose `%%`, and the start of
+    /// the first one behind it.
+    pub(super) open: usize,
+    covering: usize,
+    behind: Option<usize>,
+    /// From where on a kept `%%` may stand in an image that forms behind the end of the pass.
+    pub(super) open_from: Option<usize>,
+    /// The last `%%` that the pass took as a comment though it is not settled: another front may
+    /// keep it.
+    pub(super) unsure: Option<usize>,
+    /// Whether the pass asked for more than the records of the lines tell.
+    pub(super) untold: bool,
     /// Whether the pass met a `%%` at all.
     pub(super) met_percent: bool,
     /// Each `%%` that cut a label, which is a comment behind it too.
@@ -75,7 +87,7 @@ pub(super) struct AltRead {
     /// Whether an opener with a kept `%%` behind it closes now: its image rests on its label.
     pub(super) closing: bool,
     /// The alt texts of the images that formed, in the order of their ends.
-    formed: Vec<Range<usize>>,
+    pub(super) formed: Vec<Range<usize>>,
     pub(super) lines: ClosedLines,
     /// The most entries that were open where an opener was read.
     pub(super) peak: usize,
@@ -88,6 +100,7 @@ impl AltRead {
     /// one does.
     pub(super) fn ahead(read: &Self, start: usize) -> Self {
         Self {
+            open: read.open,
             last_kept: read.last_kept,
             // Each label that runs past `start` is cut at the first `%%` behind it.
             cut: read.last_cut.filter(|&at| at > start).into_iter().collect(),
@@ -104,7 +117,51 @@ impl AltRead {
     pub(super) fn keep(&mut self, at: usize, in_label: bool) {
         self.kept.push(Kept { at, in_label });
         self.last_kept = Some(at);
-        self.loose.get_or_insert(at);
+        if self.loose.is_none() {
+            self.loosen(Some(at));
+        }
+    }
+
+    fn loosen(&mut self, at: Option<usize>) {
+        self.loose = at;
+        self.covering = self.open;
+        self.behind = None;
+    }
+
+    pub(super) const fn open_image(&mut self, start: usize) {
+        if self.open == self.covering {
+            self.behind = Some(start);
+        }
+        self.open += 1;
+    }
+
+    /// The bracket of an image opener closes, whether an image forms or not.
+    pub(super) const fn close_image(&mut self) {
+        self.open -= 1;
+        if self.open <= self.covering {
+            self.covering = self.open;
+            self.behind = None;
+        }
+    }
+
+    /// Whether an open image may still cover the loose `%%`.
+    pub(super) const fn is_undecided(&self) -> bool {
+        self.loose.is_some() && self.covering > 0
+    }
+
+    /// Whether the loose `%%` is a comment whatever follows: no opener in front of it is open.
+    pub(super) const fn is_settled(&self) -> bool {
+        self.loose.is_some() && self.covering == 0
+    }
+
+    /// The `%%` at `at` is no text here, but may be behind another front.
+    pub(super) fn doubt(&mut self, at: usize) {
+        self.unsure = self.unsure.max(Some(at));
+    }
+
+    /// Whether a label was cut at `at` or behind it.
+    pub(super) fn cuts_behind(&self, at: usize) -> bool {
+        self.last_cut.is_some_and(|cut| cut >= at)
     }
 
     /// Whether a `%%` was kept behind `start`.
@@ -116,7 +173,7 @@ impl AltRead {
     pub(super) fn form(&mut self, alt: Range<usize>) {
         if self.loose.is_some_and(|loose| loose >= alt.start) {
             // One in the label behind the alt text is not covered.
-            self.loose = self.last_kept.filter(|&at| at > alt.end);
+            self.loosen(self.last_kept.filter(|&at| at > alt.end));
         }
         self.formed.push(alt);
     }
@@ -132,13 +189,17 @@ struct Kept {
 pub(super) struct AltImages {
     /// The `%%` that the reads so far settled as comments.
     comments: AddrSet<usize>,
-    /// Behind the last one of them that was settled since the record of the rest was made.
-    settled_to: usize,
+    /// Behind the last `%%` that was settled, or that a pass was not sure of, since the records of
+    /// the content were last used.
+    changed_to: usize,
     /// Past the last read: the `%%` that are text while all others are comments.
     texts: Option<AddrSet<usize>>,
     budget: Budget,
     /// What the passes of this read kept, as each settles the notes for the next.
     kept: Vec<Kept>,
+    /// Each `%%` that a read of a part kept in a label. What it tells of the notes saves the next
+    /// one the pass that would show the label.
+    in_labels: AddrSet<usize>,
     /// The first caret pair in an open note that a pass of this read met.
     caret_in_note: Option<usize>,
     /// The first `![` and the last `]` of the content.
@@ -173,20 +234,20 @@ impl AltImages {
     fn settle_each(&mut self, percents: impl Iterator<Item = usize>) {
         for at in percents {
             if self.comments.insert(at) {
-                self.settled_to = self.settled_to.max(at + 1);
+                self.changed_to = self.changed_to.max(at + 1);
             }
         }
     }
 
-    /// A record of the rest of the content is made with the comments settled so far.
-    pub(super) const fn start_record(&mut self) {
-        self.settled_to = 0;
+    /// From where on the content reads as it did when this was last asked.
+    pub(super) const fn take_changed(&mut self) -> usize {
+        std::mem::replace(&mut self.changed_to, 0)
     }
 
-    /// Whether a scan that comes to `at` with an image open goes on to take each `%%` as the record
+    /// Whether a scan that comes to `at` with an image open goes on to take each `%%` as a record
     /// of the rest did.
     pub(super) fn reads_as_recorded(&self, at: usize, read: &AltRead) -> bool {
-        self.texts.is_none() && self.settled_to <= at && read.last_cut.is_none_or(|cut| cut < at)
+        self.texts.is_none() && !read.cuts_behind(at)
     }
 
     /// Whether what a read finds may be recorded: each `%%` behind an open image is text.
@@ -201,14 +262,25 @@ impl AltImages {
         bounds.is_some_and(|(first, last)| first < at && at < last)
     }
 
-    pub(super) fn start_read(&mut self) {
+    pub(super) fn start_read(&mut self, in_parts: bool) {
         self.caret_in_note = None;
+        if in_parts {
+            let labels = self.kept.iter().filter(|kept| kept.in_label);
+            self.in_labels.extend(labels.map(|kept| kept.at));
+        }
         self.kept.clear();
     }
 
     pub(super) fn end_pass(&mut self, read: &mut AltRead) {
         self.caret_in_note = self.caret_in_note.or(read.caret_in_note);
+        self.changed_to = self.changed_to.max(read.unsure.map_or(0, |at| at + 1));
         self.kept.append(&mut read.kept);
+    }
+
+    /// The first pass of the read did not come to `at`, so the notes behind may read a caret pair
+    /// there in another way.
+    pub(super) fn doubt_from(&mut self, at: usize) {
+        self.caret_in_note = Some(self.caret_in_note.map_or(at, |caret| caret.min(at)));
     }
 
     /// Whether some pass of the read kept a `%%`, so that `settle` has to look at it.
@@ -233,11 +305,22 @@ impl AltImages {
         let behind = read.cut.iter().copied().filter(|&at| at >= part.end);
         self.settle_each(behind);
         if let Some(texts) = self.texts.take() {
-            let percents = text.get(part.clone()).unwrap_or_default().match_indices("%%");
-            let percents = percents.map(|(at, _)| part.start + at);
-            self.settle_each(percents.filter(|at| !texts.contains(at)));
+            self.settle_others(part, &texts, text);
         }
         self.start_part();
+    }
+
+    /// Each `%%` in the settled part that no pass kept is a comment, also where a read of the whole
+    /// content cannot tell.
+    pub(super) fn settle_rest(&mut self, part: &Range<usize>, text: &str) {
+        let kept = self.kept.iter().map(|kept| kept.at).collect();
+        self.settle_others(part, &kept, text);
+    }
+
+    fn settle_others(&mut self, part: &Range<usize>, texts: &AddrSet<usize>, text: &str) {
+        let percents = text.get(part.clone()).unwrap_or_default().match_indices("%%");
+        let percents = percents.map(|(at, _)| part.start + at);
+        self.settle_each(percents.filter(|at| !texts.contains(at)));
     }
 
     /// Settles the leftmost `%%` that stands in no image of `read`, the last pass over `part`, and
@@ -252,7 +335,7 @@ impl AltImages {
         if self.kept.is_empty() {
             return false;
         }
-        let misread = self.misread(read);
+        let misread = self.misread(read, part.end < text.len());
         let Some(first) = misread.first() else {
             return false;
         };
@@ -342,8 +425,11 @@ impl AltImages {
     }
 
     /// Each `%%` that some pass of the read kept and that stands in no image of `read`, the last
-    /// one, in source order.
-    fn misread(&mut self, read: &AltRead) -> Vec<Kept> {
+    /// one, in source order. One that an image may cover behind the end of a read that is `cut`
+    /// there is left out.
+    fn misread(&mut self, read: &AltRead, cut: bool) -> Vec<Kept> {
+        let behind = read.behind.filter(|_| cut && read.covering == 0).unwrap_or(usize::MAX);
+        let open_from = read.open_from.map_or(behind, |from| from.min(behind));
         self.kept.sort_by_key(|kept| (kept.at, !kept.in_label));
         let mut images = read.formed.iter().rev().peekable();
         let mut outermost = usize::MAX;
@@ -352,8 +438,11 @@ impl AltImages {
             while let Some(alt) = images.next_if(|alt| alt.end > kept.at) {
                 outermost = outermost.min(alt.start);
             }
-            if kept.at < outermost {
-                misread.push(*kept);
+            if kept.at < outermost.min(open_from) {
+                misread.push(Kept {
+                    in_label: kept.in_label || self.in_labels.contains(&kept.at),
+                    ..*kept
+                });
             }
         }
         misread.reverse();

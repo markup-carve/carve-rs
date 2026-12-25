@@ -51,9 +51,10 @@ pub(super) struct RestReading {
     /// The most delimiters that were open at once, and those that found no room.
     delimiters: usize,
     refused: usize,
-    /// In front of this offset the content reads in another way where an image is open or the
-    /// brackets in front are others.
+    /// In front of this offset the content reads in another way where an image is open.
     varies_to: usize,
+    /// In front of this offset it does where the brackets in front are others.
+    takes_tail_to: usize,
 }
 
 impl RestReading {
@@ -64,7 +65,7 @@ impl RestReading {
     pub(super) fn close(&mut self, at: usize, closer: &Closer) {
         self.push(Step::Closes, closer.forms);
         if closer.has_tail && !closer.takes_tail {
-            self.vary(at);
+            self.takes_tail_to = at + 1;
         }
     }
 
@@ -93,7 +94,7 @@ impl RestReading {
     }
 
     /// The read came to the end of the content.
-    pub(super) fn finish(mut self) -> RestRecord {
+    pub(super) fn finish(mut self, caret_in_note: bool) -> RestRecord {
         let mut behind = Course::default();
         for number in (0..self.rows.len()).rev() {
             let next = behind.taker;
@@ -125,7 +126,10 @@ impl RestReading {
             row.course = course;
             behind = course;
         }
-        RestRecord(self)
+        RestRecord {
+            read: self,
+            caret_in_note,
+        }
     }
 }
 
@@ -146,19 +150,43 @@ pub(super) enum Rest {
     TakesBrackets(usize),
 }
 
-/// The read that came to the end last.
-pub(super) struct RestRecord(RestReading);
+/// The last read in which every caret pair opened that came to the end.
+pub(super) struct RestRecord {
+    read: RestReading,
+    /// Whether it met a caret pair in a note, so that the notes may yet change which images form.
+    caret_in_note: bool,
+}
 
 impl RestRecord {
-    /// How the content reads behind the line start at `at`, or `None` where only reading it tells.
-    pub(super) fn behind(&self, at: usize, front: &Front) -> Option<Rest> {
-        let Self(read) = self;
-        if at < read.varies_to {
+    /// The content reads as it did from `at` on.
+    pub(super) fn hold_from(&mut self, at: usize) {
+        self.read.varies_to = self.read.varies_to.max(at);
+    }
+
+    /// Whether each bracket that is open at the line start `at` stays open where every caret pair
+    /// opens, with `room` for more entries.
+    pub(super) fn stays_open(&self, at: usize, room: usize) -> bool {
+        self.course(at).is_some_and(|course| {
+            course.below == 0 && course.fall + self.read.delimiters + self.read.refused <= room
+        })
+    }
+
+    fn course(&self, at: usize) -> Option<Course> {
+        if at < self.read.varies_to {
             return None;
         }
-        let line = read.lines.binary_search_by_key(&at, |line| line.0).ok()?;
-        let (_, number) = read.lines.get(line)?;
-        let course = read.rows.get(*number).map_or_else(Course::default, |row| row.course);
+        let line = self.read.lines.binary_search_by_key(&at, |line| line.0).ok()?;
+        let (_, number) = self.read.lines.get(line)?;
+        Some(self.read.rows.get(*number).map_or_else(Course::default, |row| row.course))
+    }
+
+    /// How the content reads behind the line start at `at`, or `None` where only reading it tells.
+    pub(super) fn behind(&self, at: usize, front: &Front) -> Option<Rest> {
+        if self.caret_in_note || at < self.read.takes_tail_to {
+            return None;
+        }
+        let course = self.course(at)?;
+        let read = &self.read;
         let marks = read.delimiters + read.refused;
         let most = course.rise + marks;
         // Past the room an opener is text and its closer takes one in front of it.

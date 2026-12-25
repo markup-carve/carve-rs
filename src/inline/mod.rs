@@ -54,6 +54,8 @@ mod events;
 pub(crate) mod label_comments;
 mod note_passes;
 mod note_record;
+mod open_entries;
+mod open_lines;
 mod passes;
 mod rest_record;
 mod scan;
