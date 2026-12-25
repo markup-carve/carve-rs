@@ -143,6 +143,8 @@ struct Scanner<'r, 'e, 'a> {
     /// Where the scan ends, and from where on it may end in front of that.
     end: usize,
     goal: usize,
+    /// Whether it may end in an open note there.
+    may_stop_short: bool,
     /// What stands behind this read, and what an earlier one found of it.
     recording: Option<RestReading>,
     rest: Option<&'r RestRecord>,
@@ -156,6 +158,8 @@ pub(super) struct Read<'a> {
     pub(super) out: Scanned<'a>,
     pub(super) alts: AltRead,
     pub(super) end: Mark,
+    /// Whether the pass ended in an open note, so that only a later one tells where the part ends.
+    pub(super) is_short: bool,
     pub(super) rest: Option<RestReading>,
 }
 
@@ -163,6 +167,8 @@ pub(super) struct Read<'a> {
 pub(super) struct Span<'m> {
     pub(super) from: &'m Mark,
     pub(super) goal: usize,
+    /// Whether the first pass over the notes may stop in an open one.
+    pub(super) may_stop_short: bool,
     /// This many bytes from the start on hold no form start: `step` would be false on each.
     pub(super) known: usize,
     /// Whether the read keeps what it finds of the brackets, and what an earlier one found.
@@ -189,6 +195,7 @@ pub(super) fn scan_pass<'a>(
     s.comments = comments;
     s.stacks = stacks;
     s.goal = span.goal;
+    s.may_stop_short = span.may_stop_short;
     s.recording = span.records.then(RestReading::default);
     s.rest = span.rest;
     s.start_at(span.from);
@@ -199,6 +206,7 @@ pub(super) fn scan_pass<'a>(
     while s.advance() {}
     s.flush();
     let end = s.mark();
+    let is_short = s.end < s.b.len() && s.notes_open > 0;
     s.finish_brackets();
     if s.pass_notes.nested {
         s.nested_carets_to_text();
@@ -222,6 +230,7 @@ pub(super) fn scan_pass<'a>(
         out,
         alts,
         end,
+        is_short,
         rest,
     };
     (read, pass_notes)
@@ -291,6 +300,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             i: 0,
             end: t.len(),
             goal: usize::MAX,
+            may_stop_short: false,
             recording: None,
             rest: None,
         }
@@ -723,21 +733,22 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         self.alts.met_percent = true;
         let in_image = self.open_images > 0;
         let keeps = self.images.keeps(at, in_image, &self.alts, self.t);
-        if !keeps
-            && self.images.is_new_comment(at, &self.alts)
-            && let Some(recording) = &mut self.recording
-        {
+        if !keeps && self.images.is_new_comment(at, &self.alts) {
+            self.pass_comment(at);
+        }
+        keeps
+    }
+
+    /// The `%%` at `at` is a comment as this pass reads it.
+    fn pass_comment(&mut self, at: usize) {
+        self.alts.passed.push(at);
+        if let Some(recording) = &mut self.recording {
             recording.vary(at);
         }
-        if !keeps
-            && !self.alts.lines.is_empty()
-            && self.images.is_new_comment(at, &self.alts)
-            && self.hides_brackets(at)
-        {
+        if !self.alts.lines.is_empty() && self.hides_brackets(at) {
             // An image that is open once a line above is settled may keep it.
             self.alts.lines.forget();
         }
-        keeps
     }
 
     /// Whether the line behind `at` holds a closer, or may open an atom or a note label that runs
