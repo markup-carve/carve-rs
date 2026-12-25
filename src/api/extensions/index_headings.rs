@@ -45,7 +45,7 @@ impl IndexHeadings {
             copies,
             ..Found::default()
         };
-        // An entry may come from a snippet definition, whose other marks are written only by its copies.
+        // An entry copies the marks of its term into the file of each index.
         let mut body = Part {
             copied: shown,
             ..Part::default()
