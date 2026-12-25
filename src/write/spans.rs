@@ -11,7 +11,7 @@ use crate::write::node::kind;
 
 /// The marked copy in the form of the supplied tree. The importer's tree keeps its prepared projection; another tree is
 /// written from its JSON, which every reader of a supplied tree with extensions or a layout takes.
-enum Marked {
+pub(super) enum Marked {
     Imported(Value),
     Json(serde_json::Value),
 }
@@ -429,12 +429,18 @@ pub(super) fn json_has_counts(value: &serde_json::Value) -> bool {
     )
 }
 
+impl Marked {
+    pub(super) const fn doc(&self) -> V<'_> {
+        match self {
+            Self::Imported(value) => V::Imp(value),
+            Self::Json(value) => V::Json(value),
+        }
+    }
+}
+
 impl Spans {
     pub(super) const fn doc(&self) -> V<'_> {
-        match &self.doc {
-            Marked::Imported(value) => V::Imp(value),
-            Marked::Json(value) => V::Json(value),
-        }
+        self.doc.doc()
     }
 
     /// The path in the supplied tree of a path of the copy: a cell behind an added mark moves back,

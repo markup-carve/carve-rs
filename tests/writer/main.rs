@@ -165,6 +165,7 @@ mod writer_smart_dash_4601;
 mod writer_smart_loss_4597;
 mod writer_snippet_definition_escape_7847;
 mod writer_snippet_hard_break_5325;
+mod writer_snippet_lines_6273;
 mod writer_snippet_text_loss_6512;
 mod writer_source_place_6173;
 mod writer_source_places_8609;

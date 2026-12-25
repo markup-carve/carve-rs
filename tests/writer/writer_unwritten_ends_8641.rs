@@ -406,7 +406,7 @@ fn a_snippet_keeps_the_hard_break_at_its_end() -> Checked {
     written(
         &snippet(&[text("a"), hard(), text("b")]),
         "{$v}: a b\n",
-        &[(STRUCTURE, "/children/0")],
+        &[(STRUCTURE, "/children/0/children/1")],
     )
 }
 
