@@ -29,6 +29,7 @@ mod include_region_7844;
 mod incremental_error_kinds;
 mod json_request_depth_5848;
 mod json_writer_options_6088;
+mod member_renderers_8787;
 mod node_decode_routes_5520;
 mod node_identity_6806;
 mod parse_paths_6005;

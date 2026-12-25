@@ -140,6 +140,27 @@ impl Carve {
         self.enable_standard_bundle(name, renderer)
     }
 
+    /// Gives the member `name` of an enabled standard bundle its standard
+    /// renderers, its matcher staying as the bundle registered it (C2-X-072).
+    /// False when no enabled bundle brought `name`.
+    pub(super) fn enable_member_renderer(&mut self, name: &str) -> bool {
+        let Some((_, via)) = self.brought.iter().find(|(member, _)| member == name) else {
+            return false;
+        };
+        let member = [via.as_str(), name]
+            .into_iter()
+            .filter_map(extensions::standard)
+            .flat_map(|bundle| bundle.extensions)
+            .find(|e| e.declaration.name == name && !e.renderers.is_empty());
+        let Some(member) = member else {
+            return false;
+        };
+        if !self.extensions.renders(&member.declaration) {
+            self.extensions.replace(member);
+        }
+        true
+    }
+
     fn enable_standard_bundle(&mut self, name: &str, renderer: bool) -> Result<(), Error> {
         if let Some(mut bundle) = extensions::standard(name) {
             if !renderer {
