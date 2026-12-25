@@ -9,7 +9,7 @@ use crate::api::ByteRange;
 use crate::ast::NodeKind;
 use crate::ast::owned::{Document, Node};
 use crate::view::V;
-use serde_json::Value;
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const STRUCTURE: &str = "structure-unspellable";
@@ -80,8 +80,10 @@ pub(crate) fn merge(
         }
     }
     blocks.retain(|path, _| !above.contains(path));
-    let mut readback = Readback { source, tree: None };
-    let gone = missing_nodes(original, &mut readback, &blocks, true);
+    // Parsed only where there is a node to look for.
+    let parsed = LazyCell::new(|| parse_plain(source));
+    let readback = || parsed.as_ref().map(V::Json);
+    let gone = missing_nodes(original, &readback, &blocks, true);
     let mut kept = written;
     kept.retain(|entry| {
         let path = path_of(entry);
@@ -98,7 +100,7 @@ pub(crate) fn merge(
         .iter()
         .filter_map(|path| Some(lost_node(pointer(doc, path)?, path)));
     add_uncovered(&mut kept, replaced.collect(), true);
-    add_uncovered(&mut kept, unheld(original, &mut readback, alone), true);
+    add_uncovered(&mut kept, unheld(original, &readback, alone), true);
     in_document_order(doc, kept)
 }
 
@@ -176,24 +178,9 @@ fn compared_blocks<'t>(node: V<'t>, path: String, blocks: &mut BTreeMap<String, 
     }
 }
 
-/// The written source, read only where there is a node to look for.
-struct Readback<'s> {
-    source: &'s str,
-    tree: Option<Value>,
-}
-
-impl Readback<'_> {
-    fn tree(&mut self) -> Option<V<'_>> {
-        if self.tree.is_none() {
-            self.tree = parse_plain(self.source);
-        }
-        self.tree.as_ref().map(V::Json)
-    }
-}
-
 /// The entries of `alone` whose node the source does not hold. Other content in the place of a span can change what
 /// its neighbors need.
-fn unheld(doc: V<'_>, readback: &mut Readback<'_>, alone: Vec<Entry>) -> Vec<Entry> {
+fn unheld<'r>(doc: V<'_>, readback: &dyn Fn() -> Option<V<'r>>, alone: Vec<Entry>) -> Vec<Entry> {
     let node_of = |entry: &Entry| {
         let path = path_of(entry);
         let node = std::iter::once(path)
@@ -212,9 +199,9 @@ fn unheld(doc: V<'_>, readback: &mut Readback<'_>, alone: Vec<Entry>) -> Vec<Ent
 
 /// The paths of those `nodes` that the source gives less often than `doc` holds them. With `as_read`, a value of `doc`
 /// counts as what it reads back as.
-fn missing_nodes(
+fn missing_nodes<'r>(
     doc: V<'_>,
-    readback: &mut Readback<'_>,
+    readback: &dyn Fn() -> Option<V<'r>>,
     nodes: &BTreeMap<String, V<'_>>,
     as_read: bool,
 ) -> HashSet<String> {
@@ -227,7 +214,7 @@ fn missing_nodes(
     }
     let kinds: HashSet<&str> = nodes.values().map(|node| ty(*node)).collect();
     count_nodes(doc, 1, as_read, &kinds, &mut missing);
-    if let Some(tree) = readback.tree() {
+    if let Some(tree) = readback() {
         count_nodes(tree, -1, false, &kinds, &mut missing);
     }
     let gone = nodes.iter().filter(|(_, node)| {
