@@ -8,18 +8,29 @@ use std::fmt::Write as _;
 struct LinkSite {
     path: String,
     href: String,
+    /// `src` for an image, `href` for the others.
+    field: &'static str,
+    /// The key of a reference use, which follows its definition.
+    used: Option<String>,
 }
 
 struct Sites {
     links: Vec<LinkSite>,
+    /// The local destination of each link definition by its key.
+    definitions: HashMap<String, String>,
     simple: bool,
     headings: Vec<String>,
-    /// Any link to `#...`, whatever its form.
+    /// Any link or link definition to `#...`, whatever its form.
     local: bool,
     /// carve-js resolves the imported tree in place outside its one-heading
     /// shortcut, so each heading keeps the `generatedId` the resolve gave it.
     stamp_ids: bool,
     heading_count: usize,
+}
+
+/// Whether a GFM input can hold a local fragment. The HTML holds no unused link definition, so those count by source.
+pub(super) fn possible(input: &str, html: &str) -> bool {
+    html.contains("href=\"#") || (input.contains("]:") && input.contains(['#', '&']))
 }
 
 /// Rewrite only local links with a unique case-only heading target. The HTML
@@ -157,6 +168,7 @@ fn rewrite_links(
 fn link_sites(value: &Value) -> Sites {
     let mut sites = Sites {
         links: Vec::new(),
+        definitions: HashMap::new(),
         simple: true,
         headings: Vec::new(),
         local: false,
@@ -164,6 +176,14 @@ fn link_sites(value: &Value) -> Sites {
         heading_count: 0,
     };
     visit_sites(value, &mut String::new(), &mut sites, 0);
+    let Sites {
+        links, definitions, ..
+    } = &mut sites;
+    links.retain(|link| {
+        link.used
+            .as_ref()
+            .is_none_or(|key| definitions.get(key) == Some(&link.href))
+    });
     sites
 }
 
@@ -212,30 +232,16 @@ fn visit_site_object(map: &Map, path: &mut String, sites: &mut Sites, depth: usi
     let ty = map.get("type").and_then(Value::as_str);
     inspect_simple(map, ty, sites);
     inspect_stamp(map, ty, sites);
-    if ty == Some("link")
-        && map
-            .get("href")
-            .and_then(Value::as_str)
-            .is_some_and(|href| href.starts_with('#'))
-    {
+    if let Some(link) = link_site(map, ty, path) {
         sites.local = true;
-    }
-    // carve-js leaves a reference link and its definition as written.
-    if ty == Some("link")
-        && !map.contains_key("ref")
-        && !map.contains_key("key")
-        && map
-            .get("targetKind")
-            .and_then(Value::as_str)
-            .is_none_or(|kind| kind == "url")
-        && let Some(href) = map.get("href").and_then(Value::as_str)
-        && href.starts_with('#')
-        && href.len() > 1
-    {
-        sites.links.push(LinkSite {
-            path: path.clone(),
-            href: href.to_owned(),
-        });
+        if ty == Some("link_reference_definition")
+            && let Some(key) = map.get("key").and_then(Value::as_str)
+        {
+            sites.definitions.insert(key.to_owned(), link.href.clone());
+        }
+        if link.href.len() > 1 {
+            sites.links.push(link);
+        }
     }
     for (key, child) in map.iter() {
         if !matches!(key.as_str(), "attrs" | "pos" | "data" | "extensions")
@@ -252,6 +258,28 @@ fn visit_site_object(map: &Map, path: &mut String, sites: &mut Sites, depth: usi
             path.truncate(len);
         }
     }
+}
+
+/// A link, a link definition or an image reference with a local destination.
+fn link_site(map: &Map, ty: Option<&str>, path: &str) -> Option<LinkSite> {
+    let key = map.get("key").and_then(Value::as_str);
+    let (field, used) = match ty? {
+        "link" => ("href", key),
+        "link_reference_definition" => ("href", None),
+        "image" => ("src", Some(key?)),
+        _ => return None,
+    };
+    let url = map
+        .get("targetKind")
+        .and_then(Value::as_str)
+        .is_none_or(|kind| kind == "url");
+    let href = map.get(field).and_then(Value::as_str)?;
+    (url && href.starts_with('#')).then(|| LinkSite {
+        path: path.to_owned(),
+        href: href.to_owned(),
+        field,
+        used: used.map(str::to_owned),
+    })
 }
 
 fn inspect_simple(map: &Map, ty: Option<&str>, sites: &mut Sites) {
@@ -434,7 +462,14 @@ fn rewrite_link(
     }
     let encoded = encode_fragment(target);
     let node = value.pointer_mut(&link.path)?.as_object_mut()?;
-    node.insert("href".into(), Value::String(format!("#{encoded}").into()));
+    node.insert(
+        link.field.into(),
+        Value::String(format!("#{encoded}").into()),
+    );
+    // The definition of a use reports the destination.
+    if link.used.is_some() {
+        return None;
+    }
     Some(Entry {
         code: "link-fragment-case-rewritten".into(),
         severity: "hint".into(),

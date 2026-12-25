@@ -6,6 +6,7 @@ mod extension_fields_5632;
 mod extension_group_ids;
 mod extension_output_losses;
 mod fallback_language_8615;
+mod loss_places_9141;
 mod losses_6152_6154_8505;
 mod losses_6168;
 mod typed_extension_path;

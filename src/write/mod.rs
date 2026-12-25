@@ -107,7 +107,6 @@ use json_facts::has_attribute_lines;
 use node::children;
 use serde_json::Value;
 use state::{GroupCertificate, Writer};
-use std::collections::HashSet;
 pub(crate) use typed::NormalizedPaths;
 pub(crate) use typed::{for_each_owned_node, for_each_owned_node_mut, strip_line_comments};
 pub(crate) use typed::{write_owned_normalized, write_owned_view};

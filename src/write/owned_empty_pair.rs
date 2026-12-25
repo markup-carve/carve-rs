@@ -2,36 +2,31 @@
 
 use crate::ast::owned::{Children, Node};
 
-/// `inline::edges::holds_nothing` on the owned tree, without a pair that keeps its attribute block.
+/// `inline::edges::holds_nothing` on the owned tree.
 pub(super) fn is_empty_pair(node: &Node) -> bool {
-    bare_pair(node).is_some_and(|content| content.iter().all(writes_nothing))
+    pair_content(node).is_some_and(|content| content.iter().all(writes_nothing))
 }
 
 fn writes_nothing(node: &Node) -> bool {
     match node {
         Node::Text(text) => text.value.is_empty(),
         Node::SmallCaps(caps) => caps.children.iter().all(writes_nothing),
-        _ => false,
+        _ => is_empty_pair(node),
     }
 }
 
-/// The content of a pair of delimiters without an attribute block.
-fn bare_pair(node: &Node) -> Option<&Children> {
-    macro_rules! pair {
-        ($pair:expr) => {
-            ($pair.attrs.is_none() && $pair.lang.is_none()).then_some(&$pair.children)
-        };
-    }
+/// The content of a pair of delimiters.
+fn pair_content(node: &Node) -> Option<&Children> {
     match node {
-        Node::Strong(node) => pair!(node),
-        Node::Emphasis(node) => pair!(node),
-        Node::Underline(node) => pair!(node),
-        Node::Highlight(node) => pair!(node),
-        Node::Superscript(node) => pair!(node),
-        Node::Subscript(node) => pair!(node),
-        Node::Insert(node) => pair!(node),
-        Node::Delete(node) => pair!(node),
-        Node::Strike(node) => pair!(node),
+        Node::Strong(node) => Some(&node.children),
+        Node::Emphasis(node) => Some(&node.children),
+        Node::Underline(node) => Some(&node.children),
+        Node::Highlight(node) => Some(&node.children),
+        Node::Superscript(node) => Some(&node.children),
+        Node::Subscript(node) => Some(&node.children),
+        Node::Insert(node) => Some(&node.children),
+        Node::Delete(node) => Some(&node.children),
+        Node::Strike(node) => Some(&node.children),
         _ => None,
     }
 }

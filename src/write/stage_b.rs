@@ -382,6 +382,20 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         original: &SavedGroup<'t>,
         losses: usize,
     ) {
+        // C2-B-067: a lost list never reads back, so its group is settled where every text of it does.
+        if verified.mixed_lists > 0 && verified.changes() == 0 {
+            let read = self.round.last;
+            report_losses(
+                self.w,
+                self.group,
+                verified,
+                verified,
+                verified,
+                read,
+                self.reported,
+            );
+            return;
+        }
         if self.settle_note_form() {
             return;
         }

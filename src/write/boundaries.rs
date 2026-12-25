@@ -223,6 +223,11 @@ impl Boundaries {
         self.0.keys().copied()
     }
 
+    pub(super) fn record_left_out(&mut self, n: V<'_>) {
+        let edge = Recorded::Inline(Boundary::of(""));
+        self.0.insert(node::id(n), edge);
+    }
+
     pub(super) fn relocate(&mut self, to: impl Fn(usize) -> Option<usize>) {
         self.0 = self
             .0

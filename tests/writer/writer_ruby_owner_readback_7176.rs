@@ -133,12 +133,11 @@ fn group_with_a_ruby_writes_as_the_group_with_its_text() {
     let as_text = format!(
         r#"[{{"type":"link","href":"/u","children":[{{"type":"text","value":"x"}},{em},{{"type":"text","value":"(])"}},{{"type":"text","value":"]"}}]}},{{"type":"text","value":"x]"}}]"#
     );
-    // Stage B reports the source-less ruby as lost; the equivalent literal
-    // text reads back and therefore takes the earlier bracket repair.
+    // C2-W-069: a bare slash behind the word character cannot open, also at the start of a ruby base.
     assert_eq!(
         write(&doc(&with_ruby)),
         (
-            "[x/a\\[b/(])\\]](/u)x]\n".to_owned(),
+            "[x{/a[b/}(])\\]](/u)x]\n".to_owned(),
             vec!["/children/0/children/0/children/1".to_owned()]
         )
     );

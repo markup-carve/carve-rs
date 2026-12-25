@@ -580,7 +580,6 @@ pub(crate) struct Host<'a> {
     fields: &'a super::extensions::HostFields,
     quotes: Option<crate::resolve::plain::QuoteGlyphs>,
     opts: &'a RenderOptions,
-    failed: RefCell<Vec<String>>,
     /// What a fragment rendered inside a callback stands in.
     enclosing: RefCell<crate::html::ext_output::Enclosing>,
     /// Read from the resolved view on the first control id the render takes.
@@ -607,7 +606,6 @@ impl<'a> Host<'a> {
             fields,
             quotes: fields.quote_glyphs(),
             opts,
-            failed: RefCell::new(Vec::new()),
             enclosing: RefCell::default(),
             ids: RefCell::new(None),
             used_ids,
@@ -630,22 +628,6 @@ impl<'a> Host<'a> {
     fn next_tabs_id(&self, count: usize, aria: bool) -> String {
         let mut ids = self.ids.borrow_mut();
         ids.get_or_insert_with(self.used_ids).next_tabs(count, aria)
-    }
-
-    /// The `extension-renderer-failed` entries of the call (C2-X-050).
-    pub(crate) fn failures(&self) -> Vec<Entry> {
-        self.failed
-            .borrow()
-            .iter()
-            .map(|name| {
-                failure_entry(
-                    "extension-renderer-failed",
-                    &format!(
-                        "The renderer of the extension \"{name}\" failed; its fallback was written unresolved"
-                    ),
-                )
-            })
-            .collect()
     }
 
     fn render_parts(
@@ -713,10 +695,8 @@ impl Host<'_> {
     }
 
     /// C2-X-050, C2-X-084: a renderer's output that passes the check; a
-    /// failed renderer or check is recorded and the fallback follows.
+    /// failed renderer or check is reported by the core, which writes the fallback.
     fn checked(
-        &self,
-        name: &str,
         rendered: Result<Output, Error>,
         places: &[Place<'_, '_>],
         trusted_raw: bool,
@@ -727,10 +707,7 @@ impl Host<'_> {
             {
                 Ok(output)
             }
-            _ => {
-                self.failed.borrow_mut().push(name.to_string());
-                Err(())
-            }
+            _ => Err(()),
         }
     }
 

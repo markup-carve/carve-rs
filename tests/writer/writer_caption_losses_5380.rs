@@ -22,16 +22,19 @@ fn written(caption: &Value) -> (String, Vec<String>) {
 }
 
 #[test]
-fn empty_nested_formatting_names_the_innermost_loss() {
+fn empty_nested_formatting_is_lost_with_its_caption() {
     let (source, losses) = written(
         &json!({"type":"caption","children":[{"type":"paragraph","children":[
             {"type":"subscript","children":[{"type":"insert","children":[{"type":"strong","children":[]}]}]}
         ]}]}),
     );
-    assert_eq!(source, "![x](i)\n^ {,{++},}\n");
+    assert_eq!(source, "![x](i)\n");
     assert_eq!(
         losses,
-        ["structure-unspellable /children/0/caption/children/0/children/0/children/0/children/0"]
+        [
+            "structure-unspellable /children/0/caption",
+            "structure-unspellable /children/0/caption/children/0/children/0",
+        ]
     );
 }
 

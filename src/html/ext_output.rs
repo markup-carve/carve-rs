@@ -1,7 +1,8 @@
 //! C2-X-085: writes the checked output of an extension renderer with no
 //! whitespace of its own, under the core attribute filters.
 
-use super::{DestinationLoss, Renderer, TreeParts, attrs, esc, url};
+use super::destination::DestinationField;
+use super::{DestinationLoss, DestinationOrigin, Renderer, TreeParts, attrs, esc, url};
 use crate::api::extension::Returned;
 use crate::api::extension::places::Place;
 use crate::api::{AttributeValue, Content, Element, Output};
@@ -123,12 +124,11 @@ struct Sink<'s, 'o, 'r, 'a> {
     node: &'o Node<'a>,
     places: &'o [Place<'r, 'a>],
     raw_as_text: bool,
-    /// The attribute values a URL test blanked (`destination-denied`).
-    denied: Vec<String>,
     /// What the snippet copies below the node carry, for the copies in owned content.
     kept: Option<Kept>,
-    /// The owned content nodes, with the losses of their core renders.
-    nested: Vec<(&'o Content, TreeParts)>,
+    /// Holds the copies that say where owned content stands in the node, made for its first loss.
+    arena: &'s crate::Arena,
+    returned: Option<Returned<'s>>,
 }
 
 impl<'o> Sink<'_, 'o, '_, '_> {
@@ -157,7 +157,34 @@ impl<'o> Sink<'_, 'o, '_, '_> {
         }
         let mut parts = self.hook.content(content, self.kept.as_mut());
         out.push_str(&std::mem::take(&mut parts.html));
-        self.nested.push((content, parts));
+        self.renderer
+            .pending
+            .push_str(&std::mem::take(&mut parts.pending));
+        if parts.losses.is_empty() {
+            return;
+        }
+        let arena = self.arena;
+        let copy = || &*arena.nodes_from(&[self.renderer.origin().node(self.node)]);
+        let returned = self.returned.get_or_insert_with(|| Returned::new(copy()));
+        let nodes = &*arena.nodes_from(&content.nodes);
+        let paths = returned.paths(content, nodes, &parts.paths);
+        self.renderer.nested_losses(self.node, paths, parts);
+    }
+
+    /// A value that a URL test blanked is a loss on the extension node: an entry of a list or `style`, or the whole
+    /// value.
+    fn denied(&mut self, origin: DestinationOrigin) {
+        let (renderer, node) = (&mut *self.renderer, self.node);
+        let file = renderer.file_of(node.pos());
+        renderer.losses.push("destination-denied");
+        renderer.destination_losses.push(DestinationLoss {
+            image: false,
+            origin,
+            pos: node.pos().copied(),
+            file,
+            site: Some((crate::resolve::order::addr(node), DestinationField::Output)),
+            path: None,
+        });
     }
 
     fn element(&mut self, element: &'o Element, out: &mut String) {
@@ -200,7 +227,7 @@ impl<'o> Sink<'_, 'o, '_, '_> {
     fn value<'v>(&mut self, name: &str, value: &'v str) -> &'v str {
         if URL_SINKS.iter().any(|s| s.eq_ignore_ascii_case(name)) {
             if url::value_fails(value) || !url::allowed(value, &self.renderer.opts.url_policy) {
-                self.denied.push(value.to_string());
+                self.denied(DestinationOrigin::Generated);
                 return "";
             }
             return value;
@@ -213,7 +240,7 @@ impl<'o> Sink<'_, 'o, '_, '_> {
             && !value.is_empty()
             && !url::filter_value_in(name, value, None).is_empty()
         {
-            self.denied.push(value.to_string());
+            self.denied(DestinationOrigin::Attribute(value.to_string()));
         }
         filtered
     }
@@ -246,40 +273,18 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let Some(hook) = self.hook else {
             return;
         };
-        let mut sink = Sink {
+        let arena = crate::Arena::new();
+        Sink {
             renderer: self,
             hook,
             node: n,
             places: &hooked.places,
             raw_as_text: hooked.raw_as_text,
-            denied: Vec::new(),
             kept: None,
-            nested: Vec::new(),
-        };
-        sink.write(&hooked.output, out);
-        let (nested, denied) = (sink.nested, sink.denied);
-        let arena = crate::Arena::new();
-        let mut returned = None;
-        for (content, mut parts) in nested {
-            self.pending.push_str(&std::mem::take(&mut parts.pending));
-            if !parts.losses.is_empty() {
-                let copy = || &*arena.nodes_from(&[self.origin().node(n)]);
-                let returned = returned.get_or_insert_with(|| Returned::new(copy()));
-                let nodes = &*arena.nodes_from(&content.nodes);
-                self.nested_losses(n, returned.paths(content, nodes, &parts.paths), parts);
-            }
+            arena: &arena,
+            returned: None,
         }
-        for value in denied {
-            self.losses.push("destination-denied");
-            self.destination_losses.push(DestinationLoss {
-                image: false,
-                origin: super::DestinationOrigin::Attribute(value),
-                pos: n.pos().copied(),
-                file: self.file_of(n.pos()),
-                site: None,
-                path: None,
-            });
-        }
+        .write(&hooked.output, out);
     }
 
     /// Writes a list of the tree as the core renders it in a body of its own.
@@ -350,8 +355,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 Some(TreeParts::returned_site(returned.len() - 1))
             })
         };
-        for (site, _) in &mut parts.extension_nodes {
-            *site = place(*site).unwrap_or(usize::MAX);
+        for loss in &mut parts.extensions {
+            loss.site = place(loss.site).unwrap_or(usize::MAX);
         }
         for loss in &mut parts.profiles {
             loss.site = place(loss.site).unwrap_or(usize::MAX);
@@ -369,7 +374,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             loss.site = place(loss.site).unwrap_or(usize::MAX);
         }
         self.losses.append(&mut parts.losses);
-        self.extension_loss_nodes.append(&mut parts.extension_nodes);
+        self.extension_losses.append(&mut parts.extensions);
         self.destination_losses.append(&mut parts.destinations);
         self.profile_losses.append(&mut parts.profiles);
         self.raw_losses.append(&mut parts.raws);

@@ -3,15 +3,14 @@
 
 use super::attrs::{self, Mapped, Treatment, class_list, is_key, is_raw_format, is_raw_span};
 use super::dom::{Dom, Id};
-use super::keys::{
-    BRACKET_KEY, UNSPELLABLE_KEY, undefinable_key, unspellable_key, unspelled_label,
-};
+use super::keys::{BRACKET_KEY, UNSPELLABLE_KEY, undefinable_key, unspelled_label};
 use super::line_ends::{CopyBudget, LineEnds, line_children};
 use super::node_kind::{NodeKind, node, parent, with};
 use super::notes;
 use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
 use crate::chars::{fold_label, js_space};
+use crate::label_keys::unspellable_key;
 
 pub(crate) fn ty(v: &Value) -> &str {
     v["type"].as_str().unwrap_or("")
@@ -863,9 +862,6 @@ impl Cx {
         if !notes::is_note_ref(&self.dom, id) {
             return None;
         }
-        if self.dropped_mark(id) {
-            return Some(Vec::new());
-        }
         let href = self.dom.attr(id, "href").unwrap_or("").to_string();
         let target = href.strip_prefix('#').unwrap_or(&href).to_string();
         let note = self.notes.get(&target).cloned();
@@ -880,12 +876,21 @@ impl Cx {
                 Some(_) => {}
             }
         }
+        if self.dropped_mark(id) {
+            return Some(Vec::new());
+        }
         let label = self
             .dom
             .attr(id, "data-carve-footnote-label")
             .map(str::to_string);
         let generated = is_generated_ref_id(self.dom.attr(id, "id"), &href, &self.dom.plain(id));
-        let mut omit = vec!["href", "role", "data-footnote-ref"];
+        let mut omit = vec![
+            "href",
+            "role",
+            "data-footnote-ref",
+            "data-carve-footnote-label",
+            "data-carve-snippet-mark",
+        ];
         if generated {
             omit.push("id");
         }

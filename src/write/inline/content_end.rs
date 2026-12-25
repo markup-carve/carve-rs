@@ -12,6 +12,7 @@ pub(in crate::write) fn write_content<'t>(
     nodes: &[N<'t>],
     flags: u32,
 ) -> String {
+    let nodes = &*super::without_empty_pairs(w, nodes, flags);
     let Some(&last) = nodes.last() else {
         return String::new();
     };
@@ -127,6 +128,7 @@ fn is_blank(node: V<'_>) -> bool {
 /// The source of the quoted title `nodes`. C2-I-102: a hard break that ends it is a backslash and one space, which
 /// needs no line ending.
 pub(in crate::write) fn write_title<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> String {
+    let nodes = &*super::without_empty_pairs(w, nodes, flags);
     let mut out = write_inlines(w, nodes, flags & !(BARE_BREAKS | CLASS_BREAKS));
     let ends_in_break = nodes
         .iter()

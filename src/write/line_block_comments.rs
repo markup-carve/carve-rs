@@ -65,8 +65,8 @@ fn is_blank(value: &str) -> bool {
 }
 
 /// Whether `node` is a mark that is not written without content (C2-W-116).
-fn is_bare_mark(node: V<'_>) -> bool {
-    delimiter(kind(node)).is_some() && node.get("attrs").is_none() && node.get("lang").is_none()
+fn is_mark(node: V<'_>) -> bool {
+    delimiter(kind(node)).is_some()
 }
 
 /// `inline::edges::writes_nothing` of a node in a mark, without its comments.
@@ -74,15 +74,15 @@ fn leaves_nothing(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Text => text(node).is_empty(),
         NodeKind::SmallCaps => children(node).iter().all(leaves_nothing),
+        _ if is_mark(node) => children(node).iter().all(leaves_nothing),
         _ => is_line_comment(node),
     }
 }
 
 /// Whether the writer passes `node` to find the break that ends a line, once its comments are gone.
 fn is_skipped(node: V<'_>) -> bool {
-    let is_empty_mark = is_bare_mark(node) && children(node).iter().all(leaves_nothing);
     let is_caps = kind(node) == NodeKind::SmallCaps && children(node).iter().all(is_skipped);
-    is_empty_mark || is_caps || leaves_nothing(node)
+    is_caps || leaves_nothing(node)
 }
 
 /// Whether a line comment behind `node` is a lazy line without a change to `node`. A quick test: `false` decides nothing.
@@ -100,7 +100,7 @@ fn is_solid(node: V<'_>, in_caps: bool) -> bool {
             last.is_some_and(|last| is_solid(last, true))
         }
         NodeKind::Code | NodeKind::Link | NodeKind::Image => true,
-        _ => is_bare_mark(node) && !children(node).iter().all(leaves_nothing),
+        _ => is_mark(node) && !leaves_nothing(node),
     }
 }
 
@@ -198,8 +198,8 @@ impl LineBlockComments {
         if let Some(value) = plain_value(node) {
             return value.is_empty();
         }
-        if is_bare_mark(node) {
-            return children(node).iter().all(leaves_nothing);
+        if is_mark(node) {
+            return leaves_nothing(node);
         }
         self.is_unmarked(node, path)
             && (self.written_lists(node, path).into_iter()).all(|(nodes, step)| {

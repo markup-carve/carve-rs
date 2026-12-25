@@ -38,7 +38,6 @@ pub(crate) use crate::shared_value as value;
 use crate::api::{ByteRange, Entry};
 use dom::{Dom, Id};
 pub(crate) use forms::{probe_reference, spell_references};
-pub(crate) use keys::{holds_comment, unspellable_key};
 use std::collections::{HashMap, HashSet};
 use value::{Map, Value, arr, obj};
 
