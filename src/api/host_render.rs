@@ -602,7 +602,6 @@ impl Carve {
         let (entries, suppressed) = record::cap_includes(&rendered.diagnostics);
         let mut diagnostics = transform_entries;
         diagnostics.extend(entries);
-        diagnostics.extend(host.failures());
         let (dropped, lost) = limit(
             opts,
             &mut diagnostics,

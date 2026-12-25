@@ -9,6 +9,8 @@ use std::{borrow::Cow, fmt};
 
 pub(crate) enum DestinationField {
     WholeNode,
+    /// A value in the output of the renderer of an extension node.
+    Output,
     Href,
     Src,
     Attribute(usize),
@@ -17,7 +19,7 @@ pub(crate) enum DestinationField {
 impl fmt::Display for DestinationField {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::WholeNode => Ok(()),
+            Self::WholeNode | Self::Output => Ok(()),
             Self::Href => out.write_str("/href"),
             Self::Src => out.write_str("/src"),
             Self::Attribute(index) => write!(out, "/attrs/keyValues/{index}/1"),
@@ -97,6 +99,11 @@ impl DestinationOrigin {
 impl DestinationLoss {
     pub(crate) fn whole_node(&self) -> bool {
         matches!(self.origin, DestinationOrigin::Generated)
+    }
+
+    /// Whether a renderer returned the value, so that the loss has the place of its extension node.
+    pub(crate) fn of_output(&self) -> bool {
+        matches!(self.site, Some((_, DestinationField::Output)))
     }
 
     pub(crate) fn is_definition(&self) -> bool {

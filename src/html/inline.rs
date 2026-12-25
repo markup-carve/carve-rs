@@ -598,11 +598,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             match self.hooked(n, false, Some(out), 0) {
                 Some(true) => return,
                 Some(false) => {}
-                None => {
-                    self.losses.push("extension-fallback-rendered");
-                    self.extension_loss_nodes
-                        .push((crate::resolve::order::addr(n), e.name.to_string()));
-                }
+                None => self.extension_loss(super::extension_loss::FALLBACK, n),
             }
             let wrapped = super::wraps_fallback(n);
             if wrapped {

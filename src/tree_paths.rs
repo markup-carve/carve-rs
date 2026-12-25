@@ -476,6 +476,7 @@ pub(crate) fn locate_losses(
         .chain(losses.profiles.iter().map(|loss| loss.site))
         .chain(losses.carriers.iter().filter_map(|loss| loss.site))
         .chain(losses.raws.iter().map(|loss| loss.site))
+        .chain(losses.extensions.iter().map(|loss| loss.site))
         .collect();
     let found = locate(
         nodes,
@@ -523,6 +524,7 @@ pub(crate) fn locate_losses(
             }
         }
     }
+    locate_extensions(&mut losses.extensions, &found, &file_of);
     for loss in &mut losses.carriers {
         let Some(located) = loss.site.and_then(|addr| found.get(&addr)) else {
             continue;
@@ -544,15 +546,35 @@ pub(crate) fn locate_losses(
     }
 }
 
+fn locate_extensions<'a>(
+    losses: &mut [crate::html::ExtensionLoss],
+    found: &HashMap<usize, Located<'_, 'a>>,
+    file_of: &impl Fn(&ast::Node<'a>) -> Option<String>,
+) {
+    for loss in losses {
+        match found.get(&loss.site).map(|located| &located.stand_in) {
+            None | Some(StandIn::Itself) => {}
+            Some(StandIn::Use { pos, file }) => {
+                loss.pos = *pos;
+                loss.file.clone_from(file);
+            }
+            Some(StandIn::Node(node)) => {
+                loss.pos = node.pos().copied();
+                loss.file = file_of(node);
+            }
+        }
+    }
+}
+
 pub(crate) fn render_paths(
     nodes: &[ast::Node<'_>],
     records: &TreeParts,
     files: Option<&crate::resolve::files::Files<'_>>,
 ) -> HashMap<usize, String> {
     let targets: std::collections::HashSet<usize> = records
-        .extension_nodes
+        .extensions
         .iter()
-        .map(|(target, _)| *target)
+        .map(|loss| loss.site)
         .chain(
             records
                 .destinations
