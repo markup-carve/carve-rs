@@ -8,6 +8,7 @@ use crate::api::extension::places::InPlace;
 
 use super::apparatus::{self as app, Body};
 use super::index_cost::{IndexCost, IndexFiles};
+use super::index_headings::IndexHeadings;
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::{
     Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, RenderOptions,
@@ -153,13 +154,15 @@ impl EngineTransform for Transform {
         let src_bytes = view.document().src_byte_length.unwrap_or(0);
         let mut budget = 1_000_000_i64.max(src_bytes.saturating_mul(8));
         let files = IndexFiles::read(&mut doc);
+        let keys = files.open_keys(entries.values().flat_map(|entry| &entry.display));
+        let headings = IndexHeadings::read(&mut doc, keys);
         let mut indexes = files.indexes();
         let mut claimed = false;
         app::walk(&mut doc, &mut |node| {
             if app::ty(node) != "directive" || node.get("kind").is_none_or(|kind| kind != "index") {
                 return true;
             }
-            let cost = IndexCost::new(&files, indexes.next().unwrap_or_default(), opts);
+            let cost = IndexCost::new(&files, &headings, indexes.next().unwrap_or_default(), opts);
             let Some(list) = index_list(&mut entries, &cost, &self.backref_label, &mut budget)
             else {
                 return false;
