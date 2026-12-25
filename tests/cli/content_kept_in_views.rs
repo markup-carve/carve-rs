@@ -124,39 +124,6 @@ fn an_index_entry_reads_abbreviations_in_the_file_of_the_index() {
 }
 
 #[test]
-fn a_profile_keeps_the_notes_that_never_had_a_reference() {
-    let input = "a\n\n[^x]: unused note [^y]\n\n[^y]: second\n";
-    let export = |to, input| run(&["render", "--to", to, "--profile", "article"], input);
-    assert_eq!(
-        export("markdown", input),
-        "a\n\n[^x]: unused note [^y]\n[^y]: second\n"
-    );
-    assert_eq!(
-        export("plain", input),
-        "a\n\n[^x]: unused note [y]\n[^y]: second\n"
-    );
-    // Notes that only name each other never had a reference in the text either.
-    let cycle = "a\n\n[^c]: one [^d]\n\n[^d]: two [^c]\n";
-    assert_eq!(
-        export("markdown", cycle),
-        "a\n\n[^c]: one [^d]\n[^d]: two [^c]\n"
-    );
-    // No export writes the named slots of an extension, so a reference there keeps no note and drops none.
-    let slot = r#"{"type":"document","astVersion":"3.0","extensions":[{"name":"x.y","version":"1.0.0","required":false,"slots":["s"]}],"children":[{"type":"block_extension","name":"x.y","version":"1.0.0","children":[],"slots":{"s":[{"type":"paragraph","children":[{"type":"footnote_ref","key":"a","namespace":"footnote"}]}]},"fallback":[{"type":"paragraph","children":[{"type":"text","value":"fb"}]}]},{"type":"footnote","key":"a","namespace":"footnote","children":[{"type":"paragraph","children":[{"type":"text","value":"note a"}]}]}]}"#;
-    let args = ["render", "--from-ast", "--to", "markdown"];
-    assert_eq!(
-        run(&[&args[..], &["--profile", "article"]].concat(), slot),
-        "fb\n\n[^a]: note a\n"
-    );
-    // The heading degrades with its reference, so its note is not written (C2-H-094).
-    let degraded = run(
-        &["render", "--to", "markdown", "--profile", "comment"],
-        "= a [^x]\n\n[^x]: note\n",
-    );
-    assert!(!degraded.contains("note"), "{degraded}");
-}
-
-#[test]
 fn a_profile_keeps_the_title_that_a_definition_gives() {
     let markdown = run(
         &["render", "--to", "markdown", "--profile", "comment"],

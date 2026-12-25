@@ -136,51 +136,14 @@ pub fn apply(
         owner: None,
         blocks_only: matches!(scope, Scope::Blocks),
     };
-    let reached = matches!(scope, Scope::Export(_)).then(|| reached_notes(document));
     filter.node(document, 0);
-    let keys: Vec<_> = filter.notes.iter().map(|(key, _)| key.clone()).collect();
-    let mut live = live_notes(filter.live, filter.notes);
-    // An export only drops a note whose references the profile removed.
-    if let Some(reached) = reached {
-        live.extend(keys.iter().filter(|key| !reached.contains(*key)).cloned());
-    }
+    let keys = filter.notes.iter().map(|(key, _)| key.clone()).collect();
+    let live = live_notes(filter.live, filter.notes);
     Applied {
         losses: written_losses(filter.losses, keys, &live),
         live_notes: Some(live),
         origins: filter.origins,
     }
-}
-
-/// The keys of the notes that a reference in the body of `document` reaches (C2-H-094).
-fn reached_notes(document: &Value) -> HashSet<String> {
-    let mut body = HashSet::new();
-    let mut notes: Vec<(String, Vec<String>)> = Vec::new();
-    let mut pending = vec![(document, None)];
-    while let Some((value, mut owner)) = pending.pop() {
-        let key = || sv(value, "key").unwrap_or("").to_string();
-        if ty(value) == "footnote" {
-            owner = Some(notes.len());
-            notes.push((key(), Vec::new()));
-        } else if ty(value) == "footnote_ref" {
-            match owner.and_then(|at: usize| notes.get_mut(at)) {
-                Some((_, refs)) => refs.push(key()),
-                None => {
-                    body.insert(key());
-                }
-            }
-        }
-        let items = value.as_array().into_iter().flatten();
-        // As the filter, this does not enter the named slots of an extension, which no export writes.
-        let node = value.as_object().filter(|map| map.contains_key("type"));
-        let fields = node.into_iter().flat_map(|map| map.values());
-        let below = items
-            .chain(fields)
-            .filter(|v| v.is_array() || v.is_object());
-        pending.extend(below.map(|child| (child, owner)));
-    }
-    // The stack gives the last definition first.
-    notes.reverse();
-    live_notes(body, notes)
 }
 
 /// Whether `profile` admits the block type `kind`, for a definition that stays in the filtered tree.
