@@ -82,7 +82,10 @@ fn a_heading_in_a_used_note_counts() {
         note("b", &"&".repeat(6001))
     );
     let own = format!("{}:index[[a][Some][^n]]\n\nINDEXES", note("n", "@"));
-    let defined = format!("{{$s}}: :index[[a][Some][^n]]\n\n{}INDEXES", note("n", "@"));
+    let copied = format!(
+        "{{$s}}: :index[[a][Some][^n]]\n\n{{{{ $s }}}}\n\n{}INDEXES",
+        note("n", "@")
+    );
     let unused_key = "[^n]: note\n\n  {#short}\n  = @\n\n:index[[a][@]]\n\nINDEXES";
     for (source, child) in [
         (&format!("x[^n]\n\n{used}"), CHILD),
@@ -90,7 +93,7 @@ fn a_heading_in_a_used_note_counts() {
         (&format!("x[^m]\n\n[^m]: y[^n]\n\n{used}"), CHILD),
         (&costliest, CHILD),
         (&own, ""),
-        (&defined, ""),
+        (&copied, ""),
         (&unused_key.to_string(), ""),
     ] {
         assert_bounded(render(source, child, RenderOptions::default()), source);
@@ -310,21 +313,18 @@ fn a_mark_that_no_snippet_copy_writes_names_only_the_note_of_its_file() {
         }
         all
     };
-    for (source, child, uses) in [
+    for (source, child) in [
         (
             format!("{{$s}}: :other[x[^n]]\n\n{long}{entry}"),
             String::new(),
-            1,
         ),
         (
             format!(":index[[a][Some]]\n\n{{$s}}: :index[[a][Some][^n]]\n\n{long}INDEXES"),
             String::new(),
-            2,
         ),
         (
             format!("x[^n]\n\n[^n]: own\n\n{{{{ c }}}}\n\n{entry}"),
             long.clone(),
-            1,
         ),
     ] {
         let mut host = Carve::new();
@@ -332,6 +332,6 @@ fn a_mark_that_no_snippet_copy_writes_names_only_the_note_of_its_file() {
         host.register_extension(Extension::new(declaration).with_transform(Edit(unplaced)))
             .unwrap();
         let (_, links) = render_with(host, &source, &child, RenderOptions::default());
-        assert_eq!(links, uses * INDEXES, "{source}");
+        assert_eq!(links, INDEXES, "{source}");
     }
 }

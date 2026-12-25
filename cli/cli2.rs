@@ -3,13 +3,15 @@ use crate::api::{
     self, Carve, Entry, FormatOptions, ImportOptions, LintOptions, RenderOptions, WriteOptions,
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 
 #[path = "cli2_parts/fence_options_fix.rs"]
 mod fence_options_fix;
+#[path = "cli2_parts/fix_pass.rs"]
+mod fix_pass;
 #[path = "lint_llms.rs"]
 mod lint_llms;
 #[path = "cli2_parts/semantic_fix.rs"]

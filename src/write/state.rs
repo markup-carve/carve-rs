@@ -724,6 +724,10 @@ pub fn lose_at<'v>(
     at: Option<usize>,
 ) {
     let node: V<'v> = node.into();
+    // C2-W-117: the line end that a stand-in is read for is a loss of its own.
+    if w.sources.read_ends.contains(&id(node)) {
+        return;
+    }
     // A field the node does not have is reported at the node.
     let place = field.filter(|f| node.get(f).is_some());
     // A slot that lost its blocks stays. Any other lost node is not written, and none of its fields is.

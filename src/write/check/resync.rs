@@ -173,15 +173,22 @@ fn spelled_at(c: &Check<'_>, offset: usize, spelled: &str) -> bool {
 
 /// A paragraph can drop leading indentation of one supplied text while its
 /// surviving suffix joins the next node. Resume behind the surviving suffix.
+/// Behind a break nothing of a blank text survives, whatever node follows it.
 pub(super) fn step_over_lost_text(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) -> bool {
     let (Some(&expected), Some(actual)) = (es.get(at.i), as_.get(at.j)) else {
         return false;
     };
-    if kind(expected) != NodeKind::Text || kind(actual) != NodeKind::Text || at.vi != 0 {
+    if kind(expected) != NodeKind::Text || at.vi != 0 {
         return false;
     }
     let value = text(expected);
     let kept = value.trim_start_matches([' ', '\t']);
+    if kind(actual) != NodeKind::Text {
+        let starts_line = at.i == 0 || is_break(es.get(at.i - 1).copied());
+        let lost = starts_line && kept.is_empty() && at.aj == 0;
+        at.i += usize::from(lost);
+        return lost;
+    }
     if kept.len() == value.len()
         || !text(actual)
             .get(at.aj..)
