@@ -44,6 +44,10 @@ pub(super) struct ReadForms<'t> {
 
 /// Reports `list` where no term opens it, and each entry that is read as a line of a paragraph.
 pub(super) fn lose_unread_entries<'t>(w: &mut Writer<'t>, list: N<'t>) {
+    // Each list of a parse reads back.
+    if w.origin == super::Origin::Format || keeps_entries(list) {
+        return;
+    }
     let form = form(w, list);
     if !is_opened(list) {
         w.read_forms.unread.insert(id(list));
@@ -102,10 +106,11 @@ fn is_opened(list: N<'_>) -> bool {
 
 /// Whether every entry of `list` opens in it and stays whole.
 fn keeps_entries(list: N<'_>) -> bool {
-    is_opened(list)
-        && written_entries(list)
-            .filter(|entry| !is_comment(*entry))
-            .all(|entry| !(is_unformed(entry) || is_term(entry) && holds_blank_line(entry)))
+    let mut entries = written_entries(list)
+        .filter(|entry| !is_comment(*entry))
+        .peekable();
+    entries.peek().is_some_and(|first| is_term(*first))
+        && entries.all(|entry| !(is_unformed(entry) || is_term(entry) && holds_blank_line(entry)))
 }
 
 fn holds_blank_line(leaf: N<'_>) -> bool {
@@ -119,11 +124,11 @@ fn holds_blank_line(leaf: N<'_>) -> bool {
 }
 
 /// Whether the first of `nodes` that writes anything is a soft break, so nothing stands before the line ending.
-fn starts_blank(nodes: &[N<'_>]) -> bool {
+fn starts_blank<'t>(nodes: impl IntoIterator<Item = N<'t>>) -> bool {
     nodes
-        .iter()
-        .find(|node| !invisible_text(**node))
-        .is_some_and(|first| kind(*first) == NodeKind::SoftBreak)
+        .into_iter()
+        .find(|node| !invisible_text(*node))
+        .is_some_and(|first| kind(first) == NodeKind::SoftBreak)
 }
 
 /// The blocks that the writer writes of `entry`: a paragraph without children and an empty heading are left out.
@@ -139,12 +144,12 @@ fn written_blocks(entry: N<'_>) -> impl Iterator<Item = N<'_>> {
 /// Whether nothing stands on the line of the marker of `entry`, which opens an entry only with content.
 fn is_unformed(entry: N<'_>) -> bool {
     if is_term(entry) {
-        return starts_blank(&inlines(entry));
+        return starts_blank(children(entry));
     }
     written_blocks(entry).next().is_none_or(|first| {
         kind(first) == NodeKind::Paragraph
+            && (starts_blank(children(first)) || is_blank_content(children(first)))
             && plain_block(first).is_empty()
-            && (is_blank_content(children(first)) || starts_blank(&inlines(first)))
     })
 }
 
@@ -387,7 +392,7 @@ impl<'t> EntryReader<'t> {
         let mut parts = blank_line_parts(&content);
         let written = parts.remove(0);
         let mark = if is_term(entry) { "::" } else { ":" };
-        let pad = if written.is_empty() || starts_blank(&written) {
+        let pad = if written.is_empty() || starts_blank(written.iter().copied()) {
             ""
         } else {
             " "

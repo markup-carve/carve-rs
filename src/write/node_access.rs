@@ -36,6 +36,7 @@ pub fn s<'t>(n: impl Into<V<'t>>, field: &str) -> Option<&'t str> {
     }
 }
 
+#[inline]
 pub fn text<'t>(n: impl Into<V<'t>>) -> &'t str {
     let n: V<'t> = n.into();
     match n {
