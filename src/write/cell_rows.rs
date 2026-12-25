@@ -3,10 +3,10 @@
 
 use super::Writer;
 use super::flatten::is_mark;
-use super::grammar::LINE_COMMENT;
+use super::grammar::{LINE_COMMENT, fragment_key};
 use super::inline::{is_line_comment, written_breaks};
-use super::node::{N, children, for_each_slot, id, kind, list, s, text};
-use super::state::{lose, lose_at};
+use super::node::{N, children, for_each_slot, id, int, kind, list, s, text};
+use super::state::{Wrap, content_order, lose, lose_at};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 
@@ -17,6 +17,109 @@ pub struct CellRows {
     pub recorded: bool,
     /// Two lines of the content stand in one row, where the break between them is a space.
     pub joined: bool,
+}
+
+/// For each fragment of `cell` behind the first, in content order, its continuation row and
+/// covered column as the record gives them (C2-W-067). C2-L-006: a wrap past the continuation
+/// rows of its row or the columns of its cell, or not behind the one before it in the order the
+/// reader joins fragments (C2-B-184), contradicts the record.
+fn fragment_places(
+    w: &Writer<'_>,
+    row: V<'_>,
+    cell: V<'_>,
+    count: usize,
+) -> Option<Vec<(i64, i64)>> {
+    let wraps = w.fact(cell)?.wraps.as_ref()?;
+    if wraps.len() != count {
+        return None;
+    }
+    wrap_places(w, row, cell, wraps)
+}
+
+fn wrap_places(w: &Writer<'_>, row: V<'_>, cell: V<'_>, wraps: &[Wrap]) -> Option<Vec<(i64, i64)>> {
+    let below = w.fact(row).and_then(|f| f.continuation_lines).unwrap_or(0);
+    let columns = int(cell, "colspan").unwrap_or(1);
+    let mut places: Vec<(i64, i64)> = Vec::with_capacity(wraps.len());
+    for wrap in content_order(wraps).iter() {
+        let (line, col) = (wrap.line, wrap.col.unwrap_or(0));
+        let (last_line, last_col) = places.last().copied().unwrap_or((0, 0));
+        if wrap.row.unwrap_or(0) != 0
+            || line < 1
+            || line > below
+            || col < 0
+            || col >= columns
+            || fragment_key(0, col, line) <= fragment_key(0, last_col, last_line)
+        {
+            return None;
+        }
+        places.push((line, col));
+    }
+    Some(places)
+}
+
+/// C2-W-059: the places of the `count` fragments behind the first where an edit added hard breaks to a cell whose
+/// recorded rows end its line comments. Each fragment takes the next row, so a comment still ends at its record.
+fn comment_places(
+    w: &Writer<'_>,
+    row: V<'_>,
+    cell: V<'_>,
+    count: usize,
+) -> Option<Vec<(i64, i64)>> {
+    let wraps = w.fact(cell)?.wraps.as_ref()?;
+    let mut content = children(cell).iter().flat_map(children);
+    if wraps.is_empty() || wraps.len() >= count || !content.any(is_line_comment) {
+        return None;
+    }
+    let places = wrap_places(w, row, cell, wraps)?;
+    let own = places.iter().all(|&(_, col)| col == 0);
+    own.then(|| (1..).zip(std::iter::repeat_n(0, count)).collect())
+}
+
+/// The places of `parts`, the lines of `cell`, behind the first, or `None` where the record does not fit. With a `soft`
+/// break only the record as it stands does, since the line behind that break starts no row.
+pub(super) fn recorded_places(
+    w: &Writer<'_>,
+    (row, cell): (V<'_>, V<'_>),
+    parts: &mut Vec<String>,
+    soft: bool,
+) -> Option<Vec<(i64, i64)>> {
+    let below = parts.len().checked_sub(1).filter(|below| *below > 0)?;
+    let recorded = fragment_places(w, row, cell, below);
+    if recorded.is_some() || soft {
+        return recorded;
+    }
+    let mut places = comment_places(w, row, cell, below)?;
+    for part in parts.iter_mut().skip(1) {
+        *part = part.trim_start_matches([' ', '\t']).to_owned();
+    }
+    // C2-I-102: without content behind it a break ends the cell.
+    if parts.pop_if(|last| last.is_empty()).is_some() {
+        places.pop();
+        if let Some(end) = parts.last_mut() {
+            end.push(' ');
+        }
+    }
+    Some(places)
+}
+
+/// The line of each of the `count` fragments of `cell` in its row, or `None` where no record fits.
+pub(super) fn fragment_lines(
+    w: &Writer<'_>,
+    row: V<'_>,
+    cell: V<'_>,
+    count: usize,
+) -> Option<Vec<usize>> {
+    let places = fragment_places(
+        w,
+        row,
+        cell,
+        count.checked_sub(1).filter(|below| *below > 0)?,
+    )?;
+    let below = places.into_iter().map(|(line, _)| usize::try_from(line));
+    std::iter::once(Ok(0))
+        .chain(below)
+        .collect::<Result<_, _>>()
+        .ok()
 }
 
 /// C2-W-067: notes the hard breaks of `cell` that stand inside a form that no row crosses. The marks around any other

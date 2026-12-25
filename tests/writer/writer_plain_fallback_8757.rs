@@ -1,6 +1,6 @@
 //! C2-W-088, carve#8757: the plain fallback repairs every leaf block, title and caption that did not read back.
 
-use crate::written_source::is_loss;
+use crate::written_source::{is_loss, written_as};
 use carve::api::{self, Carve, FormatOptions, ParseOptions, TreeReadOptions, WriteOptions};
 use serde_json::{Value, json};
 
@@ -122,6 +122,40 @@ fn a_smart_quote_in_an_attribute_shape_is_kept() {
         let (written, losses) = write(source);
         assert_eq!(losses, Vec::<String>::new(), "{source:?} -> {written:?}");
         assert_eq!(format(&written), written, "{source:?}");
+    }
+}
+
+#[test]
+fn a_smart_quote_keeps_its_spelling_in_every_slot() {
+    for source in [
+        "| {k=\\\"{\"}^[%%[^][] | b |\n",
+        "| {k=\\\"{\"}`a`^[%%[^][] |\n",
+        "| a |\n^ {k=\\\"{\"}^[%%[^][]\n",
+        "= {k=\\\"{\"}^[%%[^][]\n",
+        "| \\<name> | {k=\\\"{\"}^[%%[^][] |\n",
+    ] {
+        let (written, losses) = write(source);
+        assert_eq!(losses, Vec::<String>::new(), "{source:?} -> {written:?}");
+        assert_eq!(written_as(&written, source), source);
+        assert_eq!(format(&written), written, "{source:?}");
+    }
+}
+
+/// C2-W-124: the lost attribute of the quote does not hide that the quote itself is lost.
+#[test]
+fn a_smart_quote_with_a_lost_attribute_is_kept() {
+    for source in ["= {k=\\\"{\"}^[%%[^][]\n", "{k=\\\"{\"}\n"] {
+        let parsed = api::parse(source, &ParseOptions::default()).expect("a parse");
+        let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed)).expect("a tree");
+        let quote = &mut tree["children"][0]["children"][1];
+        assert_eq!(quote["type"], "smart_punctuation");
+        quote["attrs"] = json!({"keyValues": [["x", "y"]]});
+        let lost = vec!["/children/0/children/1/attrs".to_owned()];
+        let (written, losses) = write_tree(&tree.to_string());
+        assert_eq!(
+            (written_as(&written, source), losses),
+            (source.to_owned(), lost)
+        );
     }
 }
 

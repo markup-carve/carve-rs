@@ -1,9 +1,9 @@
 //! C2-W-088: backticks of one table cell that pair with those of the next, although each cell reads back alone.
 
+use super::super::cell_rows::fragment_lines;
 use super::super::inline::code_span;
 use super::super::node::{N, children, id, kind, s, text};
 use super::super::state::Writer;
-use super::super::table::fragment_lines;
 use crate::ast::NodeKind;
 use crate::write::grammar::byte;
 use std::collections::{BTreeMap, HashSet};
