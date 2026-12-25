@@ -11,8 +11,8 @@ use super::super::state::Writer;
 use super::{
     Check, Cursor, RepairProcedure, after_text_node, compare_inline, construct_start,
     differing_field, ended_early, escape_at, escape_opener, is_compared, is_escaped, mark,
-    match_characters, opener_shift, parse_ends_in_text, reads_into_closer, repair_comment_closer,
-    repairs_inside, respell, same_value, stage_b_table, text_at,
+    match_characters, parse_ends_in_text, reads_into_closer, repair_comment_closer, repairs_inside,
+    respell, same_value, stage_b_table, text_at,
 };
 use crate::ast::NodeKind;
 use crate::hash::AddrMap;
@@ -342,9 +342,6 @@ pub(super) fn skip_construct<'t>(
     };
     let from = construct_start(e, es, at, a, owner);
     let spelled = spelled_end(w, e, from, end - start, c.flags);
-    if !quoted {
-        record_capped(c, e, at.vi, spelled, opener_shift(a));
-    }
     let Some(stop) = spelled else {
         return false;
     };
@@ -357,40 +354,6 @@ pub(super) fn skip_construct<'t>(
     true
 }
 
-/// C2-I-118: a `[` construct the parse read over text, recorded with the end of the construct in the text
-/// (the end of the text where it runs past it) for [`escape_capped_run`].
-pub(super) fn record_capped<'t>(
-    c: &mut Check<'t>,
-    e: N<'t>,
-    from: usize,
-    end: Option<usize>,
-    shift: usize,
-) {
-    let b = text(e).as_bytes();
-    let mut at = from;
-    while matches!(b.get(at), Some(b' ' | b'\t')) {
-        at += 1;
-    }
-    at += shift;
-    let marked = c.marks.get(&id(e)).and_then(|m| m.get(&at)) == Some(&true);
-    if b.get(at) == Some(&byte::LBRACKET) && marked {
-        c.capped.push((e, at, end.unwrap_or(b.len())));
-    }
-}
-
-/// C2-I-118: a bracket construct the tree does not hold may open on the last bracket a capped reader pushed and run
-/// past its text, so its opener is recorded with the end of the text (carve-rs#5816).
-pub(super) fn record_unheld_capped<'t>(c: &mut Check<'t>, e: N<'t>, opener: usize) {
-    if text(e).as_bytes().get(opener) == Some(&byte::LBRACKET) {
-        c.capped.push((e, opener, text(e).len()));
-    }
-}
-
-/// C2-I-118: past the depth cap the reader pushes no more openers and reads the brackets behind them as text, so
-/// a construct opens on the last bracket it pushed. Its escape frees one entry and the next round reads the same
-/// construct one bracket later. Where the escape of such an opener is all a round asks, the escapes of every bare
-/// `[` of the text up to the end of the construct are placed at once, returned in the order the rounds would place
-/// them; the rounds' end trims them back (`trim_capped_runs`).
 pub(super) fn reads_on(node: V<'_>, next: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Link | NodeKind::Image => {

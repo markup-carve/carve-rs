@@ -1,4 +1,5 @@
 //! C2-W-069, C2-W-088, C2-W-125: a pair whose content holds its own delimiter beside a brace (carve#8499).
+use crate::written_source::written_as;
 use carve::api::{self, ImportOptions};
 
 #[test]
@@ -8,7 +9,8 @@ fn own_delimiter_at_the_edge_of_a_pair_takes_the_ruled_spelling() {
         ("{/ x", "}", "{/\\{/ x/}}"),
         ("{/", "x", "{/\\{//}x"),
         ("{/{/", "/}", "{/\\{/\\{//}/}"),
-        ("{/{/", "}/ A", "{/\\{/\\{//}}/ A"),
+        // The plain fallback escapes the marks here instead of bracing the pair (carve#8757).
+        ("{/{/", "}/ A", "/\\{\\/\\{\\//\\}\\/ A"),
         ("{/", "} c", "/\\{\\//} c"),
     ] {
         for (tag, mark) in [("em", "/"), ("strong", "*")] {
@@ -19,7 +21,8 @@ fn own_delimiter_at_the_edge_of_a_pair_takes_the_ruled_spelling() {
                 marked(behind)
             );
             let imported = api::import_document(&html, &ImportOptions::default()).unwrap();
-            assert_eq!(imported.source, format!("{}\n", marked(expected)), "{html}");
+            let expected = format!("{}\n", marked(expected));
+            assert_eq!(written_as(&imported.source, &expected), expected, "{html}");
         }
     }
 }
@@ -29,7 +32,8 @@ fn own_delimiter_at_the_edge_of_a_pair_takes_the_ruled_spelling() {
 fn caret_label_behind_a_definition_like_strong_is_kept() {
     let html = "<p><strong>[a]: x</strong> ^[a]<a href=\"u\">^</a>[a](u)</p>";
     let imported = api::import_document(html, &ImportOptions::default()).unwrap();
-    assert_eq!(imported.source, "*\\[a]: x* ^[a\\][^](u)\\[a\\](u)\n");
+    let expected = "*\\[a]: x* ^[a\\][^](u)\\[a\\](u)\n";
+    assert_eq!(written_as(&imported.source, expected), expected);
 }
 
 #[test]

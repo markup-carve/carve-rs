@@ -107,7 +107,7 @@ fn check<'t>(
 }
 
 /// Whether a byte can start one of the marks of [`PairRule::ALL`]; a run without one holds no pair.
-pub(super) fn is_mark_byte(b: u8) -> bool {
+fn is_mark_byte(b: u8) -> bool {
     PAIR_MARKS.has(b)
 }
 
@@ -566,14 +566,6 @@ fn walk<'t>(
 /// Whether a text node below `value` can ask for an escape.
 pub(super) fn json_has_mark_text(value: &serde_json::Value) -> bool {
     crate::view::json_any_text(value, &marked_text)
-}
-
-pub(super) fn asked<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize)> {
-    requests(w, group, false)
-        .select(w, Round(1))
-        .into_iter()
-        .map(|(node, TextOffset(at))| (node, at))
-        .collect()
 }
 
 #[derive(Default)]

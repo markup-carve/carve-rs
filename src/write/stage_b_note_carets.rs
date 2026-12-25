@@ -204,7 +204,7 @@ impl<'t> StageB<'_, 't, '_> {
     }
 }
 
-/// C2-W-125 case eight: an escaped note opener lets a pair behind it read as a footnote. Where every rescue lost a node
+/// C2-W-125 case eight: an escaped note opener lets a pair behind it read as a footnote. Where every step lost a node
 /// so, the group is written once more with the openers bare. True where it reads back; the caller takes the losses of
 /// the group back.
 pub(in crate::write) fn keep_lost_pairs<'t>(
@@ -236,7 +236,7 @@ pub(in crate::write) fn keep_lost_pairs<'t>(
         try_authored: false,
         source: None,
         equal: false,
-        rescue: false,
+        repeated: false,
     };
     let mut stage = StageB {
         reported,

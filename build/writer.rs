@@ -45,9 +45,13 @@ impl Grammar {
     }
 
     fn character(&mut self, name: &str, value: &str) {
-        let c = ascii(value);
         self.byte(name, value);
-        let _ = writeln!(self.chars, "pub const {name}: char = {:?};", char::from(c));
+        self.char_only(name, value);
+    }
+
+    fn char_only(&mut self, name: &str, value: &str) {
+        let c = char::from(ascii(value));
+        let _ = writeln!(self.chars, "pub const {name}: char = {c:?};");
     }
 
     fn byte(&mut self, name: &str, value: &str) {

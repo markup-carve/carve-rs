@@ -198,9 +198,9 @@ pub(super) fn step_over_lost_text(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) -
     true
 }
 
-/// C2-W-088, a round of the kind rescue: the comparison goes on behind the first break of the run at whose line the
+/// A repeated sign round: the comparison goes on behind the first break of the run at whose line the
 /// parse holds a break of the run too, so that both start the same line again (carve#7899).
-pub(super) fn resync_rescue_line<'t>(
+pub(super) fn resync_repeated_line<'t>(
     w: &mut Writer<'t>,
     flags: u32,
     es: &[N<'t>],

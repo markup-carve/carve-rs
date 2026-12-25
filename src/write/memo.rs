@@ -376,7 +376,6 @@ impl<'t> GroupMemo<'t> {
     pub fn keep(&mut self, w: &Writer<'t>, p: Pending<'t>, end: usize, from: usize) {
         if end != from + 1
             || w.work_chars > w.work_limit.min(w.work_cap)
-            || !w.capped_runs.is_empty()
             || p.ids.iter().any(|n| w.caption_parts.contains_key(n))
         {
             return;

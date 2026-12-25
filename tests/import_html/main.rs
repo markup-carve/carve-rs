@@ -47,3 +47,5 @@ mod shared_fixtures;
 mod paste_adapters_6273;
 
 mod paste_spec_6273;
+#[path = "../support/written_source.rs"]
+mod written_source;

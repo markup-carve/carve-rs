@@ -2,21 +2,21 @@
 
 use super::check::Check;
 use super::node::{N, children, id, text};
-use super::state::{WaitingRescues, Writer};
+use super::state::{WaitingSteps, Writer};
 use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
-    group_end, group_source, pairs, reads_as, refuse_repair, reset_lines,
+    group_end, group_source, reads_as, refuse_repair, reset_lines,
 };
 use crate::ast::NodeKind;
 use crate::view::Arr;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
-use rescues::{RescueSeed, depth_rescue, kind_rescue_now_or_later, quote_rescue};
+use plain::Outcome;
 use std::collections::{HashMap, HashSet};
 
-pub(super) use late::{LateRescue, late_rescue};
+pub(super) use late::{LateNote, late_note};
 pub(super) use note_carets::keep_lost_pairs;
-pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
+pub(super) use plain::PlainFallback;
 pub(super) use signs::{joined_head, spell_joined_signs};
 
 #[path = "stage_b_alts.rs"]
@@ -25,20 +25,16 @@ mod alts;
 mod backticks;
 #[path = "stage_b_brackets.rs"]
 mod brackets;
-#[path = "stage_b_cap_openers.rs"]
-mod cap_openers;
-#[path = "stage_b_capped.rs"]
-mod capped;
 #[path = "stage_b_choices.rs"]
 mod choices;
-#[path = "stage_b_crowded.rs"]
-mod crowded;
 #[path = "stage_b_first_line.rs"]
 mod first_line;
 #[path = "stage_b_forest.rs"]
 mod forest;
 #[path = "stage_b_late.rs"]
 mod late;
+#[path = "stage_b_lone_blocks.rs"]
+mod lone_blocks;
 #[path = "stage_b_losses.rs"]
 mod losses;
 #[path = "stage_b_restart.rs"]
@@ -46,26 +42,22 @@ mod restart;
 use restart::Restart;
 #[path = "stage_b_note_carets.rs"]
 mod note_carets;
+#[path = "stage_b_note_form.rs"]
+mod note_form;
 #[path = "stage_b_notes.rs"]
 mod notes;
+#[path = "stage_b_plain.rs"]
+mod plain;
 #[path = "stage_b_prune.rs"]
 mod prune;
-#[path = "stage_b_rescues.rs"]
-mod rescues;
-#[path = "stage_b_scan.rs"]
-mod scan;
 #[path = "stage_b_siblings.rs"]
 mod siblings;
 #[path = "stage_b_signs.rs"]
 mod signs;
-#[path = "stage_b_stride.rs"]
-mod stride;
 #[path = "table_cert.rs"]
 mod table_cert;
-#[path = "stage_b_walk.rs"]
-mod walk;
 use losses::report_losses;
-use siblings::{authored_backticks, repair_before_siblings};
+use siblings::repair_before_siblings;
 
 pub(super) fn repair_group<'t>(
     w: &mut Writer<'t>,
@@ -100,7 +92,7 @@ fn repair_group_stage_b<'t>(
     w.kind_escapes = true;
     w.closer_kinds = false;
     w.report_behind = true;
-    w.waiting = WaitingRescues::default();
+    w.waiting = WaitingSteps::default();
     let end = group_end(w, children(doc), from);
     let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
     let round = Round {
@@ -110,7 +102,7 @@ fn repair_group_stage_b<'t>(
         try_authored: false,
         source: None,
         equal: false,
-        rescue: false,
+        repeated: false,
     };
     StageB {
         reported: w.sp.losses.len(),
@@ -309,25 +301,8 @@ impl<'t> StageB<'_, 't, '_> {
         }
         // A proposed bulk opener escape can expose a closer of its enclosing pair. That closer belongs to the
         // bulk candidate under C2-W-088, before an authored-source fallback can keep the earlier spelling.
-        let freed: Vec<_> = verified
-            .escapes
-            .iter()
-            .copied()
-            .filter(|(node, at)| verified.closers.contains(&(id(*node), *at)))
-            .collect();
-        if !freed.is_empty() && self.exposes_closers(&freed) {
-            for &(node, at) in &freed {
-                self.w.add_escape(node, at);
-            }
-            self.write();
-            if !self.may_parse() {
-                return;
-            }
-            verified = self.compare();
-            if self.round.equal {
-                self.prune_verified_carets(&freed);
-                return;
-            }
+        if self.exposed_closers_read_back(&verified) {
+            return;
         }
         // A kind in the candidate can repair its dependent closer.
         if !verified.constructs.is_empty() {
@@ -336,6 +311,27 @@ impl<'t> StageB<'_, 't, '_> {
             super::check::drop_dependent_trials(&mut verified);
         }
         self.fallback(bare, &verified, choices, &original, losses);
+    }
+
+    fn exposed_closers_read_back(&mut self, verified: &Check<'t>) -> bool {
+        let freed: Vec<_> = (verified.escapes.iter().copied())
+            .filter(|(node, at)| verified.closers.contains(&(id(*node), *at)))
+            .collect();
+        if freed.is_empty() || !self.exposes_closers(&freed) {
+            return false;
+        }
+        for &(node, at) in &freed {
+            self.w.add_escape(node, at);
+        }
+        self.write();
+        if !self.may_parse() {
+            return true;
+        }
+        self.compare();
+        if self.round.equal {
+            self.prune_verified_carets(&freed);
+        }
+        self.round.equal
     }
 
     /// C2-W-088: a closer exposed by escaping a potential opener earlier in
@@ -414,8 +410,9 @@ impl<'t> StageB<'_, 't, '_> {
         original: &SavedGroup<'t>,
         losses: usize,
     ) {
-        let bulk = SavedGroup::new(self.w, self.group);
-        let bulk_losses = self.w.sp.losses.len();
+        if self.settle_note_form() {
+            return;
+        }
         original.clone().restore(self.w, losses, self.group);
         self.apply_fallback(verified, choices);
         self.write();
@@ -427,20 +424,10 @@ impl<'t> StageB<'_, 't, '_> {
             self.prune_verified_carets(&verified.escapes);
             return;
         }
-        if self.quote_or_depth_rescue(&fallback, &bulk, bulk_losses) {
+        if self.plain_fallback(&fallback, verified) {
             return;
         }
-        let collapsed = collapsed_reference_texts(self.group);
-        let repairs = self.verified_repairs(verified, &collapsed);
-        let mut seed = RescueSeed::new([bare, verified, &fallback], &choices.reported, repairs);
-        let at = (self.doc, self.group, self.first);
-        seed.collect_dash_repairs(self.group);
-        seed.heads = signs::head_repairs(self.w, self.group);
-        if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
-            self.prune_verified_carets(&fallback.escapes);
-            return;
-        }
-        if self.rescue_now_or_later(original, &fallback.escapes) {
+        if self.note_now_or_later(original) {
             return;
         }
         report_losses(
@@ -455,83 +442,16 @@ impl<'t> StageB<'_, 't, '_> {
         self.prune_dollar_escapes();
     }
 
-    fn quote_or_depth_rescue(
-        &mut self,
-        fallback: &Check<'t>,
-        bulk: &SavedGroup<'t>,
-        losses: usize,
-    ) -> bool {
-        let (doc, group, first) = (self.doc, self.group, self.first);
-        quote_rescue(self.w, doc, group, first, &mut self.round, fallback)
-            || depth_rescue(self.w, doc, group, first, &mut self.round, bulk, losses)
-    }
-
-    /// Combine a pair opener with the repairs the failed fallback parse
-    /// requested, then keep the candidate only when it reads back.
-    fn pair_rescue(&mut self, requested: &[(N<'t>, usize)]) -> bool {
-        // A root paragraph can keep authored quote markers as literal text.
-        // Only container blocks need the pair repair after marker rewriting.
-        if self.group.len() == 1
-            && self
-                .group
-                .first()
-                .is_some_and(|node| kind(node) == NodeKind::Paragraph)
-        {
+    /// The plain fallback of C2-W-088, or its state for after the authored-block fallback. True where the group is
+    /// settled here.
+    fn plain_fallback(&mut self, failed: &Check<'t>, bulk: &Check<'t>) -> bool {
+        let plain = PlainFallback::new(self.w, self.group, failed, bulk);
+        if self.w.authored.is_some() || self.w.facts.is_some() {
+            self.w.waiting.plain = plain;
             return false;
         }
-        let asked = pairs::asked(self.w, self.group);
-        // A provisional kind repair must not preempt authored leaf
-        // recovery when the source already spells the literal ticks.
-        // Multiline containers still need marker repairs after the
-        // continuation prefixes change.
-        if self.w.lines.len() == 1
-            && asked
-                .iter()
-                .any(|(node, _)| !authored_backticks(self.w, *node).is_empty())
-        {
-            return false;
-        }
-        if asked.is_empty() {
-            return false;
-        }
-        let saved = SavedGroup::new(self.w, self.group);
-        let losses = self.w.sp.losses.len();
-        for (node, at) in asked.iter().chain(requested) {
-            self.w.add_escape(*node, *at);
-        }
-        let mut scanned = HashSet::new();
-        for (node, _) in &asked {
-            if !scanned.insert(id(*node)) {
-                continue;
-            }
-            let source = text(*node);
-            for at in authored_backticks(self.w, *node) {
-                self.w.add_escape(*node, at);
-            }
-            for (at, _) in source.match_indices(ch::TICK) {
-                if source
-                    .as_bytes()
-                    .get(at.wrapping_sub(1))
-                    .is_some_and(|&byte| pairs::is_mark_byte(byte))
-                {
-                    self.w.add_escape(*node, at);
-                }
-            }
-        }
-        self.write();
-        if !self.may_parse() {
-            saved.restore(self.w, losses, self.group);
-            // C2-W-133: the refusal is reported, also where the earlier spelling stays.
-            if let Some(node) = self.group.first() {
-                refuse_repair(self.w, node);
-            }
-            return false;
-        }
-        let _ = self.compare();
-        if !self.round.equal {
-            saved.restore(self.w, losses, self.group);
-        }
-        self.round.equal
+        let at = (self.doc, self.group, self.first);
+        plain.is_some_and(|plain| plain.run(self.w, at, &mut self.round) != Outcome::Failed)
     }
 }
 
@@ -764,7 +684,7 @@ fn apply_candidate(w: &mut Writer<'_>, check: &Check<'_>) {
     }
     for (node, at) in &check.escapes {
         // C2-W-088: a speculative brace or caret outside the repair rows belongs
-        // to kind rescue, after the authored block has had its turn.
+        // to the plain fallback, after the authored block has had its turn.
         if w.authored.is_some()
             && check.rowless_trials.contains(&(id(*node), *at))
             && matches!(
@@ -789,7 +709,7 @@ pub(super) fn may_parse(w: &mut Writer<'_>, group: Arr<'_>, first: bool) -> bool
 }
 
 /// C2-W-133: whether the work budget still covers a parse of the written group.
-fn fits_budget(w: &Writer<'_>, first: bool) -> bool {
+pub(super) fn fits_budget(w: &Writer<'_>, first: bool) -> bool {
     let charge = usize::from(!first) + w.lines.iter().map(|line| line.len() + 1).sum::<usize>();
     budget_covers(w, charge)
 }

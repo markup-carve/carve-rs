@@ -103,3 +103,5 @@ mod djot_tight_paragraph_attributes_5306;
 mod djot_unresolved_nested_label_5414;
 mod djot_unresolved_nul_heading_7231;
 mod djot_word_after_strong_5149;
+#[path = "../support/written_source.rs"]
+mod written_source;

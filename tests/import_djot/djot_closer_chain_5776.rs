@@ -1,4 +1,5 @@
 //! A kind rescue round escapes every later closer of a chain in one text node (carve#8014, carve-rs#5776).
+use crate::written_source::written_as;
 use carve::api::{Carve, ImportFormat, ImportOptions};
 use std::time::{Duration, Instant};
 
@@ -13,17 +14,21 @@ fn chain(n: usize) -> String {
     format!("^{{^{}^\n", "^}".repeat(n))
 }
 
+fn check(written: &str, expected: &str) {
+    assert_eq!(written_as(written, expected), expected);
+}
+
 #[test]
 fn every_closer_of_the_chain_is_escaped() {
-    assert_eq!(source(&chain(8)), "{^{^\\^}^}\\^}\\^}\\^}\\^}\\^}\\^}^}\n");
+    check(&source(&chain(8)), "{^{^\\^}^}\\^}\\^}\\^}\\^}\\^}\\^}^}\n");
 }
 
 #[test]
 fn an_intermediate_round_adds_no_escape() {
     // Ruled in carve#8014: the later `{^` keeps its bare caret, which the closed-early state used to ask for.
-    assert_eq!(
-        source("- ,^{^^}w^}w^}^}\\^}^}w^}{^w^\\{^\n"),
-        "- ,{^{^\\^}w^}w\\^}\\^}\\^}\\^}w\\^}\\{^w^}\\{^\n"
+    check(
+        &source("- ,^{^^}w^}w^}^}\\^}^}w^}{^w^\\{^\n"),
+        "- ,{^{^\\^}w^}w\\^}\\^}\\^}\\^}w\\^}\\{^w^}\\{^\n",
     );
 }
 

@@ -124,11 +124,11 @@ fn a_link_the_repair_rows_lose_beside_a_text_note_is_kept() {
     for (source, expected) in [
         (
             "^[a\\] [^][] ^[x [^](u) [^a[b]]\n",
-            "^[a\\] [^][] ^[x [\\^](u) [^a[b]\\]\n",
+            "^[a\\] [^][] ^[x [^](u) [^a[b]\\]\n",
         ),
         (
             "{^[a]\\[^[\\] [\\^a](u) [^][]\n",
-            "\\{^[a\\]\\[^[] [^a](u) [^][]\n",
+            "{^[a\\]\\[^[\\] [\\^a](u) [^][]\n",
         ),
     ] {
         let tree = Carve::new()

@@ -19,7 +19,7 @@ pub(super) struct GroupReads<'s> {
 }
 
 impl<'s> GroupReads<'s> {
-    fn round(self) -> Round<'s> {
+    pub(super) const fn round(self) -> Round<'s> {
         Round {
             chunks: self.kept,
             reads: self.reads,
@@ -27,7 +27,7 @@ impl<'s> GroupReads<'s> {
             try_authored: false,
             source: None,
             equal: false,
-            rescue: false,
+            repeated: false,
         }
     }
 
@@ -123,8 +123,8 @@ pub(super) struct Round<'s> {
     pub(super) source: Option<&'s str>,
     /// The last read-back parse was already proved equal to the group.
     pub(super) equal: bool,
-    /// C2-W-088: the rounds of the kind rescue, whose comparison goes on where the parse realigns (carve#7899).
-    pub(super) rescue: bool,
+    /// Whether this is a round that adds what the parse before asked for. Its comparison goes on where the parse realigns (carve#7899).
+    pub(super) repeated: bool,
 }
 
 impl<'s> Round<'s> {
@@ -157,7 +157,7 @@ impl<'s> Round<'s> {
     }
 
     /// `then` of the parse of `text`; past the kept characters the parse is dropped behind it.
-    fn read<R>(
+    pub(super) fn read<R>(
         &self,
         w: &mut Writer<'_>,
         text: String,
@@ -198,8 +198,8 @@ pub(super) fn compare_group<'t>(
         procedure: check::RepairProcedure::StageB,
         source: Some(source.to_string()),
         identity_v1: w.identity_v1.then_some(()),
-        round: if round.rescue {
-            check::RoundKind::KindRescue
+        round: if round.repeated {
+            check::RoundKind::Repeated
         } else {
             check::RoundKind::Ordinary
         },

@@ -133,11 +133,11 @@ pub struct AuthoredLeaves {
     pub starts: AddrMap<usize, usize>,
 }
 
-/// The rescues of a group that run only where its authored spelling failed.
+/// The last steps of a group, which run only where its authored spelling failed.
 #[derive(Clone, Default)]
-pub(super) struct WaitingRescues<'t> {
-    pub kind: Option<super::stage_b::DeferredKindRescue<'t>>,
-    pub late: Option<super::stage_b::LateRescue<'t>>,
+pub(super) struct WaitingSteps<'t> {
+    pub plain: Option<super::stage_b::PlainFallback<'t>>,
+    pub late: Option<super::stage_b::LateNote<'t>>,
 }
 
 /// C2-W-125: how the group in repair treats a node beside a text `^[`.
@@ -334,9 +334,6 @@ pub struct Writer<'t> {
     pub inline_spellings: Option<AddrMap<(usize, u32), String>>,
     /// The nodes whose spellings the map visits; only those are recorded.
     pub spelling_ids: AddrSet<usize>,
-    /// C2-I-118: the escapes the comparison placed at once behind capped openers, in the order the rounds would
-    /// place them.
-    pub capped_runs: Vec<(N<'t>, usize)>,
     /// The node ids of the last group saved or restored.
     pub group_ids: std::cell::RefCell<GroupIds>,
     /// C2-W-088: the source the tree was read from, for the authored-block fallback; `None` without one.
@@ -344,8 +341,8 @@ pub struct Writer<'t> {
     /// C2-W-088: the leaf blocks written with their authored content while that fallback tries them.
     pub authored_leaves: AuthoredLeaves,
     pub settlement: Settlement,
-    /// C2-W-088: the rescues of the last group, waiting for its authored-block fallback (carve#7879).
-    pub(super) waiting: WaitingRescues<'t>,
+    /// C2-W-088: the last steps of the last group, waiting for its authored-block fallback (carve#7879).
+    pub(super) waiting: WaitingSteps<'t>,
     pub(super) beside_note: BesideNote,
     /// Whether a candidate content of a collapsed reference reads back as that reference, by node and candidate:
     /// every write of a group asks again, and the answer depends on neither.
@@ -502,12 +499,11 @@ impl<'t> Writer<'t> {
             kid_lists: Vec::new(),
             inline_spellings: None,
             spelling_ids: AddrSet::default(),
-            capped_runs: Vec::new(),
             group_ids: std::cell::RefCell::default(),
             authored: None,
             authored_leaves: AuthoredLeaves::default(),
             settlement: Settlement::default(),
-            waiting: WaitingRescues::default(),
+            waiting: WaitingSteps::default(),
             beside_note: BesideNote::default(),
             collapsed_reads: AddrMap::default(),
             collapsed_candidates: super::inline::CollapsedCandidates::default(),
@@ -570,6 +566,14 @@ impl<'t> Writer<'t> {
         if let Err(place) = list.binary_search(&at) {
             list.insert(place, at);
         }
+    }
+
+    /// Adds the ascending `offsets` to the escapes of `n`, in one merge.
+    pub fn add_escapes<'v>(&mut self, n: impl Into<V<'v>>, offsets: impl Iterator<Item = usize>) {
+        let list = self.sp.escapes.entry(id(n)).or_default();
+        list.extend(offsets);
+        list.sort_unstable();
+        list.dedup();
     }
 
     /// A text node that stands in for markup in a probe, kept per anchor and role.

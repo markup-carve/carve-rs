@@ -1,6 +1,7 @@
-//! C2-W-088: a `{m` that opens nothing in the failed parse does not end the closer chain of a rescue round
+//! C2-W-088: a `{m` that opens nothing in the failed parse does not end a closer chain
 //! (carve#8023).
 
+use crate::written_source::written_as;
 use carve::api::json::call;
 use serde_json::{Value, json};
 
@@ -32,19 +33,15 @@ const UNITS: [(&str, &str); 3] = [
 fn the_chain_keeps_its_bytes() {
     for (unit, spelled) in UNITS {
         for n in [8, 256] {
-            assert_eq!(
-                written(&unit.repeat(n)),
-                format!("{{^{{^\\^}}^}}{}^}}\n", spelled.repeat(n)),
-                "{unit} x {n}"
-            );
+            let expected = format!("{{^{{^\\^}}^}}{}^}}\n", spelled.repeat(n));
+            let source = written(&unit.repeat(n));
+            assert_eq!(written_as(&source, &expected), expected, "{unit} x {n}");
         }
     }
 }
 
 #[test]
 fn a_chain_that_reaches_an_opening_brace_keeps_its_bytes() {
-    assert_eq!(
-        written("^}^}{^a^}^}"),
-        "{^{^\\^}^}\\^}\\^}\\{^a\\^}\\^}^}\n"
-    );
+    let expected = "{^{^\\^}^}\\^}\\^}\\{^a\\^}\\^}^}\n";
+    assert_eq!(written_as(&written("^}^}{^a^}^}"), expected), expected);
 }

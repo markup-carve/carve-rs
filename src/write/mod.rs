@@ -28,6 +28,7 @@ mod joined_code_losses;
 mod joined_losses;
 mod kinds;
 mod leaf;
+mod line_end_crs;
 mod lint_marks;
 mod markers;
 mod memo;
@@ -308,6 +309,10 @@ mod batched_repair_test;
 #[cfg(test)]
 #[path = "tests/nested_span_import_cost_test.rs"]
 mod nested_span_import_cost_test;
+
+#[cfg(test)]
+#[path = "tests/same_text.rs"]
+mod same_text;
 
 #[cfg(test)]
 #[path = "tests/capped_run_test.rs"]

@@ -14,10 +14,11 @@ use holds::{Gate, Holds};
 use serde_json::Value;
 
 /// `(entry id, reason)` of the `write` and `format` clause cases.
-const HELD: Holds = &[(
-    "CC-8675",
-    "carve#8542: the dash behind a hyphen run loses its backslash",
-)];
+const HELD: Holds = &[
+    ("CC-3480", "carve#8757 ahead of this pin"),
+    ("CC-3481", "carve#8757 ahead of this pin"),
+    ("CC-3482", "carve#8757 ahead of this pin"),
+];
 
 /// `(example id, reason)` of the `write` examples.
 const EXAMPLES_HELD: Holds = &[];

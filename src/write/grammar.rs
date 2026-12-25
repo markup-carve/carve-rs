@@ -260,7 +260,6 @@ mod tests {
     #[test]
     fn probe_sets_keep_distinct_contexts() {
         for b in 0..=u8::MAX {
-            assert_eq!(CAP_MARKS.has(b), b"*/_=".contains(&b));
             assert_eq!(COMMENT_RESCUE.has(b), b"*/-=".contains(&b));
             assert_eq!(CROSSING.has(b), b"[`<{$:".contains(&b));
             assert_eq!(ALT_OPENERS.has(b), b"^(<`{".contains(&b));
