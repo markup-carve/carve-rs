@@ -201,9 +201,12 @@ pub(super) fn item_content<'v>(
 pub(super) fn cell_text<'v>(
     m: &mut State<'_, 'v>,
     cell: &'v Value,
-    content: Option<&Content<'v>>,
+    source: Option<&Source<'v>>,
 ) -> R {
-    let text = single_line(m, |m| match content {
+    for host in source.iter().flat_map(|source| &source.captioned) {
+        caption_loss(m, host);
+    }
+    let text = single_line(m, |m| match source.map(|source| &source.content) {
         Some(Content::Inlines(nodes)) => inlines(m, nodes),
         Some(Content::Blocks(blocks)) => cell_blocks(m, blocks.iter().copied()),
         _ => cell_blocks(m, children(cell)),
@@ -217,7 +220,7 @@ fn cell_blocks<'v>(m: &mut State<'_, 'v>, nodes: impl IntoIterator<Item = &'v Va
         if ty(child) == "cell_paragraph" {
             parts.push(inlines(m, children(child))?);
         } else if ty(child) == "code_block" {
-            parts.push(cell_code_text(child));
+            parts.push(cell_code(m, child)?);
         } else {
             let written = blocks(m, std::slice::from_ref(child))?;
             let mut folded = String::new();
@@ -237,6 +240,22 @@ fn cell_blocks<'v>(m: &mut State<'_, 'v>, nodes: impl IntoIterator<Item = &'v Va
         }
     }
     Ok(parts.join(" "))
+}
+
+/// The text of a code block in a cell, with its caption behind it.
+fn cell_code<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
+    let code = cell_code_text(node);
+    let Some(caption) = slot(node, "caption") else {
+        return Ok(code);
+    };
+    caption_loss(m, node);
+    let caption = caption_text(m, caption)?;
+    let space = if code.is_empty() || caption.is_empty() {
+        ""
+    } else {
+        " "
+    };
+    Ok(format!("{code}{space}{caption}"))
 }
 
 /// A cell holds one line of inline content, so a code block gives its text without the fence (carve-js#5814).
@@ -307,7 +326,7 @@ pub(super) fn table_cells<'v>(
             );
         }
         cells.push(if cell.get("span").is_none() {
-            cell_text(m, cell, source.map(|source| &source.content))?
+            cell_text(m, cell, source)?
         } else {
             String::new()
         });
@@ -468,8 +487,7 @@ fn table_with_sources<'v>(
 
 pub(super) fn footnote_section<'v>(m: &mut State<'_, 'v>, document: &'v Value) -> R {
     let mut definitions = HashMap::new();
-    let live = m.x.live_notes.clone();
-    for child in footnote_definitions(document, live.as_ref()) {
+    for child in footnote_definitions(m.x) {
         let depth = std::mem::take(&mut m.x.link_depth);
         let body = blocks(m, children(child));
         m.x.link_depth = depth;
@@ -596,11 +614,10 @@ pub(super) fn each_owned_node<'v>(
 /// Only footnotes reached from visible content take part in heading numbering.
 /// `refs` holds each footnote reference with the definition it sits in.
 pub(super) fn visible_footnotes<'v>(
-    document: &'v Value,
-    live: Option<&HashSet<String>>,
+    x: &Exporter<'v>,
     refs: &[(Option<&'v Value>, &'v str)],
 ) -> HashSet<&'v str> {
-    let definitions: HashMap<&str, &Value> = footnote_definitions(document, live)
+    let definitions: HashMap<&str, &Value> = footnote_definitions(x)
         .into_iter()
         .map(|def| (sv(def, "key").unwrap_or(""), def))
         .collect();
@@ -811,7 +828,7 @@ pub(super) fn heading_slugs(
     let notes = if used.is_empty() {
         Vec::new()
     } else {
-        footnote_definitions(x.document, x.live_notes.as_ref())
+        footnote_definitions(x)
     };
     let mut found = SlugHeadings {
         notes: notes

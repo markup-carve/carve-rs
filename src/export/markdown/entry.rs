@@ -30,7 +30,9 @@ fn collect<'v>(x: &Exporter<'v>) -> Initial<'v> {
         }
         "footnote_ref" => {
             let key = sv(node, "key").unwrap_or("");
-            note_refs.push((owner, key));
+            if !x.labeled || node.get("number").is_some() {
+                note_refs.push((owner, key));
+            }
             reserved_footnote_keys.insert(key.to_string());
         }
         "link" | "image" => {
@@ -44,7 +46,7 @@ fn collect<'v>(x: &Exporter<'v>) -> Initial<'v> {
     });
     // Only a footnote with a heading can shift the slug numbering.
     let referenced_footnotes = if notes_hold_headings {
-        visible_footnotes(document, x.live_notes.as_ref(), &note_refs)
+        visible_footnotes(x, &note_refs)
     } else {
         HashSet::new()
     };

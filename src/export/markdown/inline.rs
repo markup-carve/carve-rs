@@ -584,7 +584,7 @@ pub(super) fn inline_footnote_ref<'v>(m: &mut State<'_, 'v>, node: &'v Value) ->
     Ok({
         let raw = sv(node, "key").unwrap_or("");
         let key = escape_html(raw);
-        if node.get("number").is_none() && !m.footnotes.contains(raw) {
+        if !finds_note(m.x, node, &m.footnotes) {
             return Ok(format!("\\[^{}\\]", key.replace('\\', "\\\\")));
         }
         format!("[^{key}]")

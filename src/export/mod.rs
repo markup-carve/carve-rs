@@ -24,6 +24,7 @@ mod list_table;
 mod markdown;
 mod markdown_autolinks;
 mod markdown_carriers;
+mod note_labels;
 mod notes;
 mod order;
 mod places;
@@ -383,7 +384,7 @@ pub(crate) fn export_to_flat(
     let glyphs = options.glyphs();
     let arena = crate::Arena::new();
     let Resolved {
-        doc,
+        mut doc,
         xref_text,
         expansion_diagnostics,
         snippets: _snippets,
@@ -394,6 +395,7 @@ pub(crate) fn export_to_flat(
         glyphs.as_ref(),
         crate::options::RenderOptions::default(),
     );
+    let labeled = note_labels::apply(&mut doc, target == Target::Markdown, &arena);
     let mut value = crate::export_tree_value(&doc).map_err(|e| Error::Write {
         target: target.as_str().into(),
         message: e.to_string(),
@@ -414,6 +416,7 @@ pub(crate) fn export_to_flat(
     let made = typed_arena::Arena::new();
     let mut x = common::Exporter::new(target, &value, &made, xref_text, options);
     x.live_notes = applied.live_notes;
+    x.labeled = labeled;
     x.origins = applied.origins;
     if tree.json_source_len().is_some() {
         x.derived_limit = common::derived_budget(&value, tree.json_source_len());

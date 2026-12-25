@@ -5,7 +5,7 @@
 #![allow(clippy::unnecessary_wraps)]
 
 use super::common::{
-    Exporter, children, each_node, flag, footnote_definitions, int, is_skipped_break,
+    Exporter, children, each_node, finds_note, flag, footnote_definitions, int, is_skipped_break,
     is_unresolved, key_value, list, reference_label, slot, strip_bidi, sv, ty,
 };
 use super::places::NodeId;
@@ -862,7 +862,7 @@ fn note_ref<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let raw = sv(node, "key").unwrap_or("");
     let key = s.clean(raw);
     // An unresolved reference stays as typed and unstyled: the construct did not form.
-    if node.get("number").is_none() && !s.footnotes.contains(raw) {
+    if !finds_note(s.x, node, s.footnotes) {
         return Ok(format!(
             "[^{key}]{}",
             crate::write::visible_attributes(node)
@@ -1183,10 +1183,9 @@ fn span<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(format!("{inner}{}", s.style(&tail, DIM)))
 }
 
-fn footnote_section<'v>(s: &mut State<'_, 'v>, document: &'v Value) -> R {
+fn footnote_section(s: &mut State<'_, '_>) -> R {
     let mut out = String::new();
-    let live = s.x.live_notes.clone();
-    for child in footnote_definitions(document, live.as_ref()) {
+    for child in footnote_definitions(s.x) {
         let depth = std::mem::take(&mut s.x.link_depth);
         let body = blocks(s, children(child));
         s.x.link_depth = depth;
@@ -1273,7 +1272,7 @@ fn run<'v>(
     let body = format!(
         "{}{}",
         blocks(&mut s, children(document))?,
-        footnote_section(&mut s, document)?
+        footnote_section(&mut s)?
     );
     let body = collapse_blank_lines(&body);
     // The plain target keeps the indentation of its first line, which may be code; ANSI trims both ends.

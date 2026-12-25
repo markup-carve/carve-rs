@@ -499,11 +499,7 @@ pub(super) fn figure_group<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
         out.push_str(&panel(m, child)?);
     }
     if let Some(caption) = slot(node, "caption") {
-        m.x.loss(
-            node,
-            "markdown-caption-flattened",
-            "Flattened a caption in Markdown",
-        );
+        caption_loss(m, node);
         out.push_str(&strong_line(&caption_text(m, caption)?));
     }
     Ok(out)
@@ -527,11 +523,7 @@ pub(super) fn carried_figure<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let body = body?;
     let caption = match slot(node, "caption") {
         Some(caption) => {
-            m.x.loss(
-                node,
-                "markdown-caption-flattened",
-                "Flattened a caption in Markdown",
-            );
+            caption_loss(m, node);
             strong_line(&caption_text(m, caption)?)
         }
         None => String::new(),
@@ -637,6 +629,15 @@ pub(super) fn caption_text<'v>(m: &mut State<'_, 'v>, caption: &'v Value) -> R {
     })
 }
 
+/// Reports a caption that Markdown writes as ordinary text.
+pub(super) fn caption_loss<'v>(m: &mut State<'_, 'v>, host: &'v Value) {
+    m.x.loss(
+        host,
+        "markdown-caption-flattened",
+        "Flattened a caption in Markdown",
+    );
+}
+
 /// A host with its caption after it, as a paragraph of its own; Markdown has
 /// no caption, so this is reported.
 pub(super) fn captioned<'v>(
@@ -649,11 +650,7 @@ pub(super) fn captioned<'v>(
     let Some(caption) = caption else {
         return Ok(written);
     };
-    m.x.loss(
-        host,
-        "markdown-caption-flattened",
-        "Flattened a caption in Markdown",
-    );
+    caption_loss(m, host);
     // CARVE-P11-025: the flattened caption starts a line, so it is protected like a paragraph line.
     let text = protect_line(&caption_text(m, caption)?, true);
     let separator = if text.is_empty() { "" } else { separator };
@@ -670,11 +667,7 @@ pub(super) fn panel<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let Some(caption) = caption else {
         return block(m, node, None);
     };
-    m.x.loss(
-        node,
-        "markdown-caption-flattened",
-        "Flattened a caption in Markdown",
-    );
+    caption_loss(m, node);
     let text = delimited(&caption_text(m, caption)?, "*", "em");
     let text = trim_line(&text);
     let held = m.uncaptioned.replace(NodeId::of(node));

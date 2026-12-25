@@ -1,7 +1,7 @@
 //! A recognized `carve.listTable` extension as the table the Markdown writer
 //! already handles (carve#2392, carve-js#5829).
 
-use super::common::{Exporter, children, list, sv, ty};
+use super::common::{Exporter, children, list, slot, sv, ty};
 use super::places::NodeId;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -97,21 +97,30 @@ pub(super) enum Content<'v> {
     Joined(Vec<Option<&'v Value>>),
 }
 
+/// The blocks of a cell whose caption stands behind them in the line, in source order.
+type Hosts<'v> = Vec<&'v Value>;
+
 /// The list item a cell of the made table is read from, and what it writes. The content stays in the list table
 /// where it can, so that its nodes keep their identity and are not copied.
 pub(super) struct Source<'v> {
     pub item: &'v Value,
     pub content: Content<'v>,
+    pub captioned: Hosts<'v>,
 }
 
 fn cell<'v>(item: &'v Value, blocks: Vec<&'v Value>, header: bool) -> (Value, Source<'v>) {
     if let Some(mark) = span(item, &blocks) {
         let fields = vec![("header", false.into()), ("span", mark.into())];
-        let content = Content::Span;
-        return (node("table_cell", fields), Source { item, content });
+        let source = Source {
+            item,
+            content: Content::Span,
+            captioned: Vec::new(),
+        };
+        return (node("table_cell", fields), source);
     }
     let mut fields = vec![("header", header.into())];
-    let content = match flat_blocks(blocks.iter().copied()) {
+    let mut captioned = Vec::new();
+    let content = match flat_blocks(blocks.iter().copied(), &mut captioned) {
         Some(Flat::One(inlines)) if !inlines.is_empty() => Content::Inlines(inlines),
         Some(Flat::Joined(inlines)) => {
             let originals = inlines.iter().map(|inline| match inline {
@@ -124,9 +133,17 @@ fn cell<'v>(item: &'v Value, blocks: Vec<&'v Value>, header: bool) -> (Value, So
             fields.push(("children", vec![paragraph].into()));
             Content::Joined(originals)
         }
-        _ => Content::Blocks(blocks),
+        _ => {
+            captioned.clear();
+            Content::Blocks(blocks)
+        }
     };
-    (node("table_cell", fields), Source { item, content })
+    let source = Source {
+        item,
+        content,
+        captioned,
+    };
+    (node("table_cell", fields), source)
 }
 
 /// The inline nodes of a flat cell: a list of the list table, or several with the texts made between them.
@@ -150,6 +167,17 @@ impl<'v> Flat<'v> {
         }
     }
 
+    /// This and `next` with a space between, where both have content.
+    fn joined(self, next: Self) -> Self {
+        if self.is_empty() {
+            next
+        } else if next.is_empty() {
+            self
+        } else {
+            self.then(next)
+        }
+    }
+
     fn then(self, next: Self) -> Self {
         let mut inlines = self.into_joined();
         inlines.push(Cow::Owned(text(" ")));
@@ -158,30 +186,36 @@ impl<'v> Flat<'v> {
     }
 }
 
-fn flat_blocks<'v>(blocks: impl IntoIterator<Item = &'v Value>) -> Option<Flat<'v>> {
+/// The blocks as one line, a caption behind its block; `captioned` takes the blocks that have one.
+fn flat_blocks<'v>(
+    blocks: impl IntoIterator<Item = &'v Value>,
+    captioned: &mut Hosts<'v>,
+) -> Option<Flat<'v>> {
     let mut inlines = Flat::One(&[]);
     for block in blocks {
-        let part = flat_block(block)?;
-        if inlines.is_empty() {
-            inlines = part;
-        } else if !part.is_empty() {
-            inlines = inlines.then(part);
+        let caption = slot(block, "caption");
+        if caption.is_some() {
+            captioned.push(block);
+        }
+        inlines = inlines.joined(flat_block(block, captioned)?);
+        if let Some(caption) = caption {
+            inlines = inlines.joined(flat_blocks(children(caption), captioned)?);
         }
     }
     Some(inlines)
 }
 
-fn flat_list(block: &Value) -> Option<Flat<'_>> {
+fn flat_list<'v>(block: &'v Value, captioned: &mut Hosts<'v>) -> Option<Flat<'v>> {
     let mut items = children(block)
         .iter()
-        .map(|item| flat_blocks(children(item)));
+        .map(|item| flat_blocks(children(item), captioned));
     let Some(first) = items.next() else {
         return Some(Flat::One(&[]));
     };
     items.try_fold(first?, |inlines, item| Some(inlines.then(item?)))
 }
 
-fn flat_block(block: &Value) -> Option<Flat<'_>> {
+fn flat_block<'v>(block: &'v Value, captioned: &mut Hosts<'v>) -> Option<Flat<'v>> {
     match ty(block) {
         "paragraph" | "heading" => Some(Flat::One(children(block))),
         "code_block" => {
@@ -195,8 +229,8 @@ fn flat_block(block: &Value) -> Option<Flat<'_>> {
                 &code.replace("\r\n", " ").replace(['\r', '\n'], " "),
             ))]))
         }
-        "list" => flat_list(block),
-        "block_quote" | "div" | "section" => flat_blocks(children(block)),
+        "list" => flat_list(block, captioned),
+        "block_quote" | "div" | "section" => flat_blocks(children(block), captioned),
         _ => None,
     }
 }
