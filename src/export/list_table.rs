@@ -384,9 +384,9 @@ pub(super) fn list_table_as_table<'v>(
     )
 }
 
-/// The rows that [`list_table_as_table`] or [`list_table_div_as_table`] makes a table of, without making it: each has
+/// The list that [`list_table_as_table`] or [`list_table_div_as_table`] makes a table of, without making it: each row has
 /// cells and starts with a list.
-pub(super) fn list_table_rows(node: &Value) -> Option<&[Value]> {
+pub(super) fn list_table_rows(node: &Value) -> Option<NodeId<'_>> {
     let outer = if ty(node) == "block_extension" {
         let named = sv(node, "name") == Some("carve.listTable") && sv(node, "version") == Some("1");
         node.pointer("/slots/rows/0").filter(|_| named)?
@@ -407,7 +407,7 @@ pub(super) fn list_table_rows(node: &Value) -> Option<&[Value]> {
                 found || is_list
             }) && found
         });
-    is_grid.then_some(rows)
+    is_grid.then(|| NodeId::of(outer))
 }
 
 /// A div named `list-table` (C2-W-039) that the extension did not claim, read

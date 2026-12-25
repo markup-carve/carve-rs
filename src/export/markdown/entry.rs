@@ -48,7 +48,7 @@ fn collect<'v>(x: &Exporter<'v>) -> Initial<'v> {
     } else {
         HashSet::new()
     };
-    let slugs = heading_slugs(x, document, &referenced_footnotes, line_blocks);
+    let slugs = heading_slugs(x, &referenced_footnotes, line_blocks);
     Initial {
         footnotes,
         reserved_footnote_keys,
