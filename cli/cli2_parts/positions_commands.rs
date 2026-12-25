@@ -444,129 +444,6 @@ fn diagnostics_file(
     Ok(0)
 }
 
-fn fix_fragment(code: &str, text: &str) -> Option<String> {
-    let paired = |open: &str, close: &str, left: &str, right: &str| {
-        let start = text.find(open)?;
-        let end = text.rfind(close)?;
-        (end >= start + open.len()).then(|| {
-            format!(
-                "{}{}{}{}{}",
-                &text[..start],
-                left,
-                &text[start + open.len()..end],
-                right,
-                &text[end + close.len()..]
-            )
-        })
-    };
-    match code {
-        "markdown-strong-double-star" => paired("**", "**", "*", "*"),
-        "markdown-strikethrough-double-tilde" => paired("~~", "~~", "{~", "~}"),
-        "deprecated-bare-strike" => paired("~", "~", "{~", "~}"),
-        "djot-subscript-tilde" => paired("~", "~", "{,", ",}"),
-        "deprecated-bare-highlight" => paired("=", "=", "{=", "=}"),
-        "djot-emphasis-underscore" => paired("_", "_", "/", "/"),
-        "djot-intraword-underscore" => paired("_", "_", "{/", "/}"),
-        // C2-T-049 permits the edit only if its replacement parses as the
-        // construct it promises. Braces inside a pair need this check.
-        "djot-superscript-caret" => paired("^", "^", "{^", "^}").filter(|replacement| {
-            let tree = crate::tree_json(replacement, &crate::RenderOptions::default());
-            serde_json::from_str::<Value>(&tree)
-                .ok()
-                .is_some_and(|tree| tree["children"][0]["children"][0]["type"] == "superscript")
-        }),
-        "heading-closing-hashes" => Some(String::new()),
-        "thematic-break-spelling" => Some("***".into()),
-        "djot-plus-bullet" => text
-            .find('+')
-            .map(|at| format!("{}-{}", &text[..at], &text[at + 1..])),
-        _ => None,
-    }
-}
-
-struct FixedSource {
-    source: Vec<u8>,
-    counts: Vec<(String, usize)>,
-}
-
-fn add_count(counts: &mut Vec<(String, usize)>, code: String, count: usize) {
-    if let Some((_, total)) = counts.iter_mut().find(|(existing, _)| *existing == code) {
-        *total += count;
-    } else {
-        counts.push((code, count));
-    }
-}
-
-fn apply_fixes(bytes: &[u8], options: &LintOptions) -> Result<FixedSource, i32> {
-    const MAX_PASSES: usize = 10;
-    let mut source = String::from_utf8_lossy(bytes).into_owned();
-    let mut seen = HashSet::new();
-    let mut counts: Vec<(String, usize)> = Vec::new();
-    for _ in 0..MAX_PASSES {
-        if !seen.insert(source.clone()) {
-            return Ok(FixedSource {
-                source: source.into_bytes(),
-                counts,
-            });
-        }
-        let (candidates, order, headings, semantic) = collect_fix_candidates(&source, options)?;
-        if let Some((fixed, count)) = semantic_fix::apply(&source, &semantic) {
-            source = fixed;
-            add_count(&mut counts, "deprecated-semantic-name-form".into(), count);
-            if candidates.is_empty() && headings.is_empty() {
-                return Ok(FixedSource {
-                    source: source.into_bytes(),
-                    counts,
-                });
-            }
-            continue;
-        }
-        let mut changes: Vec<_> = candidates
-            .into_iter()
-            .filter_map(|(range, replacements)| {
-                (replacements.iter().all(|r| r.1 == replacements[0].1))
-                    .then(|| (range, replacements[0].clone()))
-            })
-            .collect();
-        changes.sort_by_key(|(range, _)| std::cmp::Reverse(range.0));
-        let mut boundary = source.len();
-        let mut applied = false;
-        let mut applied_counts = BTreeMap::<String, usize>::new();
-        for ((start, end), (code, replacement)) in changes {
-            if end > boundary {
-                continue;
-            }
-            source.replace_range(start..end, &replacement);
-            *applied_counts.entry(code).or_default() += 1;
-            boundary = start;
-            applied = true;
-        }
-        if !applied {
-            // The edits of a heading hold only together, so they wait for a pass without other edits.
-            let Some((fixed, count)) =
-                crate::lint::fix_heading_ids(&source, Some(options), &headings)
-            else {
-                return Ok(FixedSource {
-                    source: source.into_bytes(),
-                    counts,
-                });
-            };
-            source = fixed;
-            add_count(&mut counts, "snippet-in-heading-id".into(), count);
-            continue;
-        }
-        for code in order {
-            if let Some(count) = applied_counts.remove(&code) {
-                add_count(&mut counts, code, count);
-            }
-        }
-    }
-    Ok(FixedSource {
-        source: source.into_bytes(),
-        counts,
-    })
-}
-
 fn leading_frontmatter(node: &Value) -> bool {
     node.get("type").and_then(Value::as_str) == Some("frontmatter")
         && node.pointer("/pos/startLine").and_then(Value::as_u64) == Some(1)
@@ -665,15 +542,13 @@ fn lint_file(
     let lint_opts = lint_options(args, standard, opts)?;
     // C2-T-049: under `--fix` every rule keeps the state it has under `lint`.
     let fixed = args.command == "fix" || bool_value(args, "fix", false);
-    let FixedSource { source, counts } = if fixed {
-        apply_fixes(bytes, &lint_opts)?
+    let (source, counts, linted) = if fixed {
+        let fixed = fix_pass::fix(bytes, &lint_opts)?;
+        (fixed.source.into_bytes(), fixed.counts, fixed.record)
     } else {
-        FixedSource {
-            source: bytes.to_vec(),
-            counts: Vec::new(),
-        }
+        let linted = api::lint(bytes, &lint_opts).map_err(api_fail)?;
+        (bytes.to_vec(), Vec::new(), linted)
     };
-    let linted = api::lint(source.as_slice(), &lint_opts).map_err(api_fail)?;
     let suppressed = linted.suppressed_diagnostics;
     let entries: Vec<Entry> = linted
         .diagnostics

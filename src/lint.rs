@@ -115,6 +115,14 @@ fn rows() -> &'static HashMap<&'static str, Row> {
     })
 }
 
+/// Whether a rule only reports how a 0.1 or Djot reader reads the source (C2-W-156).
+#[cfg(feature = "fs")]
+pub(crate) fn is_migration_notice(code: &str) -> bool {
+    rows()
+        .get(code)
+        .is_some_and(|row| matches!(row.default, RowDefault::Upgrade))
+}
+
 fn active(code: &str, opts: &LintOptions) -> bool {
     let Some(row) = rows().get(code) else {
         return false;
