@@ -130,6 +130,40 @@ fn raw_content_that_the_profile_writes_as_text_counts() {
     }
 }
 
+#[test]
+fn a_note_counts_in_the_file_of_its_mark() {
+    let long = note("n", "@");
+    let own = "x[^n]\n\n[^n]: own\n\n";
+    let entry = ":index[[a][Some]]\n";
+    for (source, child) in [
+        (
+            format!("{own}{{{{ c }}}}\n\nINDEXES"),
+            format!("{long}{entry}"),
+        ),
+        (
+            format!("{{{{ c }}}}\n\n{long}INDEXES"),
+            format!("{own}{entry}"),
+        ),
+        (format!("{own}{long}{entry}\nINDEXES"), String::new()),
+    ] {
+        let (bytes, links) = render(&source, &child, RenderOptions::default());
+        assert_eq!(links, INDEXES, "{source} {child}: {bytes} bytes");
+    }
+    for (source, child) in [
+        (
+            format!("{long}{{{{ c }}}}\n\nINDEXES"),
+            ":index[[a][Some][^n]]\n\n[^n]: own\n".to_string(),
+        ),
+        (
+            "{{ c }}\n\nINDEXES".to_string(),
+            format!("x[^n]\n\n{long}{entry}"),
+        ),
+    ] {
+        let rendered = render(&source, &child, RenderOptions::default());
+        assert_bounded(rendered, &source);
+    }
+}
+
 /// Renders `held`, an extension that no renderer writes, behind an entry for the heading it holds.
 fn beside_an_extension(held: &str) -> (usize, usize) {
     let mut host = Carve::new();
