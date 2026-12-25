@@ -181,7 +181,7 @@ fn href_lost(
 fn lost_definition(w: &Writer<'_>, doc: N<'_>) -> bool {
     !w.sp.lost.is_empty()
         && children(doc).iter().any(|child| {
-            kind(child) == NodeKind::LinkReferenceDefinition && w.sp.lost.contains(&id(child))
+            kind(child) == NodeKind::LinkReferenceDefinition && w.sp.lost.contains(id(child))
         })
 }
 

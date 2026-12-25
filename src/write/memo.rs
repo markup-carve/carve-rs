@@ -7,6 +7,7 @@ use super::state::{Below, Facts, GroupCertificate, Loss, Writer};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
+use crate::write::lost::Places;
 use crate::write::node::kind;
 use std::collections::HashMap;
 
@@ -16,7 +17,7 @@ pub struct Snapshot {
     attempts: Vec<(usize, usize, Mapped)>,
     link_escapes: Placed,
     escapes: Vec<(usize, Vec<usize>)>,
-    lost: Vec<usize>,
+    lost: Vec<(usize, Places)>,
     lost_keys: Vec<(usize, Vec<String>)>,
     forms: Vec<(usize, u32)>,
     round_forms: Vec<usize>,
@@ -171,7 +172,7 @@ fn snapshot(w: &Writer<'_>, ids: &[usize]) -> Option<Snapshot> {
         attempts,
         link_escapes: placed(&w.link_escapes, ids)?,
         escapes: entries(&w.sp.escapes, ids),
-        lost: members(&w.sp.lost, ids),
+        lost: entries(&w.sp.lost.0, ids),
         lost_keys: entries(&w.sp.lost_keys, ids),
         forms: entries(&w.forms, ids),
         round_forms: members(&w.round_forms, ids),
@@ -234,7 +235,7 @@ fn restore<'t>(w: &mut Writer<'t>, ids: &[usize], nodes: &[N<'t>], s: Snapshot) 
             .collect(),
     );
     put(&mut w.sp.escapes, ids, s.escapes);
-    put_set(&mut w.sp.lost, ids, s.lost);
+    put(&mut w.sp.lost.0, ids, s.lost);
     put(&mut w.sp.lost_keys, ids, s.lost_keys);
     put(&mut w.forms, ids, s.forms);
     put_set(&mut w.round_forms, ids, s.round_forms);

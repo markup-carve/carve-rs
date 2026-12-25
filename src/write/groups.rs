@@ -198,7 +198,7 @@ fn report_terminal_cr(w: &mut Writer<'_>, group: Arr<'_>, reported: usize) {
     };
     let losses = w.sp.losses.get(reported..).unwrap_or_default();
     if losses.iter().all(|loss| loss.node != Some(id(text))) {
-        w.sp.lost.remove(&id(text));
+        w.sp.lost.remove(id(text));
         state::lose_at(w, text, Some("value"), Some(at));
     }
 }

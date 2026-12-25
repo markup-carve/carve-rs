@@ -226,9 +226,10 @@ pub(in crate::write) fn keep_lost_pairs<'t>(
     if nodes.is_empty() {
         return false;
     }
-    for node in &nodes {
-        w.sp.lost.remove(node);
-    }
+    let lost: Vec<_> = nodes
+        .into_iter()
+        .filter_map(|node| Some((node, w.sp.lost.remove(node)?)))
+        .collect();
     let round = Round {
         chunks: reads.kept,
         reads: reads.reads,
@@ -252,7 +253,7 @@ pub(in crate::write) fn keep_lost_pairs<'t>(
     let certain = stage.certain_pairs(&pairs);
     let kept = stage.holds_closer(&pairs) && stage.write_bare_openers(&pairs, &certain);
     if !kept {
-        w.sp.lost.extend(nodes);
+        w.sp.lost.0.extend(lost);
     }
     kept
 }

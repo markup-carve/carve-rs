@@ -20,6 +20,8 @@ use serde_json::{Map, Value, json};
 mod cell_marks;
 use cell_marks::has_split_mark;
 pub(super) use cell_marks::{holds_break, is_mark};
+mod line_feeds;
+use line_feeds::{LineFeeds, line_feed_node, lose_line_feeds};
 mod spelled;
 use spelled::{spelled, with_children};
 
@@ -75,6 +77,10 @@ pub struct Flat<'t> {
     index: AddrMap<usize, usize>,
     /// What the pass could not keep, with the field of a node it dropped.
     lost: Vec<(N<'t>, Option<&'static str>)>,
+    /// The texts of flattened cells that hold a line feed, by their table, since only a delimited one can hold it.
+    line_feeds: LineFeeds<'t>,
+    /// Those of the slot that is read.
+    slot_line_feeds: Vec<N<'t>>,
 }
 
 fn is_table_cell(node: V<'_>) -> bool {
@@ -188,22 +194,27 @@ pub(super) fn is_block_slot(node: V<'_>, k: NodeKind) -> bool {
     matches!(k, NodeKind::TableCell | NodeKind::Caption) && is_rewritten(node)
 }
 
-/// Every caption and cell below `doc` that holds content of the document itself.
-fn slots(doc: N<'_>) -> Vec<N<'_>> {
+/// Every caption and cell below `doc` that holds content of the document itself, with the table around it.
+fn slots(doc: N<'_>) -> Vec<(N<'_>, Option<N<'_>>)> {
     let mut found = Vec::new();
-    let mut pending = vec![doc];
-    while let Some(node) = pending.pop() {
+    let mut pending = vec![(doc, None)];
+    while let Some((node, table)) = pending.pop() {
+        let table = if kind(node) == NodeKind::Table {
+            Some(node)
+        } else {
+            table
+        };
         let mut push = |child| match kind(child) {
             // A slot that source can hold has one leaf of inline content, so nothing below it is a slot.
             NodeKind::Caption | NodeKind::TableCell => {
                 if is_rewritten(child) {
-                    found.push(child);
+                    found.push((child, table));
                 }
             }
             NodeKind::Paragraph if !has(child, "caption") => {}
-            NodeKind::Paragraph => pending.push(child),
+            NodeKind::Paragraph => pending.push((child, table)),
             _ if is_inline_parent(child) => {}
-            _ => pending.push(child),
+            _ => pending.push((child, table)),
         };
         if kind(node) == NodeKind::Paragraph {
             caption(node).into_iter().for_each(push);
@@ -396,6 +407,9 @@ impl<'t> Flat<'t> {
 
     /// The content as a parse gives it: one node for each run of text.
     fn as_parsed(&mut self, nodes: Vec<Out<'t>>, in_cell: bool) -> Vec<Out<'t>> {
+        let may_split = nodes.iter().filter(|_| in_cell);
+        self.slot_line_feeds
+            .extend(may_split.filter_map(line_feed_node));
         let mut out: Vec<Out<'t>> = Vec::with_capacity(nodes.len());
         for node in nodes {
             if in_cell && ends_line(&node) {
@@ -430,13 +444,17 @@ impl<'t> Flat<'t> {
         out
     }
 
-    fn add(&mut self, slot: N<'t>) {
+    fn add(&mut self, slot: N<'t>, table: Option<N<'t>>) {
         let split = is_spelled(slot);
         let content = if split {
             self.split_cell(slot)
         } else {
             self.block_content(slot)
         };
+        let texts = std::mem::take(&mut self.slot_line_feeds);
+        if let Some(table) = table.filter(|_| !split && !texts.is_empty()) {
+            self.line_feeds.entry(id(table)).or_default().extend(texts);
+        }
         self.index.insert(id(slot), self.slots.len());
         self.slots.push(Slot {
             node: slot,
@@ -643,8 +661,12 @@ impl<'t> Flat<'t> {
         if let Some(edges) = &mut w.boundaries {
             edges.relocate(to);
         }
-        w.sp.lost = (w.sp.lost.iter())
-            .filter_map(|&n| moved(n).filter(|origin| origin.same)?.node.map(id))
+        let lost = std::mem::take(&mut w.sp.lost.0);
+        w.sp.lost.0 = (lost.into_iter())
+            .filter_map(|(n, places)| {
+                let node = moved(n).filter(|origin| origin.same)?.node?;
+                Some((id(node), places))
+            })
             .collect();
         let mut of_parts = Vec::new();
         w.sp.losses.retain_mut(|loss| {
@@ -682,9 +704,15 @@ impl<'t> Flat<'t> {
         }
         let tables = w.sources.delimited_tables.iter().copied();
         w.sources.delimited_tables = tables.filter_map(to).collect();
+        self.report(w, doc);
+    }
+
+    /// Reports the blocks of the slots and the line feeds that their tables do not hold.
+    fn report(&self, w: &mut Writer<'t>, doc: N<'t>) {
         for &(node, field) in &self.lost {
             lose(w, node, field);
         }
+        lose_line_feeds(w, doc, &self.line_feeds);
     }
 }
 
@@ -743,8 +771,8 @@ pub fn flatten<'t>(doc: N<'t>, pool: &'t Pool) -> Option<(Flat<'t>, N<'t>)> {
         return None;
     }
     let mut flat = Flat::default();
-    for slot in found {
-        flat.add(slot);
+    for (slot, table) in found {
+        flat.add(slot, table);
     }
     let copy = V::Json(pool.json(flat.copy(doc)));
     Some((flat, copy))

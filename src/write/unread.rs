@@ -1,7 +1,7 @@
 //! The node an unread group reports (C2-W-011, C2-W-124).
 
 use super::node::{self, children, kind, text};
-use super::state::{Writer, lose};
+use super::state::{Writer, lose_compared};
 use super::writer_equal;
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -18,7 +18,7 @@ pub(super) fn report_unread(w: &mut Writer<'_>, group: Arr<'_>, parsed: Option<V
         return;
     };
     let n = parsed.get(at).map_or(n, |block| unread_node(w, n, block));
-    lose(w, n, None);
+    lose_compared(w, n);
 }
 
 /// The first child or title node of `expected` that does not read back as its place in `actual`, at any depth

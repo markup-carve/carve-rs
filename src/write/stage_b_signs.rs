@@ -127,7 +127,9 @@ fn keep_field_losses(w: &mut Writer<'_>, before: &[Loss], reported: usize) {
         loss.code == "field-unspellable"
             && loss.step.as_deref() != Some("/value")
             && !again.contains(&(loss.node, loss.step.clone()))
-            && loss.node.is_some_and(|node| w.sp.lost.insert(node))
+            && loss
+                .node
+                .is_some_and(|node| w.sp.lost.insert(node, loss.place()))
     });
     let kept: Vec<_> = kept.cloned().collect();
     w.sp.losses.splice(reported..reported, kept);
@@ -172,7 +174,7 @@ fn escaped_form<'t>(
 fn roll_back_losses(w: &mut Writer<'_>, reported: usize) {
     for loss in w.sp.losses.split_off(reported) {
         if let Some(node) = loss.node {
-            w.sp.lost.remove(&node);
+            w.sp.lost.remove_place(node, loss.place());
             w.sp.lost_keys.remove(&node);
         }
     }

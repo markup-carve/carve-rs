@@ -167,12 +167,19 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
 fn drop_losses(w: &mut Writer<'_>, node: V<'_>) {
     let mut ids = Vec::new();
     node_ids(node, &mut ids);
-    let dropped: AddrSet<usize> = ids.into_iter().filter(|id| w.sp.lost.remove(id)).collect();
+    let mut count = 0;
+    let mut dropped = AddrSet::default();
+    for id in ids {
+        if let Some(places) = w.sp.lost.remove(id) {
+            count += places.len();
+            dropped.insert(id);
+        }
+    }
     let is_dropped = |loss: &Loss| loss.node.is_some_and(|node| dropped.contains(&node));
     // The last write of the block gave them, so they stand near the end.
     let from_end = w.sp.losses.iter().rev().enumerate();
     let places = from_end.filter(|(_, loss)| is_dropped(loss));
-    let Some((at, _)) = places.take(dropped.len()).last() else {
+    let Some((at, _)) = places.take(count).last() else {
         return;
     };
     let kept = w.sp.losses.len() - at - 1;

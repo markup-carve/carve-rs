@@ -288,11 +288,52 @@ impl Writer for CarveWriter {
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
         let first = Self::write_base(tree, opts)?;
-        Ok(Self::repair_code(tree, opts, first))
+        let repaired = Self::repair_code(tree, opts, first);
+        Ok(Self::name_independent_losses(tree, opts, repaired))
     }
 }
 
 impl CarveWriter {
+    /// C2-W-124: `written` with the losses beside a verbatim span that no source holds at their own places.
+    fn name_independent_losses(
+        tree: &Tree,
+        opts: &WriteOptions,
+        mut written: WriterResult,
+    ) -> WriterResult {
+        use crate::write::independent_losses::{merge, replace_spans};
+        if !written
+            .diagnostics
+            .iter()
+            .any(|entry| entry.code == "structure-unspellable")
+        {
+            return written;
+        }
+        let mut plain = tree.clone_for_write_repair();
+        let spans = plain.document.with_mut(replace_spans);
+        if spans.is_empty() {
+            return written;
+        }
+        let options = WriteOptions {
+            layout: None,
+            ..opts.clone()
+        };
+        let Ok(alone) = Self::write_base(&plain, &options) else {
+            return written;
+        };
+        let arena = crate::Arena::new();
+        let original = tree.document().in_arena(&arena);
+        let document = plain.document().in_arena(&arena);
+        written.diagnostics = merge(
+            crate::view::V::Doc(&original),
+            crate::view::V::Doc(&document),
+            &spans,
+            &written.output,
+            written.diagnostics,
+            alone.diagnostics,
+        );
+        written
+    }
+
     pub(super) fn repair_code(
         tree: &Tree,
         opts: &WriteOptions,

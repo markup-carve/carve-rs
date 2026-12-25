@@ -33,10 +33,13 @@ pub(super) fn report_losses<'t>(
             super::super::node::descendants(*node, &mut below);
             if below
                 .iter()
-                .any(|child| id(*child) != id(*node) && w.sp.lost.contains(&id(*child)))
+                .any(|child| id(*child) != id(*node) && w.sp.lost.contains(id(*child)))
             {
                 continue;
             }
+        }
+        if field.is_none() && w.is_lost(*node) {
+            continue;
         }
         super::super::state::lose_at(
             w,

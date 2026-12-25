@@ -2,16 +2,16 @@
 
 use super::super::inline::{IN_CELL, empty_wrapper, invisible_text, write_inlines};
 use super::super::node::{
-    N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field, same_type,
-    text, title, written_inlines,
+    N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field,
+    result_fields, same_type, text, title, written_inlines,
 };
 use super::super::state::Writer;
 use super::{
     Check, Cursor, RepairProcedure, RoundKind, change_form, compare_blocks, compare_inlines,
-    content_flags, differing_field, ends_line_with_cr, escape_at, escape_line_start,
-    has_other_form, is_blank, lone_brackets, lose_value, match_node, match_text, past_blanks, refs,
-    report_unheld, resync, resync_next_line, resync_repeated_line, scan_lone_brackets, set_anchor,
-    stage_b_table, step_over_lost_text,
+    content_flags, differing_field, ends_line_with_cr, escape_at, escape_line_start, field_differs,
+    has_other_form, is_blank, is_compared, lone_brackets, lose_value, match_node, match_text,
+    past_blanks, refs, report_unheld, resync, resync_next_line, resync_repeated_line,
+    scan_lone_brackets, set_anchor, stage_b_table, step_over_lost_text,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -26,7 +26,7 @@ pub fn has_no_spelling(w: &Writer<'_>, node: V<'_>) -> bool {
         NodeKind::InlineExtension => w.sources.gives_fallback(node),
         _ => empty_wrapper(node),
     };
-    content_alone && w.sp.lost.contains(&id(node))
+    content_alone && w.sp.lost.contains(id(node))
 }
 
 /// `es` with each lost ruby, small caps or extension replaced by its content in written order, nested ones too.
@@ -183,9 +183,45 @@ pub(super) fn compare_raw<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a
     }
 }
 
+/// The names of all fields in which `e` and `a` differ, those of `e` first.
+fn differing_fields(w: &Writer<'_>, c: &Check<'_>, e: V<'_>, a: V<'_>) -> Vec<String> {
+    let Some(first) = differing_field(w, c, e, a) else {
+        return Vec::new();
+    };
+    let (ef, af) = (result_fields(e), result_fields(a));
+    let mut names = Vec::new();
+    e.each(&mut |name, field| {
+        if is_compared(c, e, ef, name) && field_differs(w, e, name, field, a.get(name)) {
+            names.push(name.to_string());
+        }
+    });
+    a.each(&mut |name, _| {
+        if e.get(name).is_none() && is_compared(c, a, af, name) {
+            names.push(name.to_string());
+        }
+    });
+    names.retain(|name| !super::super::node::is_unset_field(e, a, name));
+    if names.is_empty() {
+        names.push(first);
+    }
+    names
+}
+
 pub(super) fn compare_fields<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
-    if let Some(field) = differing_field(w, c, e, a) {
+    for field in differing_fields(w, c, e, a) {
         c.losses.push((e, Some(field)));
+    }
+}
+
+/// C2-W-117: the block `e` lost a field already, which hides none of its other fields. Its content is not compared again.
+fn compare_other_fields<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+    if !same_type(e, a) || w.sp.lost.contains_place(id(e), None) {
+        return;
+    }
+    for field in differing_fields(w, c, e, a) {
+        if !w.sp.lost.contains_place(id(e), Some(&field)) {
+            c.losses.push((e, Some(field)));
+        }
     }
 }
 
@@ -494,7 +530,11 @@ pub(super) fn compare_children<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'
 }
 
 pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
-    if w.is_lost(e) || super::super::extension::source_core_equivalent(w, e, Some(a)) {
+    if w.is_lost(e) {
+        compare_other_fields(w, c, e, a);
+        return true;
+    }
+    if super::super::extension::source_core_equivalent(w, e, Some(a)) {
         return true;
     }
     if !same_type(e, a) {

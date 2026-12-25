@@ -143,6 +143,32 @@ impl Targets {
     }
 }
 
+/// Leaves a position only on the footnote marks outside every snippet copy, whatever a transform did to them.
+pub(in crate::api::extensions) fn unplace_copied_marks(doc: &mut owned::Document) {
+    fn walk(node: &mut Node, copied: bool, place: &mut usize, copies: &HashMap<usize, usize>) {
+        let copied = copied || copies.contains_key(place);
+        *place += 1;
+        unplace(node, copied);
+        tree::each_child(node, false, &mut |child| walk(child, copied, place, copies));
+        tree::each_slot_node(node, &mut |child| walk_slot(child, copied));
+    }
+    fn walk_slot(node: &mut Node, copied: bool) {
+        unplace(node, copied);
+        tree::each_child(node, false, &mut |child| walk_slot(child, copied));
+        tree::each_slot_node(node, &mut |child| walk_slot(child, copied));
+    }
+    fn unplace(node: &mut Node, copied: bool) {
+        if let Node::FootnoteRef(mark) = node {
+            mark.pos = (!copied).then(owned::Pos::default);
+        }
+    }
+    let copies = copy_files(doc);
+    let mut place = 0;
+    for node in &mut doc.children {
+        walk(node, false, &mut place, &copies);
+    }
+}
+
 /// Visits each reference that a heading resolved, frozen or not.
 pub(super) fn heading_references(doc: &mut owned::Document, f: &mut dyn FnMut(Reference<'_>)) {
     let targets = Targets::read(doc);

@@ -652,7 +652,7 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
     });
     w.sp.losses.extend(recent);
     for node in drop {
-        w.sp.lost.remove(&node);
+        w.sp.lost.remove_place(node, None);
     }
 }
 

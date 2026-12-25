@@ -103,7 +103,7 @@ pub(in crate::write) fn report_line_ends(w: &mut Writer<'_>, group: Arr<'_>, rep
             .collect();
     nodes.retain(|n| w.sources.line_ends.contains(&id(*n)) && !known.contains(&id(*n)));
     for node in nodes {
-        w.sp.lost.remove(&id(node));
+        w.sp.lost.remove(id(node));
         lose(w, node, (kind(node) == NodeKind::Text).then_some("value"));
     }
 }
