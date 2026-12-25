@@ -631,6 +631,32 @@ impl<'v> SlugHeadings<'v, '_> {
     }
 }
 
+/// The anchors the written headings hold so far.
+#[derive(Default)]
+struct Anchors {
+    taken: HashSet<String>,
+    /// The last number tried for a repeated text.
+    counts: HashMap<String, usize>,
+}
+
+impl Anchors {
+    /// The anchor of the next heading: a repeat counts up until the anchor is free, as in 0.1.
+    fn claim(&mut self, base: String) -> String {
+        if self.taken.insert(base.clone()) {
+            return base;
+        }
+        let count = self.counts.entry(base.clone()).or_default();
+        loop {
+            *count += 1;
+            let mut anchor = base.clone();
+            let _ = write!(anchor, "-{count}");
+            if self.taken.insert(anchor.clone()) {
+                return anchor;
+            }
+        }
+    }
+}
+
 /// The GFM slug of each heading with an id, with GFM's numbering of repeats in
 /// written order: the notes stand behind the body. An id used twice belongs to
 /// the first heading of the source (C2-H-024).
@@ -647,16 +673,10 @@ pub(super) fn heading_slugs(
         defined: HashSet::new(),
     };
     found.visit(children(document), Place::Body);
-    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut given = Anchors::default();
     let mut anchors = HashMap::new();
     for &heading in found.body.iter().chain(&found.noted) {
-        let mut anchor = gfm_slug(x, heading);
-        let seen = counts.entry(anchor.clone()).or_default();
-        if *seen > 0 {
-            let _ = write!(anchor, "-{seen}");
-        }
-        *seen += 1;
-        anchors.insert(NodeId::of(heading), anchor);
+        anchors.insert(NodeId::of(heading), given.claim(gfm_slug(x, heading)));
     }
     let mut slugs = HashMap::new();
     let mut claimed = HashSet::new();
