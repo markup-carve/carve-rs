@@ -304,7 +304,8 @@ enum Raw {
 enum BlockContext {
     TightList,
     LooseList,
-    Item,
+    /// A container whose own paragraphs keep their element in a tight list.
+    Paragraphs,
     Other,
 }
 
@@ -428,11 +429,17 @@ impl<'s> Renderer<'s> {
         Ok(())
     }
 
-    fn tight_item_paragraph(&self) -> bool {
-        matches!(
-            self.block_context.as_slice(),
-            [.., BlockContext::TightList, BlockContext::Item]
-        )
+    /// carve-rs: djot.js writes every paragraph of a tight list bare, also in a div; the
+    /// paragraphs right in a quote or a description keep their element (carve-js).
+    fn tight_paragraph(&self) -> bool {
+        if matches!(self.block_context.last(), Some(BlockContext::Paragraphs)) {
+            return false;
+        }
+        self.block_context.iter().rev().find_map(|context| match context {
+            BlockContext::TightList => Some(true),
+            BlockContext::LooseList => Some(false),
+            _ => None,
+        }) == Some(true)
     }
 
     fn render_event<W>(&mut self, e: Event<'s>, out: &mut W) -> std::fmt::Result
@@ -483,7 +490,7 @@ impl<'s> Renderer<'s> {
                     self.block_context.push(match &c {
                         Container::List { tight: true, .. } => BlockContext::TightList,
                         Container::List { .. } => BlockContext::LooseList,
-                        Container::ListItem | Container::TaskListItem { .. } => BlockContext::Item,
+                        Container::Blockquote | Container::DescriptionDetails => BlockContext::Paragraphs,
                         _ => BlockContext::Other,
                     });
                 }
@@ -528,7 +535,7 @@ impl<'s> Renderer<'s> {
                     Container::Paragraph => {
                         // carve-rs#5306: attributes need the element to reach the importer.
                         self.bare_paragraph =
-                            self.tight_item_paragraph() && attrs.unique_pairs().next().is_none();
+                            self.tight_paragraph() && attrs.unique_pairs().next().is_none();
                         if self.bare_paragraph {
                             return Ok(());
                         }

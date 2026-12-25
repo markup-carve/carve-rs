@@ -610,6 +610,15 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-php-6503", "carve#8376"),
     ("ticket-carve-php-6626", "carve#8376"),
     ("ticket-carve-rs-5377", "carve#8376"),
+    ("test-bbcode-d593880366", "carve-rs#6292"),
+    ("test-djot-37d51a0574", "carve-rs#6292"),
+    ("test-djot-53b17c6cde", "carve-rs#6292"),
+    ("test-djot-59c2a4e6bb", "carve-rs#6292"),
+    ("test-djot-6051412bab", "carve-rs#6292"),
+    ("test-djot-ccdc08f776", "carve-rs#6292"),
+    ("ticket-carve-php-6504", "carve-rs#6292"),
+    ("ticket-carve-php-6606-note-heading", "carve-rs#6292"),
+    ("ticket-carve-php-6585-long-label", "carve-rs#6292"),
 ];
 
 /// `(fixture id, its cause)` of the pinned fixtures that a later ruling changes, until the pin moves past them.
