@@ -221,20 +221,16 @@ fn holds_extension(value: &Value) -> bool {
             .any(|(key, child)| super::descends(key, false) && holds_extension(child))
 }
 
-/// A copy of content without its ids, which stay where it was written (C2-X-055), and without the
-/// `expansion` of its abbreviations unless the copy keeps them.
-pub(super) fn copied(mut nodes: Vec<Value>, expansions: bool) -> Vec<Value> {
-    nodes.iter_mut().for_each(|node| detach(node, expansions));
+/// A copy of content without its ids, which stay where it was written (C2-X-055).
+pub(super) fn without_ids(mut nodes: Vec<Value>) -> Vec<Value> {
+    nodes.iter_mut().for_each(drop_ids);
     nodes
 }
 
-fn detach(nodes: &mut Value, expansions: bool) {
+fn drop_ids(nodes: &mut Value) {
     if let Some(items) = nodes.as_array_mut() {
-        items.iter_mut().for_each(|item| detach(item, expansions));
+        items.iter_mut().for_each(drop_ids);
     } else if let Some(map) = nodes.as_object_mut() {
-        if !expansions {
-            map.remove("expansion");
-        }
         if let Some(attrs) = map.get_mut("attrs").and_then(|attrs| attrs.as_object_mut()) {
             attrs.remove("id");
             if attrs.is_empty() {
@@ -243,7 +239,7 @@ fn detach(nodes: &mut Value, expansions: bool) {
         }
         for (key, child) in map {
             if super::descends(key, false) {
-                detach(child, expansions);
+                drop_ids(child);
             }
         }
     }

@@ -355,37 +355,8 @@ pub(super) fn compare_inlines<'t>(
     owner: N<'t>,
 ) {
     let kept = with_read_line_ends(w, written);
-    let reported = c.losses.len();
     c.inline_context.lost_line_end |= matches!(kept, std::borrow::Cow::Owned(_));
-    compare_read_inlines(w, c, kept.as_ref(), as_, owner);
-    if matches!(kept, std::borrow::Cow::Owned(_)) {
-        drop_stand_in_losses(c, reported, written, &kept);
-    }
-}
-
-/// The line end that a stand-in of `kept` stands for is reported already (C2-W-117).
-fn drop_stand_in_losses<'t>(c: &mut Check<'t>, reported: usize, written: &[N<'t>], kept: &[N<'t>]) {
-    let own: std::collections::HashSet<usize> = written.iter().map(|&n| id(n)).collect();
-    let stand_ins: std::collections::HashSet<usize> = kept
-        .iter()
-        .map(|&n| id(n))
-        .filter(|n| !own.contains(n))
-        .collect();
-    let behind = c.losses.split_off(reported.min(c.losses.len()));
-    c.losses.extend(
-        behind
-            .into_iter()
-            .filter(|(n, _)| !stand_ins.contains(&id(*n))),
-    );
-}
-
-fn compare_read_inlines<'t>(
-    w: &mut Writer<'t>,
-    c: &mut Check<'t>,
-    written: &[N<'t>],
-    as_: Arr<'_>,
-    owner: N<'t>,
-) {
+    let written = kept.as_ref();
     let outer_parsed = c.inline_context.parsed;
     let outer_text_note_in_list = c.inline_context.text_note_in_list;
     let outer_lines = std::mem::replace(&mut c.parsed_lines, ParsedSpan::of(as_));

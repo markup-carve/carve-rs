@@ -196,13 +196,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     fn abbreviation(&mut self, n: &Node<'a>, a: &ast::Abbreviation<'a>, out: &mut String) {
-        match (
-            self.files
-                .and_then(|files| files.abbr(n, a.key))
-                .or_else(|| self.abbreviation_definitions.get(a.key).copied())
-                .or(a.expansion),
-            self.in_abbr,
-        ) {
+        // C2-N-055: `files` knows whose definitions apply; the flattened document also holds those of its includes.
+        let defined = match self.files {
+            Some(files) => files.abbr(n, a.key),
+            None => self.abbreviation_definitions.get(a.key).copied(),
+        };
+        match (defined.or(a.expansion), self.in_abbr) {
             (Some(e), 0) if self.charge_derived(e.len(), n) => {
                 let mut el = El::new(a.attrs, a.lang).with_dir(a.dir);
                 el.structural.push(("title", Some((*e).into())));

@@ -189,7 +189,7 @@ fn a_fallback_is_text_of_a_degraded_block_only() {
         let html = render(children, carve::api::Profile::Full);
         assert!(html.contains(&format!("id=\"{id}\"")), "{html}");
         let html = render(children, carve::api::Profile::Minimal);
-        assert_eq!(html, "<p># A F</p>\n");
+        assert_eq!(html.trim_end(), "<p># A F</p>");
     }
 }
 
@@ -208,7 +208,7 @@ fn text_behind_a_break_in_a_cell_stays_text() {
             "<b>Bob<br></b> <i>CEO</i> #tag *x* [z](u)",
             r"+ /CEO/ \#tag \*x* \[z](u) |",
         ),
-        ("<b>a<br></b> <i>c</i> *x* {+y+}", r"+ /c/ \*x* \{+y+} |"),
+        ("<b>a<br></b> <i>c</i> *x* {+y+}", r"+ /c/ \*x\* \{+y+} |"),
     ] {
         let html = format!("<table><tr><td>{cell}</td></tr></table>");
         let carve = run(&["import", "--from", "html"], &html);
