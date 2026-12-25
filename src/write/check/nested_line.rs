@@ -1,7 +1,7 @@
 //! Inline spellings used to check a nested block opener.
-use super::super::code_value::join_blank_lines;
-use super::super::inline::code_span;
 use super::{N, NodeKind, V, byte, ch, children, closing_mark, has, is_break, kind, refs, text};
+use crate::write::code_value::join_blank_lines;
+use crate::write::inline::code_span;
 
 /// The rest of a line behind its first text run, as far as the line test needs it (C2-B-118, C2-B-166): a verbatim
 /// node by its spelling, a paired span by its mark and text, another node by a letter. A node it cannot tell ends the

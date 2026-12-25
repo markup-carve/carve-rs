@@ -353,7 +353,10 @@ fn shared_html_import_cases() {
 const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[];
 
 /// `(fixture id, its cause)` of the pinned fixtures that a later ruling changes, until the pin moves past them.
-const SUPERSEDED: &[(&str, &str)] = &[];
+const SUPERSEDED: &[(&str, &str)] = &[(
+    "ticket-carve-rs-5354",
+    "carve#8806: a blank line in a code span is written as spaces, so only the value is lost",
+)];
 
 fn run_shared_import_cases() {
     let manifest: Manifest = fixture("manifest.json");
