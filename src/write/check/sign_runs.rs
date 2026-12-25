@@ -2,7 +2,7 @@
 
 use super::super::node::{N, dash_width, has, id, text};
 use super::super::state::Writer;
-use super::{Check, is_escaped, text_at};
+use super::{Check, ListKey, is_escaped, list_key, text_at};
 use crate::ast::{Node, NodeKind};
 use crate::write::node::kind;
 use crate::write::smart::source;
@@ -13,7 +13,7 @@ const TAIL_MAX: usize = 5;
 /// One hyphen run of an inline list, or one other sign.
 #[derive(Clone, Copy)]
 pub(in crate::write) struct SignRun {
-    list: (usize, usize),
+    list: ListKey,
     first: usize,
     last: usize,
     /// The reader takes the text behind the run into it, so the run does not form.
@@ -112,7 +112,7 @@ fn sign_run(w: &mut Writer<'_>, c: &mut Check<'_>, es: &[N<'_>], i: usize) -> Op
     if !is_sign(*es.get(i)?) {
         return None;
     }
-    let list = (es.as_ptr() as usize, es.first().map_or(0, |n| id(*n)));
+    let list = list_key(es);
     if let Some(known) = c.sign_run
         && known.list == list
         && (known.first..=known.last).contains(&i)

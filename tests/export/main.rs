@@ -5,6 +5,7 @@ mod export_01_ports;
 mod export_api_5627;
 mod export_derived_budget_5186;
 mod export_examples;
+mod export_list_table_identity_6300;
 mod export_markdown_8039;
 mod export_markdown_8057;
 mod export_markdown_8190;

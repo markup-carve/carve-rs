@@ -401,3 +401,26 @@ fn escaped_inside(bytes: &[u8], at: usize, start: usize, scope_at: &impl Fn(usiz
     }
     slashes % 2 == 1
 }
+
+#[cfg(test)]
+mod tests {
+    use super::block_extent;
+    use crate::lint::{LintOptions, lint};
+
+    /// carve-rs#6300: the value run kept from the last source must not reach the next one at its address.
+    #[test]
+    fn a_source_at_the_address_of_an_earlier_one_reads_on_its_own() {
+        let found = |source: &str| -> Vec<_> {
+            let findings = lint(source, &LintOptions::default());
+            findings.into_iter().map(|f| (f.code, f.pos)).collect()
+        };
+        let source = "*{a={_x}y_}*\n";
+        let alone = found(source);
+        let mut buffer = String::from("{a=bbbbbbbbb}");
+        assert_eq!(buffer.len(), source.len());
+        assert_eq!(block_extent(&buffer, 0, buffer.len()), Some(buffer.len()));
+        buffer.clear();
+        buffer.push_str(source);
+        assert_eq!(found(&buffer), alone);
+    }
+}

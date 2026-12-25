@@ -1,9 +1,9 @@
 //! Private Markdown export entry stage.
 
 use super::{
-    Exporter, HashMap, HashSet, R, State, VerseMode, blocks, children, collapse_blank_lines,
-    each_owned_node, footnote_section, frontmatter, heading_slugs, holds_slug_heading,
-    is_unresolved, strip_bidi, sv, trim_end_line, ty, visible_footnotes,
+    Exporter, HashMap, HashSet, NodeId, R, State, VerseMode, blocks, children,
+    collapse_blank_lines, each_owned_node, footnote_section, frontmatter, heading_slugs,
+    holds_slug_heading, is_unresolved, strip_bidi, sv, trim_end_line, ty, visible_footnotes,
 };
 
 struct Initial<'v> {
@@ -55,7 +55,7 @@ fn collect<'v>(x: &Exporter<'v>) -> Initial<'v> {
             }
             let key = slug_next.to_string();
             slug_reserved.insert(key.clone());
-            slug_note_keys.insert(std::ptr::from_ref(node), key);
+            slug_note_keys.insert(NodeId::of(node), key);
             slug_next += 1;
         }
     });
@@ -82,6 +82,7 @@ fn state<'x, 'v>(x: &'x mut Exporter<'v>, initial: Initial<'v>, roundtrip: bool)
         reserved_footnote_keys,
         inline_notes: HashMap::new(),
         inline_note_order: Vec::new(),
+        noted_tables: Vec::new(),
         next_inline_note: 1,
         referenced,
         abbr_depth: 0,

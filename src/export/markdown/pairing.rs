@@ -1,7 +1,7 @@
 //! Private Markdown export pairing stage.
 
 use super::{
-    HashSet, R, State, Value, VerseMode, autolink_escapes, children, clean, cleaned_len,
+    HashSet, NodeId, R, State, Value, VerseMode, autolink_escapes, children, clean, cleaned_len,
     delimited_node, element, escape_text_autolinks, flanking_fallback, flanking_safe, flanks,
     has_attributes, inline, inline_underscore_pairs, is_joining, is_skipped_break, is_word,
     may_flank, merged_underscore_pairs, pairs_of, sv, ty,
@@ -62,7 +62,7 @@ pub(super) fn flattened_inlines(node: &Value) -> Option<&[Value]> {
 
 /// The outermost inline list outside link text decides the autolink escapes
 /// for every list it writes.
-pub(super) fn enter_autolink_line(m: &mut State<'_, '_>, nodes: &[Value]) -> bool {
+pub(super) fn enter_autolink_line<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value]) -> bool {
     if m.autolink_line || m.x.link_depth > 0 {
         return false;
     }
@@ -78,11 +78,14 @@ pub(super) fn leave_autolink_line(m: &mut State<'_, '_>, root: bool) {
     }
 }
 
-pub(super) fn autolinks_of<'s>(m: &'s State<'_, '_>, node: &Value) -> Option<&'s HashSet<usize>> {
+pub(super) fn autolinks_of<'s>(
+    m: &'s State<'_, '_>,
+    node: &'s Value,
+) -> Option<&'s HashSet<usize>> {
     if m.x.link_depth > 0 {
         return None;
     }
-    m.autolinks.as_ref()?.get(&std::ptr::from_ref(node))
+    m.autolinks.as_ref()?.get(&NodeId::of(node))
 }
 
 pub(super) fn verse_lead_text(list: &[&Value]) -> Option<usize> {
@@ -95,7 +98,7 @@ pub(super) fn verse_lead_text(list: &[&Value]) -> Option<usize> {
     None
 }
 
-pub(super) fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
+pub(super) fn inlines<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
     let star_children = std::mem::take(&mut m.star_children);
     m.x.enter()?;
     let autolink_root = enter_autolink_line(m, nodes);
@@ -322,7 +325,7 @@ pub(super) fn verse_text(
 }
 
 /// Inlines of a slot other than `children`, which a title's unwrapping does not reach.
-pub(super) fn slot_inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
+pub(super) fn slot_inlines<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
     let unwrap = std::mem::take(&mut m.unwrap_strong);
     let out = inlines(m, nodes);
     m.unwrap_strong = unwrap;
@@ -331,7 +334,7 @@ pub(super) fn slot_inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
 
 /// The first character the inlines from `from` on would write.
 /// Two deletions with no emitted text between them would join their GFM tilde runs.
-pub(super) fn inline_at(m: &mut State<'_, '_>, list: &[&Value], at: usize) -> R {
+pub(super) fn inline_at<'v>(m: &mut State<'_, 'v>, list: &[&'v Value], at: usize) -> R {
     let Some(&node) = list.get(at) else {
         return Ok(String::new());
     };

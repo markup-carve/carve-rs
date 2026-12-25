@@ -7,6 +7,7 @@ use super::order::{Kind, Order};
 use crate::api::{ByteRange, IncludedBy};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 /// The pointer of a node, the file an include around it read and the include chain (C2-N-087).
 pub(super) struct Place {
@@ -25,15 +26,41 @@ pub(super) fn range_of(node: &Value) -> Option<ByteRange> {
     })
 }
 
-/// The address of a node.
-pub(super) type At = *const Value;
+/// A node as a key. The borrow keeps the node alive as long as the map, so no other node can take its address
+/// (carve-rs#6300): a raw address must not key a map.
+#[derive(Clone, Copy)]
+pub(super) struct NodeId<'v>(&'v Value);
 
-pub(super) fn locations(
-    document: &Value,
-    targets: &[At],
+impl<'v> NodeId<'v> {
+    pub fn of(node: &'v Value) -> Self {
+        Self(node)
+    }
+
+    pub fn node(self) -> &'v Value {
+        self.0
+    }
+}
+
+impl PartialEq for NodeId<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+impl Eq for NodeId<'_> {}
+
+impl Hash for NodeId<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::ptr::from_ref(self.0).hash(state);
+    }
+}
+
+pub(super) fn locations<'v>(
+    document: &'v Value,
+    targets: &[NodeId<'v>],
     origins: &super::profile::Origins,
     target: Target,
-) -> HashMap<At, Place> {
+) -> HashMap<NodeId<'v>, Place> {
     let wanted: HashSet<_> = targets.iter().copied().collect();
     let mut found = HashMap::new();
     locate(
@@ -94,18 +121,18 @@ impl Around {
     }
 }
 
-struct Seek<'a> {
-    wanted: &'a HashSet<At>,
+struct Seek<'a, 'v> {
+    wanted: &'a HashSet<NodeId<'v>>,
     origins: &'a super::profile::Origins,
-    found: &'a mut HashMap<At, Place>,
+    found: &'a mut HashMap<NodeId<'v>, Place>,
     target: Target,
     /// What the node being read and those around it are.
     kinds: Vec<Kind>,
 }
 
-impl Seek<'_> {
+impl<'v> Seek<'_, 'v> {
     /// Places the node where the walk stands.
-    fn place(&mut self, at: At, pointer: &str, around: &Around) {
+    fn place(&mut self, at: NodeId<'v>, pointer: &str, around: &Around) {
         let (target, kinds) = (self.target, &self.kinds);
         self.found.entry(at).or_insert_with(|| Place {
             path: pointer.to_string(),
@@ -116,18 +143,18 @@ impl Seek<'_> {
     }
 }
 
-fn locate(node: &Value, pointer: &mut String, around: &mut Around, seek: &mut Seek<'_>) {
+fn locate<'v>(node: &'v Value, pointer: &mut String, around: &mut Around, seek: &mut Seek<'_, 'v>) {
     if seek.found.len() == seek.wanted.len() {
         return;
     }
-    let address = std::ptr::from_ref(node);
+    let id = NodeId::of(node);
     let is_node = node.is_object();
     if is_node {
         seek.kinds
             .push(Kind::of(ty(node)).at(seek.target, || is_list_table_div(node)));
     }
-    if seek.wanted.contains(&address) {
-        seek.place(address, pointer, around);
+    if seek.wanted.contains(&id) {
+        seek.place(id, pointer, around);
     }
     locate_below(node, pointer, around, seek);
     if is_node {
@@ -135,7 +162,12 @@ fn locate(node: &Value, pointer: &mut String, around: &mut Around, seek: &mut Se
     }
 }
 
-fn locate_below(node: &Value, pointer: &mut String, around: &mut Around, seek: &mut Seek<'_>) {
+fn locate_below<'v>(
+    node: &'v Value,
+    pointer: &mut String,
+    around: &mut Around,
+    seek: &mut Seek<'_, 'v>,
+) {
     let Some(map) = node.as_object() else {
         if let Some(items) = node.as_array() {
             let origin = seek.origins.get(&std::ptr::from_ref(items));
