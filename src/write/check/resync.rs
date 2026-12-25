@@ -366,7 +366,7 @@ pub(super) fn compare_inlines<'t>(
 /// The line end that a stand-in of `kept` stands for is reported already (C2-W-117).
 fn drop_stand_in_losses<'t>(c: &mut Check<'t>, reported: usize, written: &[N<'t>], kept: &[N<'t>]) {
     let own: std::collections::HashSet<usize> = written.iter().map(|&n| id(n)).collect();
-    let stand_ins: Vec<usize> = kept
+    let stand_ins: std::collections::HashSet<usize> = kept
         .iter()
         .map(|&n| id(n))
         .filter(|n| !own.contains(n))

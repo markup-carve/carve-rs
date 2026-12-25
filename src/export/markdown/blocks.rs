@@ -581,7 +581,7 @@ pub(super) fn carrier_markers(m: &State<'_, '_>, node: &Value) -> Option<Markers
 
 pub(super) fn link_definition<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     let key = sv(node, "key").unwrap_or("");
-    if m.referenced.contains(key) {
+    if m.referenced.contains(key) || !super::super::profile::admits_block(m.x.profile, ty(node)) {
         return String::new();
     }
     let allowed =

@@ -135,6 +135,12 @@ fn a_profile_keeps_the_notes_that_never_had_a_reference() {
         export("plain", input),
         "a\n\n[^x]: unused note [y]\n[^y]: second\n"
     );
+    // Notes that only name each other never had a reference in the text either.
+    let cycle = "a\n\n[^c]: one [^d]\n\n[^d]: two [^c]\n";
+    assert_eq!(
+        export("markdown", cycle),
+        "a\n\n[^c]: one [^d]\n[^d]: two [^c]\n"
+    );
     // The heading degrades with its reference, so its note is not written (C2-H-094).
     let degraded = run(
         &["render", "--to", "markdown", "--profile", "comment"],
@@ -150,6 +156,41 @@ fn a_profile_keeps_the_title_that_a_definition_gives() {
         "a [t][r]\n\n[r]: /u {title=\"T\"}\n",
     );
     assert_eq!(markdown, "a [t](/u \"T\")\n");
+}
+
+#[test]
+fn a_profile_without_definitions_writes_none() {
+    let input = "a [t][k]\n\n[k]: /k {title=\"K\"}\n\n[u]: /u {title=\"U\"}\n";
+    for (profile, to, expected) in [
+        ("comment", "markdown", "a [t](/k \"K\")\n"),
+        ("comment", "plain", "a t\n"),
+        ("minimal", "markdown", "a t\n"),
+        ("minimal", "plain", "a t\n"),
+    ] {
+        let text = run(&["render", "--to", to, "--profile", profile], input);
+        assert_eq!(text, expected, "{profile} {to}");
+    }
+}
+
+/// C2-H-165 reads the fallback in a degraded block; a heading id reads the children.
+#[test]
+fn a_fallback_is_text_of_a_degraded_block_only() {
+    let render = |children: &str, profile| {
+        let json = format!(
+            r#"{{"type":"document","astVersion":"3.0","extensions":[{{"name":"acme.x","version":"1.0.0","required":false,"slots":[]}}],"children":[{{"type":"heading","level":1,"children":[{{"type":"text","value":"A "}},{{"type":"inline_extension","name":"acme.x","version":"1.0.0","children":[{children}],"fallback":[{{"type":"text","value":"F"}}]}}]}}]}}"#
+        );
+        let tree = carve::api::decode_tree(&json, &carve::api::TreeReadOptions::default())
+            .expect("a valid tree");
+        let mut options = carve::api::RenderOptions::default();
+        options.profile = profile;
+        carve::api::render_tree(&tree, &options).expect("a render")
+    };
+    for (children, id) in [("", "A"), (r#"{"type":"text","value":"C"}"#, "A-C")] {
+        let html = render(children, carve::api::Profile::Full);
+        assert!(html.contains(&format!("id=\"{id}\"")), "{html}");
+        let html = render(children, carve::api::Profile::Minimal);
+        assert_eq!(html, "<p># A F</p>\n");
+    }
 }
 
 #[test]

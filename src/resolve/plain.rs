@@ -173,7 +173,12 @@ fn node_text(
                 | Node::Comment(_)
                 | Node::CitationGroup(_) => {}
                 other => {
-                    if let Some(children) = shown_children(other) {
+                    let shown = if degraded.is_some() {
+                        shown_children(other)
+                    } else {
+                        other.children()
+                    };
+                    if let Some(children) = shown {
                         if !tail.is_empty() {
                             pending.push(TextStep::List(tail));
                         }
@@ -190,10 +195,12 @@ fn node_text(
     }
 }
 
-/// The children of a node; a claimed extension without any holds its text in the fallback.
+/// C2-X-032, C2-H-165: a qualified inline extension degrades to the text of its fallback.
 pub(crate) fn shown_children<'r, 'a>(node: &'r Node<'a>) -> Option<&'r [Node<'a>]> {
     match node {
-        Node::InlineExtension(e) if e.children.is_empty() => e.fallback.as_deref(),
+        Node::InlineExtension(e) if e.name.contains('.') => {
+            e.fallback.as_deref().or(node.children())
+        }
         _ => node.children(),
     }
 }

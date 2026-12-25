@@ -136,17 +136,14 @@ pub fn apply(
         owner: None,
         blocks_only: matches!(scope, Scope::Blocks),
     };
-    // C2-H-094 drops a note with its last reference. An export keeps a note that never had one.
-    let referenced = matches!(scope, Scope::Export(_)).then(|| referenced_notes(document));
+    let reached = matches!(scope, Scope::Export(_)).then(|| reached_notes(document));
     filter.node(document, 0);
-    if let Some(referenced) = referenced {
-        let keys = filter.notes.iter().map(|(key, _)| key);
-        filter
-            .live
-            .extend(keys.filter(|key| !referenced.contains(*key)).cloned());
+    let keys: Vec<_> = filter.notes.iter().map(|(key, _)| key.clone()).collect();
+    let mut live = live_notes(filter.live, filter.notes);
+    // An export only drops a note whose references the profile removed.
+    if let Some(reached) = reached {
+        live.extend(keys.iter().filter(|key| !reached.contains(*key)).cloned());
     }
-    let keys = filter.notes.iter().map(|(key, _)| key.clone()).collect();
-    let live = live_notes(filter.live, filter.notes);
     Applied {
         losses: written_losses(filter.losses, keys, &live),
         live_notes: Some(live),
@@ -154,19 +151,47 @@ pub fn apply(
     }
 }
 
-/// The keys that the note references of `document` name.
-fn referenced_notes(document: &Value) -> HashSet<String> {
-    let mut keys = HashSet::new();
-    super::common::each_node(document, &mut |node| {
-        if ty(node) == "footnote_ref" {
-            keys.extend(sv(node, "key").map(str::to_string));
+/// The keys of the notes that a reference in the body of `document` reaches (C2-H-094).
+fn reached_notes(document: &Value) -> HashSet<String> {
+    let mut body = HashSet::new();
+    let mut notes: Vec<(String, Vec<String>)> = Vec::new();
+    let mut pending = vec![(document, None)];
+    while let Some((value, mut owner)) = pending.pop() {
+        let key = || sv(value, "key").unwrap_or("").to_string();
+        if ty(value) == "footnote" {
+            owner = Some(notes.len());
+            notes.push((key(), Vec::new()));
+        } else if ty(value) == "footnote_ref" {
+            match owner.and_then(|at: usize| notes.get_mut(at)) {
+                Some((_, refs)) => refs.push(key()),
+                None => {
+                    body.insert(key());
+                }
+            }
         }
-    });
-    keys
+        let items = value.as_array().into_iter().flatten();
+        let fields = value.as_object().into_iter().flat_map(|map| map.values());
+        let below = items
+            .chain(fields)
+            .filter(|v| v.is_array() || v.is_object());
+        pending.extend(below.map(|child| (child, owner)));
+    }
+    // The stack gives the last definition first.
+    notes.reverse();
+    live_notes(body, notes)
 }
 
-/// carve-js `comment` profile: a resolved link whose destination the URL
-/// policy denies is written as the text of its children.
+/// Whether `profile` admits the block type `kind`, for a definition that stays in the filtered tree.
+pub fn admits_block(profile: Profile, kind: &str) -> bool {
+    PROFILES
+        .iter()
+        .find(|row| row.name == profile.as_str())
+        .is_none_or(|row| {
+            !row.denied_block.contains(&kind)
+                && row.allowed_block.is_none_or(|names| names.contains(&kind))
+        })
+}
+
 /// Whether `profile` admits the inline type `kind` (C2-H-163).
 pub fn admits_inline(profile: Profile, kind: &str) -> bool {
     PROFILES
