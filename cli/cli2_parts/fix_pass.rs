@@ -7,8 +7,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const MAX_PASSES: usize = 10;
-/// Attempts that each hold back the one edit nearest to an added finding. After them the whole rule is held back,
-/// which bounds the lint runs on a document with many such edits.
+/// Attempts that each hold back one edit per added finding. After them every edit of the blamed rule is held back, the
+/// harmless ones too, which bounds the lint runs on a document with many such edits.
 const MAX_SINGLE_EXCLUSIONS: usize = 20;
 const HEADING_IDS: &str = "snippet-in-heading-id";
 const SEMANTIC_NAMES: &str = "deprecated-semantic-name-form";
@@ -191,8 +191,8 @@ pub(super) fn fix(bytes: &[u8], options: &LintOptions) -> Result<Fixed, i32> {
 }
 
 impl Fixer<'_> {
-    /// The fixes that add no finding. One that adds a finding is held back with every other edit of its rule, since a
-    /// label can stand in several places.
+    /// The fixes that add no finding. One that adds a finding is held back, and with it every other edit of a rule
+    /// that then still reports, since a label can stand in several places.
     fn quiet_run(&mut self, original: &Linted) -> Result<Run, i32> {
         self.excluded.clear();
         let mut attempt = 0;
