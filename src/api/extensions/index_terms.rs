@@ -7,15 +7,13 @@ use crate::api::extension::engine_transform;
 use crate::api::extension::places::InPlace;
 
 use super::apparatus::{self as app, Body};
+use super::index_cost::{IndexCost, IndexFiles};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::{
-    Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
+    Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, RenderOptions,
+    Tree,
 };
-use crate::html::attrs::{El, Filter, Val};
-use crate::html::esc;
-use crate::html::url::filter_value;
 use crate::options::HeadingIds;
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -44,8 +42,8 @@ fn claim_marker(claim: &Claim<'_>) -> Option<Value> {
 
 struct Entry {
     display: Vec<Value>,
-    /// What the attributes of `display` add to each index that shows it.
-    attribute_bytes: Option<usize>,
+    /// What `display` writes beside its text, for each file whose definitions an index resolved it with.
+    costs: BTreeMap<usize, usize>,
     ids: Vec<String>,
 }
 struct Transform {
@@ -83,195 +81,21 @@ fn index_line(entry: &Entry, label: &str, budget: &mut i64) -> Vec<Value> {
     line
 }
 
-/// What a link definition adds to the element of each reference that resolves through it (C2-I-085).
-#[derive(Deserialize)]
-struct Definition {
-    key: String,
-    lang: Option<String>,
-    #[serde(default)]
-    attrs: DefinitionAttrs,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct DefinitionAttrs {
-    id: Option<String>,
-    classes: Vec<String>,
-    key_values: Vec<(String, String)>,
-}
-
-/// The first link definition of each key.
-#[derive(Default)]
-struct Definitions(BTreeMap<String, Definition>);
-
-impl Definitions {
-    fn add(&mut self, definition: Definition) {
-        self.0.entry(definition.key.clone()).or_insert(definition);
-    }
-
-    fn of(&self, node: &Shown<'_>) -> Option<&Definition> {
-        let reference = matches!(node.kind, "link" | "image") && node.href.is_some();
-        self.0.get(node.key.filter(|_| reference)?)
-    }
-
-    /// What the HTML writer adds for the attributes, languages and destinations of an entry to each index.
-    fn attribute_bytes(&self, entry: &Entry) -> usize {
-        let mut bytes = 0;
-        let mut pending: Vec<_> = entry.display.iter().map(|value| (value, false)).collect();
-        while let Some((value, in_link)) = pending.pop() {
-            let mut below = in_link;
-            if let Ok(node) = Shown::deserialize(value) {
-                // C2-H-081: a link inside link text writes no element. An unresolved reference is written there too.
-                if !in_link || !node.is_anchor() {
-                    bytes += node.written_bytes(self.of(&node));
-                }
-                below |= node.kind == "link" && node.href.is_some();
-            }
-            pending.extend(value.as_array().into_iter().flatten().map(|v| (v, below)));
-            for (key, field) in value.as_object().into_iter().flatten() {
-                if key != "attrs" {
-                    pending.push((field, below));
-                }
-            }
-        }
-        bytes
-    }
-}
-
-/// The fields of a node in `display` that its element writes.
-#[derive(Deserialize)]
-struct Shown<'a> {
-    #[serde(rename = "type")]
-    kind: &'a str,
-    #[serde(default, borrow)]
-    attrs: ShownAttrs<'a>,
-    lang: Option<&'a str>,
-    dir: Option<&'a str>,
-    /// A reference without a target is written as its source, its attribute block included.
-    #[serde(alias = "src")]
-    href: Option<&'a str>,
-    tooltip: Option<&'a str>,
-    key: Option<&'a str>,
-    #[serde(rename = "refForm")]
-    ref_form: Option<&'a str>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct ShownAttrs<'a> {
-    #[serde(borrow)]
-    classes: Vec<&'a str>,
-    #[serde(borrow)]
-    key_values: Vec<(&'a str, &'a str)>,
-}
-
-impl Shown<'_> {
-    /// The bytes of the attributes as the HTML writer writes them, or of the source of an unresolved reference.
-    fn written_bytes(&self, definition: Option<&Definition>) -> usize {
-        if self.is_unresolved() {
-            return self.literal_bytes();
-        }
-        let mut classes = self.attrs.classes.clone();
-        let mut key_values = self.attrs.key_values.clone();
-        if let Some(definition) = definition {
-            classes.extend(definition.attrs.classes.iter().map(String::as_str));
-            let own = |key: &str| {
-                let mut pairs = self.attrs.key_values.iter();
-                pairs.any(|(k, _)| k.eq_ignore_ascii_case(key))
-            };
-            let added = definition.attrs.key_values.iter();
-            key_values.extend(
-                added
-                    .filter(|(k, _)| !own(k))
-                    .map(|(k, v)| (k.as_str(), v.as_str())),
-            );
-        }
-        let attrs = crate::ast::Attrs {
-            // A copy of the term drops its own id, never that of the definition.
-            id: definition.and_then(|d| d.attrs.id.as_deref()),
-            classes: &classes,
-            key_values: &key_values,
-        };
-        // C2-H-141: a `lang` key of the reference replaces the definition's language too.
-        let mut own = self.attrs.key_values.iter();
-        let keyed = own.any(|(key, _)| key.eq_ignore_ascii_case("lang"));
-        let given = definition.filter(|_| !keyed);
-        let lang = self.lang.or_else(|| given.and_then(|d| d.lang.as_deref()));
-        let mut el = El::new(Some(&attrs), lang).with_dir(self.dir);
-        el.structural = self.own_attributes();
-        if self.kind == "image" && self.href.is_some() {
-            // The text of the entry counts the alternative text.
-            el.skip_keys = &["alt"];
-        }
-        if self.kind == "span" {
-            // The empty key only names an element.
-            el.skip_semantic_keys = &[("kbd", None)];
-        }
-        let filter = Filter {
-            policy: None,
-            id_prefix: "",
-        };
-        el.write(filter).len()
-    }
-
-    /// The attributes the node writes from its own fields, which win over an authored pair (C2-H-013).
-    fn own_attributes(&self) -> Vec<(&'static str, Val<'_>)> {
-        let name = match self.kind {
-            "link" | "autolink" | "xref" => "href",
-            "image" => "src",
-            _ => return Vec::new(),
-        };
-        let Some(destination) = self.href else {
-            return Vec::new();
-        };
-        // C2-H-082: a denied destination is written empty.
-        let mut own = vec![(name, Some(filter_value(name, destination).into()))];
-        if let Some(tooltip) = self.tooltip {
-            own.push(("title", Some(tooltip.into())));
-        }
-        own
-    }
-
-    fn is_anchor(&self) -> bool {
-        self.href.is_some() && matches!(self.kind, "link" | "autolink" | "xref")
-    }
-
-    /// Whether the node is a reference without a target.
-    fn is_unresolved(&self) -> bool {
-        self.href.is_none() && matches!(self.kind, "link" | "image" | "xref")
-    }
-
-    /// C2-H-085, C2-H-086: an unresolved reference writes its attribute block as text, and its key unless it is
-    /// collapsed.
-    fn literal_bytes(&self) -> usize {
-        let text = |value: &str| {
-            let mut out = String::new();
-            esc::text(value, &mut out);
-            out.len()
-        };
-        let classes: usize = self.attrs.classes.iter().map(|class| text(class) + 2).sum();
-        let pairs = self.attrs.key_values.iter();
-        let pairs: usize = pairs.map(|(key, value)| key.len() + text(value) + 4).sum();
-        let full = self.kind == "xref" || self.ref_form == Some("full");
-        let key = self.key.filter(|_| full).map_or(0, text);
-        self.lang.map_or(0, str::len) + 4 + classes + pairs + key
-    }
-}
-
 fn index_list(
     entries: &mut BTreeMap<String, Entry>,
-    definitions: &Definitions,
+    cost: &IndexCost<'_>,
     label: &str,
     budget: &mut i64,
 ) -> Option<Value> {
+    if *budget < 0 {
+        return None;
+    }
     let mut items = Vec::new();
     for entry in entries.values_mut() {
         // Measured only for an entry the budget still reaches: many entries may share one long definition.
-        let measured = entry.attribute_bytes;
-        let attribute_bytes = measured.unwrap_or_else(|| definitions.attribute_bytes(entry));
-        entry.attribute_bytes = Some(attribute_bytes);
-        *budget -= i64::try_from(app::plain(&entry.display).len() + attribute_bytes + 10)
-            .unwrap_or(i64::MAX);
+        let measured = entry.costs.entry(cost.file());
+        let bytes = *measured.or_insert_with(|| cost.of(&entry.display));
+        *budget -= i64::try_from(app::plain(&entry.display).len() + bytes + 10).unwrap_or(i64::MAX);
         if *budget < 0 {
             break;
         }
@@ -289,33 +113,33 @@ fn index_list(
 
 impl DocumentTransform for Transform {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
+        self.transform_for(view, &RenderOptions::default())
+    }
+}
+
+impl EngineTransform for Transform {
+    fn transform_for(&self, view: Tree, opts: &RenderOptions) -> Result<Tree, Error> {
         let mut doc = app::view(&view)?;
         let mut taken = app::view_ids(&doc);
         let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
-        let mut definitions = Definitions::default();
         app::walk(&mut doc, &mut |node| {
             if matches!(app::ty(node), "footnote" | "inline_footnote") {
                 return false;
             }
-            if app::ty(node) == "link_reference_definition"
-                && let Ok(definition) = Definition::deserialize(&*node)
-            {
-                definitions.add(definition);
-            }
             if app::ty(node) != "inline_extension"
-                || node.get("name").and_then(Value::as_str) != Some(MARKER)
+                || node.get("name").is_none_or(|name| name != MARKER)
             {
                 return true;
             }
             let term = node
                 .pointer("/slots/term")
-                .and_then(Value::as_array)
+                .and_then(|term| term.as_array())
                 .map_or(&[][..], Vec::as_slice);
             let slug = crate::resolve::slug::slug(&app::plain(term), HeadingIds::Lower);
             // C2-N-092: an entry is a copy of its term, which keeps its ids.
             let entry = entries.entry(slug.clone()).or_insert_with(|| Entry {
                 display: app::without_ids(app::core_nodes(term)),
-                attribute_bytes: None,
+                costs: BTreeMap::new(),
                 ids: Vec::new(),
             });
             let id = app::fresh_id(&format!("idx-{slug}-{}", entry.ids.len() + 1), &mut taken);
@@ -326,25 +150,25 @@ impl DocumentTransform for Transform {
         if entries.is_empty() {
             return app::finish(&view, doc);
         }
-        let src_bytes = doc
-            .get("srcByteLength")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let mut budget = 1_000_000_i64.max(8 * src_bytes);
+        let src_bytes = view.document().src_byte_length.unwrap_or(0);
+        let mut budget = 1_000_000_i64.max(src_bytes.saturating_mul(8));
+        let files = IndexFiles::read(&mut doc);
+        let mut indexes = files.indexes();
         let mut claimed = false;
         app::walk(&mut doc, &mut |node| {
-            if app::ty(node) != "directive"
-                || node.get("kind").and_then(Value::as_str) != Some("index")
-            {
+            if app::ty(node) != "directive" || node.get("kind").is_none_or(|kind| kind != "index") {
                 return true;
             }
-            let Some(list) =
-                index_list(&mut entries, &definitions, &self.backref_label, &mut budget)
+            let cost = IndexCost::new(&files, indexes.next().unwrap_or_default(), opts);
+            let Some(list) = index_list(&mut entries, &cost, &self.backref_label, &mut budget)
             else {
                 return false;
             };
             let mut body = node.clone();
-            if let Some(parts) = body.get_mut("children").and_then(Value::as_array_mut) {
+            if let Some(parts) = body
+                .get_mut("children")
+                .and_then(|parts| parts.as_array_mut())
+            {
                 parts.push(list);
             }
             *node = app::claim_directive(INDEX, node, &[body]);
@@ -357,8 +181,6 @@ impl DocumentTransform for Transform {
         app::finish(&view, doc)
     }
 }
-
-impl EngineTransform for Transform {}
 
 struct Marker;
 impl ArenaRenderer for Marker {

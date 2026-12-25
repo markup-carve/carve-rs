@@ -139,6 +139,11 @@ pub trait DocumentTransform: Send + Sync {
 /// The engine's own transforms, which may also edit an owned or arena view
 /// in place.
 pub(crate) trait EngineTransform: DocumentTransform {
+    /// The transform for a render under `opts`.
+    fn transform_for(&self, view: Tree, _opts: &RenderOptions) -> Result<Tree, Error> {
+        self.transform(view)
+    }
+
     /// Whether this transform can edit a resolved, owned render view without
     /// a fallible callback or an observable intermediate tree.
     fn supports_owned(&self) -> bool {
@@ -176,10 +181,10 @@ pub(crate) enum TransformSlot {
 }
 
 impl TransformSlot {
-    fn transform(&self, view: Tree) -> Result<Tree, Error> {
+    fn transform(&self, view: Tree, opts: &RenderOptions) -> Result<Tree, Error> {
         match self {
             Self::Host(t) => crate::resolve::fragment::suspended(|| t.transform(view)),
-            Self::Engine(t) => t.transform(view),
+            Self::Engine(t) => t.transform_for(view, opts),
         }
     }
 
@@ -463,7 +468,7 @@ impl Registry {
         }
     }
 
-    pub(crate) fn transform(&self, mut view: Tree) -> (Tree, Vec<Entry>) {
+    pub(crate) fn transform(&self, mut view: Tree, opts: &RenderOptions) -> (Tree, Vec<Entry>) {
         let mut entries = Vec::new();
         let mut held: Option<usize> = None;
         for ext in &self.list {
@@ -472,7 +477,7 @@ impl Registry {
             };
             // An unchanged view has the same duplicate count, so counting
             // every result keeps the outcome without comparing wire forms.
-            let failure = match transform.transform(view.clone()) {
+            let failure = match transform.transform(view.clone(), opts) {
                 Ok(next) => {
                     let before = *held.get_or_insert_with(|| duplicate_ids(&view));
                     let after = duplicate_ids(&next);
