@@ -173,15 +173,22 @@ fn spelled_at(c: &Check<'_>, offset: usize, spelled: &str) -> bool {
 
 /// A paragraph can drop leading indentation of one supplied text while its
 /// surviving suffix joins the next node. Resume behind the surviving suffix.
+/// Behind a break nothing of a blank text survives, whatever node follows it.
 pub(super) fn step_over_lost_text(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) -> bool {
     let (Some(&expected), Some(actual)) = (es.get(at.i), as_.get(at.j)) else {
         return false;
     };
-    if kind(expected) != NodeKind::Text || kind(actual) != NodeKind::Text || at.vi != 0 {
+    if kind(expected) != NodeKind::Text || at.vi != 0 {
         return false;
     }
     let value = text(expected);
     let kept = value.trim_start_matches([' ', '\t']);
+    if kind(actual) != NodeKind::Text {
+        let starts_line = at.i == 0 || is_break(es.get(at.i - 1).copied());
+        let lost = starts_line && kept.is_empty() && at.aj == 0;
+        at.i += usize::from(lost);
+        return lost;
+    }
     if kept.len() == value.len()
         || !text(actual)
             .get(at.aj..)
@@ -348,8 +355,37 @@ pub(super) fn compare_inlines<'t>(
     owner: N<'t>,
 ) {
     let kept = with_read_line_ends(w, written);
+    let reported = c.losses.len();
     c.inline_context.lost_line_end |= matches!(kept, std::borrow::Cow::Owned(_));
-    let written = kept.as_ref();
+    compare_read_inlines(w, c, kept.as_ref(), as_, owner);
+    if matches!(kept, std::borrow::Cow::Owned(_)) {
+        drop_stand_in_losses(c, reported, written, &kept);
+    }
+}
+
+/// The line end that a stand-in of `kept` stands for is reported already (C2-W-117).
+fn drop_stand_in_losses<'t>(c: &mut Check<'t>, reported: usize, written: &[N<'t>], kept: &[N<'t>]) {
+    let own: std::collections::HashSet<usize> = written.iter().map(|&n| id(n)).collect();
+    let stand_ins: Vec<usize> = kept
+        .iter()
+        .map(|&n| id(n))
+        .filter(|n| !own.contains(n))
+        .collect();
+    let behind = c.losses.split_off(reported.min(c.losses.len()));
+    c.losses.extend(
+        behind
+            .into_iter()
+            .filter(|(n, _)| !stand_ins.contains(&id(*n))),
+    );
+}
+
+fn compare_read_inlines<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    written: &[N<'t>],
+    as_: Arr<'_>,
+    owner: N<'t>,
+) {
     let outer_parsed = c.inline_context.parsed;
     let outer_text_note_in_list = c.inline_context.text_note_in_list;
     let outer_lines = std::mem::replace(&mut c.parsed_lines, ParsedSpan::of(as_));
