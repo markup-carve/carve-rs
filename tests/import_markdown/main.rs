@@ -61,6 +61,7 @@ mod import_gfm_dollar_pairing;
 mod import_gfm_math_code_5935;
 mod import_gfm_note_label_case_7172;
 mod import_gfm_note_order_7142;
+mod literal_note_label_dash_8777;
 mod markdown_authored_destinations_7476;
 mod markdown_definition_first_list_item_5578;
 mod markdown_frontmatter_6939;
