@@ -1,7 +1,7 @@
 //! Escapes the writer places at a reported offset: line starts, attribute lines,
 //! owner marks, closers and extension names.
 
-use super::super::inline::{first_from, write_inlines};
+use super::super::inline::{IN_CELL, first_from, invisible_text, is_line_comment, write_inlines};
 use super::super::node::{N, children, has, id, is_break, s, text};
 use super::super::state::{Attempt, Writer};
 use super::{
@@ -107,8 +107,27 @@ pub(super) fn escape_line_start<'t>(
     }
     match first {
         Some(f) if has_other_form(w, c, f) => change_form(c, f),
+        Some(f)
+            if kind(f) == NodeKind::Text
+                && !invisible_text(f)
+                && in_cell_comment(c, nodes, from) =>
+        {
+            lose_value(c, f, 0);
+        }
         _ => c.losses.push((first.unwrap_or(owner), None)),
     }
+}
+
+/// C2-W-067: whether `nodes[from]` stands behind a line comment in the row of its cell. The soft break before it is a
+/// space there, so the comment takes the text and no line starts.
+fn in_cell_comment(c: &Check<'_>, nodes: &[N<'_>], from: usize) -> bool {
+    c.flags & IN_CELL != 0
+        && nodes
+            .iter()
+            .take(from)
+            .rev()
+            .take_while(|&&node| kind(node) != NodeKind::HardBreak)
+            .any(|&node| is_line_comment(node.into()))
 }
 
 /// A line can open a block inside its first inline node, as `*[e]: x*` does: the first text of that node takes the

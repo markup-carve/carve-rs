@@ -195,6 +195,7 @@ mod writer_text_note_opener_4671;
 mod writer_text_note_rescues_6189;
 mod writer_title_backslashes_6035;
 mod writer_title_break_8455;
+mod writer_title_comment_6299;
 mod writer_tree_opener_6566_6570_6578;
 mod writer_unhosted_fields_8413;
 mod writer_unwritten_ends_8641;
