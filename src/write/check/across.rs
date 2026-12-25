@@ -9,7 +9,7 @@ use super::super::state::Writer;
 use super::{
     Body, Built, Check, Chunk, Site, Takes, closing_mark, content_flags, escape_at,
     escape_run_opener, every_caret_counts, exhausted, has_opener_shape, holds_caret_pair,
-    is_escaped, lose_value, probe_escapes, refs, text_at, written_texts_below,
+    is_escaped, list_key, lose_value, probe_escapes, refs, text_at, written_texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -575,11 +575,7 @@ pub(super) fn escape_opener<'t>(
 
 /// The index of the last node of `es` that holds a caret pair, found once per list to keep many notes linear.
 fn last_caret_pair<'t>(w: &Writer<'t>, c: &mut Check<'t>, es: &[N<'t>]) -> Option<usize> {
-    let key = (
-        es.as_ptr() as usize,
-        es.len(),
-        es.first().map_or(0, |n| id(*n)),
-    );
+    let key = list_key(es);
     match c.last_caret_pair {
         Some((known, last)) if known == key => last,
         _ => {

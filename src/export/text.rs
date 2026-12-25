@@ -8,6 +8,7 @@ use super::common::{
     Exporter, children, each_node, flag, footnote_definitions, int, is_skipped_break,
     is_unresolved, key_value, list, reference_label, slot, strip_bidi, sv, ty,
 };
+use super::places::NodeId;
 use crate::api::Error;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -61,7 +62,7 @@ struct State<'x, 'v> {
     /// Above 0 while a title is written: bold inside it is a no-op.
     unwrap_strong: usize,
     /// The host whose caption a figure-group panel writes before it.
-    uncaptioned: Option<*const Value>,
+    uncaptioned: Option<NodeId<'v>>,
     footnotes: &'x HashSet<&'v str>,
     referenced: &'x HashSet<&'v str>,
     expanded: HashSet<(String, String)>,
@@ -93,7 +94,7 @@ impl State<'_, '_> {
     }
 
     fn caption<'n>(&self, node: &'n Value) -> Option<&'n Value> {
-        if self.uncaptioned == Some(std::ptr::from_ref(node)) {
+        if self.uncaptioned == Some(NodeId::of(node)) {
             return None;
         }
         slot(node, "caption")
@@ -187,7 +188,7 @@ fn without_final_break(list: &[Value]) -> &[Value] {
     }
 }
 
-fn blocks(s: &mut State<'_, '_>, nodes: &[Value]) -> R {
+fn blocks<'v>(s: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
     s.x.enter()?;
     let mut out = String::new();
     for node in nodes {
@@ -216,7 +217,7 @@ fn flattened<'n>(s: &State<'_, '_>, nodes: &'n [Value]) -> Vec<&'n Value> {
     out
 }
 
-fn inlines(s: &mut State<'_, '_>, nodes: &[Value]) -> R {
+fn inlines<'v>(s: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
     s.x.enter()?;
     let inside = s.inline_level > 0;
     let list = flattened(s, nodes);
@@ -240,7 +241,7 @@ fn inlines(s: &mut State<'_, '_>, nodes: &[Value]) -> R {
 }
 
 /// Inlines of a slot other than `children`, which a title's unwrapping does not reach.
-fn slot_inlines(s: &mut State<'_, '_>, nodes: &[Value]) -> R {
+fn slot_inlines<'v>(s: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
     let unwrap = std::mem::take(&mut s.unwrap_strong);
     let out = inlines(s, nodes);
     s.unwrap_strong = unwrap;
@@ -248,11 +249,11 @@ fn slot_inlines(s: &mut State<'_, '_>, nodes: &[Value]) -> R {
 }
 
 /// A caption on one line: its blocks with their breaks folded into spaces.
-fn caption_line(s: &mut State<'_, '_>, caption: &Value) -> R {
+fn caption_line<'v>(s: &mut State<'_, 'v>, caption: &'v Value) -> R {
     Ok(fold_breaks(trim(&blocks(s, children(caption))?)))
 }
 
-fn caption_block(s: &mut State<'_, '_>, caption: &Value) -> R {
+fn caption_block<'v>(s: &mut State<'_, 'v>, caption: &'v Value) -> R {
     let line = caption_line(s, caption)?;
     Ok(if s.ansi {
         format!("{}\n\n", s.style(&line, &format!("{ITALIC}{DIM}")))
@@ -262,7 +263,12 @@ fn caption_block(s: &mut State<'_, '_>, caption: &Value) -> R {
 }
 
 /// A captioned host: the host, then its caption on the next line, or after a blank line below a quote.
-fn captioned(s: &mut State<'_, '_>, host: String, caption: Option<&Value>, quote: bool) -> R {
+fn captioned<'v>(
+    s: &mut State<'_, 'v>,
+    host: String,
+    caption: Option<&'v Value>,
+    quote: bool,
+) -> R {
     let Some(caption) = caption else {
         return Ok(host);
     };
@@ -274,7 +280,7 @@ fn captioned(s: &mut State<'_, '_>, host: String, caption: Option<&Value>, quote
     ))
 }
 
-fn title_line(s: &mut State<'_, '_>, node: &Value) -> R {
+fn title_line<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let mut out = String::new();
     let title = list(node, "title");
     if !title.is_empty() {
@@ -301,14 +307,14 @@ fn pair_key(term: &str, expansion: &str) -> (String, String) {
     (term.to_string(), expansion.to_string())
 }
 
-fn block(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     BLOCKS
         .iter()
         .find(|(name, _)| *name == ty(node))
         .map_or_else(|| Ok(String::new()), |(_, handler)| handler(s, node))
 }
 
-type BlockFn = fn(s: &mut State<'_, '_>, node: &Value) -> R;
+type BlockFn = for<'v> fn(s: &mut State<'_, 'v>, node: &'v Value) -> R;
 
 const BLOCKS: &[(&str, BlockFn)] = &[
     ("section", block_section),
@@ -333,45 +339,45 @@ const BLOCKS: &[(&str, BlockFn)] = &[
     ("link_reference_definition", block_link_reference_definition),
 ];
 
-fn block_section(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_section<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     blocks(s, children(node))
 }
 
-fn block_heading(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_heading<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let content = inlines(s, children(node))?;
     Ok(heading(s, int(node, "level").unwrap_or(1), &content))
 }
 
-fn block_paragraph(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_paragraph<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let host = format!("{}\n\n", inlines(s, children(node))?);
     let caption = s.caption(node);
     captioned(s, host, caption, false)
 }
 
-fn block_leaf_extension(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_leaf_extension<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     if children(node).is_empty() {
         return Ok(String::new());
     }
     Ok(format!("{}\n\n", inlines(s, children(node))?))
 }
 
-fn block_code_block(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_code_block<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let host = code_block(s, node)?;
     let caption = s.caption(node);
     captioned(s, host, caption, false)
 }
 
-fn block_block_quote(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_block_quote<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let host = block_quote(s, children(node))?;
     let caption = s.caption(node);
     captioned(s, host, caption, true)
 }
 
-fn block_list(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_list<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     list_block(s, node)
 }
 
-fn block_thematic_break(s: &mut State<'_, '_>, _node: &Value) -> R {
+fn block_thematic_break<'v>(s: &mut State<'_, 'v>, _node: &'v Value) -> R {
     Ok(if s.ansi {
         format!("{}\n\n", s.style(&"─".repeat(40), DIM))
     } else {
@@ -379,11 +385,11 @@ fn block_thematic_break(s: &mut State<'_, '_>, _node: &Value) -> R {
     })
 }
 
-fn block_table(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_table<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     table(s, node)
 }
 
-fn block_admonition(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_admonition<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(format!(
         "{}{}",
         title_line(s, node)?,
@@ -391,7 +397,7 @@ fn block_admonition(s: &mut State<'_, '_>, node: &Value) -> R {
     ))
 }
 
-fn block_line_block(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_line_block<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let mut out = String::new();
     for line in children(node) {
         if ty(line) == "line" {
@@ -403,7 +409,7 @@ fn block_line_block(s: &mut State<'_, '_>, node: &Value) -> R {
     Ok(out)
 }
 
-fn block_definition_list(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_definition_list<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let mut out = String::new();
     for child in children(node) {
         match ty(child) {
@@ -424,7 +430,7 @@ fn block_definition_list(s: &mut State<'_, '_>, node: &Value) -> R {
     Ok(out)
 }
 
-fn block_figure_group(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_figure_group<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let mut out = match slot(node, "caption") {
         Some(caption) => caption_block(s, caption)?,
         None => String::new(),
@@ -435,7 +441,7 @@ fn block_figure_group(s: &mut State<'_, '_>, node: &Value) -> R {
     Ok(out)
 }
 
-fn block_include(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_include<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let caption = s.caption(node);
     if node.get("children").is_none() {
         let line = s.x.unexpanded_include(node);
@@ -445,7 +451,7 @@ fn block_include(s: &mut State<'_, '_>, node: &Value) -> R {
     blocks(s, children(node))
 }
 
-fn block_block_extension(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_block_extension<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let fallback = list(node, "fallback");
     if fallback.is_empty() {
         blocks(s, children(node))
@@ -454,7 +460,7 @@ fn block_block_extension(s: &mut State<'_, '_>, node: &Value) -> R {
     }
 }
 
-fn block_raw_block(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_raw_block<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     if s.ansi {
         let value = s.clean(sv(node, "value").unwrap_or(""));
         let value = value.strip_suffix('\n').unwrap_or(&value);
@@ -468,7 +474,7 @@ fn block_raw_block(s: &mut State<'_, '_>, node: &Value) -> R {
     Ok(String::new())
 }
 
-fn block_abbreviation_def(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_abbreviation_def<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let key = sv(node, "key").unwrap_or("");
     let expansion = sv(node, "expansion").unwrap_or("");
     // A definition whose expansion this run writes beside its occurrences loses its line.
@@ -479,7 +485,7 @@ fn block_abbreviation_def(s: &mut State<'_, '_>, node: &Value) -> R {
     Ok(format!("{}\n\n", s.style(&text, DIM)))
 }
 
-fn block_link_reference_definition(s: &mut State<'_, '_>, node: &Value) -> R {
+fn block_link_reference_definition<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let key = sv(node, "key").unwrap_or("");
     if s.referenced.contains(key) {
         return Ok(String::new());
@@ -501,7 +507,7 @@ fn block_link_reference_definition(s: &mut State<'_, '_>, node: &Value) -> R {
 
 /// A panel of a figure group: its caption first, then the host, so the
 /// caption does not read as the next panel's.
-fn panel(s: &mut State<'_, '_>, node: &Value) -> R {
+fn panel<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let caption = match ty(node) {
         "paragraph" | "code_block" | "block_quote" => slot(node, "caption"),
         _ => None,
@@ -510,10 +516,10 @@ fn panel(s: &mut State<'_, '_>, node: &Value) -> R {
         return block(s, node);
     };
     let line = caption_line(s, caption)?;
-    let held = s.uncaptioned.replace(std::ptr::from_ref(node));
+    let held = s.uncaptioned.replace(NodeId::of(node));
     let first = s.x.loss_count();
     let host = block(s, node);
-    s.x.reported_past_caption(first, std::ptr::from_ref(node));
+    s.x.reported_past_caption(first, NodeId::of(node));
     s.uncaptioned = held;
     let host = host?;
     let line = if s.ansi {
@@ -543,7 +549,7 @@ fn heading(s: &State<'_, '_>, level: i64, content: &str) -> String {
     format!("{out}\n\n")
 }
 
-fn code_block(s: &mut State<'_, '_>, node: &Value) -> R {
+fn code_block<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let content = s.clean(sv(node, "value").unwrap_or(""));
     let mut out = String::new();
     let title = list(node, "title");
@@ -581,7 +587,7 @@ fn code_block(s: &mut State<'_, '_>, node: &Value) -> R {
     Ok(out)
 }
 
-fn block_quote(s: &mut State<'_, '_>, nodes: &[Value]) -> R {
+fn block_quote<'v>(s: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
     let body = blocks(s, nodes)?;
     if !s.ansi {
         return Ok(format!("\"{}\"\n\n", trim(&body)));
@@ -615,7 +621,7 @@ fn item_marker(s: &State<'_, '_>, ordered: bool, counter: i64, task: Option<&str
 
 /// The blocks of an item after its first: a sublist under the line above,
 /// any other block at the content column.
-fn item_rest(s: &mut State<'_, '_>, rest: &[&Value], tight: bool, first: String) -> R {
+fn item_rest<'v>(s: &mut State<'_, 'v>, rest: &[&'v Value], tight: bool, first: String) -> R {
     let mut content = first;
     for child in rest {
         if ty(child) == "list" {
@@ -634,7 +640,7 @@ fn item_rest(s: &mut State<'_, '_>, rest: &[&Value], tight: bool, first: String)
     Ok(content)
 }
 
-fn list_block(s: &mut State<'_, '_>, node: &Value) -> R {
+fn list_block<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     s.list_depth += 1;
     let marker = node.get("marker").cloned().unwrap_or(Value::Null);
     let start = int(&marker, "start").unwrap_or(1);
@@ -677,7 +683,7 @@ struct Cell {
     header: bool,
 }
 
-fn cell_text(s: &mut State<'_, '_>, cell: &Value) -> R {
+fn cell_text<'v>(s: &mut State<'_, 'v>, cell: &'v Value) -> R {
     let mut out = String::new();
     for child in children(cell) {
         if ty(child) == "cell_paragraph" {
@@ -690,7 +696,7 @@ fn cell_text(s: &mut State<'_, '_>, cell: &Value) -> R {
     Ok(fold_breaks(trim(&out)))
 }
 
-fn row_cells(s: &mut State<'_, '_>, row: &Value) -> Result<Vec<Cell>, Error> {
+fn row_cells<'v>(s: &mut State<'_, 'v>, row: &'v Value) -> Result<Vec<Cell>, Error> {
     let mut cells = Vec::new();
     for cell in children(row) {
         if int(cell, "colspan").unwrap_or(1) > 1 || int(cell, "rowspan").unwrap_or(1) > 1 {
@@ -718,7 +724,7 @@ fn row_cells(s: &mut State<'_, '_>, row: &Value) -> Result<Vec<Cell>, Error> {
     Ok(cells)
 }
 
-fn table(s: &mut State<'_, '_>, node: &Value) -> R {
+fn table<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let mut rows = Vec::new();
     for section in children(node) {
         if ty(section) == "comment" {
@@ -796,7 +802,7 @@ fn box_table(s: &State<'_, '_>, rows: &[Vec<Cell>]) -> String {
     out + &border("└", "┴", "┘")
 }
 
-fn link(s: &mut State<'_, '_>, node: &Value) -> R {
+fn link<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     if let Some(key) = sv(node, "key").filter(|_| is_unresolved(node)) {
         let label = s.clean(&reference_label(node, key));
         return Ok(format!("[{}]{label}", inlines(s, children(node))?));
@@ -846,7 +852,7 @@ fn image(s: &State<'_, '_>, node: &Value) -> String {
     )
 }
 
-fn note_ref(s: &mut State<'_, '_>, node: &Value) -> R {
+fn note_ref<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     if ty(node) == "inline_footnote" {
         let depth = std::mem::take(&mut s.x.link_depth);
         let inner = inlines(s, children(node));
@@ -865,19 +871,19 @@ fn note_ref(s: &mut State<'_, '_>, node: &Value) -> R {
     Ok(s.style(&format!("[{key}]"), &format!("{FG_CYAN}{BOLD}")))
 }
 
-fn styled(s: &mut State<'_, '_>, node: &Value, codes: &str) -> R {
+fn styled<'v>(s: &mut State<'_, 'v>, node: &'v Value, codes: &str) -> R {
     let text = inlines(s, children(node))?;
     Ok(s.style(&text, codes))
 }
 
-fn inline(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     INLINES
         .iter()
         .find(|(name, _)| *name == ty(node))
         .map_or_else(|| Ok(String::new()), |(_, handler)| handler(s, node))
 }
 
-type InlineFn = fn(s: &mut State<'_, '_>, node: &Value) -> R;
+type InlineFn = for<'v> fn(s: &mut State<'_, 'v>, node: &'v Value) -> R;
 
 const INLINES: &[(&str, InlineFn)] = &[
     ("text", inline_text),
@@ -917,15 +923,15 @@ const INLINES: &[(&str, InlineFn)] = &[
     ("hard_break", inline_hard_break),
 ];
 
-fn inline_text(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_text<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(s.clean(sv(node, "value").unwrap_or("")))
 }
 
-fn inline_emphasis(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_emphasis<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     styled(s, node, ITALIC)
 }
 
-fn inline_strong(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_strong<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let kids = children(node);
         if let [only] = kids
@@ -940,23 +946,23 @@ fn inline_strong(s: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_underline(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_underline<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     styled(s, node, UNDERLINE)
 }
 
-fn inline_strike(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_strike<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     styled(s, node, STRIKE)
 }
 
-fn inline_highlight(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_highlight<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     styled(s, node, &format!("{REVERSE}{FG_YELLOW}"))
 }
 
-fn inline_insert(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_insert<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     styled(s, node, &format!("{FG_GREEN}{UNDERLINE}"))
 }
 
-fn inline_delete(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_delete<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         if s.ansi {
             styled(s, node, &format!("{STRIKE}{FG_RED}"))?
@@ -966,7 +972,7 @@ fn inline_delete(s: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_subscript(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_subscript<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let text = inlines(s, children(node))?;
         if s.ansi {
@@ -977,7 +983,7 @@ fn inline_subscript(s: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_superscript(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_superscript<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let text = inlines(s, children(node))?;
         if s.ansi {
@@ -988,22 +994,22 @@ fn inline_superscript(s: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_small_caps(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_small_caps<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     inlines(s, children(node))
 }
 
-fn inline_span(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_span<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     span(s, node)
 }
 
-fn inline_code(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_code<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let text = s.clean(sv(node, "value").unwrap_or(""));
         s.style(&text, FG_BRIGHT_YELLOW)
     })
 }
 
-fn inline_math(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_math<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let number = match int(node, "number") {
             Some(n) if flag(node, "display") => {
@@ -1016,15 +1022,15 @@ fn inline_math(s: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_link(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_link<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     link(s, node)
 }
 
-fn inline_image(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_image<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(image(s, node))
 }
 
-fn inline_autolink(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_autolink<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let text = s.clean(sv(node, "text").or_else(|| sv(node, "href")).unwrap_or(""));
         if s.x.link_depth > 0 {
@@ -1035,7 +1041,7 @@ fn inline_autolink(s: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_xref(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_xref<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let (text, resolved) = s.x.xref_text(node);
         let text = s.clean(&text);
@@ -1047,11 +1053,11 @@ fn inline_xref(s: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_footnote_ref(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_footnote_ref<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     note_ref(s, node)
 }
 
-fn inline_abbreviation(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_abbreviation<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let raw = sv(node, "key").unwrap_or("");
         let term = s.clean(raw);
@@ -1067,7 +1073,7 @@ fn inline_abbreviation(s: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_ruby(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_ruby<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let target = s.x.target.as_str();
         s.x.loss(
@@ -1086,29 +1092,29 @@ fn inline_ruby(s: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_raw_inline(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_raw_inline<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         s.x.raw_dropped(node, false);
         String::new()
     })
 }
 
-fn inline_symbol(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_symbol<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(format!(":{}:", s.clean(sv(node, "name").unwrap_or(""))))
 }
 
-fn inline_mention(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_mention<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(match sv(node, "label") {
         Some(label) => s.clean(label),
         None => s.clean(&format!("@{}", sv(node, "target").unwrap_or(""))),
     })
 }
 
-fn inline_tag(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_tag<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(format!("#{}", s.clean(sv(node, "name").unwrap_or(""))))
 }
 
-fn inline_inline_extension(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_inline_extension<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let dotted = sv(node, "name").is_some_and(|n| n.contains('.'));
         match node.get("fallback").and_then(Value::as_array) {
@@ -1118,7 +1124,7 @@ fn inline_inline_extension(s: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_critic_comment(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_critic_comment<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let target = s.x.target.as_str();
         s.x.loss(
@@ -1130,32 +1136,32 @@ fn inline_critic_comment(s: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_caption_number(_s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_caption_number<'v>(_s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(int(node, "n").map_or_else(|| "#".into(), |n| n.to_string()))
 }
 
-fn inline_citation_group(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_citation_group<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(s.clean(sv(node, "raw").unwrap_or("")))
 }
 
-fn inline_smart_punctuation(s: &mut State<'_, '_>, node: &Value) -> R {
+fn inline_smart_punctuation<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(s.x.smart_text(node).to_string())
 }
 
-fn inline_non_breaking_space(_s: &mut State<'_, '_>, _node: &Value) -> R {
+fn inline_non_breaking_space<'v>(_s: &mut State<'_, 'v>, _node: &'v Value) -> R {
     Ok(NBSP_HOLD.to_string())
 }
 
-fn inline_soft_break(_s: &mut State<'_, '_>, _node: &Value) -> R {
+fn inline_soft_break<'v>(_s: &mut State<'_, 'v>, _node: &'v Value) -> R {
     Ok(" ".into())
 }
 
-fn inline_hard_break(_s: &mut State<'_, '_>, _node: &Value) -> R {
+fn inline_hard_break<'v>(_s: &mut State<'_, 'v>, _node: &'v Value) -> R {
     Ok("\n".into())
 }
 
 /// A span with an authored `abbr` writes its value after the content, and no expansion nested in it.
-fn span(s: &mut State<'_, '_>, node: &Value) -> R {
+fn span<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let Some(abbr) = key_value(node, "abbr") else {
         return inlines(s, children(node));
     };
@@ -1166,15 +1172,18 @@ fn span(s: &mut State<'_, '_>, node: &Value) -> R {
     if abbr.is_empty() {
         return Ok(inner);
     }
-    let probe = serde_json::json!({ "type": "text", "value": abbr });
-    if !s.x.draw_derived(&probe, abbr) {
+    let drawn = s.x.draw_derived_at(abbr, |x| {
+        let text = serde_json::json!({ "type": "text", "value": abbr });
+        NodeId::of(x.made.alloc(text))
+    });
+    if !drawn {
         return Ok(inner);
     }
     let tail = format!(" ({})", s.clean(abbr));
     Ok(format!("{inner}{}", s.style(&tail, DIM)))
 }
 
-fn footnote_section(s: &mut State<'_, '_>, document: &Value) -> R {
+fn footnote_section<'v>(s: &mut State<'_, 'v>, document: &'v Value) -> R {
     let mut out = String::new();
     let live = s.x.live_notes.clone();
     for child in footnote_definitions(document, live.as_ref()) {

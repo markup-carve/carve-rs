@@ -24,6 +24,7 @@ mod caret_label;
 mod closer_chain;
 mod compare;
 mod escape;
+mod list_key;
 mod literal;
 mod match_chars;
 mod match_nodes;
@@ -62,6 +63,7 @@ use escape::{
     joins_next, lose_value, opener_offsets, past_blanks, respell_step, text_at,
 };
 pub(super) use escape::{closing_mark, last_text, line_end_text, terminal_cr_loss};
+use list_key::{ListKey, list_key};
 use match_chars::{
     Cursor, after_text_node, construct_start, ended_early, escape_closer, escape_mark, is_blank,
     match_characters, parse_ends_in_text, reads_into_closer, repairs_inside,
@@ -192,7 +194,7 @@ pub struct Check<'t> {
     /// The non-text nodes of the parse under comparison by the lines they span, or None without positions.
     pub(super) parsed_lines: Option<Vec<ParsedSpan>>,
     /// The line each node of the inline list under repair starts on, by the list's address, length and first node.
-    pub(super) node_lines: Option<((usize, usize, usize), Vec<usize>)>,
+    pub(super) node_lines: Option<(ListKey, Vec<usize>)>,
     pub(super) attribute_text: stage_b_table::AttributeText,
     pub(super) line_brace: Option<stage_b_table::LineSearch>,
     /// Structural alignment of an inline run in this readback round, keyed by owner and parsed list.
@@ -262,7 +264,7 @@ pub struct Check<'t> {
     /// C2-W-125 case eight: the text `^[` whose early closer this round already escaped, by node and offset.
     pub notes_done: HashSet<(usize, usize)>,
     /// The last caret pair of the list searched last, by address, length and first node of the list.
-    pub(super) last_caret_pair: Option<((usize, usize, usize), Option<usize>)>,
+    pub(super) last_caret_pair: Option<(ListKey, Option<usize>)>,
     /// C2-W-088: the escapes of the openers of constructs the parse holds and the tree does not.
     pub constructs: Vec<(N<'t>, usize)>,
     /// The tree node where a list comparison first stopped at a difference it could not resync: the constructs
@@ -280,7 +282,7 @@ pub struct Check<'t> {
     /// The run of smart punctuation read last.
     pub(super) sign_run: Option<sign_runs::SignRun>,
     /// The last text of a list that holds a `]`, with the backing slice and first node of the list.
-    pub(super) last_bracket: Option<((usize, usize), Option<usize>)>,
+    pub(super) last_bracket: Option<(ListKey, Option<usize>)>,
 }
 
 /// Where the lines of a container stand.
@@ -580,8 +582,7 @@ impl<'t> Check<'t> {
 
     /// Whether a text behind `es[i]` holds a `]`. Each reference of a list asks, so the last such text is kept.
     fn bracket_behind(&mut self, es: &[N<'t>], i: usize) -> bool {
-        // The backing slice alone can be the reused allocation of an earlier list.
-        let list = (es.as_ptr() as usize, es.first().map_or(0, |n| id(*n)));
+        let list = list_key(es);
         let last = match self.last_bracket {
             Some((known, last)) if known == list => last,
             _ => es

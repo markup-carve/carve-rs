@@ -2,14 +2,14 @@
 
 use super::*;
 
-pub(super) fn single_line(m: &mut State<'_, '_>, f: impl FnOnce(&mut State<'_, '_>) -> R) -> R {
+pub(super) fn single_line<'v>(m: &mut State<'_, 'v>, f: impl FnOnce(&mut State<'_, 'v>) -> R) -> R {
     m.single_line += 1;
     let out = f(m);
     m.single_line -= 1;
     out
 }
 
-pub(super) fn element(m: &mut State<'_, '_>, tag: &str, node: &Value, base: &[&str]) -> R {
+pub(super) fn element<'v>(m: &mut State<'_, 'v>, tag: &str, node: &'v Value, base: &[&str]) -> R {
     Ok(format!(
         "<{tag}{}>{}</{tag}>",
         html_attributes(node.get("attrs"), base),
@@ -18,7 +18,7 @@ pub(super) fn element(m: &mut State<'_, '_>, tag: &str, node: &Value, base: &[&s
 }
 
 /// An HTML mark separates its children's Markdown runs from enclosing runs.
-pub(super) fn html_mark(m: &mut State<'_, '_>, tag: &str, node: &Value) -> R {
+pub(super) fn html_mark<'v>(m: &mut State<'_, 'v>, tag: &str, node: &'v Value) -> R {
     let boundary = std::mem::replace(&mut m.html_boundary, true);
     let out = element(m, tag, node, &[]);
     m.html_boundary = boundary;
@@ -27,9 +27,9 @@ pub(super) fn html_mark(m: &mut State<'_, '_>, tag: &str, node: &Value) -> R {
 
 /// A delimiter run inside a run of the same delimiter would close the outer
 /// one, so it takes the HTML element.
-pub(super) fn delimited_node(
-    m: &mut State<'_, '_>,
-    node: &Value,
+pub(super) fn delimited_node<'v>(
+    m: &mut State<'_, 'v>,
+    node: &'v Value,
     delimiter: &'static str,
     tag: &str,
     star_separated: bool,
@@ -281,7 +281,7 @@ pub(super) fn safe_decode(fragment: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| fragment.to_string())
 }
 
-pub(super) fn link_destination(m: &mut State<'_, '_>, href: &str, node: &Value) -> String {
+pub(super) fn link_destination<'v>(m: &mut State<'_, 'v>, href: &str, node: &'v Value) -> String {
     let allowed = m.x.allowed_destination(&strip_bidi(&clean(href)), node);
     if let Some(fragment) = allowed.strip_prefix('#')
         && let Some(slug) = m.slugs.get(&safe_decode(fragment))
@@ -311,7 +311,7 @@ pub(super) fn title_attribute(node: &Value) -> Option<&str> {
         .as_str()
 }
 
-pub(super) fn link(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn link<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     if let Some(key) = sv(node, "key").filter(|_| is_unresolved(node)) {
         return Ok(format!(
             "[{}\\]{}",
@@ -336,7 +336,7 @@ pub(super) fn link(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-pub(super) fn image(m: &mut State<'_, '_>, node: &Value) -> String {
+pub(super) fn image<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     let alt = escape_text(sv(node, "alt").unwrap_or(""), true);
     if let Some(key) = sv(node, "key").filter(|_| is_unresolved(node)) {
         return format!(
@@ -352,7 +352,7 @@ pub(super) fn image(m: &mut State<'_, '_>, node: &Value) -> String {
     }
 }
 
-pub(super) fn autolink(m: &mut State<'_, '_>, node: &Value) -> String {
+pub(super) fn autolink<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     static URI: Re =
         LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s\\]+$").ok());
     static EMAIL: Re = LazyLock::new(|| {
@@ -385,14 +385,14 @@ pub(super) fn autolink(m: &mut State<'_, '_>, node: &Value) -> String {
     )
 }
 
-pub(super) fn inline(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     INLINES
         .iter()
         .find(|(name, _)| *name == ty(node))
         .map_or_else(|| Ok(String::new()), |(_, handler)| handler(m, node))
 }
 
-type InlineFn = fn(m: &mut State<'_, '_>, node: &Value) -> R;
+type InlineFn = for<'v> fn(m: &mut State<'_, 'v>, node: &'v Value) -> R;
 
 pub(super) const INLINES: &[(&str, InlineFn)] = &[
     ("text", inline_text),
@@ -432,7 +432,7 @@ pub(super) const INLINES: &[(&str, InlineFn)] = &[
     ("hard_break", inline_hard_break),
 ];
 
-pub(super) fn inline_text(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_text<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let value = sv(node, "value").unwrap_or("");
     Ok(escape_text_autolinks(
         value,
@@ -442,39 +442,39 @@ pub(super) fn inline_text(m: &mut State<'_, '_>, node: &Value) -> R {
     ))
 }
 
-pub(super) fn inline_emphasis(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_emphasis<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     delimited_node(m, node, "*", "em", false)
 }
 
-pub(super) fn inline_strong(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_strong<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     delimited_node(m, node, "**", "strong", false)
 }
 
-pub(super) fn inline_strike(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_strike<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     delimited_node(m, node, "~~", "del", false)
 }
 
-pub(super) fn inline_underline(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_underline<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     element(m, "u", node, &[])
 }
 
-pub(super) fn inline_subscript(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_subscript<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     element(m, "sub", node, &[])
 }
 
-pub(super) fn inline_superscript(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_superscript<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     element(m, "sup", node, &[])
 }
 
-pub(super) fn inline_highlight(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_highlight<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     element(m, "mark", node, &[])
 }
 
-pub(super) fn inline_insert(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_insert<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     element(m, "ins", node, &[])
 }
 
-pub(super) fn inline_delete(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_delete<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     if has_attributes(node) || m.open.contains(&"~~") {
         return element(m, "del", node, &["critic-delete"]);
     }
@@ -491,11 +491,11 @@ pub(super) fn inline_delete(m: &mut State<'_, '_>, node: &Value) -> R {
     Ok(delimited(&body, "~~", "del"))
 }
 
-pub(super) fn inline_small_caps(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_small_caps<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     element(m, "span", node, &["smallcaps"])
 }
 
-pub(super) fn inline_span(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_span<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let Some(abbr) = key_value(node, "abbr") else {
             return inlines(m, children(node));
@@ -511,11 +511,11 @@ pub(super) fn inline_span(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-pub(super) fn inline_code(_m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_code<'v>(_m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(code_span(sv(node, "value").unwrap_or("")))
 }
 
-pub(super) fn inline_literal_inline(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_literal_inline<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(escape_literal(m, node, sv(node, "value").unwrap_or("")))
 }
 
@@ -524,7 +524,7 @@ pub(super) fn escape_literal(m: &State<'_, '_>, node: &Value, text: &str) -> Str
     escape_text_autolinks(text, false, &pairs_of(m, node, text), autolinks_of(m, node))
 }
 
-pub(super) fn inline_math(_m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_math<'v>(_m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let value = escape_html(sv(node, "value").unwrap_or(""));
         let display = flag(node, "display");
@@ -545,19 +545,19 @@ pub(super) fn inline_math(_m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-pub(super) fn inline_link(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_link<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     link(m, node)
 }
 
-pub(super) fn inline_image(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_image<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(image(m, node))
 }
 
-pub(super) fn inline_autolink(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_autolink<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(autolink(m, node))
 }
 
-pub(super) fn inline_xref(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_xref<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let (text, resolved) = m.x.xref_text(node);
         if !resolved {
@@ -580,7 +580,7 @@ pub(super) fn inline_xref(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-pub(super) fn inline_footnote_ref(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_footnote_ref<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let raw = sv(node, "key").unwrap_or("");
         let key = escape_html(raw);
@@ -591,8 +591,8 @@ pub(super) fn inline_footnote_ref(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-pub(super) fn inline_inline_footnote(m: &mut State<'_, '_>, node: &Value) -> R {
-    let id = std::ptr::from_ref(node);
+pub(super) fn inline_inline_footnote<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
+    let id = NodeId::of(node);
     if let Some((key, _)) = m.inline_notes.get(&id) {
         return Ok(format!("[^{key}]"));
     }
@@ -611,13 +611,12 @@ pub(super) fn inline_inline_footnote(m: &mut State<'_, '_>, node: &Value) -> R {
     m.unwrap_strong = unwrap;
     m.x.link_depth = depth;
     let definition = with_marker(&format!("[^{key}]: "), &paragraph_text(&inner?), 4);
-    m.inline_note_order
-        .push((id, key.clone(), definition.clone()));
+    m.inline_note_order.push((key.clone(), definition.clone()));
     m.inline_notes.insert(id, (key.clone(), definition));
     Ok(format!("[^{key}]"))
 }
 
-pub(super) fn inline_abbreviation(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_abbreviation<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let term = escape_html(sv(node, "key").unwrap_or(""));
         match m.x.expansion(node) {
@@ -632,7 +631,7 @@ pub(super) fn inline_abbreviation(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-pub(super) fn inline_ruby(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_ruby<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let mut out = format!("<ruby{}>", html_attributes(node.get("attrs"), &[]));
         for pair in list(node, "pairs") {
@@ -646,7 +645,7 @@ pub(super) fn inline_ruby(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-pub(super) fn inline_raw_inline(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_raw_inline<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         if sv(node, "format") != Some("html") {
             m.x.raw_dropped(node, false);
@@ -657,7 +656,7 @@ pub(super) fn inline_raw_inline(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-pub(super) fn inline_symbol(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_symbol<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(escape_literal(
         m,
         node,
@@ -665,7 +664,7 @@ pub(super) fn inline_symbol(m: &mut State<'_, '_>, node: &Value) -> R {
     ))
 }
 
-pub(super) fn inline_mention(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_mention<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let target = sv(node, "target").unwrap_or("");
     let label = sv(node, "label").map_or_else(|| format!("@{target}"), str::to_string);
     Ok(social(
@@ -677,7 +676,7 @@ pub(super) fn inline_mention(m: &mut State<'_, '_>, node: &Value) -> R {
     ))
 }
 
-pub(super) fn inline_tag(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_tag<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let name = sv(node, "name").unwrap_or("");
     Ok(social(
         m,
@@ -690,9 +689,9 @@ pub(super) fn inline_tag(m: &mut State<'_, '_>, node: &Value) -> R {
 
 /// C2-H-126: a mention or a tag is a link where `social` gives a URL for
 /// it, as in the HTML render; inside a link or without links it stays text.
-pub(super) fn social(
-    m: &mut State<'_, '_>,
-    node: &Value,
+pub(super) fn social<'v>(
+    m: &mut State<'_, 'v>,
+    node: &'v Value,
     kind: crate::options::SocialKind,
     name: &str,
     label: &str,
@@ -722,7 +721,7 @@ pub(super) fn social(
     }
 }
 
-pub(super) fn inline_inline_extension(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_inline_extension<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let dotted = sv(node, "name").is_some_and(|n| n.contains('.'));
         match node.get("fallback").and_then(Value::as_array) {
@@ -732,33 +731,33 @@ pub(super) fn inline_inline_extension(m: &mut State<'_, '_>, node: &Value) -> R 
     })
 }
 
-pub(super) fn inline_critic_comment(_m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_critic_comment<'v>(_m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(format!(
         "<span class=\"critic-comment\">{}</span>",
         escape_text(sv(node, "value").unwrap_or(""), false)
     ))
 }
 
-pub(super) fn inline_caption_number(_m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_caption_number<'v>(_m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(int(node, "n").map_or_else(|| "#".into(), |n| n.to_string()))
 }
 
-pub(super) fn inline_citation_group(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_citation_group<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(escape_literal(m, node, sv(node, "raw").unwrap_or("")))
 }
 
-pub(super) fn inline_smart_punctuation(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn inline_smart_punctuation<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(escape_text(m.x.smart_text(node), false))
 }
 
-pub(super) fn inline_non_breaking_space(_m: &mut State<'_, '_>, _node: &Value) -> R {
+pub(super) fn inline_non_breaking_space<'v>(_m: &mut State<'_, 'v>, _node: &'v Value) -> R {
     Ok("\u{a0}".into())
 }
 
-pub(super) fn inline_soft_break(m: &mut State<'_, '_>, _node: &Value) -> R {
+pub(super) fn inline_soft_break<'v>(m: &mut State<'_, 'v>, _node: &'v Value) -> R {
     Ok(if m.single_line > 0 { " " } else { "\n" }.into())
 }
 
-pub(super) fn inline_hard_break(m: &mut State<'_, '_>, _node: &Value) -> R {
+pub(super) fn inline_hard_break<'v>(m: &mut State<'_, 'v>, _node: &'v Value) -> R {
     Ok(if m.single_line > 0 { "<br>" } else { "\\\n" }.into())
 }

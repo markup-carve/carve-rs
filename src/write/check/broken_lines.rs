@@ -77,5 +77,36 @@ fn compare_joined<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, read: Arr
     let ends = read.first().and_then(span).zip(read.last().and_then(span));
     let pos = ends.map(|((start, _), (_, end))| json!({"startOffset": start, "endOffset": end}));
     let line = json!({"type": "line", "children": content, "pos": pos});
-    compare_block(w, c, e, V::Json(&line));
+    with_made_nodes(c, |c| {
+        compare_block(w, c, e, V::Json(&line));
+    });
+}
+
+/// Runs `compare` on nodes that are gone after it: what it learns of them must not meet a later node at their address.
+fn with_made_nodes<'t>(c: &mut Check<'t>, compare: impl FnOnce(&mut Check<'t>)) {
+    let nodes = std::mem::take(&mut c.node_structure);
+    let lists = std::mem::take(&mut c.inline_structure);
+    compare(c);
+    c.node_structure = nodes;
+    c.inline_structure = lists;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::match_nodes::intact_inline_structure;
+    use super::*;
+
+    #[test]
+    fn nothing_is_kept_of_nodes_made_for_a_comparison() {
+        let strong = json!({"type": "strong", "children": [{"type": "text", "value": "b"}]});
+        let made = json!([strong]);
+        let nodes = [V::Json(&strong)];
+        let mut check = Check::default();
+        with_made_nodes(&mut check, |c| {
+            let read = V::Json(&made).as_array().unwrap_or_else(Arr::empty);
+            assert!(intact_inline_structure(c, nodes[0], &nodes, read));
+            assert!(!c.node_structure.is_empty() && !c.inline_structure.is_empty());
+        });
+        assert!(check.node_structure.is_empty() && check.inline_structure.is_empty());
+    }
 }

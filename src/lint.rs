@@ -306,6 +306,8 @@ fn lint_core<'a>(
     arena: &'a crate::Arena,
     original: Option<&'a crate::ast::Document<'a>>,
 ) -> Vec<Diagnostic> {
+    // An earlier source of this thread can have had the same address and length.
+    data_attrs::forget_value_runs();
     let parsed = Source::original_text(source);
     let walk::Walk {
         ranges,

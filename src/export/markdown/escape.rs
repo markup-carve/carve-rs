@@ -100,17 +100,17 @@ pub(super) fn has_literal_underscore(nodes: &[Value]) -> bool {
 }
 
 /// A view of literal text across flattened nodes, with each underscore mapped back to its node.
-pub(super) fn inline_underscore_pairs(list: &[&Value]) -> Option<Pairs> {
+pub(super) fn inline_underscore_pairs<'v>(list: &[&'v Value]) -> Option<Pairs<'v>> {
     fn visit<'n>(
         nodes: impl Iterator<Item = &'n Value>,
         view: &mut Vec<char>,
-        marks: &mut Vec<(*const Value, usize, usize)>,
+        marks: &mut Vec<(NodeId<'n>, usize, usize)>,
     ) {
         for node in nodes {
             if let Some(value) = inline_literal(node) {
                 for (local, c) in value.chars().enumerate() {
                     if c == '_' {
-                        marks.push((std::ptr::from_ref(node), local, view.len() + local));
+                        marks.push((NodeId::of(node), local, view.len() + local));
                     }
                 }
                 view.extend(value.chars());
@@ -170,7 +170,10 @@ pub(super) fn inline_underscore_pairs(list: &[&Value]) -> Option<Pairs> {
     Some(by_node)
 }
 
-pub(super) fn merged_underscore_pairs(parent: Option<&Pairs>, local: Pairs) -> Pairs {
+pub(super) fn merged_underscore_pairs<'v>(
+    parent: Option<&Pairs<'v>>,
+    local: Pairs<'v>,
+) -> Pairs<'v> {
     let Some(parent) = parent else {
         return local;
     };
@@ -185,7 +188,7 @@ pub(super) fn merged_underscore_pairs(parent: Option<&Pairs>, local: Pairs) -> P
 pub(super) fn pairs_of(m: &State<'_, '_>, node: &Value, text: &str) -> HashSet<usize> {
     m.underscore_pairs
         .as_ref()
-        .and_then(|pairs| pairs.get(&std::ptr::from_ref(node)))
+        .and_then(|pairs| pairs.get(&NodeId::of(node)))
         .cloned()
         .unwrap_or_else(|| own_pairs(text))
 }

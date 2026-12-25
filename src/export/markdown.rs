@@ -12,11 +12,11 @@ use super::common::{
     strip_bidi, sv, ty,
 };
 use super::list_table::{
-    Converted, is_list_table_div, list_table_as_table, list_table_div_as_table,
+    Content, Converted, Source, is_list_table_div, list_table_as_table, list_table_div_as_table,
 };
 use super::markdown_autolinks::{Escapes, autolink_escapes};
 use super::markdown_carriers::{Markers, markers};
-use super::places::At;
+use super::places::NodeId;
 use crate::api::Error;
 use crate::chars::{is_joining, is_word};
 use regex::Regex;
@@ -28,7 +28,7 @@ use std::sync::LazyLock;
 type R = Result<String, Error>;
 
 /// Underscore positions, in chars of the cleaned value, keyed by node.
-type Pairs = HashMap<*const Value, HashSet<usize>>;
+type Pairs<'v> = HashMap<NodeId<'v>, HashSet<usize>>;
 
 #[allow(clippy::struct_excessive_bools)] // independent switches of one export
 struct State<'x, 'v> {
@@ -38,15 +38,17 @@ struct State<'x, 'v> {
     slugs: HashMap<String, String>,
     footnotes: HashSet<&'v str>,
     reserved_footnote_keys: HashSet<String>,
-    inline_notes: HashMap<*const Value, (String, String)>,
-    inline_note_order: Vec<(*const Value, String, String)>,
+    inline_notes: HashMap<NodeId<'v>, (String, String)>,
+    inline_note_order: Vec<(String, String)>,
+    /// The list tables with an inline note, an inner one before the one around it.
+    noted_tables: Vec<Converted<'v>>,
     next_inline_note: usize,
     referenced: HashSet<&'v str>,
     abbr_depth: usize,
     /// Above 0 while the children of an inline node are written.
     inline_level: usize,
     /// The literal underscores of each node that can pair across the inline list being written.
-    underscore_pairs: Option<Pairs>,
+    underscore_pairs: Option<Pairs<'v>>,
     /// The delimiter runs open around the inline being written.
     open: Vec<&'static str>,
     /// An inline HTML mark separates the current run from its enclosing run.
@@ -63,10 +65,10 @@ struct State<'x, 'v> {
     /// Above 0 while a title is written: bold inside it would close the run early.
     unwrap_strong: usize,
     /// The host whose caption a figure-group panel writes after it.
-    uncaptioned: Option<*const Value>,
+    uncaptioned: Option<NodeId<'v>>,
     /// Literal `:`, `.` and `@` that would open a GFM autolink, decided once
     /// per outermost inline list (carve#7068).
-    autolinks: Option<Escapes>,
+    autolinks: Option<Escapes<'v>>,
     autolink_line: bool,
     /// Text in a line block uses C2-H-043 column spacing.
     verse: VerseMode,
@@ -88,7 +90,7 @@ enum VerseMode {
 
 impl State<'_, '_> {
     fn caption<'n>(&self, node: &'n Value) -> Option<&'n Value> {
-        if self.uncaptioned == Some(std::ptr::from_ref(node)) {
+        if self.uncaptioned == Some(NodeId::of(node)) {
             return None;
         }
         slot(node, "caption")

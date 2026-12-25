@@ -118,7 +118,7 @@ pub(super) struct BlockRun {
 }
 
 /// The blocks of a container.
-pub(super) fn blocks(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
+pub(super) fn blocks<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
     let mut run = BlockRun::default();
     write_blocks(m, &mut run, nodes)?;
     Ok(run.out)
@@ -128,10 +128,10 @@ pub(super) fn blocks(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
 /// second of two lists with the same bullet or delimiter takes the other one.
 /// A flattened container writes its blocks into the same run, so a list
 /// after it compares with the last block it wrote (carve#7147).
-pub(super) fn write_blocks(
-    m: &mut State<'_, '_>,
+pub(super) fn write_blocks<'v>(
+    m: &mut State<'_, 'v>,
     run: &mut BlockRun,
-    nodes: &[Value],
+    nodes: &'v [Value],
 ) -> Result<(), Error> {
     m.x.enter()?;
     for node in nodes {
@@ -141,10 +141,10 @@ pub(super) fn write_blocks(
     Ok(())
 }
 
-pub(super) fn write_block(
-    m: &mut State<'_, '_>,
+pub(super) fn write_block<'v>(
+    m: &mut State<'_, 'v>,
     run: &mut BlockRun,
-    node: &Value,
+    node: &'v Value,
 ) -> Result<(), Error> {
     if is_flattened(node) {
         return write_flat(m, run, node);
@@ -165,10 +165,10 @@ pub(super) fn write_block(
 }
 
 /// A flattened container keeps its sibling run, with optional source comments around that run.
-pub(super) fn write_flat(
-    m: &mut State<'_, '_>,
+pub(super) fn write_flat<'v>(
+    m: &mut State<'_, 'v>,
     run: &mut BlockRun,
-    node: &Value,
+    node: &'v Value,
 ) -> Result<(), Error> {
     let markers = carrier_markers(m, node);
     let admonition = ty(node) == "admonition";
@@ -214,20 +214,20 @@ pub(super) fn is_flattened(node: &Value) -> bool {
     )
 }
 
-pub(super) fn flatten(
-    m: &mut State<'_, '_>,
+pub(super) fn flatten<'v>(
+    m: &mut State<'_, 'v>,
     run: &mut BlockRun,
-    node: &Value,
+    node: &'v Value,
 ) -> Result<(), Error> {
     match ty(node) {
         "admonition" | "directive" => titled(m, run, node),
         "div" => {
-            if let Some(converted) = list_table_div_as_table(node) {
+            if let Some(converted) = list_table_div_as_table(m.x, node) {
                 let label = sv(node, "groupLabel")
                     .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
                 write_text(
                     run,
-                    &format!("{label}{}", converted_table(m, node, &converted)?),
+                    &format!("{label}{}", converted_table(m, node, converted)?),
                 );
                 return Ok(());
             }
@@ -247,18 +247,12 @@ pub(super) fn flatten(
             Ok(())
         }
         "block_extension" => {
-            if let Some(converted) = list_table_as_table(node) {
-                let before_notes = m.inline_note_order.len();
+            if let Some(converted) = list_table_as_table(m.x, node) {
                 let label = node
                     .pointer("/props/label")
                     .and_then(Value::as_str)
                     .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
-                let table = converted_table(m, node, &converted)?;
-                if let Some(notes) = m.inline_note_order.get(before_notes..) {
-                    for (id, _, _) in notes {
-                        m.inline_notes.remove(id);
-                    }
-                }
+                let table = converted_table(m, node, converted)?;
                 write_text(run, &format!("{label}{table}"));
                 return Ok(());
             }
@@ -274,7 +268,11 @@ pub(super) fn flatten(
     }
 }
 
-pub(super) fn titled(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<(), Error> {
+pub(super) fn titled<'v>(
+    m: &mut State<'_, 'v>,
+    run: &mut BlockRun,
+    node: &'v Value,
+) -> Result<(), Error> {
     write_text(run, &title_lines(m, node)?);
     write_blocks(m, run, children(node))
 }
@@ -319,7 +317,7 @@ pub(super) const ATTRIBUTE_BLOCKS: [&str; 12] = [
     "figure_group",
 ];
 
-pub(super) fn attributes_loss(m: &mut State<'_, '_>, node: &Value) {
+pub(super) fn attributes_loss<'v>(m: &mut State<'_, 'v>, node: &'v Value) {
     if ATTRIBUTE_BLOCKS.contains(&ty(node)) && has_attributes(node) {
         m.x.loss(
             node,
@@ -329,7 +327,7 @@ pub(super) fn attributes_loss(m: &mut State<'_, '_>, node: &Value) {
     }
 }
 
-pub(super) fn block(m: &mut State<'_, '_>, node: &Value, mark: Option<&'static str>) -> R {
+pub(super) fn block<'v>(m: &mut State<'_, 'v>, node: &'v Value, mark: Option<&'static str>) -> R {
     if m.roundtrip && ty(node) == "figure_group" {
         attributes_loss(m, node);
         return carried_figure(m, node);
@@ -354,7 +352,7 @@ pub(super) fn block(m: &mut State<'_, '_>, node: &Value, mark: Option<&'static s
     }
 }
 
-type BlockFn = fn(m: &mut State<'_, '_>, node: &Value) -> R;
+type BlockFn = for<'v> fn(m: &mut State<'_, 'v>, node: &'v Value) -> R;
 
 pub(super) const BLOCKS: &[(&str, BlockFn)] = &[
     ("heading", block_heading),
@@ -371,11 +369,11 @@ pub(super) const BLOCKS: &[(&str, BlockFn)] = &[
     ("link_reference_definition", block_link_reference_definition),
 ];
 
-pub(super) fn block_heading(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn block_heading<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     heading(m, node)
 }
 
-pub(super) fn block_paragraph(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn block_paragraph<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let text = paragraph_text(&inlines(m, children(node))?);
     let caption = m.caption(node);
     if text.is_empty() && caption.is_none() {
@@ -386,7 +384,7 @@ pub(super) fn block_paragraph(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 /// C2-A-222: a leaf extension with no handler is its label, as an inline extension is its content.
-pub(super) fn block_leaf_extension(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn block_leaf_extension<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let text = paragraph_text(&inlines(m, children(node))?);
     Ok(if text.is_empty() {
         String::new()
@@ -395,13 +393,13 @@ pub(super) fn block_leaf_extension(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-pub(super) fn block_code_block(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn block_code_block<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let written = code_block(m, node);
     let caption = m.caption(node);
     captioned(m, node, written, caption, "\n")
 }
 
-pub(super) fn block_block_quote(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn block_block_quote<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     m.quote_depth += 1;
     let inner = blocks(m, children(node));
     m.quote_depth -= 1;
@@ -410,23 +408,23 @@ pub(super) fn block_block_quote(m: &mut State<'_, '_>, node: &Value) -> R {
     captioned(m, node, written, caption, "\n\n")
 }
 
-pub(super) fn block_thematic_break(_m: &mut State<'_, '_>, _node: &Value) -> R {
+pub(super) fn block_thematic_break<'v>(_m: &mut State<'_, 'v>, _node: &'v Value) -> R {
     Ok("---\n\n".into())
 }
 
-pub(super) fn block_table(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn block_table<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     table(m, node)
 }
 
-pub(super) fn block_line_block(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn block_line_block<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     line_block(m, node)
 }
 
-pub(super) fn block_figure_group(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn block_figure_group<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     figure_group(m, node)
 }
 
-pub(super) fn block_raw_block(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn block_raw_block<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     if sv(node, "format") != Some("html") {
         m.x.raw_dropped(node, true);
         return Ok(String::new());
@@ -441,7 +439,7 @@ pub(super) fn block_raw_block(m: &mut State<'_, '_>, node: &Value) -> R {
     Ok(format!("{text}\n\n"))
 }
 
-pub(super) fn block_abbreviation_def(_m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn block_abbreviation_def<'v>(_m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(format!(
         "*[{}]: {}\n\n",
         escape_html(sv(node, "key").unwrap_or("")),
@@ -449,11 +447,11 @@ pub(super) fn block_abbreviation_def(_m: &mut State<'_, '_>, node: &Value) -> R 
     ))
 }
 
-pub(super) fn block_link_reference_definition(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn block_link_reference_definition<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(link_definition(m, node))
 }
 
-pub(super) fn line_block(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn line_block<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let mut lines = Vec::new();
     for line in children(node) {
         if ty(line) != "line" {
@@ -476,10 +474,10 @@ pub(super) fn line_block(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-pub(super) fn definition_list(
-    m: &mut State<'_, '_>,
+pub(super) fn definition_list<'v>(
+    m: &mut State<'_, 'v>,
     run: &mut BlockRun,
-    node: &Value,
+    node: &'v Value,
 ) -> Result<(), Error> {
     for child in children(node) {
         match ty(child) {
@@ -491,7 +489,7 @@ pub(super) fn definition_list(
     Ok(())
 }
 
-pub(super) fn figure_group(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn figure_group<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let mut out = String::new();
     for child in children(node) {
         out.push_str(&panel(m, child)?);
@@ -508,7 +506,7 @@ pub(super) fn figure_group(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 /// A figure group is written as panels, but its source fence still brackets those panels.
-pub(super) fn carried_figure(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn carried_figure<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let Some(markers) = carrier_markers(m, node) else {
         if m.admonition_depth > 0 {
             m.x.loss(
@@ -538,7 +536,7 @@ pub(super) fn carried_figure(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 /// A line block is not flattened by the writer, but its Markdown lines still lose the container.
-pub(super) fn carried_line_block(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn carried_line_block<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let body = line_block(m, node)?;
     let markers = carrier_markers(m, node);
     if markers.is_none() && m.admonition_depth > 0 {
@@ -572,7 +570,7 @@ pub(super) fn carrier_markers(m: &State<'_, '_>, node: &Value) -> Option<Markers
     markers(node, m.carrier_depth)
 }
 
-pub(super) fn link_definition(m: &mut State<'_, '_>, node: &Value) -> String {
+pub(super) fn link_definition<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     let key = sv(node, "key").unwrap_or("");
     if m.referenced.contains(key) {
         return String::new();
@@ -607,7 +605,7 @@ pub(super) fn strong_line(text: &str) -> String {
     }
 }
 
-pub(super) fn title_lines(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn title_lines<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let mut out = String::new();
     if node.get("title").is_some() {
         m.unwrap_strong += 1;
@@ -621,7 +619,7 @@ pub(super) fn title_lines(m: &mut State<'_, '_>, node: &Value) -> R {
     Ok(out)
 }
 
-pub(super) fn caption_text(m: &mut State<'_, '_>, caption: &Value) -> R {
+pub(super) fn caption_text<'v>(m: &mut State<'_, 'v>, caption: &'v Value) -> R {
     single_line(m, |m| {
         let mut parts = Vec::new();
         for child in children(caption) {
@@ -637,11 +635,11 @@ pub(super) fn caption_text(m: &mut State<'_, '_>, caption: &Value) -> R {
 
 /// A host with its caption after it, as a paragraph of its own; Markdown has
 /// no caption, so this is reported.
-pub(super) fn captioned(
-    m: &mut State<'_, '_>,
-    host: &Value,
+pub(super) fn captioned<'v>(
+    m: &mut State<'_, 'v>,
+    host: &'v Value,
     written: String,
-    caption: Option<&Value>,
+    caption: Option<&'v Value>,
     separator: &str,
 ) -> R {
     let Some(caption) = caption else {
@@ -662,7 +660,7 @@ pub(super) fn captioned(
 
 /// A panel of a figure group: the host, then its caption emphasized,
 /// subordinate to the group's bold one.
-pub(super) fn panel(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn panel<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let caption = match ty(node) {
         "paragraph" | "code_block" | "block_quote" => slot(node, "caption"),
         _ => None,
@@ -677,10 +675,10 @@ pub(super) fn panel(m: &mut State<'_, '_>, node: &Value) -> R {
     );
     let text = delimited(&caption_text(m, caption)?, "*", "em");
     let text = trim_line(&text);
-    let held = m.uncaptioned.replace(std::ptr::from_ref(node));
+    let held = m.uncaptioned.replace(NodeId::of(node));
     let first = m.x.loss_count();
     let host = block(m, node, None);
-    m.x.reported_past_caption(first, std::ptr::from_ref(node));
+    m.x.reported_past_caption(first, NodeId::of(node));
     m.uncaptioned = held;
     Ok(format!(
         "{}{}",
@@ -711,7 +709,7 @@ pub(super) fn heading_text(raw: &str) -> String {
     trim_line(&text).to_string()
 }
 
-pub(super) fn heading(m: &mut State<'_, '_>, node: &Value) -> R {
+pub(super) fn heading<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     static CLOSING: Re = LazyLock::new(|| Regex::new(r"(^|[ \t])(#+)$").ok());
     let raw = single_line(m, |m| inlines(m, children(node)))?;
     let text = heading_text(&raw);
@@ -763,7 +761,7 @@ pub(super) fn fence(content: &str, marker: char) -> String {
 
 /// The info string of a fence: the language, the title in quotes where there
 /// is a language, and the group label.
-pub(super) fn fence_info(m: &mut State<'_, '_>, node: &Value) -> String {
+pub(super) fn fence_info<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     let syntax = clean(sv(node, "syntax").unwrap_or(""));
     let token = syntax
         .split([' ', '\t', '\n'])
