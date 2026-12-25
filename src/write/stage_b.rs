@@ -277,8 +277,27 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if case_eight_row {
             notes::keep_label_carets(self.group, &mut bare);
         }
+        let spelled = bare.asks_nothing().then(|| self.w.lines.clone());
         let choices = self.prepare(&mut bare, case_eight_row);
+        self.write();
+        if spelled.is_some_and(|lines| lines == self.w.lines)
+            && self.settles_bare(&bare, start_losses)
+        {
+            return;
+        }
         self.bulk_and_fallback(&bare, &choices, &original, original_losses);
+    }
+
+    /// C2-W-117: a bare spelling that asks for nothing differs only at the losses its write reported. Called where the
+    /// bulk candidate is that spelling again.
+    fn settles_bare(&mut self, bare: &Check<'t>, start_losses: usize) -> bool {
+        let is_explained = self.w.sp.losses.len() > start_losses;
+        if self.w.authored.is_some() || !is_explained || !bare.asks_nothing() {
+            return false;
+        }
+        let read = self.round.last;
+        report_losses(self.w, self.group, bare, bare, bare, read, self.reported);
+        true
     }
 
     fn bulk_and_fallback(
@@ -288,7 +307,6 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         original: &SavedGroup<'t>,
         losses: usize,
     ) {
-        self.write();
         if !self.may_parse() {
             return;
         }

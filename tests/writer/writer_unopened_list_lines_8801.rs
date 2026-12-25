@@ -176,3 +176,15 @@ fn blank_code_blocks_do_not_end_the_search() -> Result<(), Error> {
     let source = format!(": - q\n{}\n  \\*b*\n", "\n  ```\n\n  ```\n".repeat(9));
     check(&[list(&[described(&blocks)])], &source, &[LIST])
 }
+
+/// The comparison asks for no change here, but a comment mark in the text still takes its escape.
+#[test]
+fn a_comment_mark_behind_a_node_over_a_blank_line_keeps_its_escape() -> Result<(), Error> {
+    let code = json!({"type": "code", "value": "x\n\ny"});
+    let blocks = [
+        bullets(&[paragraph(&[text("q")])]),
+        paragraph(&[code, text(" a %% c")]),
+    ];
+    let source = ": - q\n\n  `x\n\n  y` a \\%% c\n";
+    check(&[list(&[described(&blocks)])], source, &[LIST])
+}
