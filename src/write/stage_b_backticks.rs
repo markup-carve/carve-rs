@@ -1,7 +1,7 @@
 //! Attribute a joined backtick run to each structured sibling it absorbs.
 
-use super::super::node::{children, for_each_slot, id, kind};
-use super::super::state::{Writer, lose};
+use super::super::node::{children, for_each_slot, kind};
+use super::super::state::{Writer, lose_compared};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 
@@ -52,9 +52,7 @@ fn report_slot(w: &mut Writer<'_>, expected: Arr<'_>, parsed: Arr<'_>) {
             continue;
         };
         for node in spans.get(at..next).unwrap_or_default() {
-            if !w.sp.lost.contains(&id(*node)) {
-                lose(w, *node, None);
-            }
+            lose_compared(w, *node);
         }
         at = next + 1;
     }

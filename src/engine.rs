@@ -813,7 +813,9 @@ fn authored_id_token(body: &str) -> Option<(usize, usize)> {
 /// `places` gets the file and the path of each unexpanded include.
 #[derive(Default)]
 pub(crate) struct RenderDetails {
-    places: Vec<(Option<String>, String, Option<ast::Pos>)>,
+    places: Vec<include::Place>,
+    /// The outermost expanded includes under `roundtrip` (C2-N-079).
+    expanded: Vec<include::Place>,
     losses: html::LossDetails,
     included_sources: std::collections::HashMap<String, String>,
     /// C2-N-087: the include chain of each loss position, by file and range.
@@ -849,11 +851,9 @@ impl RenderDetails {
                 .sources()
                 .map(|(id, text)| (id.to_string(), text.to_string())),
         );
-        let extra = if opts.roundtrip {
-            include::roundtrip_losses(doc.children)
-        } else {
-            Vec::new()
-        };
+        if opts.roundtrip {
+            self.expanded = include::expanded(doc.children);
+        }
         let flattened = matches!(
             opts.profile,
             options::Profile::Full | options::Profile::Article
@@ -871,7 +871,7 @@ impl RenderDetails {
         );
         self.locate_losses(doc.children, Some(&files));
         self.record_chains(&files);
-        losses.extend(extra);
+        losses.extend(self.expanded.iter().map(|_| "include-expanded-roundtrip"));
         (out, losses)
     }
 
@@ -1106,7 +1106,7 @@ fn loss_diagnostics(
     details: &RenderDetails,
     losses: &[&'static str],
 ) -> Vec<diagnostic::Diagnostic> {
-    let mut places = details.places.iter().cloned();
+    let (mut places, mut expanded) = (details.places.iter(), details.expanded.iter());
     let source = source::Source::new(input);
     let mut raw_losses = details.losses.raws.iter();
     let mut destination_losses = details.losses.destinations.iter();
@@ -1115,17 +1115,18 @@ fn loss_diagnostics(
     let mut locations = LossLocations::default();
     let mut sources = std::collections::HashMap::new();
     let included_sources = &details.included_sources;
-    let loss_diags: Vec<_> = losses
+    losses
         .iter()
         .filter_map(|c| {
-            // C2-N-063: the loss of an unexpanded include names its file.
-            let (include_file, include_path, include_pos) = if *c == "include-unresolved" {
-                places
-                    .next()
-                    .map_or((None, None, None), |(f, p, pos)| (f, Some(p), pos))
-            } else {
-                (None, None, None)
+            // C2-N-063: the loss of an include names its file.
+            let include = match *c {
+                "include-unresolved" => places.next(),
+                "include-expanded-roundtrip" => expanded.next(),
+                _ => None,
             };
+            let (include_file, include_path, include_pos) = include
+                .cloned()
+                .map_or((None, None, None), |(f, p, pos)| (f, Some(p), pos));
             let profile = if *c == "profile-construct-degraded" {
                 profile_losses.next()
             } else {
@@ -1205,8 +1206,7 @@ fn loss_diagnostics(
             diagnostic.included_by = details.chain(file.as_deref(), at);
             finish_loss(diagnostic, opts)
         })
-        .collect();
-    loss_diags
+        .collect()
 }
 
 /// The message and severity the options give a loss, and whether it is reported at all.
@@ -1308,7 +1308,7 @@ fn loss_message(
     include_path: Option<String>,
 ) -> (usize, Vec<(&'static str, String)>) {
     match code {
-        "include-unresolved" => (0, vec![("path", include_path.unwrap_or_default())]),
+        "include-unresolved" | "include-expanded-roundtrip" => (0, vec![("path", include_path.unwrap_or_default())]),
         heading_shift::ABOVE_6 => (0, vec![("shift", opts.heading_shift.to_string())]),
         "profile-construct-degraded" => (
             usize::from(profile.is_some_and(|p| p.nesting)),

@@ -464,13 +464,15 @@ fn flatten_node<'a>(n: &mut Node<'a>, arena: &'a Arena, kept: &mut Kept) {
     }
 }
 
-/// The file (`None` at the top level) and the path of each unexpanded
-/// include in tree order, for the `include-unresolved` the render reports
-/// (C2-N-063, C2-N-070).
+/// The file (`None` at the top level), the path and the position of an include a loss names.
+pub(crate) type Place = (Option<String>, String, Option<crate::ast::Pos>);
+
+/// The place of each unexpanded include in tree order, for the
+/// `include-unresolved` the render reports (C2-N-063, C2-N-070).
 pub(crate) fn unexpanded(
     nodes: &[Node<'_>],
     file: Option<&str>,
-    out: &mut Vec<(Option<String>, String, Option<crate::ast::Pos>)>,
+    out: &mut Vec<Place>,
 ) {
     for n in nodes {
         if let Node::Include(i) = n {
@@ -533,22 +535,22 @@ pub(crate) fn in_slots(nodes: &[Node<'_>], out: &mut crate::hash::AddrSet<usize>
     found
 }
 
-/// C2-N-079: one `include-expanded-roundtrip` for each expanded include that
-/// no expanded include holds.
-pub(crate) fn roundtrip_losses(nodes: &[Node<'_>]) -> Vec<&'static str> {
+/// C2-N-079: the place of each expanded include that no expanded include
+/// holds, for the `include-expanded-roundtrip` the render reports.
+pub(crate) fn expanded(nodes: &[Node<'_>]) -> Vec<Place> {
     let mut out = Vec::new();
-    count(nodes, &mut out);
+    outermost(nodes, &mut out);
     out
 }
 
-fn count(nodes: &[Node<'_>], out: &mut Vec<&'static str>) {
+fn outermost(nodes: &[Node<'_>], out: &mut Vec<Place>) {
     for n in nodes {
         if let Node::Include(i) = n {
             if i.children.is_some() {
-                out.push("include-expanded-roundtrip");
+                out.push((None, i.path.to_string(), n.pos().copied()));
             }
         } else if expand::holds_blocks(n) || matches!(n, Node::List(_) | Node::DefinitionList(_)) {
-            n.for_each_child(&mut |c| count(std::slice::from_ref(c), out));
+            n.for_each_child(&mut |c| outermost(std::slice::from_ref(c), out));
         }
     }
 }

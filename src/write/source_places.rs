@@ -130,7 +130,7 @@ fn written_sources<'t>(
         }
         return;
     }
-    if k == NodeKind::BlockExtension && !w.sp.lost.contains(&id(node)) {
+    if k == NodeKind::BlockExtension && !w.sp.lost.contains(id(node)) {
         let body = node.get("source").and_then(|source| s(source, "body"));
         out.extend(literal(body));
         return;
@@ -153,7 +153,7 @@ fn written_sources<'t>(
 }
 
 /// Whether the source holds the slot `slot` of a node of `kind`. Of an include it holds the caption alone.
-fn is_written(kind: NodeKind, slot: &str, falls_back: bool) -> bool {
+pub(super) fn is_written(kind: NodeKind, slot: &str, falls_back: bool) -> bool {
     match kind {
         NodeKind::Include => slot == "caption",
         _ => slot.starts_with("fallback") == falls_back && !slot.starts_with("metadata"),

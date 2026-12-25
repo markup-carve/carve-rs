@@ -183,7 +183,11 @@ impl<'a> Pass<'a, '_> {
             self.unwrapped(frame.nodes, frame.single, frame.carrier)
         };
         for node in &placed {
-            self.side.scope.insert(node.payload_addr(), frame.include);
+            // C2-N-092: a node an inner copy placed keeps the file of the inner definition.
+            self.side
+                .scope
+                .entry(node.payload_addr())
+                .or_insert(frame.include);
         }
         if let Some(origin) = frame.origin {
             for node in &placed {

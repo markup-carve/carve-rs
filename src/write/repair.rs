@@ -1,6 +1,7 @@
 //! The saved state and the work budget of a group repair (C2-W-133).
 
 use super::Value;
+use super::lost::Places;
 use super::node::id;
 use super::state;
 use super::state::Writer;
@@ -16,7 +17,7 @@ pub(super) struct SavedGroup<'t> {
     ids: Option<Vec<usize>>,
     escapes: Vec<(usize, Vec<usize>)>,
     attempts: Vec<(usize, state::Attempt<'t>)>,
-    lost: Vec<usize>,
+    lost: Vec<(usize, Places)>,
     lost_keys: Vec<(usize, Vec<String>)>,
     forms: Vec<(usize, u32)>,
     round_forms: Vec<usize>,
@@ -77,7 +78,7 @@ impl<'t> SavedGroup<'t> {
     /// Whether a node other than a line end is lost.
     pub(super) fn has_lost_nodes(&self, w: &Writer<'_>) -> bool {
         let line_ends = &w.sources.line_ends;
-        self.lost.iter().any(|node| !line_ends.contains(node))
+        self.lost.iter().any(|(node, _)| !line_ends.contains(node))
     }
 
     pub(super) fn new(w: &Writer<'t>, group: Arr<'_>) -> Self {
@@ -116,8 +117,7 @@ impl<'t> SavedGroup<'t> {
                 .collect(),
             lost: some(w.sp.lost.is_empty())
                 .iter()
-                .copied()
-                .filter(|n| w.sp.lost.contains(n))
+                .filter_map(|n| w.sp.lost.0.get(n).map(|places| (take(n), places.clone())))
                 .collect(),
             lost_keys: some(w.sp.lost_keys.is_empty())
                 .iter()
@@ -183,7 +183,7 @@ impl<'t> SavedGroup<'t> {
                 w.sp.attempts.remove(n);
             }
             if !w.sp.lost.is_empty() {
-                w.sp.lost.remove(n);
+                w.sp.lost.remove(*n);
             }
             if !w.sp.lost_keys.is_empty() {
                 w.sp.lost_keys.remove(n);
@@ -203,7 +203,7 @@ impl<'t> SavedGroup<'t> {
         }
         w.sp.escapes.extend(self.escapes);
         w.sp.attempts.extend(self.attempts);
-        w.sp.lost.extend(self.lost);
+        w.sp.lost.0.extend(self.lost);
         w.sp.lost_keys.extend(self.lost_keys);
         w.forms.extend(self.forms);
         w.round_forms.extend(self.round_forms);

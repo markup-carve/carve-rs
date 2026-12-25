@@ -51,7 +51,9 @@ pub(super) fn report(w: &mut Writer<'_>) {
     w.sp.losses.retain(|loss| {
         loss.code != "structure-unspellable" || !loss.node.is_some_and(|n| surviving.contains(&n))
     });
-    w.sp.lost.retain(|n| !surviving.contains(n));
+    for paragraph in surviving {
+        w.sp.lost.remove_place(paragraph, None);
+    }
 }
 
 /// The only paragraph below `block`; with two, their boundary is lost.

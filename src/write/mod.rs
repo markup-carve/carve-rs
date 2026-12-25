@@ -55,6 +55,7 @@ mod host_claims;
 pub(crate) mod independent_losses;
 mod json_facts;
 mod located;
+mod lost;
 mod repair;
 mod source_places;
 mod state;
