@@ -304,6 +304,24 @@ impl EmptyBodies {
     }
 }
 
+/// The paths of the nodes whose fallback was written, as `entry` shows. A lost item before an extension shifts the
+/// comparison, so a loss of the extension alone proves nothing.
+fn written_fallbacks(entry: &Entry) -> impl Iterator<Item = &str> {
+    let path = entry.path.as_deref().unwrap_or("");
+    let above = (path.match_indices("/fallback/")).filter_map(|(at, _)| path.get(..at));
+    above.chain(entry.holds_fallback.then_some(path))
+}
+
+/// Whether an extension with a source stands at `path`.
+fn has_source(doc: V<'_>, path: &str) -> bool {
+    pointer(doc, path).is_some_and(|node| {
+        let kind = kind(node);
+        (kind == NodeKind::InlineExtension || kind == NodeKind::BlockExtension)
+            && is_qualified(node)
+            && node.get("source").is_some()
+    })
+}
+
 /// Writes the tree `doc` with `write`, which gets the bodies that take a comment. The fallback of a source that does not
 /// read back (C2-X-023) may leave a body empty or hold one, so the tree is then written again.
 pub(crate) fn with_filled_bodies<S>(
@@ -313,17 +331,11 @@ pub(crate) fn with_filled_bodies<S>(
     let mut bodies = EmptyBodies::of(doc, HashSet::new());
     loop {
         let (source, entries) = write(bodies.changes().then_some(&bodies));
-        // A lost entry before an extension shifts the comparison, so a loss of the extension alone proves nothing.
-        let lost = entries.iter().filter(|entry| entry.holds_fallback);
         let mut refused = bodies.refused.clone();
-        refused.extend(lost.filter_map(|entry| entry.path.clone()).filter(|path| {
-            pointer(doc, path).is_some_and(|node| {
-                let kind = kind(node);
-                (kind == NodeKind::InlineExtension || kind == NodeKind::BlockExtension)
-                    && is_qualified(node)
-                    && node.get("source").is_some()
-            })
-        }));
+        for entry in &entries {
+            let written = written_fallbacks(entry).filter(|path| has_source(doc, path));
+            refused.extend(written.map(str::to_string));
+        }
         if refused.len() > bodies.refused.len() {
             let next = EmptyBodies::of(doc, refused);
             if !next.hosts.is_subset(&bodies.hosts) {

@@ -401,6 +401,7 @@ impl Filter<'_> {
             foreign_type: None,
             assessment: None,
             included_by: self.around.chain.clone(),
+            holds_fallback: false,
         };
         let order = Order::read(self.target, &self.kinds, &self.path);
         self.losses.push((self.owner, Reached { entry, order }));

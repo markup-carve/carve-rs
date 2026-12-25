@@ -361,6 +361,7 @@ impl From<&Diagnostic> for Entry {
             file: d.file.clone(),
             foreign_type: None,
             assessment: None,
+            holds_fallback: false,
             included_by: d
                 .included_by
                 .iter()

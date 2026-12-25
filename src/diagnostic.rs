@@ -101,7 +101,6 @@ impl Diagnostic {
             pos,
             path: None,
             included_by: Vec::new(),
-            holds_fallback: false,
         }
     }
 }

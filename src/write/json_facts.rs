@@ -225,21 +225,7 @@ impl JsonFacts {
     pub(super) fn read<'v>(&mut self, node: V<'v>) -> &'v str {
         let field = |key: &str| node.get(key);
         let kind = node.ty().as_str().unwrap_or("");
-        let attrs = if self.attribute_lines {
-            None
-        } else {
-            field("attrs")
-        };
-        if !self.attribute_lines {
-            self.attribute_lines = attrs
-                .and_then(|a| a.get("keyValues"))
-                .and_then(V::as_array)
-                .is_some_and(|pairs| {
-                    pairs
-                        .iter()
-                        .any(|pair| pair.item(1).as_str().is_some_and(|v| v.contains('\n')))
-                });
-        }
+        self.attribute_lines = self.attribute_lines || holds_value_line_feed(field("attrs"));
         let nk = match node {
             V::Node(n) => n.kind(),
             _ => NodeKind::from_name(kind),
@@ -274,6 +260,12 @@ impl JsonFacts {
         }
         kind
     }
+}
+
+fn holds_value_line_feed(attrs: Option<V<'_>>) -> bool {
+    let pairs = attrs.and_then(|a| a.get("keyValues")).and_then(V::as_array);
+    let holds = |pair: V<'_>| pair.item(1).as_str().is_some_and(|v| v.contains('\n'));
+    pairs.is_some_and(|pairs| pairs.iter().any(holds))
 }
 
 fn opens_with_caret(children: Option<V<'_>>) -> bool {
