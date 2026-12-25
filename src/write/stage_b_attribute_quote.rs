@@ -3,15 +3,14 @@
 
 use super::super::GroupReads;
 use super::super::groups::settle_kept;
-use super::super::node::{N, children, for_each_slot, id, kind, s, text};
+use super::super::node::{N, for_each_slot, id, kind, s, text};
 use super::super::repair::SavedGroup;
 use super::super::state::Writer;
 use super::plain::{Outcome, read_back};
 use crate::ast::NodeKind;
 use crate::view::Arr;
 
-/// Escapes that quote in place of the brace behind it where every loss is one of those texts, and keeps it where the
-/// group reads back.
+/// Escapes that quote in place of the brace behind it, and keeps it where the group reads back.
 pub(in crate::write) fn restore_attribute_quotes<'t>(
     w: &mut Writer<'t>,
     (doc, group, first): (N<'t>, Arr<'t>, bool),
@@ -20,8 +19,7 @@ pub(in crate::write) fn restore_attribute_quotes<'t>(
 ) {
     let quoted = quoted_texts(group);
     let losses = w.sp.losses.get(reported..).unwrap_or_default().to_vec();
-    let is_quoted = |lost| quoted.iter().any(|text| Some(id(*text)) == lost);
-    if quoted.is_empty() || !losses.iter().all(|loss| is_quoted(loss.node)) {
+    if quoted.is_empty() || losses.iter().any(|loss| loss.code == "writer-refused") {
         return;
     }
     let saved = SavedGroup::new(w, group);
@@ -41,22 +39,20 @@ pub(in crate::write) fn restore_attribute_quotes<'t>(
     w.sp.losses.extend(losses);
 }
 
-/// The paragraph texts that end in `{key="{` before a smart quote.
+/// The texts that end in `{key="{` before a smart quote.
 fn quoted_texts<'t>(group: Arr<'t>) -> Vec<N<'t>> {
     let mut found = Vec::new();
-    let mut pending: Vec<_> = group.iter().collect();
-    while let Some(block) = pending.pop() {
-        if kind(block) != NodeKind::Paragraph {
-            for_each_slot(block, false, &mut |slot, _, _| pending.extend(slot.iter()));
-            continue;
-        }
-        let kids = children(block);
-        let pairs = kids.iter().zip(kids.iter().skip(1));
+    let mut pending = vec![group];
+    while let Some(slot) = pending.pop() {
+        let followed = slot.iter().zip(slot.iter().skip(1));
         found.extend(
-            pairs
+            followed
                 .filter(|(text, quote)| opens_quoted_value(*text) && is_double_quote(*quote))
                 .map(|(text, _)| text),
         );
+        for node in slot {
+            for_each_slot(node, false, &mut |slot, _, _| pending.push(slot));
+        }
     }
     found
 }

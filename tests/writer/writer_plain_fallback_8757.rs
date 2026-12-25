@@ -114,6 +114,15 @@ fn a_smart_quote_in_an_attribute_shape_is_kept() {
     let written = write("[]{k=\\\"{\"}^[[^][]\n");
     let expected = "\\[]{k=\\\"{\"}^[[^][]\n";
     assert_eq!(written, (expected.to_owned(), Vec::new()));
+    for source in [
+        "| {k=\\\"{\"}^[%%[^][] | b |\n",
+        "| {k=\\\"{\"} |\n^ ^[[^][]\\{k=\\\"{\"}{k=\\\"{\"}\n",
+        "| [a][b]^{k=\\\"{\"}[[[^][]\\{k=\\\"{\"} |\n^ }`a`$`x`^\n",
+    ] {
+        let (written, losses) = write(source);
+        assert_eq!(losses, Vec::<String>::new(), "{source:?} -> {written:?}");
+        assert_eq!(format(&written), written, "{source:?}");
+    }
 }
 
 /// Each cell reads back alone, and the backticks of two cells still pair.
