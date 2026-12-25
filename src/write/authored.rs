@@ -100,12 +100,14 @@ pub(super) fn take_authored_blocks<'t>(
     if titles.only_cr_lost(w, reported) {
         return;
     }
+    // No spelling keeps a CR at a line end, so it makes no block fail (C2-W-016).
     let lost: HashSet<usize> =
         w.sp.losses
             .get(reported..)
             .unwrap_or_default()
             .iter()
             .filter_map(|l| l.node)
+            .filter(|node| !w.sources.line_ends.contains(node))
             .collect();
     let mut failing = authored_leaves(group, Some(&lost));
     failing.retain(|n| !titles.owners.contains(&id(*n)));

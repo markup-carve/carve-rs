@@ -41,10 +41,7 @@ fn last_cr(value: &str) -> Option<usize> {
 }
 
 impl<'t> OmittedTitles<'t> {
-    pub(super) fn new(
-        (doc, group, first): (N<'t>, Arr<'t>, bool),
-        owners: HashSet<usize>,
-    ) -> Self {
+    pub(super) fn new((doc, group, first): (N<'t>, Arr<'t>, bool), owners: HashSet<usize>) -> Self {
         let mut titles = Self {
             doc,
             first,
@@ -106,7 +103,8 @@ impl<'t> OmittedTitles<'t> {
 
     /// C2-W-016: whether the written lines miss nothing but a CR at a line end, which no spelling keeps.
     fn misses_line_ends(&self, w: &mut Writer<'t>, group: Arr<'t>, cache: GroupReads<'_>) -> bool {
-        if !self.owners.is_empty() || !w.lines.iter().any(|line| line.contains('\r')) {
+        let has_cr = |w: &Writer<'_>| w.lines.iter().any(|line| line.contains('\r'));
+        if !self.owners.is_empty() || (w.sources.line_ends.is_empty() && !has_cr(w)) {
             return false;
         }
         let mut round = cache.round();

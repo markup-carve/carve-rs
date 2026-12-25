@@ -1,11 +1,11 @@
 //! C2-W-088: the containers in which a block, a table cell, a line or a term is written and read alone, so that its
 //! lines read as they do in place.
 
-use crate::write::Pool;
-use crate::write::node::{N, children, id, kind, task, task_mark};
 use super::is_block_parent;
 use crate::ast::{self, Node, NodeKind};
 use crate::view::{Arr, Frame, V};
+use crate::write::Pool;
+use crate::write::node::{N, children, id, kind, task, task_mark};
 
 /// A block to read alone, and its place in its container.
 #[derive(Clone, Copy)]

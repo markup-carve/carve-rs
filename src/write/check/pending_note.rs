@@ -93,13 +93,7 @@ fn scan_text_note_closers<'t>(
     if !kids.iter().any(pair) {
         return;
     }
-    let mut scan = NoteScan {
-        opaque: kids
-            .iter()
-            .any(|k| kind(k) == NodeKind::Text && may_quote_brackets(text(k))),
-        lone: lone_openers(kids).into_iter().collect(),
-        ..NoteScan::default()
-    };
+    let mut scan = NoteScan::new(kids);
     for k in kids {
         if kind(k) == NodeKind::Text {
             scan.text(k, found);
@@ -173,6 +167,15 @@ struct NoteScan<'t> {
 }
 
 impl<'t> NoteScan<'t> {
+    fn new(kids: Arr<'t>) -> Self {
+        let mut texts = kids.iter().filter(|k| kind(*k) == NodeKind::Text);
+        Self {
+            opaque: texts.any(|k| may_quote_brackets(text(k))),
+            lone: lone_openers(kids).into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
     fn text(&mut self, node: N<'t>, found: &mut Vec<(N<'t>, usize)>) {
         let b = text(node).as_bytes();
         for (at, &byte) in b.iter().enumerate() {

@@ -232,8 +232,6 @@ impl<'a> V<'a> {
             Self::Node(node) => std::ptr::from_ref(node).addr(),
             Self::Json(value) => std::ptr::from_ref(value).addr(),
             Self::Imp(value) => std::ptr::from_ref(value).addr(),
-            Self::Frame(frame) => std::ptr::from_ref(frame).addr(),
-            Self::Views(items) => items.as_ptr().addr(),
             Self::Nodes(items) => items.as_ptr().addr(),
             Self::Pos(pos) => std::ptr::from_ref(pos).addr(),
             Self::Attrs(attrs) => std::ptr::from_ref(attrs).addr(),
@@ -247,7 +245,9 @@ impl<'a> V<'a> {
             | Self::Payload(_)
             | Self::Source(_)
             | Self::PayloadEntry(_)
-            | Self::Map(_) => self.extension_addr(),
+            | Self::Map(_)
+            | Self::Frame(_)
+            | Self::Views(_) => self.extension_addr(),
             Self::Null | Self::Str(_) | Self::Int(_) | Self::Num(_) | Self::Bool(_) => 0,
         }
     }
@@ -272,19 +272,25 @@ impl<'a> V<'a> {
             },
             Self::Json(value) => json_field(value, key).map(Self::Json),
             Self::Imp(value) => imp_field(value, key).map(Self::Imp),
-            Self::Frame(frame) if key == "children" => Some(Self::Views(frame.children)),
-            Self::Frame(frame) => frame.node.get(key),
             Self::Slots(slots) => crate::ast::extension::slot(slots, key).map(Self::Nodes),
             Self::Map(map) => map.get(key).map(Self::Json),
             Self::Pos(pos) => pos_field(pos, key).map(|n| Self::Int(i64::from(n))),
             Self::Attrs(attrs) => attrs_field(attrs, key),
             Self::Null | Self::Str(_) | Self::Int(_) | Self::Num(_) | Self::Bool(_) => None,
-            _ => self
-                .value_fields()?
-                .into_iter()
-                .find(|(name, _)| *name == key)
-                .and_then(|(_, value)| value),
+            _ => self.field_or_child(key),
         }
+    }
+
+    fn field_or_child(self, key: &str) -> Option<Self> {
+        if let Self::Frame(frame) = self {
+            return if key == "children" {
+                Some(Self::Views(frame.children))
+            } else {
+                frame.node.get(key)
+            };
+        }
+        let mut fields = self.value_fields()?.into_iter();
+        fields.find(|(name, _)| *name == key)?.1
     }
 
     /// Whether a walk can meet a node below this value: positions, attrs, markers, tasks and

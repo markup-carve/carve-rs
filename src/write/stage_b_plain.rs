@@ -233,7 +233,6 @@ fn read_back<'t>(
         return Outcome::Refused;
     }
     compare_group(w, doc, group, first, round);
-    if std::env::var("DBG").is_ok() {eprintln!("RS plain {} {:?}", round.equal, w.lines);}
     if round.equal {
         Outcome::Kept
     } else {

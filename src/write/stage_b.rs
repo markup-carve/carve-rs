@@ -259,7 +259,6 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
-        choices::dump("compared", &bare);
         self.keep_restart(&bare);
         if self.try_leading_blank() {
             return;
@@ -293,8 +292,6 @@ impl<'t> StageB<'_, 't, '_> {
             return;
         }
         let mut verified = self.compare();
-        choices::dump("verified", &verified);
-        if std::env::var("DBG").is_ok() {eprintln!("RS bulk {} {:?}", self.round.equal, self.w.lines);}
         if self.round.equal {
             // A lost wrapper still gets the reported-openers spelling (CC-8382).
             // Preserve the bulk repair if that spelling loses more content.
@@ -424,7 +421,6 @@ impl<'t> StageB<'_, 't, '_> {
             return;
         }
         let fallback = self.compare();
-        if std::env::var("DBG").is_ok() {eprintln!("RS reported {} {:?}", self.round.equal, self.w.lines);}
         if self.round.equal {
             self.prune_verified_carets(&verified.escapes);
             return;

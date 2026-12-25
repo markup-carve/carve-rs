@@ -11,19 +11,23 @@ use crate::write::node::{has, s};
 use crate::write::state::Writer;
 
 impl<'t> Choices<'t> {
-    /// A closer the bare parse asked for can wait for the kinds of the bulk candidate. Where it is part of that
-    /// candidate again, the reported-openers-only one needs it too, but for an opener no C2-W-125 row asked for.
+    /// A repair the bare parse asked for can wait for the kinds of the bulk candidate. Where it is part of that
+    /// candidate again, the reported-openers-only one needs it too. A trial no C2-W-125 row asked for stays out, but for
+    /// a `]` without a bracket of its own text before it.
     fn keep_asked(&mut self, asked: &[(N<'t>, usize)], bulk: &Check<'t>) {
         let key = |(node, at): &(N<'t>, usize)| (id(*node), *at);
-        let closes = |(node, at): &(N<'t>, usize)| text(*node).as_bytes().get(*at) == Some(&byte::RBRACKET);
+        let closes = |(node, at): &(N<'t>, usize)| {
+            let (before, rest) = text(*node).as_bytes().split_at(*at);
+            rest.first() == Some(&byte::RBRACKET) && !before.contains(&byte::LBRACKET)
+        };
         let mut wanted: HashSet<_> = (asked.iter())
-            .filter(|place| closes(place) || !bulk.rowless_trials.contains(&key(place)))
+            .filter(|place| !bulk.rowless_trials.contains(&key(place)) || closes(place))
             .map(key)
             .collect();
         for place in self.direct.iter().chain(&self.reported) {
             wanted.remove(&key(place));
         }
-        let kept = bulk.escapes.iter().filter(|place| wanted.remove(&key(place)));
+        let kept = (bulk.escapes.iter()).filter(|place| wanted.remove(&key(place)));
         self.direct.extend(kept);
     }
 }
@@ -52,9 +56,7 @@ impl<'t> StageB<'_, 't, '_> {
                 .collect();
             bare.take_escapes_if(|node, at| before.contains(&(id(node), at)));
         }
-        dump("bare", bare);
         crate::write::check::drop_early_trials(bare);
-        dump("early", bare);
         let asked = bare.escapes.clone();
         repair_bracket_content(self.w, bare, self.group);
         crate::write::check::drop_dependent_trials(bare);
@@ -65,7 +67,6 @@ impl<'t> StageB<'_, 't, '_> {
         repair_before_siblings(self.w, bare, self.group);
         escape_comment_text(self.w, bare, self.group);
         mark_reported_line_kinds(self.w, bare, self.group);
-        dump("choices", bare);
         let mut choices = self.initial_choices(bare);
         let given: HashSet<_> = (choices.direct.iter())
             .map(|(node, at)| (id(*node), *at))
@@ -93,7 +94,6 @@ impl<'t> StageB<'_, 't, '_> {
         brackets::repair_nested_closers(self.w, bare, self.group);
         apply_candidate(self.w, bare);
         drop_case_eight_carets(self.w, self.group);
-        dump("bulk", bare);
         choices.keep_asked(&asked, bare);
         choices
     }
@@ -256,12 +256,4 @@ fn continues_line(node: N<'_>) -> bool {
     grammar::delimiter(kind(node)).is_some()
         || (grammar::bracket_barrier(kind(node)) && !has(node, "source"))
         || kind(node) == NodeKind::SmallCaps
-}
-
-pub(super) fn dump(what: &str, c: &Check<'_>) {
-    if std::env::var("DBG").is_err() {
-        return;
-    }
-    let t = |l: &[(N<'_>, usize)]| l.iter().map(|(n, a)| format!("{}@{a}", text(*n))).collect::<Vec<_>>();
-    eprintln!("  RS {what} esc {:?} kinds {:?} trials {:?} rowless {:?} closers {}", t(&c.escapes), t(&c.constructs), t(&c.trials), c.rowless_trials.len(), c.closers.len());
 }

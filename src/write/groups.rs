@@ -143,9 +143,7 @@ pub(super) fn write_group_rounds<'t>(
     if rows_lose {
         repair_with_candidates(w, (doc, from, group), (first, reported), reads);
     }
-    let d=std::env::var("DBG").is_ok(); if d {eprintln!("RS before authored {:?} losses {}", w.lines, w.sp.losses.len()-reported);}
     take_authored_blocks(w, (doc, group), (first, reported), reads);
-    if d {eprintln!("RS after authored {:?} losses {}", w.lines, w.sp.losses.len()-reported);}
     let waiting = WaitingSteps { plain, late };
     take_waiting_steps(w, waiting, (doc, group), (first, reported), reads);
     if rows_lose && w.authored.is_some() {
