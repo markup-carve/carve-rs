@@ -23,6 +23,7 @@ pub(crate) use inline::spelled_url;
 mod keys;
 mod line_ends;
 mod list_table;
+pub(crate) mod list_table_hint;
 pub(crate) mod literal;
 mod node_kind;
 pub(crate) mod notes;
