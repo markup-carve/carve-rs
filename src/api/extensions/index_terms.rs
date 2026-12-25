@@ -140,7 +140,11 @@ impl EngineTransform for Transform {
         let mut taken = app::view_ids(&doc);
         let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
         app::walk(&mut doc, &mut |node| {
-            if matches!(app::ty(node), "footnote" | "inline_footnote") {
+            // C2-N-090: a definition renders nothing, so its markers count where a use copies them.
+            if matches!(
+                app::ty(node),
+                "footnote" | "inline_footnote" | "snippet_definition"
+            ) {
                 return false;
             }
             if app::ty(node) != "inline_extension"
