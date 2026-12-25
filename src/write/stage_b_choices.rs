@@ -12,11 +12,14 @@ use crate::write::state::Writer;
 
 impl<'t> Choices<'t> {
     /// A closer the bare parse asked for can wait for the kinds of the bulk candidate. Where it is part of that
-    /// candidate again, the reported-openers-only one needs it too, but for a trial no C2-W-125 row asked for.
+    /// candidate again, the reported-openers-only one needs it too, but for an opener no C2-W-125 row asked for.
     fn keep_asked(&mut self, asked: &[(N<'t>, usize)], bulk: &Check<'t>) {
         let key = |(node, at): &(N<'t>, usize)| (id(*node), *at);
-        let mut wanted: HashSet<_> = asked.iter().map(key).collect();
-        wanted.retain(|place| !bulk.rowless_trials.contains(place));
+        let closes = |(node, at): &(N<'t>, usize)| text(*node).as_bytes().get(*at) == Some(&byte::RBRACKET);
+        let mut wanted: HashSet<_> = (asked.iter())
+            .filter(|place| closes(place) || !bulk.rowless_trials.contains(&key(place)))
+            .map(key)
+            .collect();
         for place in self.direct.iter().chain(&self.reported) {
             wanted.remove(&key(place));
         }
