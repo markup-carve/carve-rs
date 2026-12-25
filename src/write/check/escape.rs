@@ -552,10 +552,12 @@ pub(super) fn respell_step<'t>(
         8 => c.repair_note_or_tail(w, es, i),
         9 => {
             let before = c.escapes.len();
-            let placed = escape_content_line(w, c, e);
+            let placed = escape_content_line(w, c, es, i);
             // The first line interrupts the paragraph; those behind it start blocks of the bare parse. As in carve-js,
             // a pair with a braced form reports no kind here.
-            if !matches!(kind(e), NodeKind::Strong | NodeKind::Emphasis) {
+            if c.inline_context.leaf == Some(NodeKind::Paragraph)
+                && !matches!(kind(e), NodeKind::Strong | NodeKind::Emphasis)
+            {
                 let behind = c.escapes.iter().skip(before + 1);
                 c.line_kinds
                     .extend(behind.map(|(line, at)| (id(*line), *at)));

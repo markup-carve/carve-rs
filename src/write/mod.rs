@@ -359,6 +359,9 @@ mod repair_limit_test;
 #[cfg(test)]
 #[path = "tests/closer_chain_work_test.rs"]
 mod closer_chain_work_test;
+#[cfg(test)]
+#[path = "tests/closer_cycles_test.rs"]
+mod closer_cycles_test;
 
 #[cfg(test)]
 #[path = "tests/json_facts_tests.rs"]

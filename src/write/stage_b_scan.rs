@@ -1,15 +1,19 @@
-//! The rounds of a kind rescue (C2-W-088) that ask for one character each, by turns of up to four, where each turn goes on
-//! at the next bare character of its kind in the texts of the group (carve#8683). The distance may change from round to
-//! round, as it does with line breaks at uneven places.
+//! The rounds of a kind rescue (C2-W-088) that ask for a few characters each, by turns, where each character of a turn goes
+//! on at the next bare one of its kind in the texts of the group (carve#8683). The distance may change from round to
+//! round, as it does with line breaks at uneven places. One brace before several closers takes a turn for some of them
+//! and one round for others, so the rounds of a cycle may differ in size (carve#8746).
 
-use super::super::node::{N, text};
+use super::super::node::text;
 use super::super::state::Writer;
 use super::stride::{Above, Asked, Texts};
-use super::walk::{MAX_PERIOD, Stream};
+use super::walk::Stream;
 use std::collections::{HashSet, VecDeque};
 
+/// The most turns after which the rounds may start over.
+const MAX_TURNS: usize = 64;
+
 /// The most rounds before the current one that a prediction reads.
-pub(super) const MAX_ROUNDS: usize = 2 * MAX_PERIOD;
+pub(super) const MAX_ROUNDS: usize = 2 * MAX_TURNS;
 
 /// What stands around a character. A jump takes only characters that look like one a parsed round asked for: a round
 /// it leaves out shows in the parse behind the jump, but a backslash too many reads back.
@@ -132,60 +136,110 @@ impl<'a, 't> Scan<'a, 't> {
     }
 }
 
-/// The stream of each turn, where the round that asks for `now` goes on as the rounds before it did.
+/// The streams of each turn, one per character it asks for, where the round that asks for `now` goes on as the rounds
+/// before it did.
 pub(super) fn turns<'t>(
     w: &Writer<'t>,
     texts: &Texts<'t>,
     known: &HashSet<Look>,
     rounds: &VecDeque<Vec<Asked>>,
-    now: Asked,
+    now: &[Asked],
 ) -> Option<Vec<Vec<Stream<'t>>>> {
-    // The rounds back to the last one that asked for more than one character.
-    let mut asked: Vec<Asked> = std::iter::once(Some(now))
-        .chain(rounds.iter().rev().map(|round| match round.as_slice() {
-            [one] => Some(*one),
-            _ => None,
-        }))
-        .map_while(|one| one)
+    // The rounds back to the last one that asked for more than escapes.
+    let mut asked: Vec<&[Asked]> = std::iter::once(now)
+        .chain(rounds.iter().rev().map(Vec::as_slice))
+        .take_while(|round| !round.is_empty())
         .collect();
     asked.reverse();
-    (1..=MAX_PERIOD).find_map(|period| {
+    (1..=MAX_TURNS).find_map(|period| {
         // The current turn shows two steps, each other turn one.
         let oldest = asked.len().checked_sub(2 * period + 1)?;
-        let streams: Vec<Stream<'t>> = (0..period)
+        let cycles = asked.get(oldest..)?;
+        if !repeats(texts, cycles, period) {
+            return None;
+        }
+        let scans = (0..period)
             .map(|turn| {
-                // The turn of the current round starts at its character, which is bare; the others go on behind theirs.
-                let steps: Vec<Asked> = asked
+                // The turn of the current round starts at its characters.
+                let steps: Vec<&[Asked]> = asked
                     .iter()
                     .skip((oldest + turn) % period)
                     .step_by(period)
                     .copied()
                     .collect();
-                let last = *steps.last()?;
-                // The scan that explains the most steps, the first one of those.
-                let (explained, scan) = Scan::all(w, texts, known)
-                    .map(|scan| (scan.explains(&steps), scan))
-                    .reduce(|best, next| if next.0 > best.0 { next } else { best })?;
-                if explained < if turn == 0 { 2 } else { 1 } {
-                    return None;
-                }
-                let own = (turn == 0).then_some(last);
-                own.into_iter()
-                    .chain(scan.behind(last, None))
-                    .map(|(k, at)| Some((texts.get(k)?, at)))
-                    .collect()
+                ways_on(w, texts, known, &steps, if turn == 0 { 2 } else { 1 })
             })
-            .collect::<Option<_>>()?;
-        distinct(&streams).then(|| streams.into_iter().map(|stream| vec![stream]).collect())
+            .collect::<Option<Vec<_>>>()?;
+        deal(texts, now, scans)
     })
 }
 
-/// Whether no two turns take the same character.
-fn distinct(streams: &[Stream<'_>]) -> bool {
-    let mut taken = HashSet::new();
-    streams.len() == 1
-        || streams
+/// Whether each round asks for the same bytes as the one `period` rounds before it.
+fn repeats(texts: &Texts<'_>, rounds: &[&[Asked]], period: usize) -> bool {
+    let bytes = |round: &[Asked]| -> Vec<Option<u8>> {
+        round
             .iter()
-            .flatten()
-            .all(|&(node, at): &(N<'_>, usize)| taken.insert((super::super::node::id(node), at)))
+            .map(|&(k, at)| text(texts.get(k)?).as_bytes().get(at).copied())
+            .collect()
+    };
+    let later = rounds.iter().skip(period);
+    rounds
+        .iter()
+        .zip(later)
+        .all(|(earlier, later)| earlier.len() == later.len() && bytes(earlier) == bytes(later))
+}
+
+/// For each character of a turn, what its scan reaches behind the last one it asked for: of the scans that explain at
+/// least `least` of the last steps the first that explains the most.
+fn ways_on<'a, 't>(
+    w: &'a Writer<'t>,
+    texts: &'a Texts<'t>,
+    known: &'a HashSet<Look>,
+    steps: &[&[Asked]],
+    least: usize,
+) -> Option<Vec<impl Iterator<Item = Asked> + use<'a, 't>>> {
+    let last = steps.last()?;
+    (0..last.len())
+        .map(|slot| {
+            let behind = steps.iter().rev();
+            let mut own: Vec<Asked> = behind
+                .map_while(|round| (round.len() == last.len()).then(|| round.get(slot).copied())?)
+                .collect();
+            own.reverse();
+            let (explained, scan) = Scan::all(w, texts, known)
+                .map(|scan| (scan.explains(&own), scan))
+                .reduce(|best, next| if next.0 > best.0 { next } else { best })?;
+            (explained >= least).then(|| Some(scan.behind(*own.last()?, None)))?
+        })
+        .collect()
+}
+
+/// Deals the coming characters to the turns in the order of the rounds, each to the first that reaches it, up to the
+/// first round that does not find all of its own.
+fn deal<'t>(
+    texts: &Texts<'t>,
+    now: &[Asked],
+    mut turns: Vec<Vec<impl Iterator<Item = Asked>>>,
+) -> Option<Vec<Vec<Stream<'t>>>> {
+    let mut dealt: HashSet<Asked> = now.iter().copied().collect();
+    let mut streams: Vec<Vec<Stream<'t>>> = turns
+        .iter()
+        .map(|turn| turn.iter().map(|_| Stream::new()).collect())
+        .collect();
+    let mut round = now.to_vec();
+    for turn in (0..turns.len()).cycle().skip(1) {
+        let taker = (turn + streams.len() - 1) % streams.len();
+        for (stream, &(k, at)) in streams.get_mut(taker)?.iter_mut().zip(&round) {
+            stream.push((texts.get(k)?, at));
+        }
+        let coming = turns.get_mut(turn)?.iter_mut();
+        let next: Option<Vec<Asked>> = coming
+            .map(|places| places.find(|&place| dealt.insert(place)))
+            .collect();
+        let Some(next) = next else {
+            break;
+        };
+        round = next;
+    }
+    Some(streams)
 }

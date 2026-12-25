@@ -305,7 +305,11 @@ impl Body {
             NodeKind::ListItem | NodeKind::Footnote | NodeKind::DefinitionDescription => {
                 Self::AtContentColumn
             }
-            NodeKind::BlockQuote | NodeKind::Div => Self::AtMargin,
+            NodeKind::BlockQuote
+            | NodeKind::Div
+            | NodeKind::Admonition
+            | NodeKind::Directive
+            | NodeKind::BlockExtension => Self::AtMargin,
             _ => self,
         }
     }
