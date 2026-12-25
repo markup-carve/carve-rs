@@ -1,9 +1,11 @@
 //! What an index entry writes beside its text, which each index that shows it repeats.
 
 use super::apparatus as app;
+use super::index_headings::IndexHeadings;
 use crate::api::RenderOptions;
 use crate::ast::Attrs;
 use crate::html::attrs::{El, Filter, Val};
+use crate::html::profile::admits;
 use crate::html::{block_text, esc, url};
 use serde::Deserialize;
 use serde_json::Value;
@@ -99,6 +101,30 @@ impl IndexFiles {
         self.indexes.iter().copied()
     }
 
+    /// The keys of the references in `displays` that the document itself does not define, so that a heading may
+    /// resolve them (C2-H-083, C2-I-081, C2-I-083).
+    pub(super) fn open_keys<'v>(
+        &self,
+        displays: impl Iterator<Item = &'v Value>,
+    ) -> BTreeSet<String> {
+        let mut keys = BTreeSet::new();
+        let mut pending: Vec<_> = displays.collect();
+        while let Some(value) = pending.pop() {
+            if let Some(key) = Shown::deserialize(value).ok().and_then(|n| n.heading_key())
+                && self
+                    .files
+                    .first()
+                    .is_none_or(|top| !top.links.contains_key(key))
+            {
+                keys.insert(key.to_string());
+            }
+            pending.extend(value.as_array().into_iter().flatten());
+            let fields = value.as_object().into_iter().flatten();
+            pending.extend(fields.filter(|(key, _)| *key != "attrs").map(|(_, v)| v));
+        }
+        keys
+    }
+
     /// `file` and the files around it (C2-N-054).
     fn chain(&self, file: usize) -> impl Iterator<Item = (usize, &File)> {
         std::iter::successors(self.files.get(file).map(|f| (file, f)), |(_, inner)| {
@@ -111,18 +137,25 @@ impl IndexFiles {
 /// The cost of entries in the indexes of one file under one render.
 pub(super) struct IndexCost<'r> {
     files: &'r IndexFiles,
+    headings: &'r IndexHeadings,
     file: usize,
     opts: &'r RenderOptions,
 }
 
 impl<'r> IndexCost<'r> {
-    pub(super) fn new(files: &'r IndexFiles, file: usize, opts: &'r RenderOptions) -> Self {
+    pub(super) fn new(
+        files: &'r IndexFiles,
+        headings: &'r IndexHeadings,
+        file: usize,
+        opts: &'r RenderOptions,
+    ) -> Self {
         // A file without definitions resolves as the one around it, so an entry is measured once for both.
         let near = files
             .chain(file)
             .find(|(_, f)| !(f.links.is_empty() && f.notes.is_empty()));
         Self {
             files,
+            headings,
             file: near.map_or(0, |(at, _)| at),
             opts,
         }
@@ -140,10 +173,14 @@ impl<'r> IndexCost<'r> {
             let mut below = in_link;
             if let Ok(node) = Shown::deserialize(value) {
                 let target = self.target(&node);
-                let anchor = node.kind != "image" && target.url.is_some();
+                let anchor = node.kind != "image" && target.url.is_some() && target.certain;
                 // C2-H-081: a link inside link text writes no element. An unresolved reference is written there too.
                 if !in_link || !anchor {
-                    bytes += self.element(&node, &target) + self.silent(&node);
+                    let mut element = self.element(&node, &target);
+                    if !target.certain {
+                        element = element.max(node.literal_bytes());
+                    }
+                    bytes += element + self.silent(&node);
                     if node.kind == "inline_footnote" {
                         bytes += text_len(&app::plain(app::children(value)));
                     }
@@ -184,26 +221,36 @@ impl<'r> IndexCost<'r> {
                 url: node.href,
                 tooltip: node.tooltip,
                 definition: None,
+                certain: true,
             };
         };
         let Some(definition) = self.definition(key) else {
-            // Only a heading resolves it then (C2-H-083), and a heading belongs to every file.
+            // C2-H-083: a heading comes last.
+            let heading = node
+                .heading_key()
+                .and_then(|key| self.headings.fallback(key));
             return Target {
-                url: node.href.filter(|href| href.starts_with('#')),
+                url: heading.map(|heading| heading.url.as_str()),
                 tooltip: None,
                 definition: None,
+                certain: heading.is_none_or(|heading| heading.certain),
             };
         };
         Target {
             url: Some(&definition.href),
             tooltip: definition.tooltip.as_deref(),
             definition: Some(definition),
+            certain: true,
         }
     }
 
     /// The bytes of the raw HTML or the symbol that a node writes, which give no plain text.
     fn silent(&self, node: &Shown<'_>) -> usize {
         match node.kind {
+            // C2-H-165: a profile without raw content writes the content of every format as text.
+            "raw_inline" if !admits(self.opts.profile, "raw_inline", false) => {
+                text_len(node.value.unwrap_or_default())
+            }
             "raw_inline" if node.format == Some("html") => {
                 let html = node.value.unwrap_or_default();
                 if self.opts.raw_html {
@@ -327,6 +374,8 @@ struct Target<'n> {
     url: Option<&'n str>,
     tooltip: Option<&'n str>,
     definition: Option<&'n Definition>,
+    /// False where the render may also leave the reference unresolved: the costlier form counts.
+    certain: bool,
 }
 
 /// The fields of a node of an entry that its element writes.
@@ -359,7 +408,13 @@ struct ShownAttrs<'a> {
     key_values: Vec<(&'a str, &'a str)>,
 }
 
-impl Shown<'_> {
+impl<'a> Shown<'a> {
+    /// The key of a reference that a heading can resolve: no image and no shortcut (C2-I-081, C2-I-083).
+    fn heading_key(&self) -> Option<&'a str> {
+        let falls_back = self.kind == "link" && self.ref_form != Some("shortcut");
+        self.key.filter(|_| falls_back)
+    }
+
     fn is_reference(&self) -> bool {
         matches!(self.kind, "link" | "image")
     }

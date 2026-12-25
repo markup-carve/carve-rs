@@ -695,7 +695,12 @@ pub(crate) fn heading_key_plain(key: &str, arena: &Arena) -> String {
 
 /// Fold a heading and a reference key by the same C2-I-084 rules.
 pub(crate) fn heading_label(nodes: &[Node<'_>]) -> String {
-    nfc(&fold_label(&plain::text_of(nodes)))
+    folded_label(&plain::text_of(nodes))
+}
+
+/// [`heading_label`] of text that is plain already.
+pub(crate) fn folded_label(text: &str) -> String {
+    nfc(&fold_label(text))
 }
 
 /// Writes each result and bounds abbreviation expansions in one walk: a node's
