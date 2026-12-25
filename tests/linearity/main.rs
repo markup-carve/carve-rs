@@ -8,6 +8,7 @@ fn serial() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+mod djot_import_openers;
 mod format_linearity;
 mod import_linearity_5397;
 mod include_linearity;

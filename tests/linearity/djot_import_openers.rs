@@ -1,6 +1,7 @@
 //! Djot import finds the opener a closing token matches without walking the stack of unclosed
 //! openers: a paragraph of thousands of unclosed `[` or `{=` imports in linear time.
 
+use crate::serial;
 use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,7 @@ fn time_of(source: &str) -> Duration {
 }
 
 fn assert_linear(name: &str, shape: impl Fn(usize) -> String) {
+    let _serial = serial();
     let sizes = [2000, 4000, 8000];
     let ratios = || -> Vec<f64> {
         let times: Vec<f64> = sizes

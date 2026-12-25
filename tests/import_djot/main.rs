@@ -55,7 +55,6 @@ mod djot_import_image_alt_5117;
 mod djot_import_lone_bracket_6665;
 mod djot_import_note_attributes_7166;
 mod djot_import_note_keys_7109;
-mod djot_import_openers;
 mod djot_import_padded_separator_5189;
 mod djot_import_pending_attributes_5209;
 mod djot_import_rejected_brace_5120;
