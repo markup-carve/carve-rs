@@ -200,6 +200,8 @@ impl<'a> Records<'a> {
 
     /// Builds the attribute records of the nodes that carry `attrs`.
     pub fn read_attributes(&mut self, values: &[crate::view::V<'_>]) {
+        // The paragraph of a caption is a block: a brace block at its end belongs to its last inline node.
+        let inline = |range: &Range| range.kind != "paragraph" && self.inline_held(range);
         let nodes = self
             .ranges
             .iter()
@@ -212,7 +214,7 @@ impl<'a> Records<'a> {
                 // A text never takes a brace block; one it ends in is text.
                 if matches!(range.kind, "document" | "text") || range.end <= range.start {
                     false
-                } else if self.inline_held(range) {
+                } else if inline(range) {
                     bytes.get(range.end - 1) == Some(&b'}')
                 } else {
                     matches!(range.kind, "list_item" | "table_cell")
@@ -225,7 +227,7 @@ impl<'a> Records<'a> {
                 value: *value,
                 start: range.start,
                 end: range.end,
-                inline: self.inline_held(range),
+                inline: inline(range),
                 lines: (range.start_line.saturating_sub(1)..range.end_line.max(range.start_line))
                     .map(|line| self.positions.line_range(line))
                     .collect(),

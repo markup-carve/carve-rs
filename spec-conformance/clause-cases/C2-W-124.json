@@ -250,6 +250,524 @@
     "diagnosticsComplete": true
    },
    "from": []
+  },
+  {
+   "id": "CC-8782",
+   "clauses": [
+    "C2-W-124",
+    "C2-W-117"
+   ],
+   "why": "C2-W-124: A loss is reported at the node that did not read back, not at a wrapper around it.",
+   "summary": "data of a text beside another text is a loss at that text, not at the paragraph (carve#8565)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "extensions": [
+     {
+      "name": "x.y",
+      "version": "1",
+      "required": false,
+      "slots": []
+     }
+    ],
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "a"
+       },
+       {
+        "type": "text",
+        "value": "b",
+        "data": {
+         "x.y": 1
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "ab\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/children/1/data",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8793",
+   "clauses": [
+    "C2-W-124",
+    "C2-W-117"
+   ],
+   "why": "C2-W-124: A loss is reported at the node that did not read back, not at a wrapper around it. A soft break inside a `line` of a line block is written as a line ending, which starts a new line of the block, so the break is that node: the writer reports `structure-unspellable` at it, also where it stands inside small caps, and the text behind it carries no report.",
+   "summary": "a soft break inside a line of a line block is reported at the break (carve#8621)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "line_block",
+      "children": [
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "text",
+          "value": "a"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "z"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "::: |\na\nz\n:::\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/1",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8794",
+   "clauses": [
+    "C2-W-124",
+    "C2-W-117"
+   ],
+   "why": "C2-W-124: A loss is reported at the node that did not read back, not at a wrapper around it. A soft break inside a `line` of a line block is written as a line ending, which starts a new line of the block, so the break is that node: the writer reports `structure-unspellable` at it, also where it stands inside small caps, and the text behind it carries no report.",
+   "summary": "a soft break in small caps inside a line of a line block is reported with the small caps (carve#8621)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "line_block",
+      "children": [
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "text",
+          "value": "a"
+         },
+         {
+          "type": "small_caps",
+          "children": [
+           {
+            "type": "soft_break"
+           }
+          ]
+         },
+         {
+          "type": "text",
+          "value": "z"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "::: |\na\nz\n:::\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/1",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/1/children/0",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8795",
+   "clauses": [
+    "C2-W-124",
+    "C2-W-117",
+    "C2-W-151"
+   ],
+   "why": "C2-W-124: A loss is reported at the node that did not read back, not at a wrapper around it. A soft break inside a `line` of a line block is written as a line ending, which starts a new line of the block, so the break is that node: the writer reports `structure-unspellable` at it, also where it stands inside small caps, and the text behind it carries no report.",
+   "summary": "a carriage return, a dropped blank and a soft break in small caps in one line of a line block (carve#8461, carve#8621, carve#8641)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "line_block",
+      "children": [
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "text",
+          "value": "a\r\nb"
+         },
+         {
+          "type": "text",
+          "value": " c "
+         },
+         {
+          "type": "small_caps",
+          "children": [
+           {
+            "type": "soft_break"
+           }
+          ]
+         },
+         {
+          "type": "text",
+          "value": "z"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "::: |\na\r\nb c\nz\n:::\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/children/0/children/0/value",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/2",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/2/children/0",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8819",
+   "clauses": [
+    "C2-W-124",
+    "C2-B-236",
+    "C2-B-010"
+   ],
+   "why": "C2-W-124: Where a field that cannot be spelled makes its whole node read back as another type, as a frontmatter `format` that is no format name does, the report is `structure-unspellable` at that node.",
+   "summary": "a snippet definition whose value is one CR has one loss, at the definition (carve-js#6805)",
+   "kind": "format",
+   "input": "{$v}: \r",
+   "options": {},
+   "expected": {
+    "carve": "{$v}: \r\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0",
+      "channel": "render-loss",
+      "severity": "warning",
+      "range": {
+       "startOffset": 0,
+       "endOffset": 7
+      }
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8964",
+   "clauses": [
+    "C2-W-124",
+    "C2-A-069"
+   ],
+   "why": "C2-W-124: A loss is reported at the node that did not read back, not at a wrapper around it. C2-A-069: A line block is a `line_block` whose `children` are `line` nodes, one per line of its body in order",
+   "summary": "a strong around a soft break in a line of a line block is reported with the break",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "line_block",
+      "children": [
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "strong",
+          "children": [
+           {
+            "type": "text",
+            "value": "a"
+           },
+           {
+            "type": "soft_break"
+           },
+           {
+            "type": "text",
+            "value": "b"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "text",
+          "value": "c"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "::: |\n*a\nb*\nc\n:::\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0/children/1",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8966",
+   "clauses": [
+    "C2-W-124",
+    "C2-A-069"
+   ],
+   "why": "C2-W-124: A loss is reported at the node that did not read back, not at a wrapper around it. C2-A-069: A line block is a `line_block` whose `children` are `line` nodes, one per line of its body in order",
+   "summary": "a link around a strong around a soft break in a line of a line block: all three are reported",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "line_block",
+      "children": [
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "link",
+          "href": "/u",
+          "children": [
+           {
+            "type": "text",
+            "value": "k"
+           },
+           {
+            "type": "strong",
+            "children": [
+             {
+              "type": "text",
+              "value": "a"
+             },
+             {
+              "type": "soft_break"
+             },
+             {
+              "type": "text",
+              "value": "b"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "::: |\n[k{*a\nb*}](/u)\n:::\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0/children/1",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0/children/1/children/1",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9047",
+   "clauses": [
+    "C2-W-124",
+    "C2-A-069"
+   ],
+   "why": "C2-W-124: A loss is reported at the node that did not read back, not at a wrapper around it.",
+   "summary": "a strong around two soft breaks in a line of a line block, with the text of its last line alone on the next line: that line has no loss",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "line_block",
+      "children": [
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "strong",
+          "children": [
+           {
+            "type": "text",
+            "value": "a"
+           },
+           {
+            "type": "soft_break"
+           },
+           {
+            "type": "text",
+            "value": "b"
+           },
+           {
+            "type": "soft_break"
+           },
+           {
+            "type": "text",
+            "value": "c"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "text",
+          "value": "c"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "::: |\n*a\nb\nc*\nc\n:::\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0/children/1",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0/children/3",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9072",
+   "clauses": ["C2-W-124", "C2-W-117"],
+   "why": "C2-W-124: A loss is reported at the node that did not read back, not at a wrapper around it.",
+   "summary": "a div title that holds only an empty text reports the text, since an empty title reads back",
+   "kind": "write",
+   "tree": {"type": "document", "astVersion": "3.0", "children": [{"type": "div", "title": [{"type": "text", "value": ""}], "children": [{"type": "paragraph", "children": [{"type": "text", "value": "a"}]}]}]},
+   "options": {},
+   "expected": {"carve": "::: \"\"\na\n:::\n", "diagnostics": [{"code": "structure-unspellable", "path": "/children/0/title/0", "channel": "render-loss"}], "diagnosticsComplete": true},
+   "from": []
+  },
+  {
+   "id": "CC-9119",
+   "clauses": ["C2-W-124", "C2-A-069"],
+   "why": "C2-W-124: A loss is reported at the node that did not read back, not at a wrapper around it.",
+   "summary": "a strong whose text holds a line feed in a line of a line block is reported at the strong (carve#8760)",
+   "kind": "write",
+   "tree": {"type": "document", "astVersion": "3.0", "children": [{"type": "line_block", "children": [{"type": "line", "children": [{"type": "strong", "children": [{"type": "text", "value": "a\nb"}]}]}]}]},
+   "options": {},
+   "expected": {"carve": "::: |\n*a\nb*\n:::\n", "diagnostics": [{"code": "structure-unspellable", "path": "/children/0/children/0/children/0", "channel": "render-loss"}], "diagnosticsComplete": true, "diagnosticsOrdered": true},
+   "from": []
   }
  ]
 }

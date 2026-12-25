@@ -15,9 +15,14 @@ use serde_json::Value;
 
 /// `(entry id, reason)` of the `write` and `format` clause cases.
 const HELD: Holds = &[
-    ("CC-3480", "carve#8757 ahead of this pin"),
-    ("CC-3481", "carve#8757 ahead of this pin"),
-    ("CC-3482", "carve#8757 ahead of this pin"),
+    (
+        "CC-9080",
+        "carve#8736: comment lines above a lazy line move right",
+    ),
+    (
+        "CC-9081",
+        "carve#8736: comment lines above a lazy line move right",
+    ),
 ];
 
 /// `(example id, reason)` of the `write` examples.

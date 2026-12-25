@@ -38,6 +38,7 @@ mod img_fence_namespace;
 mod index_budget_attributes_8656;
 mod index_budget_headings_8753;
 mod index_budget_render_8748;
+mod index_snippet_definition_8814;
 mod json_call_with_includes;
 mod labels_6508;
 mod leaf_extension_7287;

@@ -379,6 +379,114 @@
     "diagnosticsOrdered": true
    },
    "from": []
+  },
+  {
+   "id": "CC-8929",
+   "clauses": [
+    "C2-W-097",
+    "C2-W-088"
+   ],
+   "why": "C2-W-097: a bracket that has no partner in the alt text takes a backslash",
+   "summary": "a balanced caret pair that holds percent signs stays bare in alt text (carve#8690)",
+   "kind": "format",
+   "input": "![[^ %%]]()\n",
+   "options": {},
+   "expected": {
+    "carve": "![[^ %%]]()\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8930",
+   "clauses": [
+    "C2-W-097",
+    "C2-I-074"
+   ],
+   "why": "C2-W-097: a bracket that has no partner in the alt text takes a backslash",
+   "summary": "behind a pending text note only the bracket without a partner takes a backslash in alt text with percent signs (carve#8691)",
+   "kind": "format",
+   "input": "^[![[^ %%][^]()\n",
+   "options": {},
+   "expected": {
+    "carve": "^[![[^ %%]\\[^]()\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8931",
+   "clauses": [
+    "C2-W-097",
+    "C2-I-074"
+   ],
+   "why": "C2-W-097: a bracket that has no partner in the alt text takes a backslash ... A `[` directly followed by `^` opens a footnote label (C2-I-087) and would end the image text early, so the writer escapes the `]` directly after `[^`",
+   "summary": "alt text over three lines behind a pending text note keeps its two balanced pairs bare (carve#8693)",
+   "kind": "format",
+   "input": "^[![[][[^ %%]\n![[^] %%](u)\n![[^] %%](u)\n",
+   "options": {},
+   "expected": {
+    "carve": "^[![[]\\[[^ %%]\n!\\[[^\\] %%](u)\n!\\[\\[^\\] %%](u)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8932",
+   "clauses": [
+    "C2-W-097",
+    "C2-I-089"
+   ],
+   "why": "C2-W-097: a bracket that has no partner in the alt text takes a backslash",
+   "summary": "a lone bracket in alt text takes its backslash behind a pending text note too (carve#8694)",
+   "kind": "format",
+   "input": "^[![[^]()\n",
+   "options": {},
+   "expected": {
+    "carve": "^[![\\[^]()\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9078",
+   "clauses": [
+    "C2-W-097",
+    "C2-W-005"
+   ],
+   "why": "C2-W-097: escapes the `]` that closes the `[^` pair instead",
+   "summary": "behind a pending text note a lone closing bracket of alt text gives its backslash to the caret pair (carve#8700)",
+   "kind": "format",
+   "input": "^[![[^ x\\][]]xx](u)\n",
+   "options": {},
+   "expected": {
+    "carve": "^[![[^ x\\][]]xx](u)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9079",
+   "clauses": [
+    "C2-W-097",
+    "C2-W-005"
+   ],
+   "why": "C2-W-005: Where the spelling a clause names would not parse back to the tree it was written from, the writer takes the smallest departure that restores the tree",
+   "summary": "alt text whose brackets all have a partner stays bare where it reads back behind a pending text note (carve#8700)",
+   "kind": "format",
+   "input": "^[![[^ x][^y[x]]](u)\n",
+   "options": {},
+   "expected": {
+    "carve": "^[![[^ x][^y[x]]](u)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
   }
  ]
 }

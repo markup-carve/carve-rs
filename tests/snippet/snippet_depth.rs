@@ -262,8 +262,9 @@ fn the_glossary_and_the_index_reach_every_admitted_layer() -> Result<(), api::Er
             html.contains("<a href=\"#gloss-HTTP\" class=\"term\">HTTP</a>"),
             "{length} definitions"
         );
-        // The definition's own use is the first entry of the index.
-        assert!(html.contains("id=\"idx-web-2\""), "{length} definitions");
+        // C2-N-090: the definition renders nothing, so the copy is the only entry of the index.
+        assert!(html.contains("id=\"idx-web-1\""), "{length} definitions");
+        assert!(!html.contains("idx-web-2"), "{length} definitions");
     }
     Ok(())
 }
