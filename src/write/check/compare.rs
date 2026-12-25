@@ -5,6 +5,7 @@ use super::super::node::{
     N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field,
     result_fields, same_type, text, title, written_inlines,
 };
+use super::super::read_form::blank_lines;
 use super::super::state::Writer;
 use super::unheld::written_children;
 use super::{
@@ -570,6 +571,8 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         let expected = refs(children(e));
         let written = expected.get(consumed..).unwrap_or_default();
         let blank = lose_blank_cr_lines(w, c, e, written);
+        let written = written.get(blank..).unwrap_or_default();
+        let blank = lose_blank_lines(w, c, e, written);
         compare_leaf_content(w, c, e, (written.get(blank..).unwrap_or_default(), None), a);
     } else {
         compare_children(w, c, e, a);
@@ -607,6 +610,19 @@ pub(super) fn compare_leaf_content<'t>(
     c.inline_context.unheld_code = outer_code;
     c.inline_context.leaf = outer_leaf;
     c.stop_node = outer_node.or(c.stop_node);
+}
+
+/// C2-W-124: a soft break at the start of the paragraph `e` is written as a blank line, which no paragraph holds. The
+/// text behind it is compared in the same round. Returns the number of children those lines span.
+fn lose_blank_lines<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, nodes: &[N<'t>]) -> usize {
+    if kind(e) != NodeKind::Paragraph || has(e, "attrs") {
+        return 0;
+    }
+    let blank = blank_lines(nodes);
+    let breaks = nodes.iter().take(blank).copied();
+    let lost = breaks.filter(|node| kind(*node) == NodeKind::SoftBreak && !w.is_lost(*node));
+    c.losses.extend(lost.map(|node| (node, None)));
+    blank
 }
 
 /// C2-W-016: a line of one CR at the start of the paragraph `e` is written as a blank line, so the CR is the one loss of

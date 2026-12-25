@@ -4,6 +4,7 @@
 
 use super::Pool;
 use super::attrs::plain_block;
+use super::blocks::heading_mark;
 use super::inline::{invisible_text, is_blank_content, without_end_breaks};
 use super::node::{N, children, id, is_break};
 use super::state::{Writer, lose};
@@ -129,6 +130,20 @@ fn starts_blank<'t>(nodes: impl IntoIterator<Item = N<'t>>) -> bool {
         .into_iter()
         .find(|node| !invisible_text(*node))
         .is_some_and(|first| kind(first) == NodeKind::SoftBreak)
+}
+
+/// The count of the first `nodes` that write only blank lines, or 0 where nothing stands behind them.
+pub(super) fn blank_lines(nodes: &[N<'_>]) -> usize {
+    let Some(text) = nodes
+        .iter()
+        .position(|node| kind(*node) != NodeKind::SoftBreak && !invisible_text(*node))
+    else {
+        return 0;
+    };
+    let mut blank = nodes.iter().take(text);
+    blank
+        .rposition(|node| kind(*node) == NodeKind::SoftBreak)
+        .map_or(0, |last| last + 1)
 }
 
 /// The blocks that the writer writes of `entry`: a paragraph without children and an empty heading are left out.
@@ -333,6 +348,7 @@ impl<'t> EntryReader<'t> {
                 return is_read;
             }
         };
+        self.lose_blank_lines(&mut lines);
         lines.truncate(without_end_breaks(&lines).len());
         if lines.is_empty() {
             return false;
@@ -353,6 +369,9 @@ impl<'t> EntryReader<'t> {
             return false;
         }
         let (owner, mut lines) = self.lines.take().unwrap_or((entry, Vec::new()));
+        if self.is_whole {
+            self.lose_blank_lines(&mut lines);
+        }
         let rest = self.marker_line(entry, &mut lines);
         self.lines = Some((owner, lines));
         self.is_whole = false;
@@ -365,6 +384,14 @@ impl<'t> EntryReader<'t> {
         true
     }
 
+    /// The breaks before the first text of `lines` are lost: its blank lines belong to no paragraph.
+    fn lose_blank_lines(&mut self, lines: &mut Vec<N<'t>>) {
+        let blank = blank_lines(lines);
+        let breaks = lines.drain(..blank);
+        self.lost
+            .extend(breaks.filter(|node| kind(*node) == NodeKind::SoftBreak));
+    }
+
     /// The soft breaks at the end of its line are lost: nothing of them stands in the source.
     fn lose_end_breaks(&mut self, entry: N<'t>) {
         let leaf = if is_term(entry) {
@@ -372,7 +399,7 @@ impl<'t> EntryReader<'t> {
         } else {
             written_blocks(entry)
                 .next()
-                .filter(|first| kind(*first) == NodeKind::Paragraph)
+                .filter(|first| matches!(kind(*first), NodeKind::Paragraph | NodeKind::Heading))
         };
         let nodes = leaf.map(inlines).unwrap_or_default();
         let behind = nodes
@@ -445,7 +472,7 @@ impl<'t> EntryReader<'t> {
     }
 }
 
-/// What `entry` writes on the line of its marker: quote marks or an attribute block, and the content behind them. None
+/// What `entry` writes on the line of its marker: quote marks, a heading mark or an attribute block, and the content behind them. None
 /// where that line is no text of a paragraph, or where a quote goes on in the next line, which opens it.
 fn marker_content(entry: N<'_>) -> Option<(String, Vec<N<'_>>)> {
     if is_term(entry) {
@@ -462,12 +489,15 @@ fn marker_content(entry: N<'_>) -> Option<(String, Vec<N<'_>>)> {
         first = children(first).first()?;
         lead.push_str(" >");
     }
-    if kind(first) != NodeKind::Paragraph {
+    let block = plain_block(first);
+    if kind(first) == NodeKind::Heading && block.is_empty() {
+        lead.push(' ');
+        lead.push_str(&heading_mark(first));
+    } else if kind(first) != NodeKind::Paragraph {
         return None;
     }
-    let block = plain_block(first);
     let content = inlines(first);
-    if !lead.is_empty() {
+    if lead.starts_with(" >") {
         let is_line = block.is_empty() && !content.iter().any(|node| is_break(Some(*node)));
         return is_line.then_some((lead, content));
     }
