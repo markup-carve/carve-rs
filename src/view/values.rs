@@ -33,6 +33,8 @@ impl V<'_> {
             Self::Source(source) => std::ptr::from_ref(source).addr(),
             Self::PayloadEntry(entry) => std::ptr::from_ref(entry).addr(),
             Self::Map(map) => std::ptr::from_ref(map).addr(),
+            Self::Frame(frame) => std::ptr::from_ref(frame).addr(),
+            Self::Views(items) => items.as_ptr().addr(),
             _ => 0,
         }
     }
@@ -70,6 +72,7 @@ impl Arr<'_> {
             Self::Payload(items) => Self::Payload(items.get(range)?),
             Self::Json(items) => Self::Json(items.get(range)?),
             Self::Imp(items) => Self::Imp(items.get(range)?),
+            Self::Views(items) => Self::Views(items.get(range)?),
             _ => return None,
         })
     }

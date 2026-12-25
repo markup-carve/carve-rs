@@ -145,7 +145,7 @@ fn visit<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, brackets: &mut Bra
                     serde_json::json!([{"type": "text", "value": HOLE}]),
                 );
             }
-            let probe: &'t Value = w.pool.alloc(probe);
+            let probe: &'t Value = w.pool.json(probe);
             let spelling = write_inlines(w, &[N::from(probe)], flags);
             let (before, after) = spelling.split_once(HOLE).unwrap_or((&spelling, ""));
             brackets.spelled(before);

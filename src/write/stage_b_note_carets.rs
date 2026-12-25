@@ -4,7 +4,7 @@ use super::super::check::forms_in_pending_note;
 use super::super::node::{N, descendants, for_each_slot, id, text};
 use super::super::note_pairs::pairs_behind_note;
 use super::super::{SavedGroup, group_node_ids};
-use super::{GroupReads, Round, StageB, Writer, fits_budget};
+use super::{GroupReads, Round, StageB, Writer, fits_budget, texts_inside};
 use crate::ast::NodeKind;
 use crate::view::Arr;
 use crate::write::grammar::{self, byte};
@@ -13,6 +13,20 @@ use std::collections::HashSet;
 
 /// C2-W-133: each turn writes and reads the whole group, so their number does not grow with the group.
 const BARE_TURNS: usize = 4;
+
+/// [`StageB::bare_note_carets`] for a group that reads back with authored blocks.
+pub(in crate::write) fn bare_carets_beside_authored<'t>(
+    w: &mut Writer<'t>,
+    (doc, group, first): (N<'t>, Arr<'t>, bool),
+    reads: GroupReads<'_>,
+) {
+    let mut pairs = pairs_behind_note(group);
+    let leaves = &w.authored_leaves.contents;
+    let authored = texts_inside(group, |node| leaves.contains_key(&id(node)));
+    pairs.retain(|(_, text)| !authored.contains(&id(*text)));
+    w.notes.pairs = pairs;
+    StageB::new(w, (doc, group, first), reads).bare_note_carets();
+}
 
 impl<'t> StageB<'_, 't, '_> {
     /// The first write of the group, with the carets bare where all form behind a text note for certain. Says whether
@@ -60,8 +74,10 @@ impl<'t> StageB<'_, 't, '_> {
         if settled {
             return;
         }
-        // The bare candidate of C2-W-088 takes no escape at all.
-        if self.holds_other_escapes(&pairs) && self.write_bare(&pairs, &Kept::None) {
+        // The bare candidate of C2-W-088 takes no escape at all. Beside an authored block it says nothing about the
+        // group, which takes escapes there.
+        let is_whole = self.w.authored_leaves.contents.is_empty();
+        if is_whole && self.holds_other_escapes(&pairs) && self.write_bare(&pairs, &Kept::None) {
             return;
         }
         let certain = self.certain_pairs(&pairs);
@@ -204,7 +220,7 @@ impl<'t> StageB<'_, 't, '_> {
     }
 }
 
-/// C2-W-125 case eight: an escaped note opener lets a pair behind it read as a footnote. Where every rescue lost a node
+/// C2-W-125 case eight: an escaped note opener lets a pair behind it read as a footnote. Where every step lost a node
 /// so, the group is written once more with the openers bare. True where it reads back; the caller takes the losses of
 /// the group back.
 pub(in crate::write) fn keep_lost_pairs<'t>(
@@ -237,7 +253,7 @@ pub(in crate::write) fn keep_lost_pairs<'t>(
         try_authored: false,
         source: None,
         equal: false,
-        rescue: false,
+        repeated: false,
     };
     let mut stage = StageB {
         reported,

@@ -27,10 +27,13 @@ impl<'t> StageB<'_, 't, '_> {
         let losses = self.w.sp.losses.len();
         let label_ids: HashSet<_> = labels.iter().map(|n| id(*n)).collect();
         let beside = label_block_nodes(self.group, &label_ids);
+        if self.settle_note_rounds(MAX_ROUNDS) {
+            return true;
+        }
         let start = (bare, losses);
         let mut asked = Vec::new();
         // A refused parse is the reported loss of the group (C2-W-133), so no later candidate replaces it.
-        if self.try_note(start, &asked, &label_ids).is_none() || self.round.equal {
+        if self.try_note(start, &asked, &label_ids, false).is_none() || self.round.equal {
             return true;
         }
         // With its caret escaped the label reads as text of the note, so this parse reports the openers before it.
@@ -44,15 +47,18 @@ impl<'t> StageB<'_, 't, '_> {
             if !add_note_openers(self.w, check, (&label_ids, &beside), &mut asked) {
                 break;
             }
-            found = self.try_note(start, &asked, &label_ids);
+            found = self.try_note(start, &asked, &label_ids, false);
             if self.round.equal {
                 return true;
             }
         }
-        if found.is_none() {
+        // A label behind the note can also need the closer of a bracket pair of its text escaped.
+        if found.is_none()
+            || self.try_note(start, &asked, &label_ids, true).is_none()
+            || self.round.equal
+        {
             return true;
         }
-        self.round.equal = false;
         failed.restore(self.w, losses, self.group);
         (self.round.last, self.round.source) = parsed;
         false
@@ -104,24 +110,25 @@ impl<'t> StageB<'_, 't, '_> {
         false
     }
 
-    /// The bare group with the openers `asked`, and the closers that then end the note.
+    /// The bare group with the openers `asked`, and the closers that then end the note, or `every` one behind it.
     fn try_note(
         &mut self,
         (bare, losses): (&SavedGroup<'t>, usize),
         asked: &[(N<'t>, usize)],
         labels: &HashSet<usize>,
+        every: bool,
     ) -> Option<Check<'t>> {
         bare.clone().restore(self.w, losses, self.group);
         for &(node, at) in asked {
             self.w.add_escape(node, at);
         }
-        for (node, at) in pending_note_closers(self.w, self.group, labels) {
+        for (node, at) in pending_note_closers(self.w, self.group, labels, every) {
             self.w.add_escape(node, at);
         }
         self.read_candidate()
     }
 
-    fn read_candidate(&mut self) -> Option<Check<'t>> {
+    pub(super) fn read_candidate(&mut self) -> Option<Check<'t>> {
         self.write();
         self.may_parse().then(|| self.compare())
     }
@@ -254,17 +261,22 @@ fn add_note_openers<'t>(
     asked.len() > before
 }
 
-/// Each bare `]` before a label that closes the pending text note around it.
+/// Each bare `]` before a label that closes the pending text note around it, or `every` one in that note.
 fn pending_note_closers<'t>(
     w: &Writer<'_>,
     group: Arr<'t>,
     labels: &HashSet<usize>,
+    every: bool,
 ) -> Vec<(N<'t>, usize)> {
     let mut found = Vec::new();
     let mut leaves: Vec<_> = group.iter().collect();
     while let Some(leaf) = leaves.pop() {
         if super::super::node::is_inline_parent(leaf) {
-            NoteScan::default().run(w, children(leaf), labels, &mut found);
+            let scan = NoteScan {
+                every,
+                ..NoteScan::default()
+            };
+            scan.run(w, children(leaf), labels, &mut found);
         } else {
             for_each_slot(leaf, false, &mut |slot, _, _| leaves.extend(slot.iter()));
         }
@@ -275,6 +287,8 @@ fn pending_note_closers<'t>(
 /// The brackets open since a bare `^[`, and the closers seen at its own depth.
 #[derive(Default)]
 struct NoteScan<'t> {
+    /// Whether the closer of a pair inside the note counts too.
+    every: bool,
     depth: usize,
     closers: Vec<(N<'t>, usize)>,
 }
@@ -323,7 +337,9 @@ impl<'t> NoteScan<'t> {
                 {
                     self.depth = 1;
                 }
-                byte::RBRACKET if self.depth == 1 => self.closers.push((node, at)),
+                byte::RBRACKET if self.depth == 1 || (self.every && self.depth > 1) => {
+                    self.closers.push((node, at));
+                }
                 byte::RBRACKET if self.depth > 1 => self.depth -= 1,
                 _ => {}
             }

@@ -82,7 +82,7 @@ pub(super) fn take_verbatim_references<'t>(
 /// the C2-W-146 pair test.
 pub(super) fn take_authored_blocks<'t>(
     w: &mut Writer<'t>,
-    group: Arr<'t>,
+    (doc, group): (N<'t>, Arr<'t>),
     (first, reported): (bool, usize),
     cache: GroupReads<'_>,
 ) {
@@ -96,16 +96,18 @@ pub(super) fn take_authored_blocks<'t>(
             .filter(|loss| loss.step.as_deref() == Some("/title"))
             .filter_map(|loss| loss.node)
             .collect();
-    let titles = OmittedTitles::new(group, omitted);
+    let titles = OmittedTitles::new((doc, group, first), omitted);
     if titles.only_cr_lost(w, reported) {
         return;
     }
+    // No spelling keeps a CR at a line end, so it makes no block fail (C2-W-016).
     let lost: HashSet<usize> =
         w.sp.losses
             .get(reported..)
             .unwrap_or_default()
             .iter()
             .filter_map(|l| l.node)
+            .filter(|node| !w.sources.line_ends.contains(node))
             .collect();
     let mut failing = authored_leaves(group, Some(&lost));
     failing.retain(|n| !titles.owners.contains(&id(*n)));
@@ -124,8 +126,9 @@ pub(super) fn take_authored_blocks<'t>(
     let lines = w.lines.clone();
     let losses = w.sp.losses.len();
     let mut tested = None;
-    if authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
-        || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles)
+    let by_leaf = authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
+        || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles);
+    if by_leaf
         || lazy_lines_read_back(w, (group, first), &[failing, rest].concat(), cache, &titles)
         || authored_group_reads_back(w, (group, first), cache, &titles)
     {
@@ -137,6 +140,11 @@ pub(super) fn take_authored_blocks<'t>(
         w.sp.losses.truncate(reported);
         w.sp.losses.extend(retained);
         w.settlement.terminal_cr = titles.lost_cr;
+        if by_leaf && holds_text_outside(w, group) {
+            // The steps of a group that reads back, which the blocks beside the restored ones have not had yet.
+            super::stage_b::bare_carets_beside_authored(w, (doc, group, first), cache);
+            super::lint_marks::finish(w, group, first, cache, true);
+        }
     } else {
         w.sp.losses.truncate(losses);
         w.lines = lines;
@@ -152,7 +160,7 @@ fn authored_reads_back<'t>(
     leaves: &[N<'t>],
     tested: &mut Option<Vec<String>>,
     cache: GroupReads<'_>,
-    titles: &OmittedTitles,
+    titles: &OmittedTitles<'t>,
 ) -> bool {
     let mut trials = 0;
     for &leaf in leaves {
@@ -186,7 +194,7 @@ fn lazy_lines_read_back<'t>(
     (group, first): (Arr<'t>, bool),
     leaves: &[N<'t>],
     cache: GroupReads<'_>,
-    titles: &OmittedTitles,
+    titles: &OmittedTitles<'t>,
 ) -> bool {
     let lazy: Vec<_> = leaves
         .iter()
@@ -280,7 +288,7 @@ fn authored_group_reads_back<'t>(
     w: &mut Writer<'t>,
     (group, first): (Arr<'t>, bool),
     cache: GroupReads<'_>,
-    titles: &OmittedTitles,
+    titles: &OmittedTitles<'t>,
 ) -> bool {
     let Some(authored) = authored_group_source(w, group, titles) else {
         return false;
@@ -322,7 +330,11 @@ fn authored_group_reads_back<'t>(
 
 /// The source of `group` from its first byte to its last, with CRLF read as LF; `None` where a CR would end a line
 /// before the last one (C2-W-016).
-fn authored_group_source(w: &Writer<'_>, group: Arr<'_>, titles: &OmittedTitles) -> Option<String> {
+fn authored_group_source(
+    w: &Writer<'_>,
+    group: Arr<'_>,
+    titles: &OmittedTitles<'_>,
+) -> Option<String> {
     let start = span(group.first()?)?.0;
     let end = span(group.last()?)?.1;
     if end <= start {
@@ -428,6 +440,20 @@ pub(super) fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&HashSet<usize>>)
     found
 }
 
+/// Whether a text of `group` stands outside the leaf blocks written as authored.
+fn holds_text_outside(w: &Writer<'_>, group: Arr<'_>) -> bool {
+    let mut pending: Vec<N<'_>> = group.iter().collect();
+    while let Some(n) = pending.pop() {
+        if kind(n) == NodeKind::Text {
+            return true;
+        }
+        if !w.authored_leaves.contents.contains_key(&id(n)) {
+            node::for_each_slot(n, false, &mut |slot, _, _| pending.extend(slot.iter()));
+        }
+    }
+    false
+}
+
 /// Whether `block` or a node below it is one of `lost`.
 pub(super) fn holds_lost(block: N<'_>, lost: &HashSet<usize>) -> bool {
     let mut pending = vec![block];
@@ -442,7 +468,7 @@ pub(super) fn holds_lost(block: N<'_>, lost: &HashSet<usize>) -> bool {
 
 /// C2-W-088: the content of a leaf block as authored, from the source: the byte range of its inline nodes, each line
 /// break without the spaces before it and the container prefix behind it, and each CR before an LF dropped (C2-B-010,
-/// C2-W-016, C2-W-022, C2-W-079). `None` where it cannot be cut out, and where a lone CR would end a line.
+/// C2-W-016, C2-W-022, C2-W-079). `None` where it cannot be cut out.
 pub(super) fn authored_content(w: &Writer<'_>, leaf: N<'_>) -> Option<String> {
     let source = w.authored.as_deref()?;
     let kids = node::title(leaf).unwrap_or_else(|| children(leaf));
@@ -468,9 +494,6 @@ pub(super) fn authored_content(w: &Writer<'_>, leaf: N<'_>) -> Option<String> {
         append_authored_break(b, to, &mut at, &mut prefixes, &mut text, &decode)?;
     }
     text.push_str(&prefixes.strip(&decode(at, to)?));
-    if loses_inner_cr(&text) {
-        return None;
-    }
     let host = AuthoredHost {
         source,
         from,

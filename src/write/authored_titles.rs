@@ -4,7 +4,7 @@
 use super::check::line_end_text;
 use super::node::{N, children, id, kind, span, text};
 use super::state::Writer;
-use super::{GroupReads, node, reads_as};
+use super::{GroupReads, compare_group, node, reads_as};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use std::collections::HashSet;
@@ -19,7 +19,10 @@ pub(super) enum Readback {
 
 /// C2-W-040 omits just the title. Track the ancestors once so that
 /// unrelated subtrees retain all the normal writer equivalences.
-pub(super) struct OmittedTitles {
+pub(super) struct OmittedTitles<'t> {
+    doc: N<'t>,
+    /// Whether the group is written without a blank line above it.
+    first: bool,
     pub(super) owners: HashSet<usize>,
     ancestors: HashSet<usize>,
     quoted: Vec<std::ops::Range<usize>>,
@@ -37,9 +40,11 @@ fn last_cr(value: &str) -> Option<usize> {
     )
 }
 
-impl OmittedTitles {
-    pub(super) fn new(group: Arr<'_>, owners: HashSet<usize>) -> Self {
+impl<'t> OmittedTitles<'t> {
+    pub(super) fn new((doc, group, first): (N<'t>, Arr<'t>, bool), owners: HashSet<usize>) -> Self {
         let mut titles = Self {
+            doc,
+            first,
             owners,
             ancestors: HashSet::new(),
             quoted: Vec::new(),
@@ -77,7 +82,7 @@ impl OmittedTitles {
         affected
     }
 
-    pub(super) fn read<'t>(
+    pub(super) fn read(
         &self,
         w: &mut Writer<'t>,
         group: Arr<'t>,
@@ -85,13 +90,26 @@ impl OmittedTitles {
         cache: GroupReads<'_>,
     ) -> Readback {
         let plus = !crate::block::plus::attached(&text).is_empty();
-        if !cache.read(w, text, |w, doc| self.reads_back(w, group, doc)) {
+        if !cache.read(w, text, |w, doc| self.reads_back(w, group, doc))
+            && !self.misses_line_ends(w, group, cache)
+        {
             Readback::Other
         } else if plus {
             Readback::PlusForm
         } else {
             Readback::Equal
         }
+    }
+
+    /// C2-W-016: whether the written lines miss nothing but a CR at a line end, which no spelling keeps.
+    fn misses_line_ends(&self, w: &mut Writer<'t>, group: Arr<'t>, cache: GroupReads<'_>) -> bool {
+        let has_cr = |w: &Writer<'_>| w.lines.iter().any(|line| line.contains('\r'));
+        if !self.owners.is_empty() || (w.sources.line_ends.is_empty() && !has_cr(w)) {
+            return false;
+        }
+        let mut round = cache.round();
+        compare_group(w, self.doc, group, self.first, &mut round);
+        round.equal
     }
 
     fn reads_back(&self, w: &Writer<'_>, group: Arr<'_>, doc: V<'_>) -> bool {

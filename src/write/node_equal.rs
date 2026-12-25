@@ -499,6 +499,11 @@ pub fn lists_equal(a: Arr<'_>, b: Arr<'_>) -> bool {
     equal_arrays(a, b, false, Comparison::Tree)
 }
 
+/// [`lists_equal`] as [`written_equal`] compares two trees.
+pub(in crate::write) fn written_lists_equal(a: Arr<'_>, b: Arr<'_>, unmarked: bool) -> bool {
+    equal_arrays(a, b, false, Comparison::Written { unmarked })
+}
+
 /// C2-A-161: whether two trees are the same document.
 pub fn trees_equal<'a, 'b>(a: impl Into<V<'a>>, b: impl Into<V<'b>>) -> bool {
     equal_values(a.into(), b.into(), false, Comparison::Tree)

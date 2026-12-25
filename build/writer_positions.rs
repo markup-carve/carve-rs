@@ -267,7 +267,7 @@ impl Grammar {
             assert!(!entries.is_empty(), "empty {path}");
             entries.iter().map(|v| v.as_str().expect("position entry"))
         };
-        self.character("OUTPUT_QUOTE", s(&pos["spelling"], "output_quote"));
+        self.char_only("OUTPUT_QUOTE", s(&pos["spelling"], "output_quote"));
         self.position_lists(dir, list, s(&pos["lint"], "caption_rule"));
         for &(name, path) in OFFSETS {
             let value = field(path)
@@ -294,7 +294,6 @@ impl Grammar {
             self.class(name, list(path).map(str::to_owned));
         }
         self.ast_positions(dir, &list);
-        self.brace_marks("CAP_MARKS", list("/probes/brace/at_depth_cap"));
         self.brace_marks(
             "COMMENT_RESCUE",
             list("/probes/brace/unclosed_before_comment"),

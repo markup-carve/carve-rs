@@ -1,4 +1,5 @@
 //! C2-W-090: text that joins the sign behind it to a longer run (carve#8537, carve#8516, carve#8521).
+use crate::written_source::written_as;
 use carve::api::{self, Carve, Entry, FormatOptions, ParseOptions, TreeReadOptions, WriteOptions};
 
 type Written = (String, Vec<String>);
@@ -52,7 +53,13 @@ fn a_joined_sign_is_spelled_without_its_source() {
         ("x\\*y \\---->", "x*y \\---->"),
         ("{\\---->", "\\{\\---->"),
     ] {
-        assert_eq!(write(source), lossless(expected), "{source:?}");
+        let (written, lost) = write(source);
+        let expected = lossless(expected);
+        assert_eq!(
+            (written_as(&written, &expected.0), lost),
+            expected,
+            "{source:?}"
+        );
     }
 }
 
@@ -60,7 +67,9 @@ fn a_joined_sign_is_spelled_without_its_source() {
 fn the_text_behind_the_sign_takes_no_backslash() {
     for behind in ["-", "=", "<", ">", "*", "+", "/", "| a", "</u"] {
         let source = format!("\\---->{behind}");
-        assert_eq!(write(&source), lossless(&source));
+        let (written, lost) = write(&source);
+        let expected = lossless(&source);
+        assert_eq!((written_as(&written, &expected.0), lost), expected);
     }
 }
 
@@ -83,9 +92,15 @@ fn another_loss_leaves_the_sign_alone() {
         ("\r\r\na\\---->", "\r\na\\---->\n", "0/value"),
     ] {
         let losses = vec![format!("field-unspellable /children/0/children/{loss}")];
-        let written = (expected.to_owned(), losses);
-        assert_eq!(format(source), written, "{source:?}");
-        assert_eq!(write(source), written, "{source:?}");
+        // The CR of a CRLF is part of the line ending when it is read back (C2-B-010).
+        let read = |source: &str| source.replace("\r\n", "\n");
+        let crs = expected.matches("\r\n").count();
+        let expected = (read(expected), losses);
+        for (written, lost) in [format(source), write(source)] {
+            assert_eq!(written.matches("\r\n").count(), crs, "{source:?}");
+            let written = written_as(&read(&written), &expected.0);
+            assert_eq!((written, lost), expected, "{source:?}");
+        }
     }
 }
 

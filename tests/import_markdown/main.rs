@@ -81,3 +81,5 @@ mod gfm_www_control_5771;
 mod import_gfm_long_note_label_6292;
 mod import_gfm_table_note_5976;
 mod import_gfm_table_note_7444;
+#[path = "../support/written_source.rs"]
+mod written_source;

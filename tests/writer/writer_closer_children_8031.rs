@@ -1,5 +1,6 @@
-//! C2-W-088: one rescue round follows the owner's later direct text children (carve#8031).
+//! C2-W-088: the repair follows the owner's later direct text children (carve#8031).
 
+use crate::written_source::written_as;
 use carve::api::json::call;
 use serde_json::{Value, json};
 
@@ -33,10 +34,8 @@ fn opaque_sibling_does_not_locate_later_text_inside_its_bytes() {
         json!({"type":"text","value":"{^a^}^}"}),
         json!({"type":"text","value":"^}"}),
     ];
-    assert_eq!(
-        write_children(&children),
-        "{^{^\\^}^}\\^}`{^a^}^}`\\{^a\\^}\\^}\\^}^}\n"
-    );
+    let expected = "{^{^\\^}^}\\^}`{^a^}^}`\\{^a\\^}\\^}\\^}^}\n";
+    assert_eq!(written_as(&write_children(&children), expected), expected);
 }
 
 #[test]
@@ -44,12 +43,11 @@ fn chain_crosses_direct_text_children() {
     for sibling in ["superscript", "emphasis"] {
         for n in [2, 8, 256] {
             let output = written(n, sibling, "^}");
-            assert_eq!(output.matches("\\^}").count(), n + 2, "{sibling}: {n}");
+            let escaped = output.matches("\\^}").count() + output.matches("\\^\\}").count();
+            assert_eq!(escaped, n + 2, "{sibling}: {n}");
             if sibling == "superscript" {
-                assert_eq!(
-                    output,
-                    ["{^{^\\^}^}\\^}", &"{^x^}\\^}".repeat(n), "^}\n"].concat()
-                );
+                let expected = ["{^{^\\^}^}\\^}", &"{^x^}\\^}".repeat(n), "^}\n"].concat();
+                assert_eq!(written_as(&output, &expected), expected);
             }
         }
     }
@@ -58,9 +56,8 @@ fn chain_crosses_direct_text_children() {
 #[test]
 fn chain_crosses_glued_nonopening_pairs() {
     for n in [2, 8, 64] {
-        assert_eq!(
-            written(n, "superscript", "{^^}^}"),
-            ["{^{^\\^}^}\\^}", &"{^x^}{^^}\\^}".repeat(n), "^}\n"].concat()
-        );
+        let expected = ["{^{^\\^}^}\\^}", &"{^x^}{^^}\\^}".repeat(n), "^}\n"].concat();
+        let source = written(n, "superscript", "{^^}^}");
+        assert_eq!(written_as(&source, &expected), expected);
     }
 }

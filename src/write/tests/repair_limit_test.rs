@@ -3,7 +3,7 @@ use crate::view::Arr;
 
 #[test]
 fn exhausted_repair_budget_reports_writer_refused() {
-    let pool = typed_arena::Arena::new();
+    let pool = crate::Arena::new();
     let mut writer = Writer::new(&pool, false);
     writer.lines.push("x".into());
     let group =
@@ -19,7 +19,7 @@ fn exhausted_repair_budget_reports_writer_refused() {
 
 #[test]
 fn budget_does_not_grow_with_the_written_length() {
-    let pool = typed_arena::Arena::new();
+    let pool = crate::Arena::new();
     let mut writer = Writer::new(&pool, false);
     writer.work_limit = 3;
     writer.work_cap = 3;
@@ -51,7 +51,7 @@ fn lint_does_not_retry_a_refused_group() {
 
 #[test]
 fn a_spent_budget_compares_no_retried_spelling() {
-    let pool = typed_arena::Arena::new();
+    let pool = crate::Arena::new();
     let mut writer = Writer::new(&pool, false);
     writer.work_limit = 3;
     writer.work_cap = 3;

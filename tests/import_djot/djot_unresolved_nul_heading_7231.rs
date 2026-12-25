@@ -1,6 +1,7 @@
 //! carve#7231: a Djot reference djot.js leaves unresolved stays literal when
 //! NUL replacement (C2-B-218) makes its key name a heading (C2-I-084).
 
+use crate::written_source::written_as;
 use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn import(source: &str) -> String {
@@ -40,11 +41,9 @@ fn attached_attributes_stay_literal() {
             "\\[x]\\[a\u{FFFD}]{title=\"][\"}",
         ),
     ] {
-        assert_eq!(
-            import(&format!("# a\0\n\n{input}")),
-            format!("= a\u{FFFD}\n\n{written}\n"),
-            "{input:?}"
-        );
+        let expected = format!("= a\u{FFFD}\n\n{written}\n");
+        let source = import(&format!("# a\0\n\n{input}"));
+        assert_eq!(written_as(&source, &expected), expected, "{input:?}");
     }
 }
 

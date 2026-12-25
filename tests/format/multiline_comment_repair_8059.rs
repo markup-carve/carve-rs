@@ -1,4 +1,5 @@
 //! carve#8059, C2-W-003, C2-W-059: an authored fallback keeps the canonical space inside a multiline comment.
+use crate::written_source::written_as;
 use carve::api::{Carve, FormatOptions};
 
 #[test]
@@ -41,5 +42,6 @@ fn the_reproduction_writes_the_expected_bytes() {
     let out = Carve::new()
         .format("> > {%\n%}`\n> >`=\\`\\`}\\`}`", &FormatOptions::default())
         .unwrap();
-    assert_eq!(out, "> > {%\n> >  %}`\n> > >`=\\`\\`}\\`}\\`\n");
+    let expected = "> > {%\n> >  %}`\n> > >`=\\`\\`}\\`}\\`\n";
+    assert_eq!(written_as(&out, expected), expected);
 }

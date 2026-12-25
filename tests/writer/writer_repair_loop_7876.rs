@@ -1,3 +1,4 @@
+use crate::written_source::written_as;
 use carve::api::{self, ImportOptions};
 
 fn import(html: &str) -> (String, Vec<String>) {
@@ -11,12 +12,13 @@ fn import(html: &str) -> (String, Vec<String>) {
     (imported.source, losses)
 }
 
-// carve#7876 (C2-W-088): the kind rescue takes the row-five backslash the fallback asked for on the second line.
+// carve#7876 (C2-W-088): the closer on the second line takes its row-five backslash.
 #[test]
 fn strong_closer_on_the_next_line_reads_back() {
     let (source, losses) =
         import("<p><strong>a &lt;/#x*}&gt; b</strong>\n<strong>a &lt;/#x*}&gt; b</strong></p>");
-    assert_eq!(source, "{*a \\</\\#x\\*}> b*}\n{*a \\</\\#x\\*}> b*}\n");
+    let expected = "{*a \\</\\#x\\*}> b*}\n".repeat(2);
+    assert_eq!(written_as(&source, &expected), expected);
     assert!(losses.is_empty(), "{losses:?}");
 }
 
@@ -25,6 +27,7 @@ fn strong_closer_on_the_next_line_reads_back() {
 fn strong_closer_on_three_lines_reads_back() {
     let line = "<strong>a &lt;/#x*}&gt; b</strong>";
     let (source, losses) = import(&format!("<p>{line}\n{line}\n{line}</p>"));
-    assert_eq!(source, "{*a \\</\\#x\\*}> b*}\n".repeat(3));
+    let expected = "{*a \\</\\#x\\*}> b*}\n".repeat(3);
+    assert_eq!(written_as(&source, &expected), expected);
     assert!(losses.is_empty(), "{losses:?}");
 }

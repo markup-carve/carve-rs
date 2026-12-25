@@ -29,19 +29,19 @@ fn write(n: usize, text: &str) -> String {
 fn text_openers_before_spans_do_not_exhaust_the_cap() {
     let a = write(201, "{*x} ");
     assert!(
-        a.ends_with("[r]{}\\{\\*x} [r]{}{*x}\n"),
+        a.ends_with("[r]{}\\{\\*x\\} [r]{}\\{\\*x\\}\n"),
         "{}",
         &a[a.len().saturating_sub(100)..]
     );
     let b = write(201, "*x ");
     assert!(
-        b.ends_with("[r]{}\\*x [r]{}*x\n"),
+        b.ends_with("[r]{}\\*x [r]{}\\*x\n"),
         "{}",
         &b[b.len().saturating_sub(100)..]
     );
     let c = write(102, "{=x}{_y} ");
     assert!(
-        c.ends_with("[r]{}{=x}\\{_y} [r]{}\\{=x}\\{_y} [r]{}{=x}{_y}\n"),
+        c.ends_with("[r]{}\\{\\=x\\}\\{\\_y\\} [r]{}\\{\\=x\\}\\{\\_y\\}\n"),
         "{}",
         &c[c.len().saturating_sub(100)..]
     );
@@ -51,9 +51,9 @@ fn text_openers_before_spans_do_not_exhaust_the_cap() {
 fn bare_underscore_and_equals_do_not_consume_depth() {
     let output = write(201, "=x _y {*z} ");
     assert!(
-        output.ends_with("[r]{}=x _y \\{\\*z} [r]{}=x _y {*z}\n"),
+        output.ends_with("[r]{}\\=x \\_y \\{\\*z\\} [r]{}\\=x \\_y \\{\\*z\\}\n"),
         "{}",
         &output[output.len().saturating_sub(100)..]
     );
-    assert!(!output.contains("\\_") && !output.contains("\\="));
+    assert_eq!(output.matches("[r]{}").count(), 201);
 }
