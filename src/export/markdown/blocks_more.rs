@@ -580,18 +580,25 @@ pub(super) fn extension_blocks(node: &Value) -> &[Value] {
     }
 }
 
-/// The blocks below `node` that the export writes, and whether they are the cells of a table.
-fn slug_blocks(node: &Value) -> Option<(&[Value], bool)> {
+/// The blocks below `node` that the export writes, and their place inside `place`.
+fn slug_blocks(node: &Value, place: Place) -> Option<(&[Value], Place)> {
     match ty(node) {
-        "block_extension" => Some(
-            list_table_rows(node)
-                .map_or_else(|| (extension_blocks(node), false), |rows| (rows, true)),
-        ),
-        "div" => Some((children(node), is_list_table_div(node))),
-        "table" => Some((children(node), true)),
+        "block_extension" => {
+            let inner = Place {
+                resolves: place.resolves && !list(node, "fallback").is_empty(),
+                ..place
+            };
+            Some(match list_table_rows(node) {
+                Some(rows) => (rows, inner.on_one_line()),
+                None => (extension_blocks(node), inner),
+            })
+        }
+        "div" if is_list_table_div(node) => Some((children(node), place.on_one_line())),
+        "table" => Some((children(node), place.on_one_line())),
         "section"
         | "include"
         | "block_quote"
+        | "div"
         | "admonition"
         | "directive"
         | "list"
@@ -599,64 +606,99 @@ fn slug_blocks(node: &Value) -> Option<(&[Value], bool)> {
         | "figure_group"
         | "definition_list"
         | "definition_description"
+        | "table_head"
         | "table_body"
+        | "table_foot"
         | "table_row"
-        | "table_cell" => Some((children(node), false)),
+        | "table_cell" => Some((children(node), place)),
         _ => None,
     }
 }
 
+/// The blocks of the caption that the export writes for `node`: an expanded include writes that of its content.
 fn caption_blocks(node: &Value) -> &[Value] {
+    if ty(node) == "include" && node.get("children").is_some() {
+        return &[];
+    }
     slot(node, "caption").map_or(&[], children)
 }
 
 pub(super) fn holds_slug_heading(nodes: &[Value]) -> bool {
     nodes.iter().any(|child| {
         ty(child) == "heading"
-            || slug_blocks(child).is_some_and(|(blocks, _)| holds_slug_heading(blocks))
+            || slug_blocks(child, Place::BODY).is_some_and(|(blocks, _)| holds_slug_heading(blocks))
             || holds_slug_heading(caption_blocks(child))
     })
 }
 
-/// Where the export writes a heading. A cell and a caption are one line each:
-/// their headings keep their ids and get no anchor.
 #[derive(Clone, Copy)]
-enum Place {
+enum Written {
     Body,
     Note,
+    /// A cell and a caption are one line each: their headings get no anchor.
     Line,
 }
 
+/// Where the export writes the headings of some blocks.
+#[derive(Clone, Copy)]
+struct Place {
+    written: Written,
+    /// Whether a reference resolves to the headings: it does in the fallback of an extension, not in its children.
+    resolves: bool,
+}
+
+impl Place {
+    const BODY: Self = Self {
+        written: Written::Body,
+        resolves: true,
+    };
+
+    fn on_one_line(self) -> Self {
+        Self {
+            written: Written::Line,
+            ..self
+        }
+    }
+}
+
 /// The headings whose containing block contributes to the rendered document.
-struct SlugHeadings<'v, 'k> {
-    used: &'k HashSet<&'v str>,
+struct SlugHeadings<'v> {
+    /// The definitions that the export writes and the document uses.
+    notes: HashSet<NodeId<'v>>,
     /// Every heading in source order.
     source: Vec<&'v Value>,
     body: Vec<&'v Value>,
     noted: Vec<&'v Value>,
-    defined: HashSet<&'v str>,
 }
 
-impl<'v> SlugHeadings<'v, '_> {
+impl<'v> SlugHeadings<'v> {
     fn visit(&mut self, nodes: &'v [Value], place: Place) {
         for child in nodes {
             if ty(child) == "heading" {
-                self.source.push(child);
-                match place {
-                    Place::Body => self.body.push(child),
-                    Place::Note => self.noted.push(child),
-                    Place::Line => {}
+                if place.resolves {
+                    self.source.push(child);
+                }
+                match place.written {
+                    Written::Body => self.body.push(child),
+                    Written::Note => self.noted.push(child),
+                    Written::Line => {}
                 }
             } else if ty(child) == "footnote" {
-                let key = sv(child, "key").unwrap_or("");
-                if self.used.contains(key) && self.defined.insert(key) {
-                    self.visit(children(child), Place::Note);
+                if self.notes.contains(&NodeId::of(child)) {
+                    let written = Written::Note;
+                    self.visit(
+                        children(child),
+                        Place {
+                            written,
+                            ..Place::BODY
+                        },
+                    );
                 }
             } else {
-                if let Some((blocks, is_table)) = slug_blocks(child) {
-                    self.visit(blocks, if is_table { Place::Line } else { place });
+                if let Some((blocks, inner)) = slug_blocks(child, place) {
+                    self.visit(blocks, inner);
                 }
-                self.visit(caption_blocks(child), Place::Line);
+                self.visit(caption_blocks(child), place.on_one_line());
             }
         }
     }
@@ -696,14 +738,22 @@ pub(super) fn heading_slugs(
     document: &Value,
     used: &HashSet<&str>,
 ) -> HashMap<String, String> {
+    let notes = if used.is_empty() {
+        Vec::new()
+    } else {
+        footnote_definitions(document, x.live_notes.as_ref())
+    };
     let mut found = SlugHeadings {
-        used,
+        notes: notes
+            .into_iter()
+            .filter(|note| sv(note, "key").is_some_and(|key| used.contains(key)))
+            .map(NodeId::of)
+            .collect(),
         source: Vec::new(),
         body: Vec::new(),
         noted: Vec::new(),
-        defined: HashSet::new(),
     };
-    found.visit(children(document), Place::Body);
+    found.visit(children(document), Place::BODY);
     let mut given = Anchors::default();
     let mut anchors = HashMap::new();
     for &heading in found.body.iter().chain(&found.noted) {
