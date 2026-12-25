@@ -478,3 +478,126 @@ fn every_mix_of_nodes_reads_back() {
     }
     assert!(count > 300, "{count}");
 }
+
+fn ruby(base: &Value, annotation: &Value) -> Value {
+    json!({"type": "ruby", "pairs": [{"type": "ruby_pair", "base": base, "annotation": annotation}]})
+}
+
+/// CC-9077 and its siblings (carve#8751).
+#[test]
+fn a_mark_in_a_ruby_base_is_split() -> Result<(), Error> {
+    let (a, b, c) = (text("a"), text("b"), text("c"));
+    let broken = strong(&json!([a, hard(), b]));
+    let note = json!([c]);
+    let base = json!([broken]);
+    let first = "0/pairs/0/base/0";
+    let split: [(Value, &str, &[&str]); 7] = [
+        (
+            json!([ruby(&base, &note)]),
+            "| *a*\\ |\n+ *b*(c) |\n",
+            &["0", first],
+        ),
+        (
+            json!([text("p"), ruby(&base, &note)]),
+            "| p{*a*}\\ |\n+ *b*(c) |\n",
+            &["1", "1/pairs/0/base/0"],
+        ),
+        (
+            json!([
+                text("x "),
+                ruby(&json!([text("p"), broken, text("q")]), &note),
+                text(" y")
+            ]),
+            "| x p{*a*}\\ |\n+ {*b*}q(c) y |\n",
+            &["1", "1/pairs/0/base/1"],
+        ),
+        (
+            json!([ruby(&json!([ruby(&base, &note)]), &note)]),
+            "| *a*\\ |\n+ *b*(c)(c) |\n",
+            &["0", first, "0/pairs/0/base/0/pairs/0/base/0"],
+        ),
+        (
+            json!([strong(&json!([ruby(&json!([a, hard(), b]), &note)]))]),
+            "| *a\\ b(c)* |\n",
+            &["0/0", "0/0/pairs/0/base/1"],
+        ),
+        (
+            json!([ruby(&json!([a]), &base)]),
+            "| a(*a\\ b*) |\n",
+            &["0", "0/pairs/0/annotation/0/1"],
+        ),
+        (
+            json!([{"type": "ruby", "pairs": [
+                {"type": "ruby_pair", "base": [a], "annotation": note},
+                {"type": "ruby_pair", "base": base, "annotation": [strong(&json!([text("")]))]},
+            ]}]),
+            "| a(c)*a*\\ |\n+ *b*() |\n",
+            &["0", "0/pairs/1/base/0", "0/pairs/1/annotation/0"],
+        ),
+    ];
+    for (content, source, losses) in split {
+        let losses: Vec<_> = losses.iter().map(|at| (NODE, *at)).collect();
+        lossy(&content, source, &losses)?;
+    }
+    Ok(())
+}
+
+/// CC-9091 (carve#8751): each part of a split reference keeps the label of the whole link.
+#[test]
+fn the_parts_of_a_split_reference_name_its_key() -> Result<(), Error> {
+    for (form, key, source) in [
+        (
+            "collapsed",
+            "a b",
+            "| [a][a b]\\ |\n+ [b][a b] |\n\n[a b]: /u\n",
+        ),
+        (
+            "shortcut",
+            "a b",
+            "| [a][a b]\\ |\n+ [b][a b] |\n\n[a b]: /u\n",
+        ),
+        ("full", "k", "| [a][k]\\ |\n+ [b][k] |\n\n[k]: /u\n"),
+    ] {
+        let link = json!({"type": "link", "key": key, "namespace": "link", "refForm": form, "href": "/u",
+            "children": [text("a"), hard(), text("b")]});
+        let definition = json!({"type": "link_reference_definition", "key": key, "namespace": "link", "href": "/u"});
+        let path = format!("{CELL}0");
+        check(
+            &[row(&[json!([link])]), definition],
+            source,
+            &[(NODE, &path)],
+        )?;
+        assert_eq!(format(source), source);
+    }
+    Ok(())
+}
+
+/// The cell takes the backslash of an escaped pipe, so such a key has no full form there (C2-B-169).
+#[test]
+fn a_split_reference_whose_key_has_no_full_form_keeps_its_form() {
+    let link = json!({"type": "link", "key": "a\\|b c", "namespace": "link", "refForm": "collapsed", "href": "/x",
+        "children": [text("a|b"), hard(), text("c")]});
+    let definition = json!({"type": "link_reference_definition", "key": "a\\|b c", "namespace": "link", "href": "/x"});
+    let tree = json!({"type": "document", "astVersion": "3.0", "children": [row(&[json!([link])]), definition]});
+    let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default()).unwrap();
+    let written = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap()
+        .source;
+    assert!(
+        written.starts_with("| [a\\|b][]\\ |\n+ [c][] |\n"),
+        "{written}"
+    );
+}
+
+/// C2-W-069: behind a word character a bare mark cannot open, so the first mark of a ruby base takes braces.
+#[test]
+fn a_mark_at_the_start_of_a_ruby_base_is_flanked() -> Result<(), Error> {
+    let base = json!([strong(&json!([text("a")]))]);
+    let content = json!([text("p"), ruby(&base, &json!([text("c")]))]);
+    check(
+        &[block("paragraph", &content)],
+        "p{*a*}(c)\n",
+        &[(NODE, "/0/1")],
+    )
+}

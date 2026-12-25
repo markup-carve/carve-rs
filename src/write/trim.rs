@@ -24,9 +24,6 @@ const LINE_HOLDERS: &[&str] = &[
     "snippet_definition",
 ];
 
-/// The fields that an inline node writes behind its content.
-const SUFFIXES: &[&str] = &["attrs", "lang"];
-
 /// The copy of the tree, and for each list it removed nodes from, by its pointer in the supplied
 /// tree, the supplied index of each node it keeps.
 pub struct Trimmed {
@@ -270,7 +267,7 @@ fn start_of<J: JsonTree>(node: &J, behind: Behind, at: LineEnds) -> Option<Behin
             .unwrap_or("")
             .is_empty(),
         "ruby" => is_empty_list(node, "pairs"),
-        _ => holds_nothing(node) && !SUFFIXES.iter().any(|field| node.field(field).is_some()),
+        _ => holds_nothing(node),
     };
     (!writes_nothing).then_some(Behind::Content)
 }
@@ -288,7 +285,7 @@ fn content_writes_nothing<J: JsonTree>(node: &J) -> bool {
         .all(|child| match kind(child) {
             "text" => (child.field("value").and_then(J::string)).is_none_or(str::is_empty),
             "small_caps" => content_writes_nothing(child),
-            _ => false,
+            _ => holds_nothing(child),
         })
 }
 

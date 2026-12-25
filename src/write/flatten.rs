@@ -2,12 +2,12 @@
 //! writes a copy of the tree in which the slot holds that text as one paragraph, which gets the escapes of any other
 //! content (carve-js `write-flatten.ts`), and maps the losses of the copy back.
 
-use super::attrs::plain_block;
 use super::captions::Part;
+use super::inline::holds_nothing;
 use super::inline::is_inline_node;
 use super::node::{
     N, attrs, caption, children, for_each_slot, has, id, is_break, is_inline_parent, list, s, text,
-    title, ty,
+    title,
 };
 use super::state::{Writer, lose};
 use super::{Pool, facts};
@@ -18,7 +18,7 @@ use crate::write::node::kind;
 use serde_json::{Map, Value, json};
 
 mod cell_marks;
-use cell_marks::has_split_mark;
+use cell_marks::{has_split_mark, ruby_pairs, slot};
 pub(super) use cell_marks::{holds_break, is_mark};
 mod line_feeds;
 use line_feeds::{LineFeeds, line_feed_node, lose_line_feeds};
@@ -42,6 +42,8 @@ enum Out<'t> {
         content: Vec<Out<'t>>,
         first: bool,
     },
+    /// A ruby of a cell with the split content of each base, or `None` where the pair stays.
+    Ruby(N<'t>, Vec<Option<Vec<Out<'t>>>>),
 }
 
 struct Slot<'t> {
@@ -93,58 +95,13 @@ fn is_blank_text(value: &str) -> bool {
         .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
-/// C2-W-116: formatting needs content.
-fn needs_content(node: V<'_>) -> bool {
-    matches!(
-        kind(node),
-        NodeKind::Emphasis
-            | NodeKind::Strong
-            | NodeKind::Underline
-            | NodeKind::Strike
-            | NodeKind::Highlight
-            | NodeKind::Superscript
-            | NodeKind::Subscript
-            | NodeKind::Insert
-            | NodeKind::Delete
-    )
-}
-
-fn is_left_out(node: V<'_>) -> bool {
-    needs_content(node) && children(node).is_empty() && plain_block(node).is_empty()
-}
-
-/// A formatting node with a directly empty formatting child loses both at
-/// their own paths even when the diagnostic writer exhausted a repair round.
-pub(super) fn nested_empty_losses(caption: V<'_>, path: &str) -> Vec<(String, String)> {
-    fn visit(node: V<'_>, path: &str, out: &mut Vec<(String, String)>) {
-        let Some(kids) = list(node, "children") else {
-            return;
-        };
-        if needs_content(node) {
-            for (index, child) in kids.iter().enumerate() {
-                if is_left_out(child) {
-                    let kind = ty(node).to_string();
-                    out.push((path.to_string(), kind));
-                    out.push((format!("{path}/children/{index}"), ty(child).to_string()));
-                }
-            }
-        }
-        for (index, child) in kids.iter().enumerate() {
-            visit(child, &format!("{path}/children/{index}"), out);
-        }
-    }
-    let mut out = Vec::new();
-    visit(caption, path, &mut out);
-    out
-}
-
 /// Whether the writer writes nothing for `node` but a blank.
 pub(super) fn is_blank(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Text => attrs(node).is_none() && is_blank_text(text(node)),
         NodeKind::SoftBreak => attrs(node).is_none(),
         NodeKind::SmallCaps => children(node).iter().all(is_blank),
-        _ => is_left_out(node),
+        _ => holds_nothing(node),
     }
 }
 
@@ -154,7 +111,7 @@ fn is_blank_out(node: &Out<'_>) -> bool {
         Out::Text(value) => is_blank_text(value),
         Out::Break => true,
         Out::Kept(node) | Out::Parent(node, _) => is_blank(*node),
-        Out::Raw(_) | Out::Part { .. } => false,
+        Out::Raw(_) | Out::Part { .. } | Out::Ruby(..) => false,
     }
 }
 
@@ -754,6 +711,23 @@ impl<'t> Slot<'t> {
                         ..
                     } => {
                         lists.push((children(copy), inner));
+                        Some(*node)
+                    }
+                    Out::Ruby(node, bases) => {
+                        let pairs = ruby_pairs(copy).iter().zip(ruby_pairs(*node));
+                        for ((copy, pair), base) in pairs.zip(bases) {
+                            let Some(base) = base else {
+                                pending.push((copy, pair));
+                                continue;
+                            };
+                            f(copy, Origin::of(Some(pair), false));
+                            lists.push((slot(copy, "base"), base));
+                            pending.extend(
+                                slot(copy, "annotation")
+                                    .iter()
+                                    .zip(slot(pair, "annotation")),
+                            );
+                        }
                         Some(*node)
                     }
                     Out::Raw(node) => Some(*node),

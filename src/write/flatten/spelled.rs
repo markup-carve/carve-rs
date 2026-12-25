@@ -1,18 +1,29 @@
 //! The nodes of a slot as JSON nodes of the copy.
 
-use super::{Out, one_line};
+use super::{Out, one_line, ruby_pairs};
+use crate::ast::NodeKind;
 use crate::view::V;
-use crate::write::node::{s, text};
+use crate::write::node::{kind, s, text};
 use serde_json::{Map, Value, json};
 
 pub(super) fn with_children(node: V<'_>, nodes: Value) -> Value {
+    with_field(node, "children", nodes)
+}
+
+/// Whether a pipe in `key` stands behind a backslash that escapes it.
+fn has_escaped_pipe(key: &str) -> bool {
+    key.match_indices('|')
+        .any(|(at, _)| crate::pair_marks::escaped(key, at))
+}
+
+fn with_field(node: V<'_>, name: &str, nodes: Value) -> Value {
     let mut map = Map::new();
     node.each(&mut |key, field| {
-        if key != "children" {
+        if key != name {
             map.insert(key.to_string(), field.to_value());
         }
     });
-    map.insert("children".into(), nodes);
+    map.insert(name.into(), nodes);
     Value::Object(map)
 }
 
@@ -35,6 +46,12 @@ pub(super) fn spelled(content: &[Out<'_>]) -> Value {
             if let Some(map) = part.as_object_mut() {
                 // The part does not stand at the range of the mark.
                 map.remove("pos");
+                // The text of a part is not the label of a collapsed or shortcut reference. A key with an escaped pipe has
+                // no full form in a cell, which takes that backslash (C2-B-169), so such a link keeps its form.
+                let key = map.get("key").and_then(Value::as_str);
+                if kind(*node) == NodeKind::Link && key.is_some_and(|key| !has_escaped_pipe(key)) {
+                    map.insert("refForm".into(), "full".into());
+                }
                 let attrs = map.get_mut("attrs").and_then(|a| a.as_object_mut());
                 // An id names one element.
                 let emptied = attrs
@@ -45,6 +62,18 @@ pub(super) fn spelled(content: &[Out<'_>]) -> Value {
                 }
             }
             part
+        }
+        Out::Ruby(node, bases) => {
+            let pairs = ruby_pairs(*node).iter().zip(bases);
+            let pairs = pairs.map(|(pair, base)| match base {
+                Some(base) => with_field(pair, "base", spelled(base)),
+                None => pair.to_value(),
+            });
+            let mut ruby = with_field(*node, "pairs", pairs.collect());
+            if let Some(map) = ruby.as_object_mut() {
+                map.remove("pos");
+            }
+            ruby
         }
     };
     Value::Array(content.iter().map(node).collect())

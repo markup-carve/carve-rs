@@ -34,10 +34,11 @@ pub(in crate::write) fn empty_wrapper(node: V<'_>) -> bool {
     if kind(node) == NodeKind::Ruby {
         return crate::write::node::list(node, "pairs").is_none_or(Arr::is_empty);
     }
-    !text_suffix(node) && holds_nothing(node)
+    holds_nothing(node)
 }
 
-/// C2-W-117: a pair whose content writes nothing. Its two delimiters alone would be text, so the pair is left out.
+/// C2-W-117: a pair whose content writes nothing. Its two delimiters alone would be text, so the pair is left out with
+/// its attributes.
 pub(in crate::write) fn holds_nothing(node: V<'_>) -> bool {
     super::grammar::delimiter(kind(node)).is_some() && children(node).iter().all(writes_nothing)
 }
@@ -46,7 +47,7 @@ pub(in crate::write) fn writes_nothing(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Text => text(node).is_empty(),
         NodeKind::SmallCaps => children(node).iter().all(writes_nothing),
-        _ => false,
+        _ => holds_nothing(node),
     }
 }
 

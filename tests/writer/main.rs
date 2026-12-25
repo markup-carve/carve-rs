@@ -132,6 +132,7 @@ mod writer_lost_break_text_8742;
 mod writer_marker_openers_6450_6451;
 mod writer_multiline_opener_5797;
 mod writer_named_hard_break_div_8684;
+mod writer_nested_empty_pairs_8772;
 mod writer_nested_link_brackets_6544;
 mod writer_nested_mark_4746;
 mod writer_nested_mark_4761;
