@@ -178,13 +178,13 @@ impl<'t> Run<'t> {
 
     fn stored_extension(&mut self, w: &Writer<'_>, node: N<'_>) -> bool {
         let host = kind(node);
-        if host == NodeKind::BlockExtension && w.sp.lost.contains(&id(node)) {
+        if host == NodeKind::BlockExtension && w.sp.lost.contains(id(node)) {
             self.has_loss = true;
         }
         // Core divs and leaves retain their slot even if an unspellable
         // field was dropped. Only lost extension wrappers are replaced.
         let replaced = matches!(host, NodeKind::BlockExtension | NodeKind::InlineExtension)
-            && w.sp.lost.contains(&id(node));
+            && w.sp.lost.contains(id(node));
         if !alignment_slot(node) || replaced {
             return false;
         }
@@ -239,14 +239,14 @@ fn pair_boundary(node: N<'_>) -> (Option<char>, Option<char>) {
 
 fn flattened(w: &Writer<'_>, node: N<'_>) -> bool {
     super::check::has_no_spelling(w, node)
-        || (kind(node) == NodeKind::InlineExtension && w.sp.lost.contains(&id(node)))
+        || (kind(node) == NodeKind::InlineExtension && w.sp.lost.contains(id(node)))
 }
 
 // Lost inline forms write their content directly into the surrounding run.
 fn append_content<'t>(w: &mut Writer<'t>, content: Arr<'t>, out: &mut Vec<N<'t>>) {
     let flat = super::check::with_lost_content(w, &content.iter().collect::<Vec<_>>());
     for node in flat {
-        if kind(node) == NodeKind::InlineExtension && w.sp.lost.contains(&id(node)) {
+        if kind(node) == NodeKind::InlineExtension && w.sp.lost.contains(id(node)) {
             let kids = super::node::list(node, "fallback").unwrap_or_else(|| children(node));
             append_content(w, kids, out);
         } else {
@@ -519,7 +519,7 @@ fn uses_fallback(w: &Writer<'_>, node: N<'_>) -> bool {
         kind(node),
         NodeKind::InlineExtension | NodeKind::BlockExtension
     ) && node.get("fallback").is_some()
-        && w.sp.lost.contains(&id(node))
+        && w.sp.lost.contains(id(node))
 }
 
 fn walk<'t>(

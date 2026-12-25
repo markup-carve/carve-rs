@@ -344,18 +344,31 @@ fn equal_objects(
     equal_fields_of(a, lv, b, rv, span_marks, mode) || unset_alt_equal(a, b)
 }
 
+/// Whether two images differ in the `alt`, and whether in the `src`, only as an unset field differs from an empty one.
+fn unset_fields(a: V<'_>, b: V<'_>) -> (bool, bool) {
+    if kind(a) != NodeKind::Image || kind(b) != NodeKind::Image {
+        return (false, false);
+    }
+    let unset =
+        |x: V<'_>, y: V<'_>| !has(x, "alt") && s(y, "alt") == Some("") && !has(y, "decorative");
+    let no_src = |x: V<'_>, y: V<'_>| !has(x, "src") && !has(x, "key") && s(y, "src") == Some("");
+    (unset(a, b) || unset(b, a), no_src(a, b) || no_src(b, a))
+}
+
+/// Whether the field `name` of two images differs without a loss (C2-W-011).
+pub fn is_unset_field(a: V<'_>, b: V<'_>, name: &str) -> bool {
+    match name {
+        "alt" | "decorative" => unset_fields(a, b).0,
+        "src" => unset_fields(a, b).1,
+        _ => false,
+    }
+}
+
 /// C2-W-011: an image with no `alt`, decorative or unknown, is written `![](URL)` and reads back with the empty
 /// alt, and one with neither `src` nor `key` is written `![alt]()` and reads back with the empty `src`; the two are
 /// the same image but for those fields.
 fn unset_alt_equal(a: V<'_>, b: V<'_>) -> bool {
-    let unset =
-        |x: V<'_>, y: V<'_>| !has(x, "alt") && s(y, "alt") == Some("") && !has(y, "decorative");
-    let no_src = |x: V<'_>, y: V<'_>| !has(x, "src") && !has(x, "key") && s(y, "src") == Some("");
-    if kind(a) != NodeKind::Image || kind(b) != NodeKind::Image {
-        return false;
-    }
-    let alt = unset(a, b) || unset(b, a);
-    let src = no_src(a, b) || no_src(b, a);
+    let (alt, src) = unset_fields(a, b);
     if !(alt || src) {
         return false;
     }

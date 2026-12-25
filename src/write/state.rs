@@ -61,6 +61,13 @@ pub struct Loss {
     pub at: Option<usize>,
 }
 
+impl Loss {
+    /// The field the loss stands at, or `None` where it stands at the node.
+    pub fn place(&self) -> Option<&str> {
+        self.step.as_deref()?.strip_prefix('/')
+    }
+}
+
 /// A [`ProbeResult`] with its escapes by place in the shape of the probed inlines.
 pub type ShapeResult = (Option<bool>, Vec<(usize, usize)>, Asked);
 
@@ -87,7 +94,7 @@ pub struct Spelling<'t> {
     pub escapes: AddrMap<usize, Vec<usize>>,
     pub attempts: AddrMap<usize, Attempt<'t>>,
     pub losses: Vec<Loss>,
-    pub lost: AddrSet<usize>,
+    pub lost: super::lost::LostNodes,
     pub lost_keys: AddrMap<usize, Vec<String>>,
 }
 
@@ -556,7 +563,7 @@ impl<'t> Writer<'t> {
     }
 
     pub fn is_lost<'v>(&self, n: impl Into<V<'v>>) -> bool {
-        self.sp.lost.contains(&id(n))
+        self.sp.lost.contains(id(n))
     }
 
     pub fn clear_starts(&mut self) {
@@ -671,9 +678,18 @@ pub fn lose_key<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>, index: usize, ke
     });
 }
 
-/// C2-W-011, C2-W-117: records that `node`, or its field `field`, could not be written. One entry per node.
+/// C2-W-011, C2-W-117: records that `node`, or its field `field`, could not be written. One entry per node and field.
 pub fn lose<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>, field: Option<&str>) {
     lose_at(w, node, field, None);
+}
+
+/// Records a node that the parse of the written lines does not hold as it is. A node that lost a field differs by it, so
+/// that is no loss of the node.
+pub fn lose_compared<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>) {
+    let node: V<'v> = node.into();
+    if !w.is_lost(node) {
+        lose(w, node, None);
+    }
 }
 
 /// A reference href loss uses the JavaScript writer's diagnostic wording.
@@ -697,7 +713,17 @@ pub fn lose_at<'v>(
     at: Option<usize>,
 ) {
     let node: V<'v> = node.into();
-    if !w.sp.lost.insert(id(node)) {
+    // A field the node does not have is reported at the node.
+    let place = field.filter(|f| node.get(f).is_some());
+    // A slot that lost its blocks stays. Any other lost node is not written, and none of its fields is.
+    let stays = matches!(
+        super::node::kind(node),
+        crate::ast::NodeKind::TableCell | crate::ast::NodeKind::Caption
+    );
+    if place.is_some() && !stays && w.sp.lost.contains_place(id(node), None) {
+        return;
+    }
+    if !w.sp.lost.insert(id(node), place) {
         return;
     }
     let (code, message) = match field {
@@ -720,9 +746,7 @@ pub fn lose_at<'v>(
             },
         ),
     };
-    let step = field
-        .filter(|f| node.get(f).is_some())
-        .map(|f| format!("/{f}"));
+    let step = place.map(|f| format!("/{f}"));
     w.sp.losses.push(Loss {
         code,
         message,
