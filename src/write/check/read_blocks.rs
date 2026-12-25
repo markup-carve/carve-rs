@@ -35,7 +35,7 @@ pub(super) fn compare<'t>(
         }
         if kind(e) == NodeKind::DefinitionList {
             let read = form(w, e);
-            c.has_mixed_list |= read.is_mixed();
+            c.mixed_lists += usize::from(read.is_mixed());
             if let Some(read_blocks) = &read.blocks {
                 differs = true;
                 blocks.extend(read_blocks.iter().cloned());

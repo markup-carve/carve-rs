@@ -36,10 +36,10 @@ impl Slot {
         }
         let blanks = rest.iter().take_while(|b| matches!(b, b' ' | b'\t'));
         let rest = rest.get(blanks.count()..).unwrap_or_default();
-        match (self, rest) {
-            (_, [b'\n', ..]) | (Self::Line, [b'\\', b'\n', ..]) | (Self::Cell, [b'|', ..]) => true,
-            _ => false,
-        }
+        matches!(
+            (self, rest),
+            (_, [b'\n', ..]) | (Self::Line, [b'\\', b'\n', ..]) | (Self::Cell, [b'|', ..])
+        )
     }
 }
 

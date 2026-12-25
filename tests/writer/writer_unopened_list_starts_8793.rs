@@ -1,6 +1,6 @@
 //! C2-B-067, C2-W-088, C2-W-117 (carve#8793): each block that starts a description of a list that no term opens keeps
 //! its texts, and only the list is reported as lost.
-use crate::tree_losses::{NODE, block, check, comment, row, soft, text};
+use crate::tree_losses::{FIELD, NODE, block, check, comment, row, soft, text};
 use carve::api::{Carve, Error, RenderOptions, TreeReadOptions, WriteOptions, decode_tree};
 use serde_json::{Value, json};
 
@@ -98,6 +98,48 @@ fn a_text_beside_a_break_inside_another_node_keeps_its_escape() -> Result<(), Er
     let source = write(&[list(&entries)])?;
     assert_eq!(source, "{% c %}\n:: a\n: - \\*b* /a\n    b/\n");
     Ok(())
+}
+
+#[test]
+fn a_line_comment_behind_a_blank_line_is_read_as_a_block() -> Result<(), Error> {
+    let content = json!([text("a"), soft(), soft(), comment("line", "c")]);
+    let titled = json!({"type": "heading", "level": 1, "children": content});
+    let lost = [LIST, (NODE, "/0/0/0/2")];
+    let entries = [description(std::slice::from_ref(&titled)), described("*z*")];
+    check(&[list(&entries)], ": = a\n\n  %% c\n: \\*z*\n", &lost)?;
+    let entries = [description(&[titled, paragraph("*z*")])];
+    check(&[list(&entries)], ": = a\n\n  %% c\n\n  \\*z*\n", &lost)
+}
+
+#[test]
+fn a_blank_line_below_a_language_loses_only_its_break() -> Result<(), Error> {
+    let host = json!({"type": "paragraph", "lang": "en", "children": [soft(), text("a")]});
+    let lost = [(FIELD, "/0/lang"), (NODE, "/0/0")];
+    check(&[host], "{:en}\n\na\n", &lost)
+}
+
+#[test]
+fn the_attributes_above_a_blank_line_are_read_as_a_paragraph() -> Result<(), Error> {
+    let host = json!({"type": "paragraph", "attrs": {"id": "a"}, "children": [soft(), text("a")]});
+    let blocks = [paragraph("a"), host];
+    let entries = [description(&blocks), described("*b*")];
+    let lost = [LIST, (NODE, "/0/0/1/0")];
+    let source = ": a\n\n  {#a}\n\n  a\n: \\*b*\n";
+    check(&[list(&entries)], source, &lost)?;
+    let term = block("definition_term", &json!([text("t")]));
+    let bare = description(&[block("paragraph", &json!([soft(), text("b")]))]);
+    let lost = [(NODE, "/0/1/1/0"), (NODE, "/0/2")];
+    let source = ":: t\n: a\n\n  {#a}\n\n  a\n:\n  b\n";
+    check(&[list(&[term, description(&blocks), bare])], source, &lost)
+}
+
+#[test]
+fn an_empty_text_between_two_breaks_leaves_a_blank_line() -> Result<(), Error> {
+    let content = json!([text("a"), soft(), text(""), soft(), text("b")]);
+    let titled = json!({"type": "heading", "level": 1, "children": content});
+    let entries = [description(&[titled]), described("*z*")];
+    let lost = [LIST, (NODE, "/0/0/0/3")];
+    check(&[list(&entries)], ": = a\n\n    b\n: \\*z*\n", &lost)
 }
 
 fn write(blocks: &[Value]) -> Result<String, Error> {

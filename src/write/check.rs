@@ -224,8 +224,8 @@ pub struct Check<'t> {
     pub forms: Vec<N<'t>>,
     pub respelled: AddrSet<usize>,
     pub misaligned: bool,
-    /// C2-B-067: the blocks hold a lost list that is read back as more than the text of its paragraphs.
-    pub has_mixed_list: bool,
+    /// C2-B-067: how many lost lists are read back as more than the text of their paragraphs.
+    pub mixed_lists: usize,
     pub losses: Vec<(N<'t>, Option<String>)>,
     /// For a text in `losses`: the offset in its value of the first character that does not read back.
     pub value_at: AddrMap<usize, usize>,
