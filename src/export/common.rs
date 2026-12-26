@@ -3,7 +3,7 @@
 //! not depend on the target.
 
 use super::definitions::ScopedDefinitions;
-use super::list_table::Converted;
+use super::list_table::{Converted, list_table_rows};
 use super::order::{Order, Reached, merged};
 use super::places::{NodeId, Place, locations, range_of};
 use super::{ExportOptions, Target};
@@ -143,6 +143,8 @@ pub struct Exporter<'v> {
     pub profile: crate::options::Profile,
     /// Under a profile, the keys of the notes that are still written (C2-H-094).
     pub live_notes: Option<HashSet<String>>,
+    /// C2-N-098: the notes have the labels of an export with included files, and a reference of a note has a number.
+    pub labeled: Option<HashSet<String>>,
     /// Under a profile, the source index of each item of a list it changed.
     pub origins: super::profile::Origins,
     pub social: Option<crate::options::Social>,
@@ -215,6 +217,7 @@ impl<'v> Exporter<'v> {
             link_depth: 0,
             profile: options.profile,
             live_notes: None,
+            labeled: None,
             origins: super::profile::Origins::new(),
             social: options.social.clone(),
             social_resolvers: options.social_resolvers.clone(),
@@ -569,36 +572,58 @@ pub fn is_skipped_break(nodes: &[&Value], at: usize, nested: bool) -> bool {
 }
 
 /// The footnote definitions of the document in source order, the first of each
-/// key only; under a profile only those in `live`.
-pub fn footnote_definitions<'v>(
-    document: &'v Value,
-    live: Option<&HashSet<String>>,
-) -> Vec<&'v Value> {
-    fn visit<'v>(
-        list: &'v [Value],
-        live: Option<&HashSet<String>>,
-        keys: &mut HashSet<&'v str>,
-        found: &mut Vec<&'v Value>,
-    ) {
-        for child in list {
-            if ty(child) == "include" {
-                visit(children(child), live, keys, found);
-            }
-            if ty(child) != "footnote" {
-                continue;
-            }
-            let key = sv(child, "key").unwrap_or("");
-            if live.is_some_and(|live| !live.contains(key)) {
-                continue;
-            }
-            if keys.insert(key) {
-                found.push(child);
-            }
+/// key only; under a profile only those in `live_notes`.
+pub fn footnote_definitions<'v>(x: &Exporter<'v>) -> Vec<&'v Value> {
+    let live = x.live_notes.as_ref();
+    let mut keys = HashSet::new();
+    let mut found = Vec::new();
+    let mut add = |child| {
+        let key = sv(child, "key").unwrap_or("");
+        let written = x.labeled.is_none() || !key.is_empty();
+        if written && live.is_none_or(|live| live.contains(key)) && keys.insert(key) {
+            found.push(child);
+        }
+    };
+    if x.labeled.is_none() {
+        let top = children(x.document).iter();
+        top.filter(|child| ty(child) == "footnote").for_each(add);
+        return found;
+    }
+    // Each node, and whether it stands at the top of a file, where alone a definition counts.
+    let mut pending = Vec::new();
+    pending.extend(children(x.document).iter().rev().map(|child| (child, true)));
+    while let Some((node, top)) = pending.pop() {
+        if top && ty(node) == "footnote" {
+            add(node);
+        }
+        let is_file = ty(node) == "include";
+        for list in written_blocks(x, node).into_iter().rev() {
+            pending.extend(list.iter().rev().map(|child| (child, is_file)));
         }
     }
-    let mut found = Vec::new();
-    visit(children(document), live, &mut HashSet::new(), &mut found);
     found
+}
+
+/// The lists of blocks below a node that the export writes.
+fn written_blocks<'v>(x: &Exporter<'v>, node: &'v Value) -> [&'v [Value]; 2] {
+    match ty(node) {
+        "paragraph" | "heading" | "code_block" | "snippet_definition" => [&[], &[]],
+        "block_extension" => {
+            let rows = x.target == Target::Markdown && list_table_rows(node).is_some();
+            match node.get("slots").filter(|_| rows) {
+                Some(slots) => [list(slots, "caption"), list(slots, "rows")],
+                None if list(node, "fallback").is_empty() => [children(node), &[]],
+                None => [list(node, "fallback"), &[]],
+            }
+        }
+        _ => [children(node), &[]],
+    }
+}
+
+/// Whether the export writes a footnote reference as one; `footnotes` holds the keys of the definitions.
+pub fn finds_note(x: &Exporter<'_>, node: &Value, footnotes: &HashSet<&str>) -> bool {
+    node.get("number").is_some()
+        || (x.labeled.is_none() && footnotes.contains(sv(node, "key").unwrap_or("")))
 }
 
 /// Bidirectional controls the exports never write (U+202A to U+202E, U+2066 to U+2069).

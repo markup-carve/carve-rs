@@ -104,7 +104,7 @@ fn the_headings_of_a_supplied_tree_count() {
         ),
         (
             r#"{"type":"document","astVersion":"3.0","extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}],"children":[{"type":"block_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"include","path":"f.crv","options":{},"file":"f.crv","children":[{"type":"footnote","key":"n","namespace":"footnote","children":[{"type":"heading","level":1,"attrs":{"id":"z"},"children":[{"type":"text","value":"Z"}]}]}]}]},{"type":"footnote","key":"n","namespace":"footnote","children":[{"type":"heading","level":1,"attrs":{"id":"x"},"children":[{"type":"text","value":"X"}]}]},{"type":"paragraph","children":[{"type":"text","value":"q"},{"type":"footnote_ref","key":"n","namespace":"footnote"},{"type":"xref","key":"x","namespace":"heading"}]}]}"#,
-            "q[^n][X](#x)\n\n[^n]: # X\n",
+            "q[^n][X](#x)\n\n[^n-2]: # Z\n[^n]: # X\n",
         ),
         (
             r##"{"type":"document","astVersion":"3.0","extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}],"children":[{"type":"block_extension","name":"org.x.box","version":"1","children":[{"type":"heading","level":1,"attrs":{"id":"Y"},"children":[{"type":"text","value":"X"}]}],"fallback":[]},{"type":"heading","level":1,"attrs":{"id":"Y"},"children":[{"type":"text","value":"Y"}]},{"type":"paragraph","children":[{"type":"xref","key":"Y","namespace":"heading","href":"#Y"}]}]}"##,
