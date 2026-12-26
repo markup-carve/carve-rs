@@ -243,7 +243,7 @@ mod tests {
     fn a_tag_is_cut_in_front_of_an_attribute() {
         for one in [
             "a",
-            "=",
+            "=a=1",
             "a=1",
             "a = \"x > <\"",
             "a='x'",
