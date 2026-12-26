@@ -748,14 +748,15 @@ pub(super) fn keeps_backslash_behind(before: Option<V<'_>>) -> bool {
     })
 }
 
-/// Whether `node` is written as one span with a line feed in it. CC-8310: math is reported alone.
+/// Whether `node` is written as one span with a line feed in it.
 fn is_broken_span(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Code => join_blank_lines(text(node)).contains('\n'),
         NodeKind::Comment => s(node, "form") == Some("braced") && text(node).contains('\n'),
-        NodeKind::LiteralInline | NodeKind::RawInline | NodeKind::CriticComment => {
-            text(node).contains('\n')
-        }
+        NodeKind::LiteralInline
+        | NodeKind::Math
+        | NodeKind::RawInline
+        | NodeKind::CriticComment => text(node).contains('\n'),
         _ => false,
     }
 }

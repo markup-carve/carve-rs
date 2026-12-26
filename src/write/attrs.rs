@@ -7,6 +7,7 @@ use crate::ast::NodeKind;
 use crate::view::V;
 use crate::write::grammar::{self, ch};
 use crate::write::node::kind;
+use std::borrow::Cow;
 
 /// C2-I-030: a name is one or more ASCII letters, digits, `_` and `-`.
 pub fn is_name(text: &str) -> bool {
@@ -116,6 +117,16 @@ fn simple_block(node: V<'_>, extra: &BlockParts) -> Option<String> {
     }
 }
 
+/// C2-W-050: an attribute block is one line, so a line feed is a space. Another block would read as text and take the
+/// source of an extension with it.
+fn one_line(value: &str, is_extension: bool) -> Cow<'_, str> {
+    if is_extension && value.contains('\n') {
+        Cow::Owned(value.replace('\n', " "))
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
 /// C2-W-048: the brace block of `node`, or the empty string when it has nothing to write.
 pub fn brace_block(node: V<'_>, extra: &BlockParts) -> String {
     if let Some(simple) = simple_block(node, extra) {
@@ -125,7 +136,9 @@ pub fn brace_block(node: V<'_>, extra: &BlockParts) -> String {
     if !extra.mark.is_empty() {
         parts.push(extra.mark.clone());
     }
+    let is_extension = super::unhosted_fields::is_extension(node);
     if let Some(id) = attrs(node).and_then(|a| a.get("id")).and_then(V::as_str) {
+        let id = &*one_line(id, is_extension);
         parts.push(if is_name(id) {
             format!("#{id}")
         } else {
@@ -136,6 +149,7 @@ pub fn brace_block(node: V<'_>, extra: &BlockParts) -> String {
         if extra.skip_classes.contains(&at) {
             continue;
         }
+        let name = &*one_line(name, is_extension);
         // C2-W-048: a class the `.name` form cannot hold is a quoted `class` key at its place.
         parts.push(if is_name(name) {
             format!(".{name}")

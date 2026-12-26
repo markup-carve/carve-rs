@@ -28,6 +28,7 @@ mod image_definition_merge_5533;
 mod include_id_note_5663;
 mod profile_block_values;
 mod profile_paths_6006;
+mod profile_refused_link_text_6366;
 mod raw_format_dropped_path_6233;
 mod render_cost_5829;
 mod render_loss_included_by_4862;

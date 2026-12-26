@@ -885,7 +885,7 @@ fn captioned_code<'t>(
     let Some(node) = nodes.get(at) else { return at };
     if kind(node) == NodeKind::BlockExtension {
         if !extension_source(w, node, prefix) {
-            lose(w, node, None);
+            lose_to_fallback(w, node);
             if let Some(code) = claimed_fence(node) {
                 code_block(w, code, prefix);
             }
@@ -1060,7 +1060,11 @@ fn source_form_reads_back(w: &mut Writer<'_>, node: V<'_>, spelling: &str) -> bo
     {
         code.remove("caption");
     }
-    super::extension::source_core_equivalent(w, V::Json(&expected), parsed)
+    let expected = V::Json(&expected);
+    parsed.is_some_and(|parsed| {
+        super::extension::is_read_back_claimed(w, expected, parsed)
+            || super::extension::core_of_source(w, expected, parsed).is_some()
+    })
 }
 
 fn write_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {

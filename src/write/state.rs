@@ -112,6 +112,8 @@ pub struct Settlement {
     pub(super) terminal_cr: Option<(usize, usize)>,
     /// A cell holds a soft break that no spelling gives back, so every write of the tree reports a loss.
     pub(super) unreadable_break: bool,
+    /// The count of the losses above the current group.
+    pub(super) losses_above: usize,
 }
 
 /// What the nodes read so far hold below them.
@@ -720,13 +722,12 @@ pub fn lose_compared<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>) {
     }
 }
 
-/// C2-A-175: loses the extension `node`, whose fallback is written in its place, and marks the loss if it has a source.
+/// C2-A-175: loses the extension `node`, whose fallback is written in its place, and marks the loss.
 pub fn lose_to_fallback<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>) {
     let before = w.sp.losses.len();
-    let node: V<'v> = node.into();
     lose(w, node, None);
     if let Some(loss) = w.sp.losses.get_mut(before) {
-        loss.holds_fallback = node.get("source").is_some();
+        loss.holds_fallback = true;
     }
 }
 

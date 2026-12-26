@@ -387,7 +387,7 @@ impl<'v> Exporter<'v> {
             quotes: self.quote_glyphs.as_ref(),
             heading_shift: 0,
         };
-        Some(text.inlines(children(node), true))
+        Some(text.inlines(children(node), false))
     }
 
     pub fn raw_dropped(&mut self, node: &'v Value, block: bool) {

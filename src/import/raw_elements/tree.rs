@@ -6,6 +6,7 @@ use html5ever::tree_builder::{ElemName, ElementFlags, NodeOrText, QuirksMode, Tr
 use html5ever::{Attribute, LocalName, Namespace, QualName, local_name, ns};
 use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell};
+use std::collections::HashSet;
 
 pub(super) type Id = usize;
 
@@ -227,11 +228,8 @@ impl TreeSink for Tree {
     fn add_attrs_if_missing(&self, target: &Id, attrs: Vec<Attribute>) {
         let mut nodes = self.nodes.borrow_mut();
         let present = &mut nodes.at_mut(*target).attrs;
-        for attr in attrs {
-            if present.iter().all(|other| other.name != attr.name) {
-                present.push(attr);
-            }
-        }
+        let names: HashSet<QualName> = present.iter().map(|attr| attr.name.clone()).collect();
+        present.extend(attrs.into_iter().filter(|attr| !names.contains(&attr.name)));
     }
 
     fn remove_from_parent(&self, target: &Id) {

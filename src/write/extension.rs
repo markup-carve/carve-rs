@@ -4,7 +4,7 @@
 
 use super::attrs::quoted;
 use super::node::{
-    attrs, caption, children, classes, has, holds_standard_data, list, s, same_type, trees_equal,
+    attrs, caption, children, classes, has, holds_standard_data, list, s, trees_equal,
     without_standard_data,
 };
 use super::state::Writer;
@@ -25,6 +25,9 @@ use std::rc::Rc;
 #[path = "extension_walk.rs"]
 mod walk;
 use walk::{holds_extension, visit_sources};
+#[path = "extension_core.rs"]
+mod core;
+use core::{HOST_FIELDS, holds_opener, host_fields, is_same_block, is_same_inline};
 
 /// The children of a parsed JSON node.
 fn json_kids(v: &Value) -> &[Value] {
@@ -204,34 +207,52 @@ impl CoreSources {
     }
 }
 
-/// C2-X-023: a core readback of the source form is allowed only for its canonical content.
+/// Whether `actual` is what the source form of `expected` reads back as, with every field of `expected`.
+pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
+    if is_read_back_claimed(w, expected, actual) {
+        return true;
+    }
+    core_of_source(w, expected, actual).is_some_and(|core| {
+        let mut fields = std::iter::once("attrs").chain(HOST_FIELDS);
+        fields.all(|field| match (core.get(field), actual.get(field)) {
+            (Some(mine), Some(read)) => trees_equal(mine, read),
+            (mine, read) => mine.is_none() && read.is_none(),
+        })
+    })
+}
+
 /// C2-X-005: enabled tabs read back claimed.
-pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<'_>>) -> bool {
-    let Some(actual) = actual else { return false };
+pub(super) fn is_read_back_claimed(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
+    reads_back_claimed(w, expected)
+        && (trees_equal(expected, actual)
+            || with_core_sources(w, expected, actual).is_some_and(|e| trees_equal(&e, actual)))
+}
+
+/// C2-X-023: the core node that the source form of `expected` stands for, where `actual` has its form, name and content.
+/// The other fields may differ: one that source cannot spell is lost alone (C2-W-117).
+pub(super) fn core_of_source(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> Option<Value> {
     match kind(expected) {
         // C2-X-023: the inline form reads back as the core inline extension of that name.
-        NodeKind::InlineExtension => core_inline(w, expected, actual).is_some_and(|core| {
-            trees_equal(&core, actual) && is_claimed_again(w, expected, actual)
+        NodeKind::InlineExtension => core_inline(w, expected, actual).filter(|core| {
+            is_same_inline(V::Json(core), actual) && is_claimed_again(w, expected, actual)
         }),
-        NodeKind::BlockExtension if reads_back_claimed(w, expected) => {
-            trees_equal(expected, actual)
-                || with_core_sources(w, expected, actual).is_some_and(|e| trees_equal(&e, actual))
+        NodeKind::BlockExtension if !reads_back_claimed(w, expected) => {
+            let name = expected.get("source").and_then(|x| s(x, "name"))?;
+            attributed_core_block(w, expected)
+                .filter(|core| is_same_block(V::Json(core), actual, name))
         }
-        NodeKind::BlockExtension => attributed_core_block(w, expected).is_some_and(|core| {
-            let name = expected.get("source").and_then(|x| s(x, "name"));
-            same_core_node(&core, actual, name.unwrap_or(""))
-        }),
-        _ => false,
+        _ => None,
     }
 }
 
-/// [`source_core_equivalent`] of an inline source read alone as `actual`, for some text beside it: alone, its content can
+/// [`core_of_source`] of an inline source read alone as `actual`, for some text beside it: alone, its content can
 /// hold an abbreviation that it does not hold in its place.
 pub(super) fn may_read_back(w: &Writer<'_>, node: V<'_>, actual: V<'_>) -> bool {
-    if source_core_equivalent(w, node, Some(actual)) {
+    if core_of_source(w, node, actual).is_some() {
         return true;
     }
-    let Some(mut core) = core_inline(w, node, actual).filter(|core| trees_equal(core, actual))
+    let Some(mut core) =
+        core_inline(w, node, actual).filter(|core| is_same_inline(V::Json(core), actual))
     else {
         return false;
     };
@@ -324,37 +345,19 @@ fn is_claim_by(
             && same(V::Json(&without_standard_data(node, w.identity_v1)), claim))
 }
 
-fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {
-    if !same_type(core, actual) {
-        return false;
-    }
-    let named = match kind(actual) {
-        NodeKind::CodeBlock => {
-            let expected_caption = core.get("caption");
-            let read = caption(actual);
-            return s(actual, "syntax") == Some(name)
-                && s(actual, "value") == s(core, "value")
-                && match (expected_caption, read) {
-                    (None, None) => true,
-                    (Some(expected), Some(found)) => trees_equal(expected, found),
-                    _ => false,
-                };
-        }
-        NodeKind::LeafExtension => s(actual, "name") == Some(name),
-        NodeKind::Div => classes(actual).contains(&name),
-        _ => false,
-    };
-    let mine = json_kids(core);
-    let theirs = children(actual);
-    named && mine.len() == theirs.len() && mine.iter().zip(theirs).all(|(x, y)| trees_equal(x, y))
-}
-
 /// The core node the block source form of `node` reads back as, without its attributes, if its content is canonical.
 fn core_block(w: &Writer<'_>, node: V<'_>) -> Option<Rc<Value>> {
     let source = node.get("source")?;
     let spelling = source_spelling(source)?;
     let text = hard_break_form(node, source, &spelling).unwrap_or_else(|| spelling.clone());
-    w.core_sources.read(&text, || {
+    // Bodies with and without a last line feed have one text, so only the read one may ask for it.
+    let body = s(source, "body").unwrap_or("");
+    if s(source, "form") != Some("leaf") && !body.is_empty() && !body.ends_with('\n') {
+        return None;
+    }
+    // Without a title or a label the text has one source, so the cache can hold the answer.
+    let is_plain = !has(source, "title") && !has(source, "groupLabel");
+    let core = w.core_sources.read(&text, || {
         let scope = w.scope().of_text(&spelling);
         if !is_canonical_source(node, source, &spelling, &scope) {
             return None;
@@ -362,10 +365,11 @@ fn core_block(w: &Writer<'_>, node: V<'_>) -> Option<Rc<Value>> {
         let mut parsed = super::parse_in_scope(&text, &scope)?;
         apply_claims(&mut parsed, &w.extensions, &text, &scope);
         match json_kids(&parsed) {
-            [core] => Some(core.clone()),
+            [core] if !is_plain || holds_opener(V::Json(core), source) => Some(core.clone()),
             _ => None,
         }
-    })
+    })?;
+    (is_plain || holds_opener(V::Json(&core), source)).then_some(core)
 }
 
 /// [`core_block`] with the attributes of `node`.
@@ -384,8 +388,8 @@ fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     if let Some(attrs) = attrs {
         core.as_object_mut()?.insert("attrs".into(), attrs);
     }
-    if let Some(lang) = s(node, "lang") {
-        core.as_object_mut()?.insert("lang".into(), lang.into());
+    for (field, value) in host_fields(w, node) {
+        core.as_object_mut()?.insert(field.into(), value.to_value());
     }
     if let Some(caption) = list(node, "fallback")
         .and_then(|fallback| fallback.get(0))
@@ -416,8 +420,8 @@ fn core_inline(w: &Writer<'_>, node: V<'_>, actual: V<'_>) -> Option<Value> {
     if let Some(attrs) = attrs(node) {
         core.insert("attrs".into(), attrs.to_value());
     }
-    if let Some(lang) = s(node, "lang") {
-        core.insert("lang".into(), lang.into());
+    for (field, value) in host_fields(w, node) {
+        core.insert(field.into(), value.to_value());
     }
     core.insert("children".into(), content);
     Some(Value::Object(core))
@@ -435,7 +439,8 @@ impl<'a> InlineProbe<'a> {
     fn of(w: &Writer<'_>, node: V<'a>) -> Option<Self> {
         let source = node
             .get("source")
-            .filter(|x| s(*x, "form") == Some("inline"))?;
+            .filter(|x| s(*x, "form") == Some("inline"))
+            .filter(|x| !has(*x, "title") && !has(*x, "groupLabel"))?;
         let body = s(source, "body").unwrap_or("");
         // C2-X-023: read the bracketed inline, not a document made from its body.
         Some(Self {

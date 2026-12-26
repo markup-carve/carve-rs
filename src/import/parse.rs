@@ -9,6 +9,7 @@ use super::open_stack::{
     OpenStack, Reconstructable, Traced, is_foreign_scope_boundary, is_formatting_element,
     is_scope_boundary, is_table_part, is_void,
 };
+use super::wide_tags::Joiner;
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
     BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
@@ -24,10 +25,14 @@ use std::rc::Rc;
 
 mod arena;
 mod depth;
+mod feed;
+mod frameset;
 mod settle;
 mod text;
 
 use self::arena::arena;
+use self::feed::run;
+use self::frameset::Lost;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Current {
@@ -271,7 +276,7 @@ impl Sink {
             return;
         };
         if let Some(p) = nodes.get_mut(parent)
-            && let Some(i) = p.children.iter().position(|&c| c == child)
+            && let Some(i) = p.children.iter().rposition(|&c| c == child)
         {
             p.children.remove(i);
         }
@@ -427,7 +432,8 @@ impl TreeSink for Sink {
         let place = {
             let nodes = self.nodes.borrow();
             nodes.get(*sibling).and_then(|n| n.parent).and_then(|p| {
-                let i = nodes.get(p)?.children.iter().position(|c| c == sibling)?;
+                // An open table is among the last children of its parent.
+                let i = nodes.get(p)?.children.iter().rposition(|c| c == sibling)?;
                 Some((p, i))
             })
         };
@@ -551,12 +557,37 @@ struct Located {
     t: Rc<Tracker>,
     /// The parse ends once its tree is certain to be deeper than this.
     limit: usize,
+    joiner: Joiner,
+    lost: Lost,
 }
 
-impl TokenSink for Located {
-    type Handle = Id;
+impl Located {
+    fn new(tb: TreeBuilder<Id, Sink>, t: Rc<Tracker>, limit: usize) -> Self {
+        Self {
+            tb,
+            t,
+            limit,
+            joiner: Joiner::default(),
+            lost: Lost::default(),
+        }
+    }
 
-    fn process_token(&self, token: Token, line: u64) -> TokenSinkResult<Id> {
+    /// Hands a token to the tree builder, unless the body it belongs to is lost.
+    fn build(&self, token: Token, line: u64) -> TokenSinkResult<Id> {
+        let Token::TagToken(tag) = &token else {
+            return self.tb.process_token(token, line);
+        };
+        if self.lost.holds(tag) {
+            return TokenSinkResult::Continue;
+        }
+        let result = self.tb.process_token(token, line);
+        self.joiner.answered(&result);
+        result
+    }
+}
+
+impl Located {
+    fn place(&self, token: Token, line: u64) -> TokenSinkResult<Id> {
         let t = &self.t;
         let end = t.consumed();
         match &token {
@@ -595,12 +626,7 @@ impl TokenSink for Located {
             t.char_cursor.set(start);
         }
         t.chars_placed.set(false);
-        // C2-M-003: U+0000 in text is U+FFFD, where the tree builder drops it in body text.
-        let token = match token {
-            Token::NullCharacterToken => Token::CharacterTokens(StrTendril::from_slice("\u{fffd}")),
-            other => other,
-        };
-        let result = self.tb.process_token(token, line);
+        let result = self.build(without_null(token), line);
         t.held_chars.set(match (t.current.get(), held) {
             (Current::Chars(start, end), held) if !t.chars_placed.get() => {
                 Some(held.map_or((start, end), |(s, e)| (s.min(start), e.max(end))))
@@ -614,6 +640,21 @@ impl TokenSink for Located {
         t.current.set(Current::None);
         result
     }
+}
+
+impl TokenSink for Located {
+    type Handle = Id;
+
+    fn process_token(&self, token: Token, line: u64) -> TokenSinkResult<Id> {
+        let Some(token) = self.joiner.join(token) else {
+            return TokenSinkResult::Continue;
+        };
+        if matches!(&token, Token::TagToken(tag) if tag.had_duplicate_attributes) {
+            // The tokenizer reports a duplicate only when both are in one part of the tag.
+            let _ = self.place(Token::ParseError("Duplicate attribute".into()), line);
+        }
+        self.place(token, line)
+    }
 
     fn end(&self) {
         self.t.at_end.set(true);
@@ -623,6 +664,14 @@ impl TokenSink for Located {
     fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
         self.tb
             .adjusted_current_node_present_but_not_in_html_namespace()
+    }
+}
+
+/// C2-M-003: U+0000 in text is U+FFFD, where the tree builder drops it in body text.
+fn without_null(token: Token) -> Token {
+    match token {
+        Token::NullCharacterToken => Token::CharacterTokens(StrTendril::from_slice("\u{fffd}")),
+        other => other,
     }
 }
 
@@ -651,57 +700,6 @@ fn tracker(input: &str) -> Rc<Tracker> {
     })
 }
 
-fn run(input: &str, tok: &Tokenizer<Located>, t: &Tracker) {
-    // One shared buffer: each chunk is a view of it, not a copy.
-    let whole = StrTendril::from_slice(input);
-    let mut check = tok.sink.limit;
-    let mut at = 0;
-    while at < input.len() {
-        let next = input
-            .get(at + 1..)
-            .and_then(|rest| rest.find('<'))
-            .map_or(input.len(), |i| at + 1 + i);
-        let lt = input.as_bytes().get(at) == Some(&b'<');
-        if t.cdata_span.get().is_some_and(|(_, end)| at >= end) {
-            t.cdata_span.set(None);
-        }
-        if lt
-            && t.cdata_span.get().is_none()
-            && t.tag_start.get().is_none()
-            && tok
-                .sink
-                .tb
-                .adjusted_current_node_present_but_not_in_html_namespace()
-            && input[at..].starts_with("<![CDATA[")
-        {
-            let end = input[at..]
-                .find("]]>")
-                .map_or(input.len(), |close| at + close + 3);
-            t.cdata_span.set(Some((at, end)));
-        }
-        t.chunk.set((at, next, lt));
-        t.chunk_spoiled.set(false);
-        let in_cdata = t
-            .cdata_span
-            .get()
-            .is_some_and(|(from, to)| at >= from && at < to);
-        if lt && !in_cdata && t.tag_start.get().is_none() {
-            t.tag_start.set(Some(at));
-        }
-        let chunk = match (u32::try_from(at), u32::try_from(next - at)) {
-            (Ok(from), Ok(len)) => whole.subtendril(from, len),
-            _ => StrTendril::from_slice(input.get(at..next).unwrap_or("")),
-        };
-        t.queue.push_back(chunk);
-        while let html5ever::TokenizerResult::Script(_) = tok.feed(&t.queue) {}
-        at = next;
-        if tok.sink.ends_at(&mut check, input.get(at..).unwrap_or("")) {
-            return;
-        }
-    }
-    tok.end();
-}
-
 fn opts() -> TreeBuilderOpts {
     TreeBuilderOpts {
         scripting_enabled: true,
@@ -719,11 +717,7 @@ pub(crate) fn document(input: &str) -> Dom {
 pub(crate) fn document_within(input: &str, limit: usize) -> Dom {
     let t = tracker(input);
     let tb = TreeBuilder::new(Sink::new(t.clone()), opts());
-    let located = Located {
-        tb,
-        t: t.clone(),
-        limit,
-    };
+    let located = Located::new(tb, t.clone(), limit);
     let tok = Tokenizer::new(located, TokenizerOpts::default());
     run(input, &tok, &t);
     let nodes = tok.sink.tb.sink.nodes.take();
@@ -751,11 +745,7 @@ pub(crate) fn fragment_within(input: &str, limit: usize) -> Dom {
         initial_state: Some(tb.tokenizer_state_for_context_elem(true)),
         ..TokenizerOpts::default()
     };
-    let located = Located {
-        tb,
-        t: t.clone(),
-        limit,
-    };
+    let located = Located::new(tb, t.clone(), limit);
     let tok = Tokenizer::new(located, tokenizer);
     run(input, &tok, &t);
     let nodes = tok.sink.tb.sink.nodes.take();

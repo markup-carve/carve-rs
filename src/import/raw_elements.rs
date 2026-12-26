@@ -5,12 +5,13 @@
 
 use super::MAX_FOREIGN_DEPTH;
 use super::open_stack::{Traced, is_table_part};
+use super::wide_tags::{Joiner, WideTag, next_tag};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
     BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
 use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts, create_element};
-use html5ever::{Attribute, LocalName, QualName, local_name, ns};
+use html5ever::{Attribute, LocalName, QualName, TokenizerResult, local_name, ns};
 use std::cell::{Cell, RefCell};
 use tree::{Id, Tree};
 
@@ -24,6 +25,8 @@ const DECIDING: usize = 32;
 const SIZE: usize = 192;
 /// The number of start tags between two looks at the stack.
 const STEP: usize = 64;
+/// The length up to which no tag has many attributes.
+const SMALL: usize = 128;
 
 /// An element that has attributes. An attribute of SVG or `MathML` has its local name: `xlink:href` is `href`.
 pub(crate) struct RawElement {
@@ -33,10 +36,12 @@ pub(crate) struct RawElement {
 
 /// The elements of an HTML fragment that have attributes, without the content of a template.
 pub(crate) fn raw_elements(html: &str) -> Vec<RawElement> {
-    let input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(html));
     let tokenizer = Tokenizer::new(Reader::default(), TokenizerOpts::default());
-    while let html5ever::TokenizerResult::Script(_) = tokenizer.feed(&input) {}
+    if html.len() > SMALL {
+        feed_tags(html, &tokenizer);
+    } else {
+        feed(&tokenizer, StrTendril::from_slice(html));
+    }
     tokenizer.end();
     let Reader { builder, found, .. } = tokenizer.sink;
     let mut found = found.into_inner();
@@ -44,7 +49,56 @@ pub(crate) fn raw_elements(html: &str) -> Vec<RawElement> {
     found
 }
 
+/// Whether the tokenizer goes on. It ends at a `<meta>` that names an encoding.
+fn feed(tokenizer: &Tokenizer<Reader>, chunk: StrTendril) -> bool {
+    let reader = &tokenizer.sink;
+    reader.all_read.set(false);
+    reader.input.push_back(chunk);
+    loop {
+        match tokenizer.feed(&reader.input) {
+            TokenizerResult::Script(_) => {}
+            TokenizerResult::Done => return true,
+            TokenizerResult::EncodingIndicator(_) => return false,
+        }
+    }
+}
+
+/// Feeds one chunk per `<`, to find the tags with many attributes.
+fn feed_tags(html: &str, tokenizer: &Tokenizer<Reader>) {
+    let Reader {
+        joiner, all_read, ..
+    } = &tokenizer.sink;
+    let mut at = 0;
+    let mut cdata_end = 0;
+    while at < html.len() {
+        let rest = html.get(at..).unwrap_or("");
+        if at >= cdata_end && rest.starts_with("<![CDATA[") {
+            cdata_end = rest.find("]]>").map_or(html.len(), |len| at + len);
+        }
+        let is_text = all_read.get() && !joiner.in_raw_text() && at >= cdata_end;
+        let (mut from, mut end) = (0, 1);
+        if is_text && let Some(tag) = WideTag::read(rest) {
+            joiner.expect_more(true);
+            for part in tag.parts(rest) {
+                feed(tokenizer, part);
+            }
+            joiner.expect_more(false);
+            (from, end) = (tag.last, tag.end);
+        }
+        let next = next_tag(rest, end);
+        let chunk = StrTendril::from_slice(rest.get(from..next).unwrap_or(""));
+        if !feed(tokenizer, chunk) {
+            return;
+        }
+        at += next;
+    }
+}
+
 struct Reader {
+    input: BufferQueue,
+    /// The last token took all input there was, so that a `<` that follows starts a tag.
+    all_read: Cell<bool>,
+    joiner: Joiner,
     builder: RefCell<TreeBuilder<Id, Tree>>,
     found: RefCell<Vec<RawElement>>,
     start_tags: Cell<usize>,
@@ -56,6 +110,9 @@ struct Reader {
 impl Default for Reader {
     fn default() -> Self {
         Self {
+            input: BufferQueue::default(),
+            all_read: Cell::new(true),
+            joiner: Joiner::default(),
             builder: RefCell::new(tree_builder(false)),
             found: RefCell::default(),
             start_tags: Cell::new(0),
@@ -80,9 +137,17 @@ impl TokenSink for Reader {
     fn process_token(&self, token: Token, line: u64) -> TokenSinkResult<Id> {
         let kind = match &token {
             Token::TagToken(tag) => Some(tag.kind),
+            Token::ParseError(_) => return TokenSinkResult::Continue,
             _ => None,
         };
+        self.all_read.set(self.input.is_empty());
+        let Some(token) = self.joiner.join(token) else {
+            return TokenSinkResult::Continue;
+        };
         let result = self.builder.borrow().process_token(token, line);
+        if kind.is_some() {
+            self.joiner.answered(&result);
+        }
         // The content of a text element belongs to the tree builder that read its start tag.
         if matches!(result, TokenSinkResult::Continue) {
             match kind {
@@ -237,5 +302,55 @@ impl Tree {
             });
         }
         tag
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RawElement, raw_elements};
+    use std::fmt::Write as _;
+
+    fn attributes(count: usize) -> String {
+        (0..count).fold(String::new(), |mut all, at| {
+            let _ = write!(all, "a{at}={at} ");
+            all
+        })
+    }
+
+    fn names(html: &str) -> Vec<(String, usize)> {
+        let count = |RawElement { name, attrs }| (name.to_string(), attrs.len());
+        raw_elements(html).into_iter().map(count).collect()
+    }
+
+    /// Compared one by one, 100,000 attributes take minutes.
+    #[test]
+    fn many_attributes_are_read_in_linear_time() {
+        let many = attributes(100_000);
+        assert_eq!(names(&format!("<p {many}>")), [("p".to_owned(), 100_000)]);
+        assert!(names(&format!("<p>x</p {many}>")).is_empty());
+    }
+
+    #[test]
+    fn a_named_encoding_ends_the_elements() {
+        for text in ["", &"text ".repeat(50)] {
+            let html = format!("<i id=a>{text}<meta charset=utf-8><b id=b>");
+            assert_eq!(names(&html).first(), Some(&("i".to_owned(), 1)));
+            assert!(names(&html).iter().all(|(name, _)| name != "b"), "{html}");
+        }
+    }
+
+    #[test]
+    fn a_tag_counts_only_where_it_is_one() {
+        let many = attributes(150);
+        for text in [
+            format!("<!-- <p {many}> -->"),
+            format!("<script>\"<p {many}>\"</script>"),
+            format!("<svg><![CDATA[<p {many}>]]></svg>"),
+            format!("<textarea>&amp<p {many}></textarea>"),
+        ] {
+            assert!(names(&text).is_empty(), "{text}");
+        }
+        let found = names(&format!("<i id=\"<p {many}>\">&<b\n{many} A3=x B=y b=z/>"));
+        assert_eq!(found, [("i".to_owned(), 1), ("b".to_owned(), 151)]);
     }
 }

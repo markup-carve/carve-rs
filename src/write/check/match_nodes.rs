@@ -441,6 +441,34 @@ pub(super) fn reads_neighbor<'t>(
     before.is_some_and(|b| escape_at(w, c, b, text(b).len().saturating_sub(1)))
 }
 
+/// C2-W-117: the text `next` reads as the language of `e`. The spelling of that text as a whole needs a group without
+/// a loss, so beside one its brace takes the backslash here.
+fn escape_language<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    (e, next): (N<'t>, Option<N<'t>>),
+    a: V<'_>,
+    losses: usize,
+) {
+    let Some(next) = next.filter(|next| text(*next).starts_with(ch::LBRACE)) else {
+        return;
+    };
+    if s(e, "lang") == s(a, "lang") {
+        return;
+    }
+    let mut found = c.losses.iter().skip(losses);
+    let own =
+        found.position(|(node, field)| id(*node) == id(e) && field.as_deref() == Some("lang"));
+    let is_beside_loss = w.sp.losses.len() > w.settlement.losses_above
+        || c.losses.len() > usize::from(own.is_some());
+    if is_beside_loss
+        && escape_at(w, c, next, 0)
+        && let Some(own) = own
+    {
+        c.losses.remove(losses + own);
+    }
+}
+
 /// C2-W-125 case six: the backslash of a character that lengthens the node before it gives no kind (C2-W-088).
 pub(super) fn escape_lengthener<'t>(w: &Writer<'t>, c: &mut Check<'t>, n: N<'t>) -> bool {
     let placed = escape_at(w, c, n, 0);
@@ -491,7 +519,9 @@ pub(super) fn match_node<'t>(
     repair_comment_closer(w, c, es, at.i, e, a);
     let outer = std::mem::take(&mut c.cut);
     let asked = c.changes();
+    let losses = c.losses.len();
     compare_inline(w, c, e, a);
+    escape_language(w, c, (e, text_at(es, at.i + 1)), a, losses);
     // C2-W-125: a content that read on or ended early was repaired inside; behind it the parse is read again next round.
     if c.changes() > asked && read_on_or_ended_early(w, c, e, a) {
         c.cut = true;

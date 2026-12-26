@@ -97,9 +97,7 @@ pub(crate) fn merge(
 /// A line block in a caption or a cell is written as its text.
 fn lose_marks_in_lines(kept: &mut Vec<Entry>, doc: V<'_>, spans: &BTreeMap<String, usize>) {
     let mut named = structural(kept);
-    let is_math = |path: &str| pointer(doc, path).is_some_and(|node| kind(node) == NodeKind::Math);
-    // CC-8310: math is reported alone.
-    for span in spans.keys().filter(|span| !is_math(span)) {
+    for span in spans.keys() {
         let mut above = ancestors(span).filter_map(|path| Some((path, pointer(doc, path)?)));
         let mut marks = Vec::new();
         let host = above.find(|&(path, node)| {

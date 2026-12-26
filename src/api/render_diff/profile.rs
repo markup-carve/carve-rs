@@ -102,12 +102,12 @@ impl Carve {
             .collect();
         let scope = profile::Scope::View(profile::View {
             label: &|xref| labels.text(xref),
-            hidden: &hidden,
-            defined: &defined,
         });
+        let targets = profile::Targets { hidden, defined };
         let tasks = holds(tree, is_task, 0);
-        let lost = profile::apply(tree, opts.profile, text, &opts.url_policy, scope).lost;
-        let hidden = Some(Rc::new(hidden));
+        let lost =
+            profile::apply(tree, opts.profile, text, &opts.url_policy, scope, &&targets).lost;
+        let hidden = Some(Rc::new(targets.hidden));
         let labels = if tasks {
             self.task_labels(tree, source, opts, hidden.as_ref(), internal_positions)?
         } else {
