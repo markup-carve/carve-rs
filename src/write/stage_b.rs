@@ -320,7 +320,8 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         }
         let mut verified = self.compare();
         if self.round.equal {
-            if !verified.unread.is_empty() {
+            // CC-9233: a text of blanks alone leaves the lines as they would be without it.
+            if (verified.unread.iter()).any(|(node, _)| !losses::is_blank_text(*node)) {
                 self.take_reported_openers(&verified, choices, original, losses);
             }
             return;
@@ -339,8 +340,9 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         self.fallback(bare, &verified, choices, original, losses);
     }
 
-    /// C2-W-088, C2-W-124: a group that loses blanks takes the escapes of the reported openers alone where those are enough,
-    /// and the bulk candidate just written where they are not. A text that lost its blanks is reported either way.
+    /// C2-W-088, C2-W-124: a group with a text that loses only its first blanks takes the escapes of the reported openers
+    /// alone where those are enough, and the bulk candidate just written where they are not. The text is reported either
+    /// way.
     fn take_reported_openers(
         &mut self,
         verified: &Check<'t>,

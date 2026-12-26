@@ -135,6 +135,10 @@ pub(super) fn below(node: V<'_>, within: &HashMap<usize, Below>) -> Below {
     below
 }
 
+pub(super) fn is_blank_text(node: V<'_>) -> bool {
+    kind(node) == NodeKind::Text && text(node).trim_matches([' ', '\t']).is_empty()
+}
+
 /// C2-W-124: a paragraph needs no mark, so it reads back also where its content does not.
 fn is_paragraph(node: V<'_>) -> bool {
     matches!(kind(node), NodeKind::Paragraph | NodeKind::CellParagraph)
@@ -165,11 +169,9 @@ fn holds_lines(node: V<'_>) -> bool {
 /// Whether the loss of `node` can be why a node above it did not read back. A blank, a break that no spelling keeps and a
 /// node that is written as its content are losses of their own (C2-W-117, C2-W-124).
 fn explains_loss_above(w: &Writer<'_>, node: V<'_>) -> bool {
-    let is_blank =
-        || kind(node) == NodeKind::Text && text(node).trim_matches([' ', '\t']).is_empty();
     w.sp.lost.contains(id(node))
         && !w.sources.is_never_read(id(node))
-        && !is_blank()
+        && !is_blank_text(node)
         && !super::super::check::has_no_spelling(w, node)
 }
 

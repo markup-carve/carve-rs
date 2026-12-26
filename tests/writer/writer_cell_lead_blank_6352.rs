@@ -196,3 +196,26 @@ fn a_layout_hides_no_blank_of_a_cell() -> Result<(), Error> {
     }
     Ok(())
 }
+
+/// carve#8805: a text of blanks alone changes no escape behind it. carve#6451: a text that loses only its first blanks
+/// did not read back, so the group takes the escapes of the openers alone.
+#[test]
+fn a_blank_text_keeps_the_escapes_behind_it() -> Result<(), Error> {
+    let strong = block("strong", &json!([text("b")]));
+    let hard = json!({"type": "hard_break"});
+    for (line_break, end) in [(soft(), ""), (hard, "\\")] {
+        for (start, line) in [
+            (" ", " *b* \\`c\\`"),
+            ("\t", "\t*b* \\`c\\`"),
+            (" x ", " x *b* \\`c`"),
+        ] {
+            let content = json!([text("a"), line_break, text(start), strong, text(" `c`")]);
+            check(
+                &[paragraph(&content)],
+                &format!("a{end}\n{line}\n"),
+                &[(FIELD, "/0/2/value")],
+            )?;
+        }
+    }
+    Ok(())
+}
