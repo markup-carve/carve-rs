@@ -145,10 +145,10 @@ fn it_hides_no_loss_on_its_own_line_and_names_no_node_that_reads_back() {
         &json!([text("a"), { "type": "soft_break" }, text("b")]),
     );
     let note = block("inline_footnote", &json!([text("x")]));
-    let link = json!({ "type": "link", "href": "u", "children": [note] });
+    let noted = json!({ "type": "link", "href": "u", "children": [note] });
     let code = json!({ "type": "code", "value": "c" });
     for (first, expected) in [
-        (link, vec!["/0/0/0", "/0/0/2", "/0/0/2/1"]),
+        (noted, vec!["/0/0/0", "/0/0/2", "/0/0/2/1"]),
         (code, vec!["/0/0/2", "/0/0/2/1"]),
     ] {
         let line = block("line", &json!([first, text(" q "), broken]));
