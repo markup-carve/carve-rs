@@ -176,7 +176,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     self.el(None, None, n).write(self.filter()),
                     esc::text_str(&include_text(i))
                 );
-                self.losses.push("include-unresolved");
+                self.report_include(i);
                 self.line(depth, &s);
                 if let Some(caption) = i.caption.as_deref().filter(|_| i.children.is_none()) {
                     self.degraded_caption(caption, depth);
@@ -528,7 +528,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 .paragraph(only, false)
                 .map(|s| format!("{open}{s}</blockquote>")),
             Node::Include(i) if i.caption.is_none() => {
-                self.losses.push("include-unresolved");
+                self.report_include(i);
                 let text = esc::text_str(&include_text(i));
                 Some(format!("{open}<p>{text}</p></blockquote>"))
             }
@@ -754,7 +754,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         tight: bool,
         only: bool,
     ) -> bool {
-        self.losses.push("include-unresolved");
+        self.report_include(include);
         let body = esc::text_str(&include_text(include));
         if let Some(caption) = include.caption.as_deref() {
             self.line(depth, open);
@@ -854,7 +854,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 self.line(depth, &format!("{open}{s}</dd>"));
             }
             [Node::Include(i)] if i.caption.is_none() => {
-                self.losses.push("include-unresolved");
+                self.report_include(i);
                 let text = esc::text_str(&include_text(i));
                 self.line(depth, &format!("{open}{text}</dd>"));
             }

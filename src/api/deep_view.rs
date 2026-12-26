@@ -17,7 +17,7 @@ impl Carve {
         tree: Tree,
         opts: &RenderOptions,
         refuse_loss: bool,
-        source: Option<&str>,
+        source: Option<&[u8]>,
     ) -> Result<RenderResult, Error> {
         if self.has_document_transforms() && defines_snippet(&tree.document().children) {
             on_deep_stack(move || self.render_pipeline(tree, opts, refuse_loss, source))
