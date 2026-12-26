@@ -35,11 +35,11 @@ fn stanza_losses_follow_written_ruby_pairs_and_raw_spans() -> Result<(), Box<dyn
     for (body, paths) in [
         (
             "<ruby><code>x\ny</code><rt>z</rt></ruby>",
-            ["/children/0", "/children/0/pairs/0/base/0"],
+            ["", "/children/0", "/children/0/pairs/0/base/0"],
         ),
         (
             "<span data-carve-raw=\"tex\">x\ny</span> <code>c\nd</code>",
-            ["/children/0", "/children/2"],
+            ["", "/children/0", "/children/2"],
         ),
     ] {
         let html = format!(

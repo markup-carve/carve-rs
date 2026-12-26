@@ -3,6 +3,7 @@
 //! do not follow from them.
 
 use super::code_value::holds_blank_line;
+use super::hidden_losses::is_marked;
 use super::inline::is_inline_node;
 use super::node::{for_each_slot, kind, pointer, result_fields, skipped_in, span, ty};
 use super::taken_blocks::{BlockReadback, Readback, broken_spans, line_feeds, read_blocks};
@@ -88,7 +89,34 @@ pub(crate) fn merge(
         .filter_map(|path| Some(lost_node(pointer(doc, path)?, path)));
     add_uncovered(&mut kept, replaced.collect(), true);
     add_uncovered(&mut kept, unheld(original, readback, alone.losses), true);
+    lose_marks_in_lines(&mut kept, doc, spans);
     in_document_order(doc, kept)
+}
+
+/// C2-A-069: adds the losses of the marks around each of `spans` in a line block, whose two ends stand in different lines.
+/// A line block in a caption or a cell is written as its text.
+fn lose_marks_in_lines(kept: &mut Vec<Entry>, doc: V<'_>, spans: &BTreeMap<String, usize>) {
+    let mut named = structural(kept);
+    let is_math = |path: &str| pointer(doc, path).is_some_and(|node| kind(node) == NodeKind::Math);
+    // CC-8310: math is reported alone.
+    for span in spans.keys().filter(|span| !is_math(span)) {
+        let mut above = ancestors(span).filter_map(|path| Some((path, pointer(doc, path)?)));
+        let mut marks = Vec::new();
+        let host = above.find(|&(path, node)| {
+            let is_inline = is_inline_node(kind(node));
+            if is_inline && is_marked(node) {
+                marks.push((path, node));
+            }
+            !is_inline && !matches!(kind(node), NodeKind::RubyPair | NodeKind::Unknown)
+        });
+        let is_flat = |(_, node): (&str, V<'_>)| {
+            matches!(kind(node), NodeKind::Caption | NodeKind::TableCell)
+        };
+        if host.is_some_and(|(_, node)| kind(node) == NodeKind::Line) && !above.any(is_flat) {
+            marks.retain(|(path, _)| named.insert((*path).to_string()));
+            kept.extend(marks.into_iter().map(|(path, node)| lost_node(node, path)));
+        }
+    }
 }
 
 /// Adds the losses of the values in `node`, which is lost, that hold a line feed.
