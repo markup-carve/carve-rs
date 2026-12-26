@@ -1,8 +1,9 @@
 //! Choosing and carrying C2-W-088 kind escapes through the fallback.
 
+use super::comments::escape_comment_text;
 use super::{
     Arr, Check, Choices, HashSet, N, NodeKind, StageB, apply_candidate, brackets,
-    collapsed_reference_texts, drop_case_eight_carets, escape_comment_text, escape_kinds, id, kind,
+    collapsed_reference_texts, drop_case_eight_carets, escape_kinds, id, kind,
     mark_reported_line_kinds, repair_before_siblings, repair_bracket_content, text, texts_inside,
 };
 use crate::write::grammar::{self, byte};

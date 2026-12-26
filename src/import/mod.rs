@@ -29,6 +29,7 @@ mod node_kind;
 pub(crate) mod notes;
 pub(crate) mod open_stack;
 pub(crate) mod parse;
+pub(crate) mod raw_elements;
 mod ref_attrs;
 mod sections;
 mod snippets;
@@ -390,16 +391,23 @@ impl ParseResult {
 
 /// The parse half of an import.
 pub(crate) fn parse_html(input: &str) -> Result<ParseResult, Refused> {
-    within_engine_depth(parse_dom(input))
+    within_engine_depth(parse_dom(input, true))
 }
 
-/// [`parse_html`] without the engine's depth guard, for a caller budget that runs first.
-pub(crate) fn parse_dom(input: &str) -> ParseResult {
+/// [`parse_html`] without the engine's depth guard, for a caller budget that runs first. With `guarded`, input past
+/// that guard is not parsed to its end; a caller that makes the tree shallower first needs all of it.
+pub(crate) fn parse_dom(input: &str, guarded: bool) -> ParseResult {
     let full = is_full_document(input);
-    let dom = if full {
-        parse::document(input)
+    // `html` and `body` do not count for a caller's depth budget.
+    let limit = if guarded {
+        MAX_FOREIGN_DEPTH + 2
     } else {
-        parse::fragment(input)
+        usize::MAX
+    };
+    let dom = if full {
+        parse::document_within(input, limit)
+    } else {
+        parse::fragment_within(input, limit)
     };
     let depth = dom.depth(dom.root);
     ParseResult {

@@ -250,8 +250,18 @@ pub(super) fn compare_group<'t>(
     }
     escape_openers(w, &mut c, parsed, if first { 1 } else { 2 });
     check::place_opened_line_escapes(w, &mut c);
-    round.equal = round.equal || misses_only_blanks(w, &c, group);
+    round.equal =
+        round.equal || misses_only_blanks(w, &c, group) || misses_only_breaks(w, &c, group);
     c
+}
+
+/// C2-W-117: whether the comparison, which reads each lost hard break of a cell as the no-break space it is written as,
+/// ran to its end and found no difference.
+fn misses_only_breaks(w: &Writer<'_>, c: &Check<'_>, group: Arr<'_>) -> bool {
+    !w.sp.lost.is_empty()
+        && c.stop_node.is_none()
+        && c.asks_nothing()
+        && check::holds_lost_hard_break(w, group)
 }
 
 /// Whether `read` is the node that the spelling of `node` stands for, whose losses are reported.

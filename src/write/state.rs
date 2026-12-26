@@ -599,17 +599,27 @@ impl<'t> Writer<'t> {
 
     /// A text node that stands in for markup in a probe, kept per anchor and role.
     pub fn stand_in<'v>(&mut self, anchor: impl Into<V<'v>>, role: &str, value: &str) -> N<'t> {
-        let anchor: V<'v> = anchor.into();
         let name = format!("{role} {value}");
+        self.stand_in_node(
+            anchor.into(),
+            name,
+            || serde_json::json!({"type": "text", "value": value}),
+        )
+    }
+
+    /// The no-break space that a lost hard break reads as, kept per break.
+    pub fn no_break_space(&mut self, hard_break: V<'_>) -> N<'t> {
+        self.stand_in_node(
+            hard_break,
+            "hard_break".into(),
+            || serde_json::json!({"type": "non_breaking_space"}),
+        )
+    }
+
+    fn stand_in_node(&mut self, anchor: V<'_>, name: String, make: impl Fn() -> Value) -> N<'t> {
         let pool = self.pool;
         let roles = self.stand_ins.entry(id(anchor)).or_default();
-        if let Some(&known) = roles.get(&name) {
-            return known;
-        }
-        let node: &'t Value = pool.json(serde_json::json!({"type": "text", "value": value}));
-        let node = V::Json(node);
-        roles.insert(name, node);
-        node
+        *(roles.entry(name)).or_insert_with(|| V::Json(pool.json(make())))
     }
 
     pub fn node_id<'v>(&mut self, n: impl Into<V<'v>>) -> usize {

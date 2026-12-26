@@ -54,7 +54,7 @@ pub use brackets::holds_caret_link;
 pub use brackets::{drop_dependent_trials, drop_early_trials, extend_chains};
 pub use caret_label::forms_in_pending_note;
 use caret_label::holds_caret_pair;
-pub(in crate::write) use cell_spaces::holds_unreadable_break;
+pub(in crate::write) use cell_spaces::{holds_lost_hard_break, holds_unreadable_break};
 pub(in crate::write) use closer_chain::later_closers;
 pub use compare::has_no_spelling;
 pub(super) use compare::with_lost_content;

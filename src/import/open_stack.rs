@@ -61,6 +61,8 @@ pub(crate) struct OpenStack {
     /// Bottom to top. An entry whose `on` flag is off was removed from the middle and is skipped.
     items: Vec<Id>,
     on: Vec<bool>,
+    /// How many elements are open.
+    count: usize,
     /// Elements that left the stack during the current token.
     popped: Vec<Id>,
 }
@@ -70,11 +72,22 @@ impl OpenStack {
         self.on.get(id).copied().unwrap_or(false)
     }
 
+    /// The number of open elements.
+    pub(crate) fn len(&self) -> usize {
+        self.count
+    }
+
+    /// The open elements, bottom to top.
+    pub(crate) fn open(&self) -> impl Iterator<Item = Id> + '_ {
+        self.items.iter().copied().filter(|&id| self.contains(id))
+    }
+
     fn set(&mut self, id: Id, value: bool) {
         if self.on.len() <= id {
             self.on.resize(id + 1, false);
         }
         if let Some(slot) = self.on.get_mut(id) {
+            self.count = self.count + usize::from(value) - usize::from(*slot);
             *slot = value;
         }
     }
@@ -183,12 +196,12 @@ impl OpenStack {
     }
 
     pub(crate) fn bottom(&self) -> Option<Id> {
-        self.items.iter().copied().find(|&id| self.contains(id))
+        self.open().next()
     }
 
     /// The two lowest elements still open: `html` and, in a document, `body`.
     pub(crate) fn bottom_two(&self) -> [Option<Id>; 2] {
-        let mut open = self.items.iter().copied().filter(|&id| self.contains(id));
+        let mut open = self.open();
         [open.next(), open.next()]
     }
 

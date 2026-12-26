@@ -473,17 +473,14 @@ fn collect_headings(
     node.for_each_child(&mut |child| collect_headings(child, aliases, depth + 1));
 }
 
-fn rendered_ids(html: &str) -> HashSet<String> {
-    let dom = crate::import::parse::fragment(html);
+/// The ids a link fragment may name in rendered HTML.
+pub(crate) fn rendered_ids(html: &str) -> HashSet<String> {
     let mut ids = HashSet::new();
-    for at in 0..dom.nodes.len() {
-        if let Some(id) = dom.attr(at, "id") {
-            ids.insert(id.to_owned());
-        }
-        if dom.is(at, "a")
-            && let Some(name) = dom.attr(at, "name")
-        {
-            ids.insert(name.to_owned());
+    for element in crate::import::raw_elements::raw_elements(html) {
+        for (name, value) in element.attrs {
+            if &*name == "id" || (&*name == "name" && &*element.name == "a") {
+                ids.insert(value.to_string());
+            }
         }
     }
     ids
