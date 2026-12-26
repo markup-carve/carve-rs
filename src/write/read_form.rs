@@ -303,7 +303,7 @@ impl<'t> EntryReader<'t> {
             || json!({"type": "soft_break"}),
             |value| json!({"type": "text", "value": value}),
         );
-        let node = N::Json(self.pool.alloc(node));
+        let node = N::Json(self.pool.json(node));
         self.stand_ins.insert(id(node));
         node
     }

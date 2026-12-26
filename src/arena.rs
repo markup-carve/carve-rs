@@ -109,9 +109,10 @@ impl Arena {
         self.snippet_use.get()
     }
 
-    /// Moves a node into the arena. Every node type owns no heap memory (the
-    /// generated types assert it), so nothing is leaked by skipping its drop.
+    /// Moves a node into the arena. The bump runs no destructors, so a type
+    /// that owns heap memory does not compile here; JSON goes to [`Arena::json`].
     pub(crate) fn alloc<T>(&self, v: T) -> &mut T {
+        const { assert!(!std::mem::needs_drop::<T>(), "the bump would leak it") };
         self.bump.alloc(v)
     }
 
@@ -176,6 +177,7 @@ impl Arena {
 
     /// The items of `it` in the arena.
     pub(crate) fn slice<T, I: ExactSizeIterator<Item = T>>(&self, it: I) -> &mut [T] {
+        const { assert!(!std::mem::needs_drop::<T>(), "the bump would leak it") };
         self.bump.alloc_slice_fill_iter(it)
     }
 

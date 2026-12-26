@@ -659,7 +659,7 @@ impl<'a> Pass<'a, '_> {
                 self.walk_json_path(&mut copy, &parts);
             }
             if self.planning.is_none() {
-                *field = Some(self.arena.alloc(copy));
+                *field = Some(self.arena.json(copy));
             }
         }
     }

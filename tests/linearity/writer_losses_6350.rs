@@ -1,7 +1,7 @@
 //! The writer does the same work for each block that loses content, however many stand in the document. The tests
 //! count allocated bytes instead of time.
 
-use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
+use carve::api::{Carve, Error, FormatOptions, TreeReadOptions, WriteOptions, decode_tree};
 use serde_json::{Value, json};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -10,10 +10,16 @@ struct Counting;
 
 thread_local! {
     static BYTES: Cell<usize> = const { Cell::new(0) };
+    static LIVE: Cell<isize> = const { Cell::new(0) };
 }
 
 fn count(size: usize) {
     let _ = BYTES.try_with(|bytes| bytes.set(bytes.get() + size));
+    hold(size.cast_signed());
+}
+
+fn hold(size: isize) {
+    let _ = LIVE.try_with(|live| live.set(live.get() + size));
 }
 
 // SAFETY: every call goes to the system allocator unchanged.
@@ -25,10 +31,12 @@ unsafe impl GlobalAlloc for Counting {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         count(size);
+        hold(-layout.size().cast_signed());
         unsafe { System.realloc(ptr, layout, size) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        hold(-layout.size().cast_signed());
         unsafe { System.dealloc(ptr, layout) }
     }
 }
@@ -93,5 +101,28 @@ fn each_raw_inline_over_a_blank_line_is_reported() -> Result<(), Error> {
     assert_eq!(source, ["`a\n\nb`{=html} \\*x* yy\n"; 3].join("\n"));
     let paths = (0..3).map(|at| format!("structure-unspellable /children/{at}/children/0"));
     assert_eq!(losses, paths.collect::<Vec<_>>());
+    Ok(())
+}
+
+/// The nightly fuzz run found that `fmt` kept its copy of a tree with a blank before a CR.
+#[test]
+fn a_format_frees_everything_it_allocates() -> Result<(), Error> {
+    let carve = Carve::new();
+    for source in [
+        "a \r",
+        "= a \r\r- b \r  c\t\r",
+        "- a\n\n  b\n- c\n",
+        "a b\n",
+    ] {
+        let run = || {
+            carve
+                .format_with_diagnostics(source, &FormatOptions::default())
+                .map(drop)
+        };
+        run()?;
+        let before = LIVE.get();
+        (0..50).try_for_each(|_| run())?;
+        assert_eq!(LIVE.get(), before, "{source:?}");
+    }
     Ok(())
 }

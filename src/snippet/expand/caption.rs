@@ -119,7 +119,7 @@ impl<'a> Pass<'a, '_> {
         if let Some((original, expanded)) = self.mirrors.fields.remove(&(addr, root))
             && original.as_value() == before
         {
-            *field = Some(self.arena.alloc(expanded.into_value()));
+            *field = Some(self.arena.json(expanded.into_value()));
             return;
         }
         self.walk_json_field(field, ty, root);

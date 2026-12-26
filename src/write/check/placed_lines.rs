@@ -463,7 +463,7 @@ fn made_leaf<'a, 't>(pool: &'t Pool, content: &[N<'_>]) -> Option<ParsedLeaf<'a,
     let inlines: Vec<_> = content.iter().map(|node| node.to_value()).collect();
     let pos = json!({"startOffset": start, "endOffset": end});
     let paragraph = json!({"type": "paragraph", "children": inlines, "pos": pos});
-    Some(ParsedLeaf::Made(start, V::Json(pool.alloc(paragraph))))
+    Some(ParsedLeaf::Made(start, V::Json(pool.json(paragraph))))
 }
 
 /// The leaves of the parsed `blocks` in the order of the source.
@@ -516,7 +516,7 @@ impl<'t, 'c> Comparison<'t, 'c> {
             return;
         }
         let nodes = self.expected(content, held);
-        let owner = self.stand_in(N::Json(self.pool.alloc(json!({"type": "paragraph"}))));
+        let owner = self.stand_in(N::Json(self.pool.json(json!({"type": "paragraph"}))));
         c.places = Some(std::mem::take(&mut self.places));
         compare_leaf_content(w, c, owner, (&nodes, Some(&nodes)), leaf);
         c.places = None;
@@ -553,7 +553,7 @@ impl<'t, 'c> Comparison<'t, 'c> {
         // An attribute line of the tree that the parse took for the paragraph below it.
         while let Some(line) = lines.next_if(|line| line.start < start) {
             nodes.extend(&line.nodes);
-            nodes.push(self.stand_in(N::Json(self.pool.alloc(json!({"type": "soft_break"})))));
+            nodes.push(self.stand_in(N::Json(self.pool.json(json!({"type": "soft_break"})))));
         }
         let mut at = 0;
         for child in parsed {
@@ -570,7 +570,7 @@ impl<'t, 'c> Comparison<'t, 'c> {
                 at = line.end;
             }
             if at == start {
-                let node = self.stand_in(N::Json(self.pool.alloc(child.to_value())));
+                let node = self.stand_in(N::Json(self.pool.json(child.to_value())));
                 self.places.insert(id(node), start);
                 nodes.push(node);
             } else {
@@ -585,7 +585,7 @@ impl<'t, 'c> Comparison<'t, 'c> {
         if from < to
             && let Some(value) = self.source.get(from..to)
         {
-            let text = N::Json(self.pool.alloc(json!({"type": "text", "value": value})));
+            let text = N::Json(self.pool.json(json!({"type": "text", "value": value})));
             self.places.insert(id(text), from);
             nodes.push(self.stand_in(text));
         }
