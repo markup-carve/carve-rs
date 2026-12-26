@@ -382,7 +382,7 @@ fn align_style(style: Option<&str>) -> Option<&'static str> {
 }
 
 /// C2-I-030: the values `{:tag}` spells. Any other `lang` is an ordinary key (C2-M-052).
-fn is_language_tag(value: &str) -> bool {
+pub(crate) fn is_language_tag(value: &str) -> bool {
     value.is_empty()
         || value
             .split('-')

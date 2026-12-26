@@ -1,16 +1,19 @@
 //! C2-I-036, C2-W-117: `attrs`, `lang` and `dir` of a text or a non-breaking space have no spelling, nor have the
 //! `data` (C2-A-193) and `metadata` of a text. They are taken out of the tree before the write and reported at their
-//! own paths after it.
+//! own paths after it. So are the fields of an extension with a source that no attribute block holds: a loss beside a
+//! node would keep the text behind it from its escapes.
 
 use super::blocks::claimed_fence;
 use super::located::{in_document_order, loss_entry};
 use super::node::{
-    caption, declares_identity, for_each_slot, id, is_standard_data, kind, list, s, span, ty,
+    caption, declares_identity, for_each_slot, id, is_standard_data, kind, list, pointer, s, span,
+    ty,
 };
 use super::typed::for_each_owned_node_mut;
 use crate::api::{ByteRange, Entry};
 use crate::ast::NodeKind;
 use crate::ast::owned::{Document, Node};
+use crate::import::attrs::is_language_tag;
 use crate::view::V;
 use std::collections::{HashMap, HashSet};
 
@@ -24,8 +27,17 @@ pub(super) fn holds(node: V<'_>, kind: NodeKind) -> bool {
     match kind {
         NodeKind::Text => has(&FIELDS) || has(&["metadata"]) || holds_foreign_data(node, false),
         NodeKind::NonBreakingSpace => has(&FIELDS),
+        NodeKind::BlockExtension | NodeKind::InlineExtension => {
+            (has(&["dir", "lang", "metadata"]) || holds_foreign_data(node, false))
+                && !unspelled(node, false).is_empty()
+        }
         _ => false,
     }
+}
+
+/// Whether `node` is written as its source form (C2-X-023).
+fn has_source(node: V<'_>) -> bool {
+    is_extension(node) && node.get("source").is_some()
 }
 
 /// The fields of `node` without a spelling, in the order of their losses.
@@ -33,13 +45,30 @@ fn unspelled(node: V<'_>, identity_v1: bool) -> Vec<&'static str> {
     let (all, text): (&[_], &[_]) = match kind(node) {
         NodeKind::Text => (&FIELDS, &TEXT_FIELDS),
         NodeKind::NonBreakingSpace => (&FIELDS, &[]),
-        _ => (&[], &[]),
+        _ if !has_source(node) => (&[], &[]),
+        // The attribute block of a source holds a language tag (C2-I-030) and the attributes.
+        _ if s(node, "lang").is_none_or(is_language_tag) => (&["dir"], &TEXT_FIELDS),
+        _ => (&["lang", "dir"], &TEXT_FIELDS),
     };
     let held = |field: &&str| match *field {
         "data" => holds_foreign_data(node, identity_v1),
         field => node.get(field).is_some(),
     };
     all.iter().chain(text).copied().filter(held).collect()
+}
+
+/// Takes `fields` out of an extension node.
+macro_rules! strip_fields {
+    ($node:expr, $fields:expr) => {
+        for field in $fields {
+            match *field {
+                "lang" => $node.lang = None,
+                "dir" => $node.dir = None,
+                "data" => $node.data = None,
+                _ => $node.metadata = None,
+            }
+        }
+    };
 }
 
 /// An extension with a source form around a node.
@@ -83,7 +112,7 @@ impl Unhosted {
             {
                 owner.caption = Some(path.to_string());
             }
-            if is_extension(node) && node.get("source").is_some() {
+            if has_source(node) {
                 claims.push(Claim {
                     path: path.to_string(),
                     caption: None,
@@ -117,8 +146,20 @@ impl Unhosted {
                 Node::NonBreakingSpace(n) if self.texts.contains_key(path) => {
                     (n.attrs, n.lang, n.dir) = (None, None, None);
                 }
-                Node::BlockExtension(n) if self.unread.contains(path) => n.source = None,
-                Node::InlineExtension(n) if self.unread.contains(path) => n.source = None,
+                Node::BlockExtension(n) => {
+                    let fields = self.texts.get(path).map_or(&[][..], Vec::as_slice);
+                    strip_fields!(n, fields);
+                    if self.unread.contains(path) {
+                        n.source = None;
+                    }
+                }
+                Node::InlineExtension(n) => {
+                    let fields = self.texts.get(path).map_or(&[][..], Vec::as_slice);
+                    strip_fields!(n, fields);
+                    if self.unread.contains(path) {
+                        n.source = None;
+                    }
+                }
                 _ => {}
             }
             false
@@ -153,7 +194,9 @@ impl Unhosted {
             if !step.claimed_caption && !step.is_written(&structures, &fields) {
                 return false;
             }
-            if let Some(fields) = self.texts.get(path) {
+            // The loss of an extension covers its fields.
+            let is_covered = is_extension(node) && structures.contains(path);
+            if let Some(fields) = self.texts.get(path).filter(|_| !is_covered) {
                 losses.extend(field_losses(node, path, fields));
             }
             true
@@ -183,7 +226,8 @@ pub(super) fn losses_below(
         } else if !step.is_written(structures, &HashSet::new()) {
             return false;
         }
-        if let Some(fields) = found.texts.get(path) {
+        let is_covered = is_extension(node) && structures.contains(path);
+        if let Some(fields) = found.texts.get(path).filter(|_| !is_covered) {
             losses.extend(field_losses(node, path, fields));
         }
         true
@@ -223,12 +267,41 @@ fn is_below(path: &str, above: &str) -> bool {
 /// Whether the write claims the source form of `node` again (C2-X-005).
 fn is_enabled(node: V<'_>, extensions: &[String]) -> bool {
     let name = s(node, "name").unwrap_or("");
-    is_extension(node)
-        && node.get("source").is_some()
-        && extensions.iter().any(|enabled| enabled == name)
+    has_source(node) && extensions.iter().any(|enabled| enabled == name)
 }
 
-fn is_extension(node: V<'_>) -> bool {
+/// The losses `values` in key values without those of an extension that is lost, or whose `attrs` are.
+pub(super) fn without_covered_values(
+    doc: V<'_>,
+    written: &[Entry],
+    mut values: Vec<Entry>,
+) -> Vec<Entry> {
+    if values.is_empty() {
+        return values;
+    }
+    let lost: HashSet<&str> = written
+        .iter()
+        .filter_map(|entry| {
+            let path = entry.path.as_deref()?;
+            if entry.code == "structure-unspellable" {
+                Some(path)
+            } else {
+                path.strip_suffix("/attrs")
+            }
+        })
+        .filter(|path| pointer(doc, path).is_some_and(is_extension))
+        .collect();
+    values.retain(|entry| {
+        let owner = entry
+            .path
+            .as_deref()
+            .and_then(|path| path.rsplit_once("/attrs/"));
+        owner.is_none_or(|(owner, _)| !lost.contains(owner))
+    });
+    values
+}
+
+pub(super) fn is_extension(node: V<'_>) -> bool {
     kind(node) == NodeKind::BlockExtension
         || (kind(node) == NodeKind::InlineExtension
             && s(node, "name").is_some_and(|name| name.contains('.')))

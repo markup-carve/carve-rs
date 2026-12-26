@@ -238,8 +238,22 @@ fn compare_other_fields<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_
     }
 }
 
+/// C2-X-023, C2-W-117: whether the source of the extension `e` reads as `a`. A field of `e` it cannot spell is lost alone.
+fn compare_source<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
+    use super::super::extension::{core_of_source, is_read_back_claimed};
+    let Some(core) = core_of_source(w, e, a) else {
+        return is_read_back_claimed(w, e, a);
+    };
+    // A field that only `a` has, or another language, comes from the text behind the source, which takes the escape.
+    let mut fields = differing_fields(w, c, V::Json(&core), a);
+    fields.retain(|field| has(e, field) && (field != "lang" || !has(a, field)));
+    c.losses
+        .extend(fields.into_iter().map(|field| (e, Some(field))));
+    true
+}
+
 pub(super) fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
-    if super::super::extension::source_core_equivalent(w, e, Some(a)) {
+    if compare_source(w, c, e, a) {
         return;
     }
     if has(e, "key") && has_other_form(w, c, e) {
@@ -556,7 +570,7 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         compare_other_fields(w, c, e, a);
         return true;
     }
-    if super::super::extension::source_core_equivalent(w, e, Some(a)) {
+    if compare_source(w, c, e, a) {
         return true;
     }
     if !same_type(e, a) {
