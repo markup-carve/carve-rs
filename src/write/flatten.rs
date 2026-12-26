@@ -2,6 +2,7 @@
 //! writes a copy of the tree in which the slot holds that text as one paragraph, which gets the escapes of any other
 //! content (carve-js `write-flatten.ts`), and maps the losses of the copy back.
 
+use super::boundaries::MarkPart;
 use super::captions::Part;
 use super::inline::{holds_nothing, is_inline_node, is_line_comment};
 use super::node::{
@@ -17,10 +18,11 @@ use crate::write::node::kind;
 use serde_json::{Map, Value, json};
 
 mod cell_marks;
-use cell_marks::{has_split_mark, ruby_pairs, slot};
+use cell_marks::has_split_mark;
 pub(super) use cell_marks::{holds_break, is_mark};
 mod line_feeds;
 use line_feeds::{LineFeeds, line_feed_node, lose_line_feeds};
+mod origins;
 mod row_limit;
 pub(super) use row_limit::{EMPTY_CELLS, may_hold_break, may_pass_row_limit};
 mod spelled;
@@ -617,17 +619,22 @@ impl<'t> Flat<'t> {
         if let Some(edges) = &w.boundaries {
             origins.extend(edges.keys().map(|n| (n, None)));
         }
+        let mut parts = Vec::new();
         if !origins.is_empty() {
             self.each_origin(copy, doc, &mut |copy, origin| {
                 if let Some(found) = origins.get_mut(&id(copy)) {
                     *found = Some(origin);
+                    if let Some(mark) = origin.node.filter(|_| origin.part) {
+                        let (part, mark) = (id(copy), id(mark));
+                        parts.push(MarkPart { part, mark });
+                    }
                 }
             });
         }
         let moved = |n: usize| origins.get(&n).copied().flatten();
         let to = |n: usize| moved(n).and_then(|origin| origin.node).map(id);
         if let Some(edges) = &mut w.boundaries {
-            edges.relocate(to);
+            edges.relocate(to, &parts);
         }
         let lost = std::mem::take(&mut w.sp.lost.0);
         w.sp.lost.0 = (lost.into_iter())
@@ -685,73 +692,6 @@ impl<'t> Flat<'t> {
             lose(w, node, field);
         }
         lose_line_feeds(w, doc, &self.line_feeds);
-    }
-}
-
-impl<'t> Slot<'t> {
-    /// [`Flat::each_origin`] below the copy of the slot; nodes that stand as they are go to `pending`.
-    fn each_origin(
-        &self,
-        copy: N<'t>,
-        f: &mut dyn FnMut(N<'t>, Origin<'t>),
-        pending: &mut Vec<(N<'t>, N<'t>)>,
-    ) {
-        let Some(paragraph) = children(copy).first() else {
-            return;
-        };
-        // The paragraph of a caption stands for its first block.
-        let node = if is_table_cell(self.node) && !self.split {
-            Some(self.node)
-        } else {
-            children(self.node).first()
-        };
-        let same = self.split;
-        f(paragraph, Origin::of(node, same));
-        let mut lists = vec![(children(paragraph), &self.content)];
-        while let Some((copies, content)) = lists.pop() {
-            for (copy, out) in copies.iter().zip(content) {
-                let node = match out {
-                    Out::Kept(node) => {
-                        pending.push((copy, *node));
-                        continue;
-                    }
-                    Out::Parent(node, inner)
-                    | Out::Part {
-                        node,
-                        content: inner,
-                        ..
-                    } => {
-                        lists.push((children(copy), inner));
-                        // The fallback of an extension stands as it is.
-                        let fallback = slot(copy, "fallback").iter();
-                        pending.extend(fallback.zip(slot(*node, "fallback")));
-                        Some(*node)
-                    }
-                    Out::Ruby(node, bases) => {
-                        let pairs = ruby_pairs(copy).iter().zip(ruby_pairs(*node));
-                        for ((copy, pair), base) in pairs.zip(bases) {
-                            let Some(base) = base else {
-                                pending.push((copy, pair));
-                                continue;
-                            };
-                            f(copy, Origin::of(Some(pair), false));
-                            lists.push((slot(copy, "base"), base));
-                            pending.extend(
-                                slot(copy, "annotation")
-                                    .iter()
-                                    .zip(slot(pair, "annotation")),
-                            );
-                        }
-                        Some(*node)
-                    }
-                    Out::Raw(node) => Some(*node),
-                    Out::Text(_) | Out::Break => None,
-                };
-                let origin = Origin::of(node, false);
-                let part = matches!(out, Out::Part { .. });
-                f(copy, Origin { part, ..origin });
-            }
-        }
     }
 }
 

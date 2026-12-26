@@ -1,6 +1,7 @@
 //! The nodes of a slot as JSON nodes of the copy.
 
-use super::{Out, one_line, ruby_pairs};
+use super::cell_marks::ruby_pairs;
+use super::{Out, one_line};
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::V;

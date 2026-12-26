@@ -364,7 +364,7 @@ pub(super) fn write_tree<'t>(
         (true, false),
         usize::MAX,
     );
-    if !first.lost {
+    if first.losses != Losses::Found {
         return first;
     }
     // The fallback writes share a repair budget of twice the work the first one spent.
@@ -381,7 +381,7 @@ pub(super) fn write_tree<'t>(
         }
         let mut again = write_tree_once(tree, pool, settings, budget, facts, mode, left);
         left = left.saturating_sub(again.spent);
-        if !again.lost && formats_to_itself(&again.source, settings) {
+        if again.losses == Losses::None && formats_to_itself(&again.source, settings) {
             again.settled = false;
             return again;
         }
@@ -422,13 +422,21 @@ pub(super) fn formats_to_itself(source: &str, settings: &Settings) -> bool {
     !has_loss(&losses) && again == source
 }
 
+/// What a write lost besides the blocks that were flattened before it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Losses {
+    None,
+    Found,
+    /// Every write loses it, see [`super::state::Settlement::unreadable_break`].
+    Certain,
+}
+
 /// The result of one write.
 pub(super) struct Written {
     pub(super) source: String,
     pub(super) entries: Vec<Entry>,
     pub(super) boundaries: Option<Box<Boundaries>>,
-    /// The write lost something besides the blocks that were flattened before it.
-    lost: bool,
+    losses: Losses,
     /// The sidecar recorded a verbatim text.
     verbatim: bool,
     /// The repair work spent.
@@ -577,12 +585,15 @@ pub(super) fn write_tree_once<'t>(
     }
     lost |= report_marker_fields(&mut w, supplied, settings, facts);
     let entries = loss_entries(&mut w, supplied, &source, settings);
+    if flat.is_none() {
+        lost = has_loss(&entries);
+    }
     Written {
         source,
-        lost: if flat.is_some() {
-            lost
-        } else {
-            has_loss(&entries)
+        losses: match (lost, w.settlement.unreadable_break) {
+            (false, _) => Losses::None,
+            (true, false) => Losses::Found,
+            (true, true) => Losses::Certain,
         },
         entries,
         verbatim,

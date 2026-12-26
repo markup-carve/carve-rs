@@ -110,6 +110,25 @@ impl Boundary {
         }
     }
 
+    /// The edge of a mark written as this part and, on a later row, `next`.
+    fn joined(self, next: Self) -> Self {
+        let comments = |first: Comments, last: Comments| Comments {
+            open: last.open,
+            ..first
+        };
+        Self {
+            start: self.start,
+            transition: match next.transition {
+                Transition::Preserve => Transition::Leading,
+                transition => transition,
+            },
+            has_lf: true,
+            folds_to_blank: self.folds_to_blank && next.folds_to_blank,
+            leading: comments(self.leading, next.leading),
+            delimited: comments(self.delimited, next.delimited),
+        }
+    }
+
     fn comments(self, initial: Position) -> Comments {
         if initial == Position::Leading {
             self.leading
@@ -128,6 +147,12 @@ pub(super) enum Recorded {
     JoinedCell,
     /// A div written with the hard-break opener.
     HardBreakOpener,
+}
+
+/// The ids of one part of a split mark and of the mark.
+pub(super) struct MarkPart {
+    pub part: usize,
+    pub mark: usize,
 }
 
 struct Fragment {
@@ -228,12 +253,25 @@ impl Boundaries {
         self.0.insert(node::id(n), edge);
     }
 
-    pub(super) fn relocate(&mut self, to: impl Fn(usize) -> Option<usize>) {
+    /// Moves each entry to the node that `to` gives. `parts` holds the parts of each split mark in document order.
+    pub(super) fn relocate(&mut self, to: impl Fn(usize) -> Option<usize>, parts: &[MarkPart]) {
+        let mut marks: AddrMap<usize, Boundary> = AddrMap::default();
+        for MarkPart { part, mark } in parts {
+            if let Some(Recorded::Inline(edge)) = self.0.remove(part) {
+                marks
+                    .entry(*mark)
+                    .and_modify(|first| *first = first.joined(edge))
+                    .or_insert(edge);
+            }
+        }
         self.0 = self
             .0
             .drain()
             .filter_map(|(id, edge)| Some((to(id)?, edge)))
             .collect();
+        let marks = marks.into_iter();
+        self.0
+            .extend(marks.map(|(mark, edge)| (mark, Recorded::Inline(edge))));
     }
 
     pub(super) fn mapped(&self, from: V<'_>, to: V<'_>, path: impl Fn(&str) -> String) -> Self {
