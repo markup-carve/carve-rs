@@ -18,6 +18,7 @@ mod apparatus;
 mod callouts;
 mod citations;
 mod claim;
+mod claim_chain;
 mod code_group;
 mod color_swatch;
 mod core_fallback;
@@ -81,6 +82,7 @@ pub use wikilinks::{UrlFn, UrlGenerator, WikilinkRequest, WikilinksOptions, wiki
 
 use super::{Entry, Error, Extension, ExtensionDeclaration};
 use crate::write::{ClaimLines, Definition, SourceScope};
+use claim_chain::{Chain, Halt, HostClaim};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -313,9 +315,10 @@ impl Matchers {
             used: Vec::new(),
             entries: Vec::new(),
             lines: ClaimLines::default(),
+            chain: Chain::default(),
         };
         for node in &mut doc.children {
-            owned_walk(node, &mut pass, 0)?;
+            owned_walk(node, &mut pass, 0).map_err(halted)?;
         }
         let (used, entries) = (pass.used, pass.entries);
         if let Some(extensions) = declarations::merge(&used, doc.extensions.as_deref()) {
@@ -341,7 +344,7 @@ impl Matchers {
             arena: &'a crate::Arena,
             pass: &mut Pass<'_>,
             depth: usize,
-        ) -> Result<(), Error> {
+        ) -> Result<(), Halt> {
             if depth > crate::resolve::WALK_CAP {
                 return Ok(());
             }
@@ -394,9 +397,10 @@ impl Matchers {
             used: Vec::new(),
             entries: Vec::new(),
             lines: ClaimLines::default(),
+            chain: Chain::default(),
         };
         for node in doc.children.iter_mut() {
-            walk(node, arena, &mut pass, 0)?;
+            walk(node, arena, &mut pass, 0).map_err(halted)?;
         }
         let (used, entries) = (pass.used, pass.entries);
         // Every claim declares the extension it used.
@@ -483,9 +487,11 @@ impl Matchers {
             used: Vec::new(),
             entries: Vec::new(),
             lines: ClaimLines::default(),
+            chain: Chain::default(),
         };
         if let Some(children) = doc.get_mut("children") {
-            pass.claim_tree(children);
+            // No claim is on the chain here, so nothing is left to halt.
+            let _ = pass.claim_tree(children);
         }
         let Pass { used, entries, .. } = pass;
         if !used.is_empty() {
@@ -522,7 +528,20 @@ pub(crate) fn included_scope(node: &Map<String, Value>, scope: &SourceScope) -> 
     }
 }
 
-fn claim_candidate(node: &mut OwnedNode, pass: &mut Pass<'_>) -> Result<(), Error> {
+/// The error of a whole pass; an endless claim ends at its own link.
+fn halted(halt: Halt) -> Error {
+    match halt {
+        Halt::Error(error) => error,
+        Halt::Endless(_) => Error::option("extensions", "a claim never ends"),
+    }
+}
+
+/// Claims `node` for the first matcher that takes it. Gives the core node of
+/// a claim by host code, with what the chain keeps of it.
+fn claim_candidate(
+    node: &mut OwnedNode,
+    pass: &mut Pass<'_>,
+) -> Result<Option<(OwnedNode, Value, HostClaim)>, Halt> {
     let fits = match node {
         OwnedNode::CodeBlock(code) => pass.names(Form::Fence, code.syntax.as_deref()),
         OwnedNode::Div(div) => pass.div_fits(div.pos.as_ref().map(crate::ast::owned::Pos::start)),
@@ -534,24 +553,35 @@ fn claim_candidate(node: &mut OwnedNode, pass: &mut Pass<'_>) -> Result<(), Erro
     };
     // Only a node a matcher takes crosses into JSON for its claimer.
     if !fits {
-        return Ok(());
+        return Ok(None);
     }
     let value = crate::ast::owned::to_value(&*node)
         .map_err(|e| Error::option("extensions", e.to_string()))?;
-    if let Some(next) = pass.claim_owned(&value, node) {
-        *node = crate::ast::owned::from_value(Value::Object(next))
-            .map_err(|e| Error::option("extensions", e.to_string()))?;
-    }
-    Ok(())
+    let Some((next, host)) = pass.claim_owned(&value, node)? else {
+        return Ok(None);
+    };
+    let next = crate::ast::owned::from_value(Value::Object(next))
+        .map_err(|e| Error::option("extensions", e.to_string()))?;
+    let core = std::mem::replace(node, next);
+    Ok(host.map(|host| (core, value, host)))
 }
 
 /// The claim walk of the owned tree: a candidate is claimed first, then the
 /// walk enters the node that stands in its place.
-fn owned_walk(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Result<(), Error> {
+fn owned_walk(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Result<(), Halt> {
     if depth > crate::resolve::WALK_CAP {
         return Ok(());
     }
-    claim_candidate(node, pass)?;
+    if let Some((core, Value::Object(map), host)) = claim_candidate(node, pass)? {
+        let at = pass.chain.len();
+        let read = pass
+            .enter(map, host)
+            .and_then(|()| owned_children(node, pass, depth));
+        if pass.leave(at, read)?.is_none() {
+            return Ok(());
+        }
+        *node = core;
+    }
     if let OwnedNode::Include(include) = node {
         let inner = pass.scope.with(
             include
@@ -568,7 +598,7 @@ fn owned_walk(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Result
     owned_children(node, pass, depth)
 }
 
-fn owned_children(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Result<(), Error> {
+fn owned_children(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Result<(), Halt> {
     match node {
         OwnedNode::BlockExtension(ext) => {
             for child in &mut ext.children {
@@ -602,7 +632,7 @@ fn walk_slots(
     slots: Option<&mut crate::ast::owned::ExtensionSlots>,
     pass: &mut Pass<'_>,
     depth: usize,
-) -> Result<(), Error> {
+) -> Result<(), Halt> {
     for slot in slots
         .into_iter()
         .flat_map(crate::ast::owned::ExtensionSlots::iter_mut)
@@ -655,11 +685,13 @@ struct Pass<'a> {
     used: Vec<ExtensionDeclaration>,
     entries: Vec<Entry>,
     lines: ClaimLines,
+    /// The host claims whose results hold the node being read.
+    chain: Chain,
 }
 
 impl Pass<'_> {
     /// Claims the nodes at and below `tree`, outer nodes first.
-    fn claim_tree(&mut self, tree: &mut Value) {
+    fn claim_tree(&mut self, tree: &mut Value) -> Result<(), Halt> {
         let mut pending = vec![(tree, self.scope.clone())];
         while let Some((v, scope)) = pending.pop() {
             match v {
@@ -669,8 +701,13 @@ impl Pass<'_> {
                 Value::Object(map) => {
                     let scope = included_scope(map, &scope);
                     self.scope.clone_from(&scope);
-                    if let Some(next) = self.claim(map) {
-                        *map = next;
+                    if let Some((next, host)) = self.claim(map)? {
+                        let core = std::mem::replace(map, next);
+                        if let Some(host) = host
+                            && self.claim_result(map, core, host)?
+                        {
+                            continue;
+                        }
                     }
                     let extension = is_extension(map);
                     pending.extend(
@@ -682,6 +719,34 @@ impl Pass<'_> {
                 _ => {}
             }
         }
+        Ok(())
+    }
+
+    /// Claims the nodes in `made`, the result of a host claim of `core`. False
+    /// if they are claimed without end: `made` is the core node again.
+    fn claim_result(
+        &mut self,
+        made: &mut Map<String, Value>,
+        core: Map<String, Value>,
+        host: HostClaim,
+    ) -> Result<bool, Halt> {
+        let at = self.chain.len();
+        let scope = self.scope.clone();
+        let read = self.enter(core, host).and_then(|()| {
+            // The order in which `claim_tree` takes the members of a node.
+            for (_, child) in made.iter_mut().rev().filter(|(key, _)| descends(key, true)) {
+                self.scope.clone_from(&scope);
+                self.claim_tree(child)?;
+            }
+            Ok(())
+        });
+        self.scope = scope;
+        let core = self.leave(at, read)?;
+        let ends = core.is_none();
+        if let Some(core) = core {
+            *made = core;
+        }
+        Ok(ends)
     }
 
     /// Whether a matcher of `form` claims the source name `name`.
@@ -724,7 +789,7 @@ impl Pass<'_> {
         node: &mut crate::ast::Node<'a>,
         arena: &'a crate::Arena,
         depth: usize,
-    ) -> Result<Option<bool>, Error> {
+    ) -> Result<Option<bool>, Halt> {
         use crate::ast::Node;
         let (form, name) = match node {
             Node::CodeBlock(code) => (Form::Fence, code.syntax.map(str::to_string)),
@@ -816,14 +881,17 @@ impl Pass<'_> {
         self.entries.push(entry(code, message));
     }
 
-    fn claim(&mut self, map: &Map<String, Value>) -> Option<Map<String, Value>> {
+    fn claim(&mut self, map: &Map<String, Value>) -> Result<Option<MadeNode>, Halt> {
         self.claim_in(map, None, None)
     }
 
     /// [`Pass::claim`] of an owned node and its value, which the claim reads
     /// without a copy.
-    fn claim_owned(&mut self, node: &Value, typed: &OwnedNode) -> Option<Map<String, Value>> {
-        self.claim_in(node.as_object()?, Some(node), Some(typed))
+    fn claim_owned(&mut self, node: &Value, typed: &OwnedNode) -> Result<Option<MadeNode>, Halt> {
+        match node.as_object() {
+            Some(map) => self.claim_in(map, Some(node), Some(typed)),
+            None => Ok(None),
+        }
     }
 
     fn claim_in(
@@ -831,14 +899,12 @@ impl Pass<'_> {
         map: &Map<String, Value>,
         whole: Option<&Value>,
         typed: Option<&OwnedNode>,
-    ) -> Option<Map<String, Value>> {
-        let ty = map.get("type").and_then(Value::as_str)?;
-        if !matches!(
-            ty,
-            "code_block" | "div" | "inline_extension" | "leaf_extension"
-        ) {
-            return None;
-        }
+    ) -> Result<Option<MadeNode>, Halt> {
+        let Some(ty @ ("code_block" | "div" | "inline_extension" | "leaf_extension")) =
+            map.get("type").and_then(Value::as_str)
+        else {
+            return Ok(None);
+        };
         let name = self.source_name(map);
         let mut copy = None;
         let mut decoded = None;
@@ -867,18 +933,18 @@ impl Pass<'_> {
                                     m.extension
                                 ),
                             );
-                            return None;
+                            return Ok(None);
                         }
                     },
                 },
             };
-            match self.try_claim(m, map, node, typed) {
+            match self.try_claim(m, map, node, typed)? {
                 Attempt::Declined => {}
-                Attempt::Retained => return None,
-                Attempt::Claimed(out) => return Some(out),
+                Attempt::Retained => return Ok(None),
+                Attempt::Claimed(out, host) => return Ok(Some((out, host))),
             }
         }
-        None
+        Ok(None)
     }
 
     fn try_claim(
@@ -887,7 +953,7 @@ impl Pass<'_> {
         map: &Map<String, Value>,
         node: &Value,
         typed: &OwnedNode,
-    ) -> Attempt {
+    ) -> Result<Attempt, Halt> {
         let source = match m.form {
             Form::Div => super::standard::div_source(
                 node,
@@ -906,8 +972,19 @@ impl Pass<'_> {
                     m.extension
                 ),
             );
-            return Attempt::Retained;
+            return Ok(Attempt::Retained);
         };
+        // C2-X-029: a claimed node that its transform keeps would give the
+        // same result without end, so it stays core.
+        if !m.claimer.engine() {
+            if self.chain.repeats(map, &source) {
+                return Ok(Attempt::Retained);
+            }
+            if self.chain.failed(&m.extension, map, &source)? {
+                self.fail_endless(&m.extension);
+                return Ok(Attempt::Retained);
+            }
+        }
         let claim = Claim {
             form: m.form,
             name: &m.name,
@@ -926,7 +1003,7 @@ impl Pass<'_> {
             opener: self.opener,
         };
         let made = match m.claimer.claim_json(&claim) {
-            Ok(None) => return Attempt::Declined,
+            Ok(None) => return Ok(Attempt::Declined),
             Ok(Some(made)) => made,
             Err(e) => {
                 self.fail(
@@ -936,9 +1013,14 @@ impl Pass<'_> {
                         m.extension
                     ),
                 );
-                return Attempt::Retained;
+                return Ok(Attempt::Retained);
             }
         };
+        let host = (!m.claimer.engine()).then(|| HostClaim {
+            extension: m.extension.clone(),
+            source: source.clone(),
+            used: self.used.len(),
+        });
         let decl = (self.declared)(&m.extension);
         let Some((decl, out)) =
             decl.and_then(|d| finish(m, made, map, source, &d).map(|out| (d, out)))
@@ -950,7 +1032,7 @@ impl Pass<'_> {
                     m.extension
                 ),
             );
-            return Attempt::Retained;
+            return Ok(Attempt::Retained);
         };
         if !m.claimer.engine() {
             self.lines.clear();
@@ -958,15 +1040,18 @@ impl Pass<'_> {
         if !self.used.iter().any(|d| d.name == decl.name) {
             self.used.push(decl);
         }
-        Attempt::Claimed(out)
+        Ok(Attempt::Claimed(out, host))
     }
 }
 
 enum Attempt {
     Declined,
     Retained,
-    Claimed(Map<String, Value>),
+    Claimed(Map<String, Value>, Option<HostClaim>),
 }
+
+/// The node a claim made, and the claim if host code made it.
+type MadeNode = (Map<String, Value>, Option<HostClaim>);
 
 fn fits(m: &Matcher, ty: &str, name: Option<&str>, map: &Map<String, Value>) -> bool {
     match m.form {

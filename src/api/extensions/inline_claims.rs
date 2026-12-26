@@ -43,8 +43,10 @@ impl InlineClaims {
             used: Vec::new(),
             entries: Vec::new(),
             lines: crate::write::ClaimLines::default(),
+            chain: super::claim_chain::Chain::default(),
         };
-        pass.claim_tree(&mut core);
+        // Engine claimers give no result that is claimed without end.
+        let _ = pass.claim_tree(&mut core);
         core
     }
 }
