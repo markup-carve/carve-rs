@@ -30,6 +30,8 @@ pub struct Sources {
     pub(super) last_space: Option<usize>,
     /// C2-W-016, C2-W-022: the no-break spaces and the CRs that ended a line, where neither has a spelling.
     pub(in crate::write) line_ends: AddrSet<usize>,
+    /// The stand-ins that a comparison reads for the no-break spaces among `line_ends`.
+    pub(in crate::write) read_ends: AddrSet<usize>,
     /// The rows of each cell of a pipe table whose content is not one line of its own.
     pub cell_rows: AddrMap<usize, CellRows>,
     /// C2-W-117: the hard breaks inside a form of a cell that no row crosses, where they have no spelling.

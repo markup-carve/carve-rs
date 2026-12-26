@@ -87,6 +87,7 @@ fn report_empty_value_losses(
                 node: Some(id(*first)),
                 step: Some("/value".into()),
                 at: None,
+                holds_fallback: false,
             });
             values_lost.insert(id(*first));
         }
@@ -106,6 +107,7 @@ fn report_empty_value_losses(
                 node: Some(id(*first)),
                 step: Some("/attrs".into()),
                 at: None,
+                holds_fallback: false,
             });
             attrs_lost.insert(id(*first));
         }

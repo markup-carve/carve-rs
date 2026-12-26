@@ -146,8 +146,17 @@ pub fn apply(
     }
 }
 
-/// carve-js `comment` profile: a resolved link whose destination the URL
-/// policy denies is written as the text of its children.
+/// Whether `profile` admits the block type `kind`, for a definition that stays in the filtered tree.
+pub fn admits_block(profile: Profile, kind: &str) -> bool {
+    PROFILES
+        .iter()
+        .find(|row| row.name == profile.as_str())
+        .is_none_or(|row| {
+            !row.denied_block.contains(&kind)
+                && row.allowed_block.is_none_or(|names| names.contains(&kind))
+        })
+}
+
 /// Whether `profile` admits the inline type `kind` (C2-H-163).
 pub fn admits_inline(profile: Profile, kind: &str) -> bool {
     PROFILES
@@ -295,6 +304,8 @@ impl Filter<'_> {
                 (false, _) => Step::Note,
                 (true, "abbreviation_def") => Step::Drop,
                 (true, "comment") => Step::Flag,
+                // The links of an export that name a definition still read its title.
+                (true, "link_reference_definition") if !self.blocks_only => Step::Flag,
                 (true, _) => Step::Report,
             };
         }
@@ -401,6 +412,7 @@ impl Filter<'_> {
             foreign_type: None,
             assessment: None,
             included_by: self.around.chain.clone(),
+            holds_fallback: false,
         };
         let order = Order::read(self.target, &self.kinds, &self.path);
         self.losses.push((self.owner, Reached { entry, order }));

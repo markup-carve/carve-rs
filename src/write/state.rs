@@ -59,6 +59,8 @@ pub struct Loss {
     pub step: Option<String>,
     /// For the value of a text: the offset of its first character that does not read back.
     pub at: Option<usize>,
+    /// Whether the node is an extension whose fallback is written in place of its source.
+    pub holds_fallback: bool,
 }
 
 impl Loss {
@@ -686,6 +688,7 @@ pub fn lose_key<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>, index: usize, ke
         node: Some(id(node)),
         step: Some(format!("/attrs/keyValues/{index}")),
         at: None,
+        holds_fallback: false,
     });
 }
 
@@ -700,6 +703,16 @@ pub fn lose_compared<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>) {
     let node: V<'v> = node.into();
     if !w.is_lost(node) {
         lose(w, node, None);
+    }
+}
+
+/// C2-A-175: loses the extension `node`, whose fallback is written in its place, and marks the loss if it has a source.
+pub fn lose_to_fallback<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>) {
+    let before = w.sp.losses.len();
+    let node: V<'v> = node.into();
+    lose(w, node, None);
+    if let Some(loss) = w.sp.losses.get_mut(before) {
+        loss.holds_fallback = node.get("source").is_some();
     }
 }
 
@@ -724,6 +737,10 @@ pub fn lose_at<'v>(
     at: Option<usize>,
 ) {
     let node: V<'v> = node.into();
+    // C2-W-117: the line end that a stand-in is read for is a loss of its own.
+    if w.sources.read_ends.contains(&id(node)) {
+        return;
+    }
     // A field the node does not have is reported at the node.
     let place = field.filter(|f| node.get(f).is_some());
     // A slot that lost its blocks stays. Any other lost node is not written, and none of its fields is.
@@ -764,5 +781,6 @@ pub fn lose_at<'v>(
         node: Some(id(node)),
         step,
         at,
+        holds_fallback: false,
     });
 }

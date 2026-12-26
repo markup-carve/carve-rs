@@ -60,19 +60,47 @@ pub(super) fn heading_id(h: &owned::Heading) -> Option<String> {
         .or_else(|| h.generated_id.as_deref().map(str::to_string))
 }
 
-/// The title nodes a copy of a heading keeps: no chrome, no footnotes.
-fn derived(nodes: &[Node]) -> Vec<Node> {
-    nodes
+/// Whether the copy of a heading's title leaves the node out: inserted chrome or a note.
+fn left_out(node: &Node) -> bool {
+    matches!(node, Node::FootnoteRef(_) | Node::InlineFootnote(_))
+        || node
+            .data()
+            .and_then(Value::as_object)
+            .is_some_and(|data| data.values().any(|v| v.as_str() == Some("chrome")))
+}
+
+/// The copy of a heading's title: no chrome, no notes and no ids at any depth, no blanks at its ends.
+pub(super) fn derived(nodes: &[Node]) -> Vec<Node> {
+    let mut copy: Vec<Node> = nodes
         .iter()
-        .filter(|node| {
-            !node
-                .data()
-                .and_then(Value::as_object)
-                .is_some_and(|data| data.values().any(|v| v.as_str() == Some("chrome")))
-                && !matches!(node, Node::FootnoteRef(_) | Node::InlineFootnote(_))
-        })
+        .filter(|node| !left_out(node))
         .cloned()
-        .collect()
+        .collect();
+    copy.iter_mut().for_each(clean);
+    if let Some(Node::Text(first)) = copy.first_mut() {
+        first.value = first.value.trim_start().to_string().into();
+    }
+    if let Some(Node::Text(last)) = copy.last_mut() {
+        last.value = last.value.trim_end().to_string().into();
+    }
+    copy.retain(|node| !matches!(node, Node::Text(text) if text.value.is_empty()));
+    copy
+}
+
+fn clean(node: &mut Node) {
+    if let Some(slot) = node.attrs_slot() {
+        let had_id = slot.as_mut().and_then(|attrs| attrs.id.take()).is_some();
+        if had_id && slot.as_ref().is_some_and(|attrs| attrs.is_empty()) {
+            *slot = None;
+        }
+    }
+    node.for_each_slot_mut(&mut |slot| {
+        if let owned::SlotMut::List(list) = slot {
+            list.retain(|child| !left_out(child));
+        }
+    });
+    node.for_each_child_mut(&mut clean);
+    each_slot_node(node, &mut clean);
 }
 
 fn text(value: String, data: Option<Value>) -> Node {

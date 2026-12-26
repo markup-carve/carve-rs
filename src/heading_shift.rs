@@ -1,5 +1,5 @@
 //! `headingShift` (C2-H-208, C2-H-209): the core step that moves every
-//! heading of a render view down by N, before the first document transform.
+//! heading of a render view, those in extension slots too, down by N, before the first document transform.
 //! The writers report the first level the shift raised above 6.
 
 use crate::ast::{Node, Pos, owned};
@@ -28,6 +28,14 @@ fn walk(n: &mut Node<'_>, by: i64, first: &mut Found) {
         return;
     }
     n.for_each_child_mut(&mut |c| walk(c, by, first));
+    let slots = match n {
+        Node::BlockExtension(e) => e.slots.as_deref_mut(),
+        Node::InlineExtension(e) => e.slots.as_deref_mut(),
+        _ => None,
+    };
+    for slot in slots.unwrap_or_default() {
+        slot.nodes.iter_mut().for_each(|c| walk(c, by, first));
+    }
 }
 
 /// The first heading above level 6 in document order, the loss a set shift
@@ -56,6 +64,14 @@ fn find(n: &Node<'_>, file_of: &dyn Fn(&Pos) -> Option<String>, found: &mut Foun
         return;
     }
     n.for_each_child(&mut |c| find(c, file_of, found));
+    let slots = match n {
+        Node::BlockExtension(e) => e.slots.as_deref(),
+        Node::InlineExtension(e) => e.slots.as_deref(),
+        _ => None,
+    };
+    for slot in slots.unwrap_or_default() {
+        slot.nodes.iter().for_each(|c| find(c, file_of, found));
+    }
 }
 
 /// [`apply`] on an owned tree, the view the transforms of a host receive.
@@ -79,6 +95,14 @@ fn walk_owned(n: &mut owned::Node, by: i64, first: &mut Found) {
         return;
     }
     n.for_each_child_mut(&mut |c| walk_owned(c, by, first));
+    let slots = match n {
+        owned::Node::BlockExtension(e) => e.slots.as_mut(),
+        owned::Node::InlineExtension(e) => e.slots.as_mut(),
+        _ => None,
+    };
+    for slot in slots.into_iter().flat_map(owned::ExtensionSlots::iter_mut) {
+        slot.nodes.iter_mut().for_each(|c| walk_owned(c, by, first));
+    }
 }
 
 /// The catalog wording of C2-H-208, independent of a later transform's final HTML.
