@@ -700,6 +700,14 @@ fn tracker(input: &str) -> Rc<Tracker> {
     })
 }
 
+/// The tokenizer would drop a byte order mark at each `feed`, so also behind a script. `feed::run` drops the first one.
+pub(super) fn tokenizer_opts() -> TokenizerOpts {
+    TokenizerOpts {
+        discard_bom: false,
+        ..TokenizerOpts::default()
+    }
+}
+
 fn opts() -> TreeBuilderOpts {
     TreeBuilderOpts {
         scripting_enabled: true,
@@ -718,7 +726,7 @@ pub(crate) fn document_within(input: &str, limit: usize) -> Dom {
     let t = tracker(input);
     let tb = TreeBuilder::new(Sink::new(t.clone()), opts());
     let located = Located::new(tb, t.clone(), limit);
-    let tok = Tokenizer::new(located, TokenizerOpts::default());
+    let tok = Tokenizer::new(located, tokenizer_opts());
     run(input, &tok, &t);
     let nodes = tok.sink.tb.sink.nodes.take();
     arena(nodes, None)
@@ -743,7 +751,7 @@ pub(crate) fn fragment_within(input: &str, limit: usize) -> Dom {
     t.created.borrow_mut().clear();
     let tokenizer = TokenizerOpts {
         initial_state: Some(tb.tokenizer_state_for_context_elem(true)),
-        ..TokenizerOpts::default()
+        ..tokenizer_opts()
     };
     let located = Located::new(tb, t.clone(), limit);
     let tok = Tokenizer::new(located, tokenizer);

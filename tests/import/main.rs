@@ -36,6 +36,7 @@ mod import_stanza_8341;
 mod import_table_spans;
 mod import_trial_scope_8369;
 mod import_unclosed_math_4734;
+mod import_whole_html_6365;
 mod table_import_g1;
 #[path = "../support/written_source.rs"]
 mod written_source;
