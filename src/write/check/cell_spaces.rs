@@ -9,8 +9,9 @@ use crate::view::Arr;
 use crate::write::node::kind;
 use std::borrow::Cow;
 
-/// `es`, the content of `owner`, with the space that a cell writes in place of each soft break. The parse drops the
-/// spaces at the ends of a cell. Behind a line comment the row ends instead (C2-L-021).
+/// `es`, the content of `owner`, with the space that a cell writes in place of each soft break, and the no-break space
+/// that a lost hard break reads as. The parse drops the spaces at the ends of a cell. Behind a line comment the row ends
+/// instead (C2-L-021).
 pub(super) fn with_cell_spaces<'e, 't>(
     w: &mut Writer<'t>,
     c: &Check<'t>,
@@ -28,20 +29,30 @@ pub(super) fn with_cell_spaces<'e, 't>(
     let mut spaced = es.to_vec();
     for (at, node) in spaced.iter_mut().enumerate() {
         if is_space(w, c, es, at) {
-            *node = w.stand_in(*node, "soft_break", " ");
-            w.lost_content.insert(id(*node), NodeKind::SoftBreak);
+            let replaced = kind(*node);
+            *node = if replaced == NodeKind::HardBreak {
+                w.no_break_space(*node)
+            } else {
+                w.stand_in(*node, "soft_break", " ")
+            };
+            w.lost_content.insert(id(*node), replaced);
         }
     }
     Cow::Owned(spaced)
 }
 
 fn is_space(w: &Writer<'_>, c: &Check<'_>, es: &[N<'_>], at: usize) -> bool {
-    let Some(node) = es.get(at).filter(|n| kind(**n) == NodeKind::SoftBreak) else {
+    let Some(&node) = es.get(at) else {
         return false;
     };
+    let in_cell = c.flags & IN_CELL != 0;
+    let is_written_as_space = match kind(node) {
+        NodeKind::SoftBreak => in_cell || c.places.is_some() && w.is_lost(node),
+        NodeKind::HardBreak => in_cell && w.is_lost(node),
+        _ => false,
+    };
     let before = at.checked_sub(1).and_then(|before| es.get(before));
-    !before.is_some_and(|before| is_line_comment(*before))
-        && (c.flags & IN_CELL != 0 || c.places.is_some() && w.is_lost(*node))
+    is_written_as_space && !before.is_some_and(|before| is_line_comment(*before))
 }
 
 /// C2-W-117: a row of a cell drops the blanks at its start, so the comparison goes on with the first character that the
@@ -175,6 +186,21 @@ fn holds_lost_break(w: &Writer<'_>, cell: N<'_>) -> bool {
         };
         is_lost
     })
+}
+
+/// Whether a cell below `group` holds a hard break that is reported as lost.
+pub(in crate::write) fn holds_lost_hard_break(w: &Writer<'_>, group: Arr<'_>) -> bool {
+    let mut pending: Vec<_> = group.iter().map(|node| (node, false)).collect();
+    while let Some((node, in_cell)) = pending.pop() {
+        if in_cell && kind(node) == NodeKind::HardBreak && w.is_lost(node) {
+            return true;
+        }
+        let in_cell = in_cell || kind(node) == NodeKind::CellParagraph;
+        for_each_slot(node, false, &mut |slot, _, _| {
+            pending.extend(slot.iter().map(|child| (child, in_cell)));
+        });
+    }
+    false
 }
 
 /// Whether `value` holds a CR or, where the edges of the spelling are recorded, a percent sign that can open a comment.

@@ -32,6 +32,8 @@ mod brackets;
 mod cell_backticks;
 #[path = "stage_b_choices.rs"]
 mod choices;
+#[path = "stage_b_comments.rs"]
+mod comments;
 #[path = "stage_b_first_line.rs"]
 mod first_line;
 #[path = "stage_b_forest.rs"]
@@ -555,27 +557,6 @@ fn drop_case_eight_carets(w: &mut Writer<'_>, group: Arr<'_>) {
             offsets.retain(|at| *at != 0);
         }
         super::node::for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
-    }
-}
-
-fn escape_comment_text<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>) {
-    let mut pending: Vec<_> = group.iter().collect();
-    while let Some(node) = pending.pop() {
-        if kind(node) == NodeKind::Text {
-            let value = text(node).as_bytes();
-            for (at, pair) in value.windows(grammar::LINE_COMMENT.len()).enumerate() {
-                if pair == grammar::LINE_COMMENT.as_bytes()
-                    && at
-                        .checked_sub(1)
-                        .and_then(|i| value.get(i))
-                        .is_some_and(|b| matches!(b, b' ' | b'\t'))
-                {
-                    super::check::escape_at(w, check, node, at);
-                }
-            }
-        } else {
-            super::node::for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
-        }
     }
 }
 
