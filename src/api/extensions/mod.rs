@@ -491,7 +491,7 @@ impl Matchers {
         };
         if let Some(children) = doc.get_mut("children") {
             // No claim is on the chain here, so nothing is left to halt.
-            let _ = pass.claim_tree(children);
+            let _ = pass.claim_tree(children, 0);
         }
         let Pass { used, entries, .. } = pass;
         if !used.is_empty() {
@@ -528,11 +528,11 @@ pub(crate) fn included_scope(node: &Map<String, Value>, scope: &SourceScope) -> 
     }
 }
 
-/// The error of a whole pass; an endless claim ends at its own link.
+/// The error of a whole pass; a failed claim ends at its own link.
 fn halted(halt: Halt) -> Error {
     match halt {
         Halt::Error(error) => error,
-        Halt::Endless(_) => Error::option("extensions", "a claim never ends"),
+        Halt::Failed(..) => Error::option("extensions", "the result of a claim cannot be claimed"),
     }
 }
 
@@ -570,7 +570,7 @@ fn claim_candidate(
 /// walk enters the node that stands in its place.
 fn owned_walk(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Result<(), Halt> {
     if depth > crate::resolve::WALK_CAP {
-        return Ok(());
+        return pass.chain.too_deep();
     }
     if let Some((core, Value::Object(map), host)) = claim_candidate(node, pass)? {
         let at = pass.chain.len();
@@ -690,21 +690,25 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    /// Claims the nodes at and below `tree`, outer nodes first.
-    fn claim_tree(&mut self, tree: &mut Value) -> Result<(), Halt> {
-        let mut pending = vec![(tree, self.scope.clone())];
-        while let Some((v, scope)) = pending.pop() {
+    /// Claims the nodes at and below `tree`, outer nodes first. `depth` counts
+    /// the objects around it.
+    fn claim_tree(&mut self, tree: &mut Value, depth: usize) -> Result<(), Halt> {
+        let mut pending = vec![(tree, self.scope.clone(), depth)];
+        while let Some((v, scope, depth)) = pending.pop() {
             match v {
                 Value::Array(items) => {
-                    pending.extend(items.iter_mut().rev().map(|v| (v, scope.clone())));
+                    pending.extend(items.iter_mut().rev().map(|v| (v, scope.clone(), depth)));
                 }
                 Value::Object(map) => {
+                    if depth > crate::resolve::WALK_CAP {
+                        self.chain.too_deep()?;
+                    }
                     let scope = included_scope(map, &scope);
                     self.scope.clone_from(&scope);
                     if let Some((next, host)) = self.claim(map)? {
                         let core = std::mem::replace(map, next);
                         if let Some(host) = host
-                            && self.claim_result(map, core, host)?
+                            && self.claim_result(map, core, host, depth)?
                         {
                             continue;
                         }
@@ -713,7 +717,7 @@ impl Pass<'_> {
                     pending.extend(
                         map.iter_mut()
                             .filter(|(key, _)| descends(key, extension))
-                            .map(|(_, child)| (child, scope.clone())),
+                            .map(|(_, child)| (child, scope.clone(), depth + 1)),
                     );
                 }
                 _ => {}
@@ -723,12 +727,13 @@ impl Pass<'_> {
     }
 
     /// Claims the nodes in `made`, the result of a host claim of `core`. False
-    /// if they are claimed without end: `made` is the core node again.
+    /// if they cannot be claimed: `made` is the core node again.
     fn claim_result(
         &mut self,
         made: &mut Map<String, Value>,
         core: Map<String, Value>,
         host: HostClaim,
+        depth: usize,
     ) -> Result<bool, Halt> {
         let at = self.chain.len();
         let scope = self.scope.clone();
@@ -736,7 +741,7 @@ impl Pass<'_> {
             // The order in which `claim_tree` takes the members of a node.
             for (_, child) in made.iter_mut().rev().filter(|(key, _)| descends(key, true)) {
                 self.scope.clone_from(&scope);
-                self.claim_tree(child)?;
+                self.claim_tree(child, depth + 1)?;
             }
             Ok(())
         });
@@ -980,8 +985,8 @@ impl Pass<'_> {
             if self.chain.repeats(map, &source) {
                 return Ok(Attempt::Retained);
             }
-            if self.chain.failed(&m.extension, map, &source)? {
-                self.fail_endless(&m.extension);
+            if let Some(reason) = self.chain.failed(&m.extension, map, &source)? {
+                self.fail_result(&m.extension, reason);
                 return Ok(Attempt::Retained);
             }
         }

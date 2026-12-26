@@ -45,8 +45,8 @@ impl InlineClaims {
             lines: crate::write::ClaimLines::default(),
             chain: super::claim_chain::Chain::default(),
         };
-        // Engine claimers give no result that is claimed without end.
-        let _ = pass.claim_tree(&mut core);
+        // Only the result of a host claim halts a walk.
+        let _ = pass.claim_tree(&mut core, 0);
         core
     }
 }

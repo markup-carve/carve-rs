@@ -228,22 +228,50 @@ fn a_fence_without_the_caption_of_the_claimed_one_is_claimed() {
     }
 }
 
+/// `levels` nested marks around `node`.
+fn nest(levels: usize, mut node: Node) -> Node {
+    for _ in 0..levels {
+        let mut strong = Strong::default();
+        strong.children = vec![node].into();
+        node = Node::Strong(Box::new(strong));
+    }
+    node
+}
+
 #[test]
-fn a_deep_result_ends() {
+fn a_result_deeper_than_a_reader_takes_is_refused() {
     for json in [false, true] {
         for levels in [300, 5_000] {
-            let transform: Transform = Box::new(move |_| {
-                let mut node = text("x");
-                for _ in 0..levels {
-                    let mut strong = Strong::default();
-                    strong.children = vec![node].into();
-                    node = Node::Strong(Box::new(strong));
-                }
-                vec![node]
-            });
+            let transform: Transform = Box::new(move |_| vec![nest(levels, text("x"))]);
             let host = host(vec![("o.x", Form::Inline, "foo", transform)], json);
-            let _ = host.parse_with_diagnostics("a :foo[b]\n", &ParseOptions::default());
+            let parsed = host
+                .parse_with_diagnostics("a :foo[b]\n", &ParseOptions::default())
+                .unwrap();
+            let messages: Vec<_> = parsed.diagnostics.iter().map(|e| &*e.message).collect();
+            assert_eq!(
+                messages,
+                ["Invalid transform of o.x; the core source node was retained"]
+            );
+            assert!(!encode_tree(&parsed.tree).contains("o.x"));
         }
+    }
+}
+
+#[test]
+fn results_in_results_that_nest_too_deep_fail() {
+    for json in [false, true] {
+        let deep: Transform = Box::new(|claim| {
+            let body = format!("{}q", claim.source.body);
+            vec![nest(150, core("foo", vec![text(&body)]))]
+        });
+        let host = host(vec![("o.x", Form::Inline, "foo", deep)], json);
+        assert_eq!(
+            claimed(&host, "a :foo[b]\n"),
+            (
+                "paragraph(a  foo(b))".into(),
+                vec!["The extension o.x transform failed: its result is nested too deep; the core source node was retained".into()]
+            )
+        );
     }
 }
 
@@ -359,18 +387,20 @@ fn the_source_nodes_between_built_nodes_do_not_count() {
 #[test]
 fn a_built_node_with_the_position_of_a_source_node_counts() {
     for json in [false, true] {
-        let wrap: Transform = Box::new(|claim| {
+        let calls = AtomicUsize::new(0);
+        let build: Transform = Box::new(move |claim| {
             let Node::InlineExtension(ext) = claim.node else {
                 return Vec::new();
             };
-            let mut outer = match ext.children.first() {
+            let mut made = match ext.children.first() {
                 Some(Node::InlineExtension(first)) => first.clone(),
                 _ => ext.clone(),
             };
-            outer.children = vec![claim.node.clone()].into();
-            vec![Node::InlineExtension(outer)]
+            let call = calls.fetch_add(1, Ordering::Relaxed);
+            made.children = vec![text(&format!("q{call}"))].into();
+            vec![Node::InlineExtension(made)]
         });
-        let host = host(vec![("o.x", Form::Inline, "foo", wrap)], json);
+        let host = host(vec![("o.x", Form::Inline, "foo", build)], json);
         assert_eq!(
             claimed(&host, "a :foo[:foo[b]]\n"),
             (
@@ -382,29 +412,47 @@ fn a_built_node_with_the_position_of_a_source_node_counts() {
 }
 
 #[test]
+fn claimed_nodes_nested_in_built_ones_end_at_the_depth_of_a_reader() {
+    for json in [false, true] {
+        let wrap: Transform = Box::new(|claim| vec![core("foo", vec![claim.node.clone()])]);
+        let host = host(vec![("o.x", Form::Inline, "foo", wrap)], json);
+        let parsed = host
+            .parse_with_diagnostics("a :foo[b]\n", &ParseOptions::default())
+            .unwrap();
+        let messages: Vec<_> = parsed.diagnostics.iter().map(|e| &*e.message).collect();
+        assert_eq!(
+            messages,
+            ["Invalid transform of o.x; the core source node was retained"]
+        );
+    }
+}
+
+#[test]
 fn nested_endless_claims_call_their_transforms_a_bounded_number_of_times() {
     for json in [false, true] {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let count = Arc::clone(&calls);
-        let endless: Transform = Box::new(move |claim| {
-            count.fetch_add(1, Ordering::Relaxed);
-            let Node::InlineExtension(ext) = claim.node else {
-                return Vec::new();
-            };
-            let mut inner = vec![text("q ")];
-            inner.extend(ext.children.iter().cloned());
-            let mut children = ext.children.to_vec();
-            children.push(core("foo", inner));
-            children
-        });
-        let host = host(vec![("o.x", Form::Inline, "foo", endless)], json);
-        let source = format!("a {}b{}\n", ":foo[".repeat(6), "]".repeat(6));
-        let (tree, _) = claimed(&host, &source);
-        assert_eq!(
-            tree,
-            format!("paragraph(a  {}b{})", "foo(".repeat(6), ")".repeat(6))
-        );
-        assert!(calls.load(Ordering::Relaxed) < 1_000);
+        // The counts of carve-js.
+        for (depth, expected) in [(1, 33), (2, 99)] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let count = Arc::clone(&calls);
+            let endless: Transform = Box::new(move |claim| {
+                count.fetch_add(1, Ordering::Relaxed);
+                let Node::InlineExtension(ext) = claim.node else {
+                    return Vec::new();
+                };
+                let mut inner = vec![text("q ")];
+                inner.extend(ext.children.iter().cloned());
+                let mut children = ext.children.to_vec();
+                children.push(core("foo", inner));
+                children
+            });
+            let host = host(vec![("o.x", Form::Inline, "foo", endless)], json);
+            let source = format!("a {}b{}\n", ":foo[".repeat(depth), "]".repeat(depth));
+            let tree = host
+                .parse(source.as_str(), &ParseOptions::default())
+                .unwrap();
+            assert!(!encode_tree(&tree).contains("o.x"));
+            assert_eq!(calls.load(Ordering::Relaxed), expected);
+        }
     }
 }
 

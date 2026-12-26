@@ -17,8 +17,24 @@ type Node = Map<String, Value>;
 /// Why a claim walk stops early.
 pub(super) enum Halt {
     Error(Error),
-    /// The result of the claim at this place of the chain never ends.
-    Endless(usize),
+    /// The result of the claim at this place of the chain cannot be claimed.
+    Failed(usize, Reason),
+}
+
+/// Why the result of a claim cannot be claimed.
+#[derive(Clone, Copy)]
+pub(super) enum Reason {
+    Endless,
+    TooDeep,
+}
+
+impl Reason {
+    const fn text(self) -> &'static str {
+        match self {
+            Self::Endless => "its result is claimed again without end",
+            Self::TooDeep => "its result is nested too deep",
+        }
+    }
 }
 
 impl From<Error> for Halt {
@@ -47,6 +63,12 @@ struct Link {
     entries: usize,
 }
 
+struct FailedClaim {
+    claim: HostClaim,
+    core: Node,
+    reason: Reason,
+}
+
 /// The host claims whose results hold the node being read, and the failed ones.
 #[derive(Default)]
 pub(super) struct Chain {
@@ -54,7 +76,7 @@ pub(super) struct Chain {
     /// The keys of the claimable source nodes below the outermost claim.
     sources: Option<HashSet<String>>,
     /// Those in the outermost claim, by body: their copies have the same result.
-    failed: HashMap<String, Vec<(HostClaim, Node)>>,
+    failed: HashMap<String, Vec<FailedClaim>>,
 }
 
 impl Chain {
@@ -70,29 +92,44 @@ impl Chain {
             .any(|link| same_claim(&link.claim.source, &link.core, source, core))
     }
 
-    /// Whether the claim is known to fail. Fails a claim around it if a
+    /// Why the claim is known to fail, if it is. Fails a claim around it if a
     /// transform built the node.
     pub(super) fn failed(
         &mut self,
         extension: &str,
         core: &Node,
         source: &Value,
-    ) -> Result<bool, Halt> {
+    ) -> Result<Option<Reason>, Halt> {
         let Some(last) = self.links.len().checked_sub(1) else {
-            return Ok(false);
+            return Ok(None);
         };
-        let known = self.failed.get(body(source)).is_some_and(|claims| {
-            claims.iter().any(|(claim, node)| {
-                claim.extension == extension && same_claim(&claim.source, node, source, core)
+        let known = self.failed.get(body(source)).and_then(|claims| {
+            claims.iter().find(|failed| {
+                failed.claim.extension == extension
+                    && same_claim(&failed.claim.source, &failed.core, source, core)
             })
         });
-        if known {
-            self.settle();
-            if !self.is_source(core) {
-                return Err(Halt::Endless(self.source_at(last)));
-            }
+        let Some(reason) = known.map(|failed| failed.reason) else {
+            return Ok(None);
+        };
+        self.settle();
+        if !self.is_source(core) {
+            return Err(Halt::Failed(self.source_at(last), reason));
         }
-        Ok(known)
+        Ok(Some(reason))
+    }
+
+    /// Ends the walk at its depth cap. Fails a claim whose result holds the
+    /// results of claims of built nodes; a deep source keeps its core nodes.
+    pub(super) fn too_deep(&mut self) -> Result<(), Halt> {
+        let Some(last) = self.links.len().checked_sub(1) else {
+            return Ok(());
+        };
+        self.settle();
+        if self.links.last().is_some_and(|link| link.built == 0) {
+            return Ok(());
+        }
+        Err(Halt::Failed(self.source_at(last), Reason::TooDeep))
     }
 
     fn push(&mut self, link: Link) -> Result<(), Halt> {
@@ -114,7 +151,7 @@ impl Chain {
         if self.links.last().is_none_or(|link| link.built < MAX_BUILT) {
             return Ok(());
         }
-        Err(Halt::Endless(self.source_at(at)))
+        Err(Halt::Failed(self.source_at(at), Reason::Endless))
     }
 
     /// The last claim up to `at` whose node stands in the source.
@@ -183,7 +220,7 @@ impl Pass<'_> {
     }
 
     /// Takes the claim at `at` off the chain once its result is read. Gives
-    /// the core node back if the result never ends, which is reported.
+    /// the core node back if the result cannot be claimed, which is reported.
     pub(super) fn leave(
         &mut self,
         at: usize,
@@ -192,26 +229,31 @@ impl Pass<'_> {
         self.chain.links.truncate(at + 1);
         let link = self.chain.links.pop();
         match (read, link) {
-            (Err(Halt::Endless(endless)), Some(link)) if endless == at => {
+            (Err(Halt::Failed(failed, reason)), Some(link)) if failed == at => {
                 self.entries.truncate(link.entries);
                 self.used.truncate(link.claim.used);
-                self.fail_endless(&link.claim.extension);
+                self.fail_result(&link.claim.extension, reason);
                 self.chain
                     .failed
                     .entry(body(&link.claim.source).to_owned())
                     .or_default()
-                    .push((link.claim, link.core.clone()));
+                    .push(FailedClaim {
+                        claim: link.claim,
+                        core: link.core.clone(),
+                        reason,
+                    });
                 Ok(Some(link.core))
             }
             (read, _) => read.map(|()| None),
         }
     }
 
-    pub(super) fn fail_endless(&mut self, extension: &str) {
+    pub(super) fn fail_result(&mut self, extension: &str, reason: Reason) {
         self.fail(
             "extension-transform-failed",
             &format!(
-                "The extension {extension} transform failed: its result is claimed again without end; the core source node was retained"
+                "The extension {extension} transform failed: {}; the core source node was retained",
+                reason.text()
             ),
         );
     }
