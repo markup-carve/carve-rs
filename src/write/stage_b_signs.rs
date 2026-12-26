@@ -163,7 +163,7 @@ fn escaped_form<'t>(
             break;
         }
         if left == 0 || !add_requested(w, group, &check, round.last) {
-            report_losses(w, group, &check, &check, &check, round.last, reported);
+            report_losses(w, (doc, group), &check, &check, round.last, reported);
             narrow_losses(w, group, reported);
             break;
         }

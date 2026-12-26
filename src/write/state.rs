@@ -354,6 +354,8 @@ pub struct Writer<'t> {
     pub spelling_ids: AddrSet<usize>,
     /// The node ids of the last group saved or restored.
     pub group_ids: std::cell::RefCell<GroupIds>,
+    /// The ids below the document, once a group asked for them.
+    pub document_ids: Option<AddrSet<usize>>,
     /// C2-W-088: the source the tree was read from, for the authored-block fallback; `None` without one.
     pub authored: Option<String>,
     /// C2-W-088: the leaf blocks written with their authored content while that fallback tries them.
@@ -518,6 +520,7 @@ impl<'t> Writer<'t> {
             inline_spellings: None,
             spelling_ids: AddrSet::default(),
             group_ids: std::cell::RefCell::default(),
+            document_ids: None,
             authored: None,
             authored_leaves: AuthoredLeaves::default(),
             settlement: Settlement::default(),
