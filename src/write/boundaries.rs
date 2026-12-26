@@ -248,6 +248,14 @@ impl Boundaries {
         self.0.keys().copied()
     }
 
+    /// Puts `selected` in place of the entries of `nodes`.
+    pub(super) fn replace_below(&mut self, nodes: &[usize], selected: Self) {
+        for node in nodes {
+            self.0.remove(node);
+        }
+        self.0.extend(selected.0);
+    }
+
     pub(super) fn record_left_out(&mut self, n: V<'_>) {
         let edge = Recorded::Inline(Boundary::of(""));
         self.0.insert(node::id(n), edge);

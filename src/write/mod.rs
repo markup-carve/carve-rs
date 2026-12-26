@@ -41,6 +41,7 @@ mod note_pairs;
 mod pairs;
 mod reference_href;
 mod scope;
+mod selected_edges;
 mod smart;
 mod snippet_lines;
 mod spans;

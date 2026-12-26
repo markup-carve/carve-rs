@@ -105,3 +105,24 @@ fn texts_behind_a_hard_break_inside_a_node_take_their_escapes() {
     assert_eq!(source, "| \\%\\%:kbd[x{/\\ \\^\\[n\\]/}] |\n");
     assert_eq!(reports.len(), 1);
 }
+
+/// carve-rs#6339, C2-W-117: the comment takes `^[n]` and `q`. The report of joined texts read the edges of a spelling
+/// that a later round had rejected.
+#[test]
+fn joined_texts_are_read_from_the_edges_of_the_selected_spelling() {
+    let comment = json!({ "type": "comment", "form": "line", "value": "c" });
+    let broken = mark("emphasis", &[comment, json!({ "type": "soft_break" })]);
+    let content = [text("%% z"), broken, text("^[n]"), text("q")];
+    let description = |content: &[Value]| json!({ "type": "definition_description", "children": [table(&json!([]), content)] });
+    let list = json!({ "type": "definition_list", "children": [description(&[text("_u_")]), description(&content)] });
+    let (source, reports) = write(&[list]);
+    assert_eq!(source, ": | \\_u_ |\n: | \\%% z{/ %% c /}^[n]q |\n");
+    let cell =
+        "/children/0/children/1/children/0/children/0/children/0/children/0/children/0/children";
+    for at in [2, 3] {
+        assert!(
+            reports.contains(&format!("{cell}/{at}/value")),
+            "{reports:?}"
+        );
+    }
+}
