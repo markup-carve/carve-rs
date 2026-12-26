@@ -259,22 +259,20 @@ fn align<'a>(
     can_pair: CanPair,
 ) -> Vec<Step<'a>> {
     let (old, next): (Vec<_>, Vec<_>) = (old.into_iter().collect(), next.into_iter().collect());
-    let old_keys = old.iter().copied().map(Authored).collect::<Vec<_>>();
-    let next_keys = next.iter().copied().map(Authored).collect::<Vec<_>>();
+    let old_keys = old.iter().copied().map(Authored::new).collect::<Vec<_>>();
+    let next_keys = next.iter().copied().map(Authored::new).collect::<Vec<_>>();
     let found = if old.len().saturating_mul(next.len()) <= 4_096
         || lcs::middle_pairs(&old_keys, &next_keys) <= 4_096
     {
         lcs::align(&old_keys, &next_keys)
     } else {
-        let old_hashes = old
+        let old_hashes = old_keys
             .iter()
-            .copied()
-            .map(compare::authored_fingerprint)
+            .map(Authored::fingerprint)
             .collect::<Vec<_>>();
-        let next_hashes = next
+        let next_hashes = next_keys
             .iter()
-            .copied()
-            .map(compare::authored_fingerprint)
+            .map(Authored::fingerprint)
             .collect::<Vec<_>>();
         lcs::align_unique(&old_keys, &next_keys, &old_hashes, &next_hashes)
             .unwrap_or_else(|| lcs::align(&old_keys, &next_keys))

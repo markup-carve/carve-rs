@@ -3,6 +3,7 @@
 
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
 use crate::view::JsonTree;
+use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
@@ -114,10 +115,31 @@ fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> 
     a == b
 }
 
-pub(super) struct Authored<'a>(pub(super) &'a Value);
+/// A node as a key of the alignment, which compares it with many others: from its second difference on, by fingerprint.
+pub(super) struct Authored<'a> {
+    node: &'a Value,
+    differed: Cell<bool>,
+    fingerprint: OnceCell<u64>,
+}
 
-/// A prefilter for exact authored equality. Collisions fall back to the ordinary LCS.
-pub(super) fn authored_fingerprint<T: JsonTree>(node: &T) -> u64 {
+impl<'a> Authored<'a> {
+    pub(super) fn new(node: &'a Value) -> Self {
+        Self {
+            node,
+            differed: Cell::new(false),
+            fingerprint: OnceCell::new(),
+        }
+    }
+
+    pub(super) fn fingerprint(&self) -> u64 {
+        *self
+            .fingerprint
+            .get_or_init(|| authored_fingerprint(self.node))
+    }
+}
+
+/// Equal for equal nodes. Nodes with the same one are still compared.
+fn authored_fingerprint<T: JsonTree>(node: &T) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     hash_authored(node, &mut hasher);
     hasher.finish()
@@ -167,7 +189,17 @@ fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher) {
 
 impl PartialEq for Authored<'_> {
     fn eq(&self, other: &Self) -> bool {
-        compared_equal(self.0, other.0, Compared::Authored)
+        if (self.differed.get() || other.differed.get())
+            && self.fingerprint() != other.fingerprint()
+        {
+            return false;
+        }
+        let same = compared_equal(self.node, other.node, Compared::Authored);
+        if !same {
+            self.differed.set(true);
+            other.differed.set(true);
+        }
+        same
     }
 }
 
