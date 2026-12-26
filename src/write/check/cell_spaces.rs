@@ -44,18 +44,21 @@ fn is_space(w: &Writer<'_>, c: &Check<'_>, es: &[N<'_>], at: usize) -> bool {
         && (c.flags & IN_CELL != 0 || c.places.is_some() && w.is_lost(*node))
 }
 
-/// C2-W-117: a row of a cell drops the blanks at its start, so behind the space of a soft break there the comparison
-/// goes on with the first character that the parse holds. Reports the texts that lose blanks of their own.
+/// C2-W-117: a row of a cell drops the blanks at its start, so the comparison goes on with the first character that the
+/// parse holds. Only the blanks that [`super::super::cell_rows::lose_leading_blanks`] reported are passed.
 pub(super) fn skip_row_start<'t>(
     w: &Writer<'t>,
-    c: &mut Check<'t>,
+    c: &Check<'t>,
     es: &[N<'t>],
     as_: Arr<'_>,
     at: &mut Cursor,
 ) {
     let before = at.i.checked_sub(1).and_then(|before| es.get(before));
     let starts_row = before.is_none_or(|node| kind(*node) == NodeKind::HardBreak);
-    let is_space = |node: &N<'t>| w.lost_content.get(&id(*node)) == Some(&NodeKind::SoftBreak);
+    let is_lost = |node: N<'t>| {
+        w.lost_content.get(&id(node)) == Some(&NodeKind::SoftBreak)
+            || w.sp.lost.contains_place(id(node), Some("value"))
+    };
     if (at.vi, at.aj) != (0, 0) || !starts_row || c.flags & IN_CELL == 0 {
         return;
     }
@@ -64,30 +67,24 @@ pub(super) fn skip_row_start<'t>(
     if first.is_some_and(|node| text(node).starts_with([' ', '\t'])) {
         return;
     }
-    let (mut i, mut vi, mut spaces) = (at.i, 0, false);
+    let (mut i, mut vi) = (at.i, 0);
     while let Some(node) = es.get(i) {
         if kind(*node) != NodeKind::Text || attrs(*node).is_some() {
             break;
         }
         let kept = text(*node).trim_start_matches([' ', '\t']);
-        vi = text(*node).len() - kept.len();
-        if !kept.is_empty() {
+        if kept.len() < text(*node).len() && !is_lost(*node) {
             break;
         }
-        spaces |= is_space(node);
-        vi = 0;
+        if !kept.is_empty() {
+            vi = text(*node).len() - kept.len();
+            break;
+        }
         i += 1;
     }
-    if !spaces || i == es.len() {
-        return;
+    if i < es.len() {
+        (at.i, at.vi) = (i, vi);
     }
-    let skipped = es.get(at.i..i + usize::from(vi > 0)).unwrap_or_default();
-    for node in skipped.iter().filter(|node| !is_space(node)) {
-        if !text(*node).is_empty() && !w.sp.lost.contains_place(id(*node), Some("value")) {
-            c.losses.push((*node, Some("value".into())));
-        }
-    }
-    (at.i, at.vi) = (i, vi);
 }
 
 /// C2-W-059: a line comment of a cell takes the rest of its row, up to the backslash of the next hard break, and that

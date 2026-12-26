@@ -184,7 +184,8 @@ pub(super) fn lose_soft_breaks(w: &mut Writer<'_>, cell: N<'_>, content: &str) -
     lost
 }
 
-/// C2-W-117: reports each text of `cell` whose leading spaces end up as the padding of a continuation row.
+/// C2-W-117: reports each text of `cell` whose leading spaces end up as the padding of a continuation row, or of the first
+/// row behind the space of a soft break.
 pub(super) fn lose_leading_blanks(w: &mut Writer<'_>, cell: N<'_>) {
     let mut nodes = Vec::new();
     row_nodes(
@@ -192,15 +193,18 @@ pub(super) fn lose_leading_blanks(w: &mut Writer<'_>, cell: N<'_>) {
         &mut nodes,
     );
     let mut before = None;
-    let mut ends_row = false;
+    let mut starts_row = nodes.first().map(|node| kind(*node)) == Some(NodeKind::SoftBreak);
     for node in nodes {
-        if ends_row
-            && let Some(first) = first_leaf(node)
-            && text(first).starts_with([' ', '\t'])
-        {
+        let first = first_leaf(node).filter(|_| starts_row);
+        if let Some(first) = first.filter(|first| text(*first).starts_with([' ', '\t'])) {
             lose_at(w, first, Some("value"), Some(0));
         }
-        ends_row = kind(node) == NodeKind::HardBreak && !before.is_some_and(ends_in_backslash);
+        let is_blank = first.is_some_and(|first| text(first).trim_matches([' ', '\t']).is_empty());
+        starts_row = match kind(node) {
+            NodeKind::HardBreak => !before.is_some_and(ends_in_backslash),
+            NodeKind::SoftBreak => starts_row,
+            _ => is_blank,
+        };
         before = Some(node);
     }
 }

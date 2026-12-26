@@ -426,7 +426,7 @@ fn written_cell<'t>(
     let mut parts: Vec<String> = content.split('\n').map(str::to_string).collect();
     let recorded = recorded_places(w, (row, cell), &mut parts, soft);
     let count = parts.len();
-    if count > 1 {
+    if soft || count > 1 {
         lose_leading_blanks(w, cell);
     }
     let is_recorded = recorded.is_some();
