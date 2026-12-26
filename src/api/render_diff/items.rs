@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 #[allow(clippy::expect_used)]
-fn fixed(pattern: &str) -> regex::Regex {
+pub(super) fn fixed(pattern: &str) -> regex::Regex {
     regex::Regex::new(pattern).expect("fixed regex")
 }
 
@@ -93,22 +93,6 @@ fn only_child(list: &Value, item: &Value) -> Value {
         })
         .collect();
     Value::Object(one)
-}
-
-fn item_text(node: &Value) -> Option<&[Value]> {
-    let first = children(node).first()?;
-    (kind(first) == "paragraph").then(|| children(first))
-}
-
-fn definition_inlines(node: &Value) -> Option<&[Value]> {
-    match kind(node) {
-        "definition_term" => Some(children(node)),
-        "definition_description" => match children(node) {
-            [only] if kind(only) == "paragraph" => Some(children(only)),
-            _ => None,
-        },
-        _ => None,
-    }
 }
 
 fn is_task(item: &Value) -> bool {
@@ -210,17 +194,9 @@ impl Diff<'_> {
             (Kind::Same, _, Some(next)) => self.list_item(b, next, Source::Next),
             (Kind::Pair, Some(old), Some(next)) => {
                 let html = self.list_item(b, next, Source::Next)?;
-                match (item_text(old), item_text(next)) {
-                    (Some(left), Some(right))
-                        if children(old).len() == 1 && children(next).len() == 1 =>
-                    {
-                        Ok(replace_item_text(
-                            &html,
-                            &self.inlines(left, right)?,
-                            is_task(next),
-                        ))
-                    }
-                    _ => self.nested_blocks(children(old), children(next), is_task(next), &html),
+                match self.lone_text(children(old), children(next))? {
+                    Some(text) => Ok(replace_item_text(&html, &text, is_task(next))),
+                    None => self.nested_blocks(children(old), children(next), is_task(next), &html),
                 }
             }
             _ => Ok(String::new()),
@@ -443,12 +419,23 @@ impl Diff<'_> {
         next: &Value,
     ) -> Result<Vec<String>, Error> {
         let next_html = self.definition_element(b, next, Source::Next)?;
-        if let (Some(left), Some(right)) = (definition_inlines(old), definition_inlines(next))
-            && !ANY_PARAGRAPH.is_match(&next_html)
-        {
-            return Ok(vec![with_inside(&next_html, &self.inlines(left, right)?)]);
+        let (terms, descriptions) = (
+            kind(old) == "definition_term" && kind(next) == "definition_term",
+            kind(old) == "definition_description" && kind(next) == "definition_description",
+        );
+        let text = if ANY_PARAGRAPH.is_match(&next_html) {
+            None
+        } else if terms {
+            Some(self.inlines(children(old), children(next))?)
+        } else if descriptions {
+            self.lone_text(children(old), children(next))?
+        } else {
+            None
+        };
+        if let Some(text) = text {
+            return Ok(vec![with_inside(&next_html, &text)]);
         }
-        if kind(old) == "definition_description" && kind(next) == "definition_description" {
+        if descriptions {
             return Ok(vec![self.nested_blocks(
                 children(old),
                 children(next),
