@@ -298,7 +298,8 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             return false;
         }
         let read = self.round.last;
-        report_losses(self.w, self.group, bare, bare, bare, read, self.reported);
+        let at = (self.doc, self.group);
+        report_losses(self.w, at, bare, bare, read, self.reported);
         true
     }
 
@@ -408,8 +409,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             let read = self.round.last;
             report_losses(
                 self.w,
-                self.group,
-                verified,
+                (self.doc, self.group),
                 verified,
                 verified,
                 read,
@@ -439,10 +439,9 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         }
         report_losses(
             self.w,
-            self.group,
+            (self.doc, self.group),
             bare,
             verified,
-            &fallback,
             self.round.last,
             self.reported,
         );

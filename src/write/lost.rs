@@ -1,5 +1,7 @@
 //! The nodes the writer reported a loss for, each with the places of its reports (C2-W-011, C2-W-117).
 
+use super::node::{N, for_each_slot, id};
+use super::state::Writer;
 use crate::hash::AddrMap;
 
 /// Where the losses of one node were reported: `None` at the node itself, or at a field it has.
@@ -8,6 +10,36 @@ pub type Places = Vec<Option<Box<str>>>;
 /// The lost nodes by id. A place is reported once; two places of one node are two losses.
 #[derive(Clone, Debug, Default)]
 pub struct LostNodes(pub AddrMap<usize, Places>);
+
+/// The losses and lost keys of `owner` and of the nodes at and below `nodes`: a trial write reads no others, and a
+/// copy of the document's would cost the losses so far for each trial.
+pub fn losses_below<'t>(
+    w: &Writer<'t>,
+    nodes: &[N<'t>],
+    owner: Option<N<'t>>,
+) -> (LostNodes, AddrMap<usize, Vec<String>>) {
+    let (mut lost, mut lost_keys) = (LostNodes::default(), AddrMap::default());
+    if w.sp.lost.is_empty() && w.sp.lost_keys.is_empty() {
+        return (lost, lost_keys);
+    }
+    let mut copy = |node: N<'t>| {
+        if let Some(places) = w.sp.lost.0.get(&id(node)) {
+            lost.0.insert(id(node), places.clone());
+        }
+        if let Some(keys) = w.sp.lost_keys.get(&id(node)) {
+            lost_keys.insert(id(node), keys.clone());
+        }
+    };
+    if let Some(owner) = owner {
+        copy(owner);
+    }
+    let mut pending = nodes.to_vec();
+    while let Some(node) = pending.pop() {
+        copy(node);
+        for_each_slot(node, false, &mut |below, _, _| pending.extend(below.iter()));
+    }
+    (lost, lost_keys)
+}
 
 impl LostNodes {
     pub fn is_empty(&self) -> bool {

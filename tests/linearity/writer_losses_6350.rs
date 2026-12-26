@@ -1,0 +1,97 @@
+//! The writer does the same work for each block that loses content, however many stand in the document. The tests
+//! count allocated bytes instead of time.
+
+use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
+use serde_json::{Value, json};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+struct Counting;
+
+thread_local! {
+    static BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
+fn count(size: usize) {
+    let _ = BYTES.try_with(|bytes| bytes.set(bytes.get() + size));
+}
+
+// SAFETY: every call goes to the system allocator unchanged.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        count(size);
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// The bytes that a write of `blocks` allocates, and its source and the paths of its losses.
+fn write(blocks: &[Value]) -> Result<(usize, String, Vec<String>), Error> {
+    let tree = json!({"type": "document", "astVersion": "3.0", "children": blocks});
+    let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
+    let carve = Carve::new();
+    let before = BYTES.get();
+    let written = carve.write_with_diagnostics(&tree, &WriteOptions::default())?;
+    let bytes = BYTES.get() - before;
+    let losses = written.diagnostics.iter();
+    let losses = losses.map(|loss| format!("{} {}", loss.code, loss.path.as_deref().unwrap_or("")));
+    Ok((bytes, written.source, losses.collect()))
+}
+
+fn paragraph(first: &Value) -> Value {
+    json!({"type": "paragraph", "children": [first, {"type": "text", "value": " *x* yy"}]})
+}
+
+fn raw() -> Value {
+    json!({"type": "raw_inline", "format": "html", "value": "a\n\nb"})
+}
+
+/// Twice the blocks may allocate at most 2.1 times the bytes.
+fn assert_linear(block: &Value) -> Result<(), Error> {
+    let bytes = |count: usize| write(&vec![block.clone(); count]).map(|written| written.0);
+    let (short, long) = (bytes(300)?, bytes(600)?);
+    assert!(
+        long * 10 <= short * 21,
+        "{block}: {short} and {long} bytes for twice the blocks"
+    );
+    Ok(())
+}
+
+#[test]
+fn paragraphs_that_read_back_as_two_blocks() -> Result<(), Error> {
+    let math = json!({"type": "math", "display": false, "value": "a\n\nb"});
+    let text = json!({"type": "text", "value": "a\n\nb"});
+    for first in [raw(), math, text] {
+        assert_linear(&paragraph(&first))?;
+    }
+    Ok(())
+}
+
+/// A trial write of one block copies no losses of the blocks before it.
+#[test]
+fn trials_after_other_losses() -> Result<(), Error> {
+    let text = json!({"type": "text", "value": "p"});
+    let link = json!({"type": "link", "href": "u\nv", "children": [text]});
+    assert_linear(&paragraph(&link))?;
+    assert_linear(&json!({"type": "leaf_extension", "name": "toc", "children": [link]}))
+}
+
+#[test]
+fn each_raw_inline_over_a_blank_line_is_reported() -> Result<(), Error> {
+    let (_, source, losses) = write(&vec![paragraph(&raw()); 3])?;
+    assert_eq!(source, ["`a\n\nb`{=html} \\*x* yy\n"; 3].join("\n"));
+    let paths = (0..3).map(|at| format!("structure-unspellable /children/{at}/children/0"));
+    assert_eq!(losses, paths.collect::<Vec<_>>());
+    Ok(())
+}

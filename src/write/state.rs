@@ -120,6 +120,8 @@ pub struct ContentMemo {
     pub kinds: AddrMap<usize, u8>,
     /// C2-W-081: whether each hard-break div holds a soft break.
     pub soft_break_divs: std::cell::RefCell<AddrMap<usize, bool>>,
+    /// The ids below the document, once a group asked for them.
+    pub document: Option<AddrSet<usize>>,
 }
 
 /// The spelling of a typed-opener paragraph below a list, footnote or description list.

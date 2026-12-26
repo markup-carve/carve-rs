@@ -63,7 +63,7 @@ pub(super) fn repair_opened_line<'t>(
     }
     let line_escapes = &proposed.unwrap_or(c).line_escapes;
     // The line's own spelling only, as the probes of C2-W-125 take it: a copy of the document's would cost its size.
-    let mut sp = probe_spelling(w, line);
+    let mut sp = probe_spelling(w, line, owner);
     let mut escaped = false;
     for &node in line.iter().filter(|n| kind(**n) == NodeKind::Text) {
         for &(_, at) in line_escapes.iter().filter(|(n, _)| *n == id(node)) {
