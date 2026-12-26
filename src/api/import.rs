@@ -349,15 +349,19 @@ impl super::Carve {
         )
     }
 
-    fn write_import(&self, imported: &mut Built) -> (super::WriterResult, crate::write::JsonFacts) {
-        // The importer already owns the checked JSON value. The writer reads it
-        // directly; the public tree builds its wire form only when requested.
-        let settings = crate::write::Settings {
+    fn import_settings(&self) -> crate::write::Settings {
+        crate::write::Settings {
             extensions: super::extensions::claimed_names(
                 self.standard.tabs.then_some("carve.tabs").into_iter(),
             ),
             ..crate::write::Settings::default()
-        };
+        }
+    }
+
+    fn write_import(&self, imported: &mut Built) -> (super::WriterResult, crate::write::JsonFacts) {
+        // The importer already owns the checked JSON value. The writer reads it
+        // directly; the public tree builds its wire form only when requested.
+        let settings = self.import_settings();
         imported.tree.prepare_projection();
         let facts = imported
             .facts
@@ -401,6 +405,8 @@ impl super::Carve {
                 let doc = crate::view::V::Doc(&doc);
                 written.output =
                     crate::write::without_live_text(doc, written.output, &written.diagnostics);
+                written =
+                    super::CarveWriter::without_stray_code(&tree, &self.import_options(), written);
             }
             diagnostics.extend(written.diagnostics);
             let entries = if assessed.is_empty() {
@@ -420,6 +426,7 @@ impl super::Carve {
             let doc = crate::view::V::Imp(&imported.tree);
             written.output =
                 crate::write::without_live_text(doc, written.output, &written.diagnostics);
+            written = self.without_stray_code(&imported.tree, written);
             diagnostics.extend(written.diagnostics);
             let entries = super::hub::assess::finish(
                 assessed,
@@ -448,13 +455,39 @@ impl super::Carve {
         tree: &Tree,
         written: super::WriterResult,
     ) -> super::WriterResult {
+        super::CarveWriter::repair_code(tree, &self.import_options(), written)
+    }
+
+    /// The options of a second write of an import.
+    fn import_options(&self) -> super::WriteOptions {
         let mut options = super::WriteOptions::default();
         if self.standard.tabs {
             options
                 .extensions
                 .push(super::StandardExtension::Tabs.into());
         }
-        super::CarveWriter::repair_code(tree, &options, written)
+        options
+    }
+
+    /// `written`, the write of `tree`, without the code spans that two backticks of its texts form.
+    fn without_stray_code(
+        &self,
+        tree: &crate::shared_value::Value,
+        written: super::WriterResult,
+    ) -> super::WriterResult {
+        if written.diagnostics.is_empty() {
+            return written;
+        }
+        let first = (written.output, written.diagnostics);
+        let (output, diagnostics) =
+            crate::write::without_stray_code(crate::view::V::Imp(tree), first, |escaped| {
+                Some(escaped.write_json(tree.to_json(), &self.import_settings()))
+            });
+        super::WriterResult {
+            output,
+            diagnostics,
+            ..written
+        }
     }
 
     fn finish_import(

@@ -7,15 +7,21 @@ pub(crate) struct Standard;
 
 impl CanonicalSpeller for Standard {
     fn template_blocks(&self, nodes: &[&Node<'_>]) -> CanonicalSpelling {
-        let mut children: Vec<serde_json::Value> = nodes
-            .iter()
-            .filter_map(|node| serde_json::to_value(node).ok())
-            .collect();
-        plain_abbreviations(&mut children);
-        let doc =
-            serde_json::json!({"type": "document", "astVersion": "3.0", "children": children});
-        let (source, entries) = crate::write::write_value(&doc, &crate::write::Settings::default());
-        let source = crate::write::without_live_text(crate::view::V::Json(&doc), source, &entries);
+        let document = || {
+            let encoded = nodes.iter().map(serde_json::to_value);
+            let mut children: Vec<_> = encoded.filter_map(Result::ok).collect();
+            plain_abbreviations(&mut children);
+            serde_json::json!({"type": "document", "astVersion": "3.0", "children": children})
+        };
+        let doc = document();
+        let settings = crate::write::Settings::default();
+        let (source, entries) = crate::write::write_value(&doc, &settings);
+        let view = crate::view::V::Json(&doc);
+        let source = crate::write::without_live_text(view, source, &entries);
+        let first = (source, entries);
+        let (source, entries) = crate::write::without_stray_code(view, first, |escaped| {
+            Some(escaped.write_json(document(), &settings))
+        });
         let losses = entries
             .into_iter()
             .filter_map(|entry| {
@@ -53,7 +59,7 @@ fn plain_abbreviations(nodes: &mut Vec<serde_json::Value>) {
         }
     }
     let plain = |v: &Value| v["type"] == "text" && v.as_object().is_some_and(|m| m.len() == 2);
-    let mut joined: Vec<Value> = Vec::with_capacity(nodes.len());
+    let mut joined = Vec::with_capacity(nodes.len());
     for node in nodes.drain(..) {
         if let Some(last) = joined.last_mut()
             && plain(last)
