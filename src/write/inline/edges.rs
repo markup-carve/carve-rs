@@ -410,6 +410,8 @@ pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool 
     let nodes = children(node);
     edges.first_content(nodes).is_some_and(|n| {
         matches!(kind(n), NodeKind::SoftBreak | NodeKind::NonBreakingSpace)
+            // A break that no row can start behind is written as an escaped space.
+            || edges.writer.sources.held_breaks.contains(&id(n))
             || bare_text(n).is_some_and(|v| opening_space(v) || v.starts_with(mark))
     }) || edges.edge(nodes, Side::End).is_some_and(|n| {
         matches!(

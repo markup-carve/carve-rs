@@ -291,19 +291,29 @@ impl Writer for CarveWriter {
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
         let first = Self::write_base(tree, opts)?;
         let repaired = Self::repair_code(tree, opts, first);
-        let mut written = Self::name_independent_losses(tree, opts, repaired);
-        if !written.diagnostics.is_empty() {
-            let arena = crate::Arena::new();
-            let doc = tree.document().in_arena(&arena);
-            let doc = crate::view::V::Doc(&doc);
-            written.output =
-                crate::write::without_live_text(doc, written.output, &written.diagnostics);
+        let named = Self::name_independent_losses(tree, opts, repaired);
+        if named.diagnostics.is_empty() {
+            return Ok(named);
         }
-        Ok(written)
+        Ok(Self::finish(tree, &Self::settings(opts), named))
     }
 }
 
 impl CarveWriter {
+    /// `written` with what a loss kept from reading back as `tree`: the rows of its tables, and its texts.
+    pub(super) fn finish(
+        tree: &Tree,
+        settings: &crate::write::Settings,
+        mut written: WriterResult,
+    ) -> WriterResult {
+        let arena = crate::Arena::new();
+        let doc = tree.document().in_arena(&arena);
+        let doc = crate::view::V::Doc(&doc);
+        (written.output, written.diagnostics) =
+            crate::write::finish_losses(doc, settings, written.output, written.diagnostics);
+        written
+    }
+
     /// C2-W-124: `written` with the losses beside a verbatim span that no source holds at their own places.
     fn name_independent_losses(
         tree: &Tree,
@@ -378,9 +388,8 @@ impl CarveWriter {
         )
     }
 
-    fn write_base(tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
-        check_extensions(&opts.extensions)?;
-        let settings = crate::write::Settings {
+    fn settings(opts: &WriteOptions) -> crate::write::Settings {
+        crate::write::Settings {
             align_tables: opts.align_tables,
             extensions: super::extensions::claimed_names(
                 opts.extensions.iter().map(super::WriterExtension::as_str),
@@ -393,7 +402,12 @@ impl CarveWriter {
             text_at: false,
             origin: crate::write::Origin::Supplied,
         }
-        .with_layout(opts.layout.as_ref().map(super::SourceLayout::as_value));
+        .with_layout(opts.layout.as_ref().map(super::SourceLayout::as_value))
+    }
+
+    fn write_base(tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
+        check_extensions(&opts.extensions)?;
+        let settings = Self::settings(opts);
         // A tree from this engine's parse is already normalized. Its typed
         // view needs no JSON wire copy or scan of normalization facts.
         if tree.is_core_parse() && settings.layout.is_none() && opts.extensions.is_empty() {
