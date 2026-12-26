@@ -388,19 +388,8 @@ fn collect_html_ids(
         let html = crate::api::render_tree(tree, &crate::api::RenderOptions::default())
             .map_err(|e| e.to_string())?;
         let file_ids = html_ids(html);
-        let mut file_aliases = HashMap::new();
-        for id in &file_ids {
-            file_aliases
-                .entry(id.to_lowercase())
-                .and_modify(|old: &mut Option<String>| {
-                    if old.as_ref() != Some(id) {
-                        *old = None;
-                    }
-                })
-                .or_insert(Some(id.clone()));
-        }
         ids.insert(output.to_owned(), file_ids);
-        aliases.insert(output.to_owned(), file_aliases);
+        aliases.insert(output.to_owned(), crate::api::heading_aliases(tree));
     }
     Ok((ids, aliases))
 }

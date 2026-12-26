@@ -113,10 +113,7 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     let arena = crate::Arena::new();
     let mut resolved = tree.document().in_arena(&arena);
     crate::resolve::resolve(&mut resolved, &RenderOptions::default(), &arena);
-    let mut aliases = HashMap::new();
-    for node in &*resolved.children {
-        collect_headings(node, &mut aliases, 0);
-    }
+    let aliases = aliases_of(&resolved);
     let results = stamp.then(|| resolved_value(&resolved));
     let diagnostics = if sites.links.is_empty() {
         Vec::new()
@@ -418,6 +415,24 @@ fn simple_heading_text(map: &Map) -> Option<String> {
         text.push_str(child.get("value")?.as_str()?);
     }
     Some(text)
+}
+
+/// The one heading id by its lower case; none where several differ in case only.
+fn aliases_of(resolved: &crate::ast::Document<'_>) -> HashMap<String, Option<String>> {
+    let mut aliases = HashMap::new();
+    for node in &*resolved.children {
+        collect_headings(node, &mut aliases, 0);
+    }
+    aliases
+}
+
+/// The heading ids of an imported tree that a case-only fragment may stand for (carve#3323).
+#[cfg(feature = "fs")]
+pub(crate) fn heading_aliases(tree: &Tree) -> HashMap<String, Option<String>> {
+    let arena = crate::Arena::new();
+    let mut resolved = tree.document().in_arena(&arena);
+    crate::resolve::resolve(&mut resolved, &RenderOptions::default(), &arena);
+    aliases_of(&resolved)
 }
 
 fn collect_headings(
