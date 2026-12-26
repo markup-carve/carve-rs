@@ -158,7 +158,9 @@ fn each_note_of_the_document_has_a_label_of_its_own() {
     for (name, source, expected) in cases {
         let written = export(Target::Markdown, source);
         assert_eq!(written.output, expected, "{name}");
-        assert_eq!(written.diagnostics.len(), 0, "{name}");
+        // Only the title of the list table is reported, as a flattened caption.
+        let titles = source.matches("list-table \"").count();
+        assert_eq!(written.diagnostics.len(), titles, "{name}");
     }
 }
 
