@@ -613,6 +613,7 @@ fn hub_diagnostics(
         let mut djot = sink.djot_notes.losses(&read);
         djot.extend(sink.djot_unresolved_losses.iter().cloned());
         djot.extend(sink.djot_whitespace_losses.iter().cloned());
+        djot.extend(sink.djot_marker_losses.iter().cloned());
         line_ends.map(&mut djot);
         diagnostics.extend(djot);
     }

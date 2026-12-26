@@ -105,5 +105,6 @@ mod djot_unresolved_nested_label_5414;
 mod djot_unresolved_nul_heading_7231;
 mod djot_word_after_strong_5149;
 mod import_djot_task_heading_7508;
+mod silent_losses_6958;
 #[path = "../support/written_source.rs"]
 mod written_source;

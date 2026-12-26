@@ -3,7 +3,7 @@
 use super::{
     Sink, correct_djot_email, djot_heading_refs, djot_note_attrs, djot_note_depth, djot_notes,
     djot_space, djot_terminated, djot_unresolved, djot_words, encode_djot_destinations, escape,
-    heading_section, mark_djot_list, mark_trailing_breaks, placeholder,
+    heading_section, mark_djot_list, mark_trailing_breaks, parenthesized_markers, placeholder,
     record_djot_whitespace_losses, render_djot_events, wrap_empty_heading,
 };
 
@@ -311,6 +311,7 @@ fn djot_html_inner(input: &str, sink: &mut Sink) -> String {
         .map(|&image| djot_unresolved::loss(image))
         .collect();
     record_djot_whitespace_losses(input, &events, &raw_image_text_indices, sink);
+    sink.djot_marker_losses = parenthesized_markers(&events);
     render_djot_html(events, input, sink, has_section_carrier, has_image)
 }
 
