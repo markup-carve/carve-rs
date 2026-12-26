@@ -1,45 +1,4 @@
-//! The ids and URLs of raw HTML that the directory import checks, read as carve-js reads them.
-
-use std::collections::HashSet;
-
-use html5ever::tendril::TendrilSink;
-use html5ever::{QualName, local_name, ns};
-use markup5ever_rcdom::{Handle, NodeData, RcDom};
-
-/// The elements of an HTML fragment. The `template` context is the one parse5 takes by default:
-/// it keeps a table part that stands outside a table.
-fn html_elements(html: &str) -> Vec<Handle> {
-    let context = QualName::new(None, ns!(html), local_name!("template"));
-    let options = html5ever::ParseOpts::default();
-    let dom =
-        html5ever::parse_fragment(RcDom::default(), options, context, Vec::new(), true).one(html);
-    let mut elements = Vec::new();
-    let mut pending = vec![dom.document.clone()];
-    while let Some(node) = pending.pop() {
-        for child in node.children.borrow().iter() {
-            if matches!(child.data, NodeData::Element { .. }) {
-                elements.push(child.clone());
-                pending.push(child.clone());
-            }
-        }
-    }
-    elements
-}
-
-pub(super) fn html_ids(html: &str) -> HashSet<String> {
-    let mut ids = HashSet::new();
-    for element in html_elements(html) {
-        if let NodeData::Element { name, attrs, .. } = &element.data {
-            for attr in attrs.borrow().iter() {
-                if &*attr.name.local == "id" || (&*attr.name.local == "name" && &*name.local == "a")
-                {
-                    ids.insert(attr.value.to_string());
-                }
-            }
-        }
-    }
-    ids
-}
+//! The URLs of raw HTML that the directory import checks, read as carve-js reads them.
 
 fn normalize_html_url(value: &str) -> String {
     value
@@ -89,11 +48,9 @@ fn srcset_urls(value: &str) -> Vec<String> {
 /// The URLs of an HTML fragment, each with whether only a person can check it.
 pub(super) fn html_urls(html: &str) -> Vec<(String, bool)> {
     let mut urls = Vec::new();
-    for element in html_elements(html) {
-        if let NodeData::Element { name, attrs, .. } = &element.data {
-            for attr in attrs.borrow().iter() {
-                record_html_url(&mut urls, &attr.name.local, &name.local, &attr.value);
-            }
+    for element in crate::import::raw_elements::raw_elements(html) {
+        for (name, value) in &element.attrs {
+            record_html_url(&mut urls, name, &element.name, value);
         }
     }
     urls

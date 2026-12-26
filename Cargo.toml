@@ -38,9 +38,7 @@ caseless = "0.2.2"
 comrak = { version = "=1.4.0", default-features = false }
 entities = "1"
 finl_unicode = { version = "1.5", features = ["categories"] }
-# The two move together: markup5ever_rcdom is cut against this exact html5ever.
 html5ever = "0.40"
-markup5ever_rcdom = "0.40"
 memchr = "2"
 serde = { version = "1", features = ["derive"] }
 smallvec = { version = "1", features = ["serde"] }
@@ -65,6 +63,8 @@ serde_json = { version = "1", features = ["raw_value"] }
 # The fixture trees nest past serde_json's default recursion limit of 128.
 serde_json = { version = "1", features = ["unbounded_depth", "float_roundtrip", "raw_value"] }
 flate2 = "1"
+# Moves together with html5ever: it is cut against that exact version.
+markup5ever_rcdom = "0.40"
 
 [lib]
 name = "carve"

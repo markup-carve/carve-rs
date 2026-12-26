@@ -26,6 +26,7 @@ mod html_import_line_block_code_5354;
 mod html_import_line_kind_6240;
 mod html_import_max_depth_7164;
 mod html_import_nested_anchor_range_5355;
+mod html_import_nesting_8840;
 mod html_import_node_budget_7073;
 mod html_import_pending_note_8535;
 mod import_document_lang_7545;

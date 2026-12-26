@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod arena;
+mod depth;
 mod settle;
 mod text;
 
@@ -548,6 +549,8 @@ impl Sink {
 struct Located {
     tb: TreeBuilder<Id, Sink>,
     t: Rc<Tracker>,
+    /// The parse ends once its tree is certain to be deeper than this.
+    limit: usize,
 }
 
 impl TokenSink for Located {
@@ -651,6 +654,7 @@ fn tracker(input: &str) -> Rc<Tracker> {
 fn run(input: &str, tok: &Tokenizer<Located>, t: &Tracker) {
     // One shared buffer: each chunk is a view of it, not a copy.
     let whole = StrTendril::from_slice(input);
+    let mut check = tok.sink.limit;
     let mut at = 0;
     while at < input.len() {
         let next = input
@@ -691,6 +695,9 @@ fn run(input: &str, tok: &Tokenizer<Located>, t: &Tracker) {
         t.queue.push_back(chunk);
         while let html5ever::TokenizerResult::Script(_) = tok.feed(&t.queue) {}
         at = next;
+        if tok.sink.ends_at(&mut check, input.get(at..).unwrap_or("")) {
+            return;
+        }
     }
     tok.end();
 }
@@ -704,9 +711,20 @@ fn opts() -> TreeBuilderOpts {
 
 /// A document (C2-M-002): the children of the document node.
 pub(crate) fn document(input: &str) -> Dom {
+    document_within(input, usize::MAX)
+}
+
+/// [`document`] for a caller that refuses a tree deeper than `limit`: such a parse may stop early, and its tree is
+/// then deeper than `limit`.
+pub(crate) fn document_within(input: &str, limit: usize) -> Dom {
     let t = tracker(input);
     let tb = TreeBuilder::new(Sink::new(t.clone()), opts());
-    let tok = Tokenizer::new(Located { tb, t: t.clone() }, TokenizerOpts::default());
+    let located = Located {
+        tb,
+        t: t.clone(),
+        limit,
+    };
+    let tok = Tokenizer::new(located, TokenizerOpts::default());
     run(input, &tok, &t);
     let nodes = tok.sink.tb.sink.nodes.take();
     arena(nodes, None)
@@ -714,6 +732,11 @@ pub(crate) fn document(input: &str) -> Dom {
 
 /// A fragment (C2-M-002) with a `body` element as the context.
 pub(crate) fn fragment(input: &str) -> Dom {
+    fragment_within(input, usize::MAX)
+}
+
+/// [`fragment`] with the `limit` of [`document_within`].
+pub(crate) fn fragment_within(input: &str, limit: usize) -> Dom {
     let t = tracker(input);
     let sink = Sink::new(t.clone());
     let context = html5ever::tree_builder::create_element(
@@ -728,7 +751,12 @@ pub(crate) fn fragment(input: &str) -> Dom {
         initial_state: Some(tb.tokenizer_state_for_context_elem(true)),
         ..TokenizerOpts::default()
     };
-    let tok = Tokenizer::new(Located { tb, t: t.clone() }, tokenizer);
+    let located = Located {
+        tb,
+        t: t.clone(),
+        limit,
+    };
+    let tok = Tokenizer::new(located, tokenizer);
     run(input, &tok, &t);
     let nodes = tok.sink.tb.sink.nodes.take();
     let root = nodes

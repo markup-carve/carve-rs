@@ -19,7 +19,7 @@ pub use directory::try_migrate_markdown_for_directory;
 #[cfg(carve_internal)]
 pub use directory::try_migrate_markdown_for_directory_with_destinations;
 #[cfg(feature = "fs")]
-pub(crate) use fragments::heading_aliases;
+pub(crate) use fragments::{heading_aliases, rendered_ids};
 #[cfg(carve_internal)]
 pub use options::ImportOptions;
 #[cfg(not(carve_internal))]
@@ -124,7 +124,9 @@ fn run(
     // A panic is an error, on the caller as from the thread's join.
     let failed =
         |_| Error::import_input(from, ImportInputReason::InvalidInput, "the import failed");
-    let mut parsed = std::panic::catch_unwind(|| crate::import::parse_dom(html)).map_err(failed)?;
+    let guarded = extras.carrier.is_none();
+    let mut parsed =
+        std::panic::catch_unwind(|| crate::import::parse_dom(html, guarded)).map_err(failed)?;
     parsed.draw_on(extras.source);
     if let Some((input, sink)) = extras.carrier {
         super::hub::prepare_carriers(&mut parsed, input, sink);
