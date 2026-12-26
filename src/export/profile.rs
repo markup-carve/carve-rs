@@ -10,16 +10,14 @@ use std::collections::{HashMap, HashSet};
 
 use super::Target;
 use super::common::{children, list, sv, ty};
-use super::kinds::{
-    is_block_type, is_container_kind, is_structural, is_unwritten, writes_fallback,
-};
-use super::list_table::list_table_rows;
+use super::kinds::{is_block_type, is_container_kind, is_structural, is_unwritten};
 use super::notes::{live_notes, written_losses};
 use super::order::{Kind, Order, Reached};
 use super::places::Around;
 
 mod leaf;
 mod text;
+mod walk;
 pub(crate) use leaf::View;
 pub use text::Xref;
 
@@ -210,62 +208,6 @@ impl Filter<'_> {
     fn node(&mut self, node: &mut Value, depth: usize) {
         let parent = Parent::of(ty(node));
         self.walk(node, parent, depth);
-    }
-
-    fn walk(&mut self, node: &mut Value, parent: Parent, depth: usize) {
-        let include = parent.include.then(|| Around::include_site(node)).flatten();
-        let mut in_children = 0..0;
-        let kind = parent
-            .kind
-            .at(self.target, || list_table_rows(node).is_some());
-        let Some(fields) = node.as_object_mut() else {
-            return;
-        };
-        self.kinds.push(kind);
-        for (key, value) in fields.iter_mut() {
-            // The declarations in `extensions` are no nodes.
-            if matches!(key.as_str(), "pos" | "attrs" | "extensions") {
-                continue;
-            }
-            let holds_nodes = match value {
-                Value::Array(items) => items.first().is_some_and(Value::is_object),
-                Value::Object(_) => value.get("type").is_some(),
-                _ => false,
-            };
-            if !holds_nodes {
-                continue;
-            }
-            let len = self.path.len();
-            self.path.push('/');
-            self.path.push_str(key);
-            let first = self.losses.len();
-            let entered = include
-                .as_ref()
-                .filter(|_| key == "children")
-                .map(|(site, file)| self.around.enter_site(*site, file));
-            if let Value::Array(items) = value {
-                let axis = parent.axis(key, items);
-                self.nodes(items, depth + usize::from(parent.container), axis);
-            } else {
-                self.node(value, depth);
-            }
-            if let Some(sited) = entered {
-                self.around.leave(sited);
-            }
-            if key == "children" {
-                in_children = first..self.losses.len();
-            }
-            self.path.truncate(len);
-        }
-        self.kinds.pop();
-        if in_children.is_empty() {
-            return;
-        }
-        // C2-X-036: the profile may have emptied the fallback, so this reads what is left of it.
-        let fallback = node.get("fallback").map(|_| list(node, "fallback").len());
-        if writes_fallback(ty(node), sv(node, "name"), fallback) {
-            self.losses.drain(in_children);
-        }
     }
 
     /// Filters a list in place; it is rebuilt only when a node leaves or degrades.

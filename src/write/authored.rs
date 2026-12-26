@@ -125,6 +125,7 @@ pub(super) fn take_authored_blocks<'t>(
     }
     let lines = w.lines.clone();
     let losses = w.sp.losses.len();
+    let terminal_cr = w.settlement.terminal_cr.take();
     let mut tested = None;
     let by_leaf = authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
         || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles);
@@ -139,7 +140,8 @@ pub(super) fn take_authored_blocks<'t>(
                 .collect();
         w.sp.losses.truncate(reported);
         w.sp.losses.extend(retained);
-        w.settlement.terminal_cr = titles.lost_cr;
+        // The comparison that accepted the authored form can have found the CR where the titles did not look.
+        w.settlement.terminal_cr = titles.lost_cr.or(w.settlement.terminal_cr);
         if by_leaf && holds_text_outside(w, group) {
             // The steps of a group that reads back, which the blocks beside the restored ones have not had yet.
             super::stage_b::bare_carets_beside_authored(w, (doc, group, first), cache);
@@ -147,6 +149,7 @@ pub(super) fn take_authored_blocks<'t>(
         }
     } else {
         w.sp.losses.truncate(losses);
+        w.settlement.terminal_cr = terminal_cr;
         w.lines = lines;
     }
     w.authored_leaves = AuthoredLeaves::default();

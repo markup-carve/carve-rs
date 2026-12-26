@@ -3,6 +3,7 @@
 
 use super::common::{Exporter, children, list, slot, sv, ty};
 use super::places::NodeId;
+use crate::view::JsonTree;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -399,6 +400,20 @@ fn grid_table<'a>(
     };
     x.copy_definitions(&converted);
     Some(converted)
+}
+
+/// The caption and the label of a recognized list table, which its fallback does not hold; `None` for any other node.
+pub(super) fn list_table_title<T: JsonTree>(node: &T) -> Option<(&[T], Option<&str>)> {
+    let text = |key| node.field(key).and_then(T::string);
+    if text("name") != Some("carve.listTable") || text("version") != Some("1") {
+        return None;
+    }
+    let caption = node.field("slots").and_then(|slots| slots.field("caption"));
+    let label = node.field("props").and_then(|props| props.field("label"));
+    Some((
+        caption.and_then(T::items).unwrap_or_default(),
+        label.and_then(T::string),
+    ))
 }
 
 /// The table a recognized list table writes as; `None` for any other node.

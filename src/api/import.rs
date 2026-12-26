@@ -395,6 +395,13 @@ impl super::Carve {
         let (tree, mut entries) = if repair {
             let tree = decode_import(imported.tree, imported.from)?;
             written = self.repair_imported_code(&tree, written);
+            if !written.diagnostics.is_empty() {
+                let arena = crate::Arena::new();
+                let doc = tree.document().in_arena(&arena);
+                let doc = crate::view::V::Doc(&doc);
+                written.output =
+                    crate::write::without_live_text(doc, written.output, &written.diagnostics);
+            }
             diagnostics.extend(written.diagnostics);
             let entries = if assessed.is_empty() {
                 Vec::new()
@@ -410,6 +417,9 @@ impl super::Carve {
             };
             (tree, entries)
         } else {
+            let doc = crate::view::V::Imp(&imported.tree);
+            written.output =
+                crate::write::without_live_text(doc, written.output, &written.diagnostics);
             diagnostics.extend(written.diagnostics);
             let entries = super::hub::assess::finish(
                 assessed,

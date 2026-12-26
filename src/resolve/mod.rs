@@ -11,6 +11,7 @@ pub(crate) mod fragment;
 mod hrefs;
 pub(crate) mod inactive;
 pub mod order;
+mod parse_ids;
 pub mod plain;
 pub mod slug;
 pub mod table;
@@ -18,6 +19,7 @@ pub(crate) mod view;
 pub(crate) mod walk;
 pub(crate) use duplicates::duplicates_of;
 use duplicates::reserve_authored;
+pub(crate) use parse_ids::{ParseIds, with_parse_ids};
 pub(crate) use walk::{every_node, nodes_where};
 
 use crate::Arena;
@@ -304,23 +306,6 @@ pub(crate) fn gathered(n: &Node<'_>) -> bool {
 }
 
 thread_local! {
-    /// carve#7148: the generated heading ids of a parse, by heading address,
-    /// which an export's resolve keeps instead of generating its own.
-    static PARSE_IDS: std::cell::RefCell<Option<HashMap<usize, String>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Runs `f` with the generated heading ids of `ids` kept: a heading outside
-/// it takes no generated id, as under the `parse` value of carve-js.
-pub(crate) fn with_parse_ids<T>(ids: Option<HashMap<usize, String>>, f: impl FnOnce() -> T) -> T {
-    let Some(ids) = ids else {
-        return f();
-    };
-    let _restore = crate::scoped::replace(&PARSE_IDS, Some(ids));
-    f()
-}
-
-thread_local! {
     /// carve#7116, carve#7174: the published id of each heading of an
     /// import, by heading address.
     static PUBLISHED_IDS: std::cell::RefCell<Option<HashMap<usize, String>>> =
@@ -358,18 +343,23 @@ fn heading_ids<'a>(
     }
     reserve_authored(all, &mut taken, dups);
     let mut ids = AddrMap::default();
-    let parse = PARSE_IDS.with(|p| p.borrow().clone());
+    let parse = parse_ids::current();
     let published = PUBLISHED_IDS.with(|p| p.borrow().clone());
+    let mut missing = Vec::new();
     for v in &order.visits {
         let Node::Heading(h) = v.node else { continue };
         if let Some(id) = h.attrs.and_then(|a| a.id) {
             ids.insert(addr(v.node), id);
         } else if let Some(parse) = &parse {
-            if let Some(id) = parse.get(&addr(v.node)) {
+            if let Some(id) = parse.kept.get(&addr(v.node)) {
                 let id = arena.str(id);
                 taken.reserve(id);
                 ids.insert(addr(v.node), id);
                 res.insert(addr(v.node), Res::GeneratedId(id));
+            } else if parse.missing != HeadingIds::Off
+                && parse.unreached.contains(&addr(v.node))
+            {
+                missing.push((v.node, slug::slug(&plain::text_of(h.children), parse.missing)));
             }
         } else if mode != HeadingIds::Off {
             let base = slug::slug(&plain::text_of(h.children), mode);
@@ -386,6 +376,13 @@ fn heading_ids<'a>(
             ids.insert(addr(v.node), id);
             res.insert(addr(v.node), Res::GeneratedId(id));
         }
+    }
+    for (node, base) in missing {
+        let (id, next) = taken.peek(&base);
+        taken.take_peeked(&base, &id, next);
+        let id = arena.str(&id);
+        ids.insert(addr(node), id);
+        res.insert(addr(node), Res::GeneratedId(id));
     }
     (ids, needs)
 }

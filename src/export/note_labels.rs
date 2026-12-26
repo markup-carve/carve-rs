@@ -1,6 +1,7 @@
 //! C2-N-098: the labels of the notes in an export, whose notes share one name space over all included files. The keys of
 //! the arena copy change before the export reads it.
 
+use super::row_results;
 use crate::ast::{BlockExtension, Document, Node};
 use crate::hash::{AddrMap, AddrSet};
 use crate::include::holds_blocks;
@@ -9,8 +10,10 @@ use crate::resolve::order::slot_lists;
 use crate::resolve::walk::visit_mut;
 use std::collections::{HashMap, HashSet};
 
-/// Labels the notes of a document that holds an expanded include, and numbers the captions in the rows of its list tables
-/// for the Markdown export. `notes` tells whether the profile admits a footnote. Returns the authored keys of the
+pub(super) const NAME: &str = "carve.listTable";
+
+/// Labels the notes of a document that holds an expanded include, and resolves the rows of its list tables for the
+/// Markdown export. `notes` tells whether the profile admits a footnote. Returns the authored keys of the
 /// definitions it left without a label; then a reference is one of a note only with a number.
 pub(super) fn apply<'a>(
     doc: &mut Document<'a>,
@@ -23,7 +26,7 @@ pub(super) fn apply<'a>(
     if markdown && holds.extension {
         visit_mut(doc.children, true, |node| match node {
             Node::BlockExtension(x) if is_list_table(x) => {
-                number_rows(x);
+                row_results::fill(x);
                 false
             }
             _ => true,
@@ -69,7 +72,10 @@ impl Holds {
     fn scan(&mut self, nodes: &[Node<'_>]) {
         for node in nodes {
             match node {
-                Node::Include(x) => self.include |= x.children.is_some(),
+                Node::Include(x) => {
+                    self.include |= x.children.is_some();
+                    self.scan(x.children.as_deref().unwrap_or_default());
+                }
                 Node::BlockExtension(x) => {
                     self.extension = true;
                     self.scan(&*x.children);
@@ -87,7 +93,7 @@ impl Holds {
     }
 }
 
-fn slot<'r, 'a>(x: &'r BlockExtension<'a>, name: &str) -> &'r [Node<'a>] {
+pub(super) fn slot<'r, 'a>(x: &'r BlockExtension<'a>, name: &str) -> &'r [Node<'a>] {
     let slots = x.slots.as_deref().unwrap_or_default();
     slots
         .iter()
@@ -95,13 +101,17 @@ fn slot<'r, 'a>(x: &'r BlockExtension<'a>, name: &str) -> &'r [Node<'a>] {
         .map_or(&[][..], |slot| &*slot.nodes)
 }
 
+/// Whether the export knows `x` as a claimed list table, as `list_table::list_table_title` tells for the exported value.
+pub(super) fn is_claimed(x: &BlockExtension<'_>) -> bool {
+    x.name == NAME && x.version == "1"
+}
+
 /// Whether the Markdown export writes the rows, as `list_table::list_table_rows` tells for the exported value.
 fn is_list_table(x: &BlockExtension<'_>) -> bool {
     let Some(Node::List(outer)) = slot(x, "rows").first() else {
         return false;
     };
-    x.name == "carve.listTable"
-        && x.version == "1"
+    is_claimed(x)
         && !outer.children.is_empty()
         && outer.children.iter().all(|row| {
             let mut blocks = row.children().unwrap_or_default().iter();
@@ -116,12 +126,15 @@ const fn one<'r, 'a>(list: &'r [Node<'a>]) -> [&'r [Node<'a>]; 5] {
 }
 
 /// The lists below a node that the export writes, in the order of C2-H-087: the caption of a list table comes first.
-fn written<'r, 'a>(node: &'r Node<'a>, rows: bool) -> [&'r [Node<'a>]; 5] {
+pub(super) fn written<'r, 'a>(node: &'r Node<'a>, rows: bool) -> [&'r [Node<'a>]; 5] {
     match node {
         Node::BlockExtension(x) if rows && is_list_table(x) => {
             [slot(x, "caption"), slot(x, "rows"), &[], &[], &[]]
         }
         Node::BlockExtension(x) if x.fallback.is_empty() => one(&*x.children),
+        Node::BlockExtension(x) if !rows && x.name == NAME => {
+            [slot(x, "caption"), &*x.fallback, &[], &[], &[]]
+        }
         Node::BlockExtension(x) => one(&*x.fallback),
         Node::InlineExtension(x) => match x.fallback.as_deref() {
             Some(fallback) if x.name.contains('.') => one(fallback),
@@ -129,57 +142,6 @@ fn written<'r, 'a>(node: &'r Node<'a>, rows: bool) -> [&'r [Node<'a>]; 5] {
         },
         Node::SnippetDefinition(_) => one(&[]),
         _ => slot_lists(node),
-    }
-}
-
-/// Resolution numbers the captions of the fallback; the rows take the same numbers.
-fn number_rows(x: &mut BlockExtension<'_>) {
-    // The fallback can hold an include of the rows unexpanded; the captions outside it pair up all the same.
-    let numbers = [true, false].into_iter().find_map(|includes| {
-        let mut rows = Vec::new();
-        let mut resolved = Vec::new();
-        caption_numbers(slot(x, "rows"), true, includes, &mut rows);
-        caption_numbers(&*x.fallback, false, includes, &mut resolved);
-        (rows.len() == resolved.len()).then(|| {
-            rows.into_iter()
-                .zip(resolved)
-                .filter_map(|((at, _), (_, n))| n.map(|n| (at, n)))
-                .collect::<AddrMap<usize, i64>>()
-        })
-    });
-    let Some(numbers) = numbers.filter(|numbers| !numbers.is_empty()) else {
-        return;
-    };
-    for slot in x.slots.as_deref_mut().unwrap_or_default() {
-        visit_mut(slot.nodes, true, |node| {
-            let at = node.payload_addr();
-            if let Node::CaptionNumber(number) = node
-                && let Some(n) = numbers.get(&at)
-            {
-                number.n = Some(*n);
-            }
-            true
-        });
-    }
-}
-
-/// The caption numbers below `nodes` in source order, in the rows of the list tables or in their fallback.
-fn caption_numbers(
-    nodes: &[Node<'_>],
-    rows: bool,
-    includes: bool,
-    out: &mut Vec<(usize, Option<i64>)>,
-) {
-    let mut pending: Vec<&Node<'_>> = nodes.iter().rev().collect();
-    while let Some(node) = pending.pop() {
-        match node {
-            Node::CaptionNumber(x) => out.push((node.payload_addr(), x.n)),
-            Node::Include(_) if !includes => {}
-            _ => {
-                let lists = written(node, rows);
-                pending.extend(lists.into_iter().flatten().rev());
-            }
-        }
     }
 }
 
