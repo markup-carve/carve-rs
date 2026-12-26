@@ -4,7 +4,7 @@ use super::{Construct, Part, Range, verbatim_key};
 use crate::ast::owned::Attrs;
 use crate::attr::BlockMemo;
 use memchr::memchr_iter;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 type Places = HashMap<String, Vec<usize>>;
 
@@ -40,6 +40,46 @@ fn attribute_blocks(source: &str, (from, to): Range) -> Vec<AttributeBlock> {
         }
     }
     blocks
+}
+
+/// The attributes, raw formats and targets that `text` can read as, each with its place, in the order of the text.
+pub(super) fn spelled_keys(text: &str) -> Vec<(String, usize)> {
+    let mut found: Vec<(String, usize)> = Vec::new();
+    for AttributeBlock { at, keys, .. } in attribute_blocks(text, (0, text.len())) {
+        found.extend(keys.into_iter().map(|key| (key, at)));
+    }
+    for (at, format) in names_behind(text, &["`=", "{="], &['}']) {
+        if !format.is_empty() {
+            found.push((format!("raw {format}"), at));
+        }
+    }
+    for (at, target) in names_behind(text, &["](", "<"], &[')', '>']) {
+        found.push((format!("target {target}"), at));
+        found.push((format!("image {target}"), at));
+    }
+    found.sort_by_key(|(_, at)| *at);
+    found
+}
+
+/// The place of each of `openers` in `text` and what stands behind it up to a blank or one of `ends`. The search goes on
+/// behind each name, so a run of openers stays linear.
+fn names_behind<'t>(text: &'t str, openers: &[&str], ends: &[char]) -> Vec<(usize, &'t str)> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(rest) = text.as_bytes().get(at..).filter(|rest| !rest.is_empty()) {
+        let Some(opener) = openers.iter().find(|o| rest.starts_with(o.as_bytes())) else {
+            at += 1;
+            continue;
+        };
+        let name = text.get(at + opener.len()..).unwrap_or_default();
+        let name = name
+            .split(|c: char| c.is_whitespace() || ends.contains(&c))
+            .next()
+            .unwrap_or_default();
+        found.push((at, name));
+        at += opener.len() + name.len();
+    }
+    found
 }
 
 /// The start and the length of each backtick run.
@@ -181,15 +221,18 @@ pub(super) enum LinkMark {
 pub(super) struct Finder<'s> {
     source: &'s str,
     mark: LinkMark,
+    /// The brackets that end a copied source.
+    copied_tails: &'s HashSet<String>,
     on_hosts: HashMap<Range, Places>,
     in_rows: HashMap<Range, Places>,
 }
 
 impl<'s> Finder<'s> {
-    pub(super) fn new(source: &'s str, mark: LinkMark) -> Self {
+    pub(super) fn new(source: &'s str, mark: LinkMark, copied_tails: &'s HashSet<String>) -> Self {
         Self {
             source,
             mark,
+            copied_tails,
             on_hosts: HashMap::new(),
             in_rows: HashMap::new(),
         }
@@ -227,8 +270,17 @@ impl<'s> Finder<'s> {
     }
 
     fn bracket_place(&self, range: Range) -> Option<usize> {
+        let close = self.last_of(range, &["](", "]["]);
+        // The brackets of a copied source stay, so the one behind them takes the backslash.
+        if let Some(close) = close
+            && let Some(before) = self.source.get(range.0..=close)
+            && let Some(tail) = before.rfind('[').and_then(|at| before.get(at..))
+            && self.copied_tails.contains(tail)
+        {
+            return Some(close + 1);
+        }
         if self.mark == LinkMark::Close {
-            return self.last_of(range, &["](", "]["]);
+            return close;
         }
         let part = self.source.get(range.0..range.1)?;
         part.find('[').map(|at| range.0 + at)

@@ -11,9 +11,12 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+#[path = "live_text_letters.rs"]
+mod letters;
 #[path = "live_text_places.rs"]
 mod places;
-use places::{Finder, LinkMark};
+use letters::{Letters, runs_of};
+use places::{Finder, LinkMark, spelled_keys};
 
 const DIV_FENCE: &str = ":::";
 const CODE_FENCE: &str = "```";
@@ -55,6 +58,8 @@ struct Construct {
     in_cell: bool,
     /// The first letters at and behind the node, which tell equal constructs apart.
     context: String,
+    /// The last letters up to where the attributes of the node stand. They lead to the same place in the tree.
+    trail: Rc<str>,
 }
 
 /// The constructs of a tree.
@@ -86,7 +91,6 @@ fn is_plain(ty: &str) -> bool {
             | "line"
             | "list"
             | "definition_list"
-            | "definition_term"
             | "table_head"
             | "table_body"
             | "table_foot"
@@ -184,6 +188,33 @@ fn copied_source(node: V<'_>, ty: &str) -> Option<String> {
     Some(format!(":{name}[{body}]"))
 }
 
+/// What a walk shows on its way.
+trait Watch {
+    /// Sees each list of nodes.
+    fn list(&mut self, _nodes: Arr<'_>) {}
+
+    /// Sees each text, joined with those next to it, and each value, with the letters before it.
+    fn value(&mut self, value: &str, before: &str);
+}
+
+/// How often texts spell each attribute, raw format and target.
+#[derive(Debug, Default)]
+struct Spelled(HashMap<String, usize>);
+
+impl Spelled {
+    fn count(&self, key: &str) -> usize {
+        self.0.get(key).copied().unwrap_or_default()
+    }
+}
+
+impl Watch for Spelled {
+    fn value(&mut self, value: &str, _before: &str) {
+        for (key, _) in spelled_keys(value) {
+            *self.0.entry(key).or_default() += 1;
+        }
+    }
+}
+
 /// A node on the walk.
 #[derive(Clone, Copy)]
 struct Place<'t> {
@@ -194,20 +225,24 @@ struct Place<'t> {
     /// Whether the writer copies the source of a node above.
     is_copied: bool,
     in_cell: bool,
+    /// The index of the run of texts that the node starts.
+    run: Option<usize>,
 }
 
 impl Constructs {
-    /// The constructs below `root`. `list` sees each list of nodes.
-    fn of<'t>(root: V<'t>, list: &mut dyn FnMut(Arr<'t>)) -> Self {
+    /// The constructs below `root`.
+    fn of(root: V<'_>, watch: &mut dyn Watch) -> Self {
         let mut constructs = Self::default();
         let mut above: Vec<Option<usize>> = Vec::new();
-        let (mut letters, mut starts) = (String::new(), Vec::new());
+        let (mut letters, mut starts) = (Letters::default(), Vec::new());
+        let mut runs: Vec<String> = Vec::new();
         let mut pending = vec![Place {
             node: root,
             range: None,
             above: 0,
             is_copied: false,
             in_cell: false,
+            run: None,
         }];
         while let Some(place) = pending.pop() {
             let node = place.node;
@@ -220,32 +255,37 @@ impl Constructs {
             let range = node.offsets().or(place.range);
             let is_copied = place.is_copied || constructs.add_source(node, place.above);
             let in_cell = place.in_cell || ty(node) == "table_cell";
+            letters.leave(Some(place.above), &mut constructs.found);
+            let from = constructs.found.len();
             constructs.add(node, range, index, place.in_cell);
-            starts.resize(constructs.found.len(), letters.len());
-            letters.extend(
-                s(node, "value")
-                    .unwrap_or_default()
-                    .chars()
-                    .filter(|c| c.is_alphanumeric()),
-            );
+            let start = letters.len();
+            starts.resize(constructs.found.len(), start);
+            letters.enter(node, index, from..constructs.found.len());
+            let run = place.run.and_then(|run| runs.get(run));
+            let value = s(node, "value").filter(|_| ty(node) != "text");
+            if let Some(value) = value.or(run.map(String::as_str)) {
+                watch.value(value, &letters.before(start));
+            }
             let first = pending.len();
             for_each_slot(node, false, &mut |nodes, _, _| {
-                list(nodes);
-                pending.extend(nodes.iter().map(|node| Place {
+                watch.list(nodes);
+                let first_runs = runs_of(nodes, &mut runs);
+                pending.extend(nodes.iter().zip(first_runs).map(|(node, run)| Place {
                     node,
                     range,
                     above: index,
                     is_copied,
                     in_cell,
+                    run,
                 }));
             });
             if let Some(below) = pending.get_mut(first..) {
                 below.reverse();
             }
         }
+        letters.leave(None, &mut constructs.found);
         for (construct, start) in constructs.found.iter_mut().zip(starts) {
-            let behind = letters.get(start..).unwrap_or_default();
-            construct.context = behind.chars().take(CONTEXT).collect();
+            construct.context = letters.behind(start);
         }
         constructs
     }
@@ -295,6 +335,7 @@ impl Constructs {
                 attributes: Rc::clone(&attributes),
                 in_cell,
                 context: String::new(),
+                trail: Rc::from(""),
             });
         };
         for key in attributes.iter() {
@@ -331,11 +372,11 @@ impl Constructs {
 }
 
 /// The constructs that `source` gives, or `None` where it does not parse.
-fn read(source: &str, list: &mut dyn FnMut(Arr<'_>)) -> Option<Constructs> {
+fn read(source: &str, watch: &mut dyn Watch) -> Option<Constructs> {
     let arena = crate::Arena::for_input(source);
     let options = crate::RenderOptions::default();
     let (doc, _, _) = crate::prepare(source, &options, &arena, &mut Vec::new()).ok()?;
-    Some(Constructs::of(V::Doc(arena.alloc(doc)), list))
+    Some(Constructs::of(V::Doc(arena.alloc(doc)), watch))
 }
 
 /// A mark that the texts and values of the tree hold.
@@ -357,6 +398,16 @@ struct Expected {
     typed: HashSet<(String, String)>,
     /// The letters at each construct.
     contexts: HashSet<(String, String)>,
+    /// How often the texts spell each attribute, raw format and target.
+    spelled: Spelled,
+    /// The last letters before each construct.
+    node_trails: HashSet<(Rc<str>, String)>,
+    /// The last letters before each attribute, raw format and target that a text spells.
+    text_trails: HashSet<(Rc<str>, String)>,
+    /// The last letters up to the end of each code span of the tree.
+    code_ends: HashSet<Rc<str>>,
+    /// The last brackets of each copied source that ends in brackets.
+    copied_tails: HashSet<String>,
     /// The code spans that the texts would read as.
     quoted: HashSet<String>,
     /// The constructs that the writer can write twice.
@@ -365,9 +416,26 @@ struct Expected {
     has_footnote: bool,
     /// How many code blocks the first source reads as.
     code_blocks: OnceCell<usize>,
-    /// The texts of the tree that the write reports. What they read as is part of that report.
+    /// The values of the tree that the write reports. What they read as is part of that report.
     lost: String,
     reported: RefCell<HashMap<String, bool>>,
+}
+
+impl Watch for Expected {
+    fn list(&mut self, nodes: Arr<'_>) {
+        self.quote(nodes);
+    }
+
+    fn value(&mut self, value: &str, before: &str) {
+        self.spelled.value(value, before);
+        let (mut trail, mut from) = (before.to_string(), 0);
+        for (key, at) in spelled_keys(value) {
+            trail.push_str(value.get(from..at).unwrap_or_default());
+            trail = letters::last(&trail);
+            from = at;
+            self.text_trails.insert((Rc::from(trail.as_str()), key));
+        }
+    }
 }
 
 impl Expected {
@@ -379,12 +447,17 @@ impl Expected {
             lost: lost.collect::<Vec<_>>().join("\n"),
             ..Self::default()
         };
-        let mut found = Constructs::of(doc, &mut |nodes| expected.quote(nodes));
+        let mut found = Constructs::of(doc, &mut expected);
         let copied = std::mem::take(&mut found.sources);
         expected.add(found);
         for source in copied {
-            if let Some(found) = read(&source, &mut |nodes| expected.quote(nodes)) {
+            if let Some(found) = read(&source, &mut expected) {
                 expected.add(found);
+            }
+            if source.ends_with(']')
+                && let Some(tail) = source.rfind('[').and_then(|at| source.get(at..))
+            {
+                expected.copied_tails.insert(tail.to_string());
             }
         }
         expected
@@ -393,9 +466,11 @@ impl Expected {
     fn add(&mut self, Constructs { found, split, .. }: Constructs) {
         for Construct {
             key,
+            part,
             ty,
             place,
             context,
+            trail,
             ..
         } in found
         {
@@ -405,6 +480,10 @@ impl Expected {
             self.has_footnote |= ty == "footnote";
             self.typed.insert((ty, key.clone()));
             self.contexts.insert((context, key.clone()));
+            if part == Part::Code {
+                self.code_ends.insert(Rc::clone(&trail));
+            }
+            self.node_trails.insert((trail, key.clone()));
             *self.counts.entry(key).or_default() += 1;
         }
     }
@@ -422,11 +501,7 @@ impl Expected {
             }
         }
         self.mark(Mark::DivFence, joined.contains(DIV_FENCE));
-        if joined.contains(CODE_FENCE) {
-            let has_lines = joined.contains('\n');
-            self.mark(Mark::CodeFenceInValue, has_lines);
-            self.mark(Mark::CodeFenceInText, !has_lines);
-        }
+        self.mark(Mark::CodeFenceInText, joined.contains(CODE_FENCE));
         self.mark(Mark::Footnote, joined.contains('^'));
         let runs = places::backtick_runs(&joined);
         for pair in runs.windows(2) {
@@ -450,14 +525,19 @@ impl Expected {
     }
 
     /// Whether a backslash can take `construct` back. A code span with another value is mostly one that the writer
-    /// joined, a div can stand at a fence of the writer, and a reference where a footnote lost its body.
+    /// joined, a div can stand at a fence of the writer, a term where the writer splits a list, and a reference where a
+    /// footnote lost its body.
     fn comes_from_text(&self, construct: &Construct) -> bool {
         if construct.in_cell && self.split.contains(&construct.key) {
             return false;
         }
         match construct.part {
-            Part::Code => self.quoted.contains(&construct.key),
+            // A span that ends where one of the tree ends is that one, or one that the writer joined.
+            Part::Code => {
+                self.quoted.contains(&construct.key) && !self.code_ends.contains(&construct.trail)
+            }
             Part::Node => match construct.ty.as_str() {
+                "definition_term" => self.count(&construct.key) == 0,
                 "div" => self.marks.contains(&Mark::DivFence),
                 "footnote_ref" => self.marks.contains(&Mark::Footnote) || !self.has_footnote,
                 _ => true,
@@ -466,7 +546,7 @@ impl Expected {
         }
     }
 
-    /// Whether the element `construct` of `source` is known: it stands in a reported text, or in the place of a node
+    /// Whether the element `construct` of `source` is known: it stands in a reported value, or in the place of a node
     /// with its attributes.
     fn is_reported(&self, construct: &Construct, source: &str) -> bool {
         if construct
@@ -488,7 +568,12 @@ impl Expected {
     }
 
     /// The constructs of `found` that the tree does not hold, and how many of the tree `found` lacks.
-    fn compare(&self, found: Vec<Construct>, source: &str) -> (Vec<Construct>, usize) {
+    fn compare(
+        &self,
+        found: Vec<Construct>,
+        in_texts: &Spelled,
+        source: &str,
+    ) -> (Vec<Construct>, usize) {
         let mut by_key: HashMap<String, Vec<Construct>> = HashMap::new();
         for construct in found.into_iter().filter(|c| c.part != Part::Reference) {
             by_key
@@ -504,7 +589,7 @@ impl Expected {
         let missing = self.counts.iter().map(lacks).sum();
         let live = by_key
             .into_iter()
-            .flat_map(|(key, same)| self.surplus(&key, same));
+            .flat_map(|(key, same)| self.surplus(&key, same, in_texts));
         let is_live =
             |c: &Construct| self.comes_from_text(c) && (c.active || !self.is_reported(c, source));
         (live.filter(is_live).collect(), missing)
@@ -519,13 +604,43 @@ impl Expected {
         self.count(key).max(first.unwrap_or_default())
     }
 
-    fn surplus(&self, key: &str, mut same: Vec<Construct>) -> Vec<Construct> {
-        let wanted = self.allowed(key);
-        if same.len() <= wanted {
+    /// The constructs of `same` that a text of the tree spells, where the texts of the source spell fewer: the node of
+    /// the tree that holds the same one can be lost. The letters before a construct tell which it is.
+    fn spelled_of(&self, key: &str, same: &[Construct], in_texts: &Spelled) -> Vec<Construct> {
+        let is_raw = same.first().is_some_and(|c| c.part == Part::Raw);
+        let spelling = if is_raw { raw_spelling(key) } else { key };
+        let lacking = self
+            .spelled
+            .count(spelling)
+            .saturating_sub(in_texts.count(spelling));
+        if lacking == 0 {
             return Vec::new();
         }
+        let is_at = |trails: &HashSet<(Rc<str>, String)>, c: &Construct, key: &str| {
+            trails.contains(&(Rc::clone(&c.trail), key.to_string()))
+        };
+        let mut unknown: Vec<Construct> = same
+            .iter()
+            .filter(|c| !is_at(&self.node_trails, c, key))
+            .cloned()
+            .collect();
+        let is_spelled = |c: &Construct| is_at(&self.text_trails, c, spelling);
+        if !is_raw || unknown.iter().any(is_spelled) {
+            unknown.retain(is_spelled);
+            return unknown;
+        }
+        // A lost raw node leaves its format in the text, so other letters lead to the next one.
+        unknown.split_off(unknown.len().saturating_sub(lacking))
+    }
+
+    fn surplus(&self, key: &str, mut same: Vec<Construct>, in_texts: &Spelled) -> Vec<Construct> {
+        let wanted = self.allowed(key);
         if wanted == 0 {
             return same;
+        }
+        let spelled = self.spelled_of(key, &same, in_texts);
+        if same.len() <= wanted || !spelled.is_empty() {
+            return spelled;
         }
         // The same construct stands in the tree too: the one at another type of node is the new one, else the one
         // before other letters, else the last one.
@@ -552,7 +667,9 @@ struct Reading {
 
 impl Reading {
     fn of(source: String, expected: &Expected) -> Option<Self> {
-        let (live, missing) = expected.compare(read(&source, &mut |_| {})?.found, &source);
+        let mut in_texts = Spelled::default();
+        let found = read(&source, &mut in_texts)?.found;
+        let (live, missing) = expected.compare(found, &in_texts, &source);
         let active = live.iter().filter(|c| c.active).count();
         Some(Self {
             source,
@@ -569,7 +686,7 @@ impl Reading {
 
     /// The reading with a backslash at the constructs that `chosen` takes, or `None` where none of them takes one.
     fn escaped(&self, expected: &Expected, only_active: bool, mark: LinkMark) -> Option<Self> {
-        let mut finder = Finder::new(&self.source, mark);
+        let mut finder = Finder::new(&self.source, mark, &expected.copied_tails);
         let chosen = self.live.iter().filter(|c| c.active || !only_active);
         let places = chosen
             .flat_map(|c| finder.places(c, expected.count(&c.key)))
@@ -618,11 +735,19 @@ fn unescaped(value: &str) -> String {
         .collect()
 }
 
-/// The value, or the key of a node, that a loss at `path` reports.
+/// `raw html` of the key `raw html <b>`.
+fn raw_spelling(key: &str) -> &str {
+    let format = key.match_indices(' ').nth(1);
+    format.map_or(key, |(end, _)| key.get(..end).unwrap_or(key))
+}
+
+/// The value or the key of a node that a loss at `path` reports. A text that lost a line feed keeps its escapes.
 fn lost_text(doc: V<'_>, path: &str) -> Option<String> {
     let lost = pointer(doc, path)?;
     let text = match path.strip_suffix("/value") {
-        Some(_) => lost.as_str(),
+        Some(host) => lost.as_str().filter(|value| {
+            !value.contains('\n') || pointer(doc, host).is_some_and(|host| ty(host) != "text")
+        }),
         None => s(lost, "key").filter(|_| s(lost, "type").is_some()),
     };
     text.map(unescaped)
