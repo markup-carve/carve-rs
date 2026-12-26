@@ -9,6 +9,7 @@ mod merge_source_patch_variants;
 mod render_diff_5798_extension;
 mod render_diff_5814;
 mod render_diff_admonition_8055;
+mod render_diff_claimed_caption_6375;
 mod render_diff_ordinal_7995;
 mod reversible_tree_patch;
 mod source_patch_rows;

@@ -91,8 +91,9 @@ pub(super) fn degraded_caption<'r, 'a>(x: &'r BlockExtension<'a>) -> &'r [Node<'
     }
 }
 
-/// Runs `f` with `renderers` as the renderers of the render.
+/// Runs `f` with `renderers` as the renderers of the render, in the view its profile writes.
 pub(crate) fn with_renderers<T>(renderers: Renderers, f: impl FnOnce() -> T) -> T {
+    let _profile = crate::scoped::set(&REFUSES_BLOCKS, !renderers.block);
     let renderers = (!renderers.names.is_empty()).then(|| Rc::new(renderers));
     let _restore = crate::scoped::replace(&RENDERERS, renderers);
     f()
