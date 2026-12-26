@@ -1,4 +1,4 @@
-//! C2-A-069, C2-W-117 (carve#8848): a span with a line feed in a line block takes the marks around it, which are lost too.
+//! C2-A-069, C2-W-117 (carve#8848, carve#8855): a span with a line feed in a line block takes the marks around it, which are lost too.
 use crate::tree_losses::{FIELD, NODE, block, check, text};
 use carve::api::Error;
 use serde_json::{Value, json};
@@ -56,15 +56,25 @@ fn the_pairs_around_a_span_over_a_blank_line_are_lost() -> Result<(), Error> {
     check_line(&content, "*/!`a\n\nb`/*", &losses)
 }
 
-/// CC-8310.
+/// CC-8310, CC-9352.
 #[test]
-fn math_is_lost_alone() -> Result<(), Error> {
-    for value in ["a\nb", "a\n\nb"] {
+fn the_pair_around_math_with_a_line_feed_is_lost() -> Result<(), Error> {
+    for value in ["c\nd", "a\n\nb"] {
         let math = json!({"type": "math", "display": false, "value": value});
         let content = json!([emphasis(&json!([math]))]);
-        check_line(&content, &format!("/$`{value}`/"), &[(NODE, "/0/0/0/0")])?;
+        let losses = [(NODE, "/0/0/0"), (NODE, "/0/0/0/0")];
+        check_line(&content, &format!("/$`{value}`/"), &losses)?;
+        let alone = json!([text("x "), math]);
+        check_line(&alone, &format!("x $`{value}`"), &[(NODE, "/0/0/1")])?;
     }
     Ok(())
+}
+
+#[test]
+fn the_pair_around_math_in_a_paragraph_is_kept() -> Result<(), Error> {
+    let math = json!({"type": "math", "display": false, "value": "c\nd"});
+    let paragraph = block("paragraph", &json!([emphasis(&json!([math]))]));
+    check(&[paragraph], "/$`c\nd`/\n", &[])
 }
 
 #[test]

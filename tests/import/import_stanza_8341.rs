@@ -1,8 +1,8 @@
 use carve::api::{DiagnosticCode, HtmlImportOptions, RecordCode, import_document};
 
 #[test]
-fn stanza_math_keeps_its_container_and_reports_the_span() -> Result<(), Box<dyn std::error::Error>>
-{
+fn stanza_math_keeps_its_container_and_reports_the_emphasis_and_the_span()
+-> Result<(), Box<dyn std::error::Error>> {
     for (html, source, path) in [
         (
             "<blockquote><div class=\"line-block\" data-carve-line-block=\"\"><p><em><span class=\"math inline\">\\(c\nd\\)</span></em></p></div></blockquote>",
@@ -17,14 +17,20 @@ fn stanza_math_keeps_its_container_and_reports_the_span() -> Result<(), Box<dyn 
     ] {
         let result = import_document(html, HtmlImportOptions::default())?;
         assert_eq!(result.source, source);
-        let [loss] = result.diagnostics.as_slice() else {
-            return Err("expected one stanza loss".into());
-        };
-        assert_eq!(
-            loss.code,
-            RecordCode::Known(DiagnosticCode::StructureUnspellable)
+        // The emphasis is lost with the span (carve#8855).
+        let emphasis = path.strip_suffix("/children/0");
+        let paths: Vec<_> = result
+            .diagnostics
+            .iter()
+            .map(|loss| loss.path.as_deref())
+            .collect();
+        assert_eq!(paths, [emphasis, Some(path)]);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .all(|loss| loss.code == RecordCode::Known(DiagnosticCode::StructureUnspellable))
         );
-        assert_eq!(loss.path.as_deref(), Some(path));
     }
     Ok(())
 }
