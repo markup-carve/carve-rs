@@ -21,6 +21,7 @@ pub(crate) mod empty_bodies;
 mod extension;
 mod facts;
 pub(crate) mod format_fields;
+mod lead_cuts;
 pub(crate) use facts::{joined_text_ranges, locate_wraps};
 mod code_loss_alignment;
 mod flatten;
