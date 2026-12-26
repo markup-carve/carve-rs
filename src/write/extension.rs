@@ -355,6 +355,8 @@ fn core_block(w: &Writer<'_>, node: V<'_>) -> Option<Rc<Value>> {
     if s(source, "form") != Some("leaf") && !body.is_empty() && !body.ends_with('\n') {
         return None;
     }
+    // Without a title or a label the text has one source, so the cache can hold the answer.
+    let is_plain = !has(source, "title") && !has(source, "groupLabel");
     let core = w.core_sources.read(&text, || {
         let scope = w.scope().of_text(&spelling);
         if !is_canonical_source(node, source, &spelling, &scope) {
@@ -363,11 +365,11 @@ fn core_block(w: &Writer<'_>, node: V<'_>) -> Option<Rc<Value>> {
         let mut parsed = super::parse_in_scope(&text, &scope)?;
         apply_claims(&mut parsed, &w.extensions, &text, &scope);
         match json_kids(&parsed) {
-            [core] => Some(core.clone()),
+            [core] if !is_plain || holds_opener(V::Json(core), source) => Some(core.clone()),
             _ => None,
         }
     })?;
-    holds_opener(V::Json(&core), source).then_some(core)
+    (is_plain || holds_opener(V::Json(&core), source)).then_some(core)
 }
 
 /// [`core_block`] with the attributes of `node`.
