@@ -1,24 +1,24 @@
 //! The losses of a tree render. They retain the template writer's message and field pointer, and the losses of a run on
 //! source have their range there.
 
-use super::{LossLocations, RenderOptions, ast, diagnostic, heading_shift, html, resolve, source};
+use super::{IncludeLosses, LossLocations, RenderOptions, ast, diagnostic, html, resolve, source};
+use std::collections::HashMap;
 
 pub(super) fn collect(
     doc: &ast::Document<'_>,
     parts: &mut html::TreeParts,
     files: Option<&resolve::files::Files<'_>>,
     opts: &RenderOptions,
-    shift: Option<&heading_shift::Found>,
-    source: Option<&str>,
+    source: Option<&[u8]>,
 ) -> Vec<diagnostic::Diagnostic> {
     let codes = std::mem::take(&mut parts.losses);
     locate_extensions(doc, parts, files);
-    let mut entries = super::tree_loss_diagnostics(doc, codes, parts, files, opts, shift);
-    if let Some(text) = source.filter(|_| !entries.is_empty()) {
-        locate(&mut entries, doc, parts, files, &source::Source::new(text));
-    }
+    let mut entries = super::tree_loss_diagnostics(doc, codes, parts, files, opts);
+    let nodes = source.filter(|_| !entries.is_empty()).map_or_else(Vec::new, |text| {
+        locate(&mut entries, doc, parts, files, &source::Source::from_bytes(text))
+    });
     if let Some(files) = files {
-        name_includes(&mut entries, files);
+        name_includes(&mut entries, &nodes, files);
     }
     // Ordinals refer to the unfiltered record, including losses the host allows.
     for (index, spelling) in parts.spellings.drain(..) {
@@ -33,13 +33,18 @@ pub(super) fn collect(
     entries
 }
 
-/// C2-N-087: a loss with a position in an included file names the includes that reach it.
-fn name_includes(entries: &mut [diagnostic::Diagnostic], files: &resolve::files::Files<'_>) {
-    let place = |entry: &diagnostic::Diagnostic| {
-        let (file, pos) = (entry.file.clone()?, entry.pos?);
-        Some((file, pos.start(), pos.end()))
+/// C2-N-087: a loss with a position in an included file names the includes that reach it. `nodes` holds the range of
+/// the node of each entry whose own range is only a part of it.
+fn name_includes(
+    entries: &mut [diagnostic::Diagnostic],
+    nodes: &[Option<ast::Pos>],
+    files: &resolve::files::Files<'_>,
+) {
+    let place = |(at, entry): (usize, &diagnostic::Diagnostic)| {
+        let pos = nodes.get(at).copied().flatten().or(entry.pos)?;
+        Some((entry.file.clone()?, pos.start(), pos.end()))
     };
-    let wanted: Vec<_> = entries.iter().map(place).collect();
+    let wanted: Vec<_> = entries.iter().enumerate().map(place).collect();
     let keys = wanted.iter().flatten().map(|(file, start, end)| (file.as_str(), *start, *end));
     let chains = files.included_by(keys);
     for (entry, place) in entries.iter_mut().zip(&wanted) {
@@ -68,47 +73,87 @@ fn locate_extensions(doc: &ast::Document<'_>, parts: &mut html::TreeParts, files
     parts.destinations = losses.destinations;
 }
 
-/// C2-W-138: gives the losses about an attribute, a destination or raw content the range of that place. The text of an
-/// included file is not known here, so its losses get none.
+/// C2-W-138: gives the losses the range of their construct, counted in the file that holds it (C2-N-063).
+/// Returns the range of the node of each entry it placed.
 fn locate(
     entries: &mut [diagnostic::Diagnostic],
     doc: &ast::Document<'_>,
     parts: &mut html::TreeParts,
     files: Option<&resolve::files::Files<'_>>,
     source: &source::Source<'_>,
-) {
+) -> Vec<Option<ast::Pos>> {
     let mut losses = html::LossDetails {
         destinations: std::mem::take(&mut parts.destinations),
         raws: std::mem::take(&mut parts.raws),
+        profiles: std::mem::take(&mut parts.profiles),
         carriers: std::mem::take(&mut parts.carriers),
         ..html::LossDetails::default()
     };
     crate::tree_paths::locate_losses(doc.children, &mut losses, files);
+    let texts = files.map_or_else(HashMap::new, |files| files.sources().collect());
+    let mut sources = Sources {
+        top: source,
+        texts,
+        read: HashMap::new(),
+    };
     let mut locations = LossLocations::default();
     let mut destinations = losses.destinations.iter();
     let mut raws = losses.raws.iter();
+    let mut profiles = losses.profiles.iter();
     let mut carriers = losses.carriers.iter();
+    let mut includes = IncludeLosses::new(&parts.includes, &parts.expanded);
+    let mut nodes = Vec::with_capacity(entries.len());
     for entry in entries {
-        let pos = match entry.code {
-            "destination-denied" => destinations
+        let found = match entry.code {
+            "destination-denied" => destinations.next().map(|loss| {
+                let pos = sources
+                    .of(loss.file.as_deref())
+                    .and_then(|source| locations.destination(loss, source));
+                (&loss.file, pos.or(loss.pos), loss.pos)
+            }),
+            "raw-format-dropped" => raws.next().map(|loss| (&loss.file, loss.pos, loss.pos)),
+            "profile-construct-degraded" => profiles
                 .next()
-                .filter(|loss| loss.file.is_none())
-                .and_then(|loss| locations.destination(loss, source).or(loss.pos)),
-            "raw-format-dropped" => raws
-                .next()
-                .filter(|loss| loss.file.is_none())
-                .and_then(|loss| loss.pos),
-            "carrier-attribute-dropped" => carriers
-                .next()
-                .filter(|loss| loss.file.is_none())
-                .and_then(|loss| locations.carriers.position(loss, source).or(loss.pos)),
-            _ => None,
+                .map(|loss| (&loss.file, loss.pos, loss.pos)),
+            "carrier-attribute-dropped" => carriers.next().map(|loss| {
+                let pos = sources
+                    .of(loss.file.as_deref())
+                    .and_then(|source| locations.carriers.position(loss, source));
+                (&loss.file, pos.or(loss.pos), loss.pos)
+            }),
+            "derived-text-budget" => parts.derived_loss.as_ref().map(|loss| (&loss.file, loss.pos, loss.pos)),
+            code => includes.next(code).map(|include| (&include.file, include.pos, include.pos)),
         };
-        entry.pos = entry.pos.or(pos);
+        let found = found.filter(|_| entry.pos.is_none());
+        nodes.push(found.and_then(|(_, _, node)| node));
+        if let Some((file, pos, _)) = found {
+            entry.pos = pos;
+            entry.file.clone_from(file);
+        }
     }
     parts.destinations = losses.destinations;
     parts.raws = losses.raws;
+    parts.profiles = losses.profiles;
     parts.carriers = losses.carriers;
+    nodes
+}
+
+/// The texts the ranges of a render are counted in, each read once.
+struct Sources<'s> {
+    top: &'s source::Source<'s>,
+    texts: HashMap<&'s str, &'s str>,
+    read: HashMap<String, source::Source<'s>>,
+}
+
+impl<'s> Sources<'s> {
+    /// The source of an included file, or of the document for `None`. A supplied include has no text.
+    fn of(&mut self, file: Option<&str>) -> Option<&source::Source<'s>> {
+        let Some(file) = file else {
+            return Some(self.top);
+        };
+        let text = *self.texts.get(file)?;
+        Some(self.read.entry(file.to_string()).or_insert_with(|| source::Source::new(text)))
+    }
 }
 
 /// C2-H-205: keeps the first `max_losses` render-loss entries and returns

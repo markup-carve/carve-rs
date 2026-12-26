@@ -3,7 +3,8 @@
 
 use super::Value;
 use super::{
-    flatten, is_plain_imp_text, is_plain_text, loss_entry, markers, node, pairs, unhosted_fields,
+    empty_bodies, flatten, is_plain_imp_text, is_plain_text, loss_entry, markers, node, pairs,
+    unhosted_fields,
 };
 use crate::api::Entry;
 use crate::ast::NodeKind;
@@ -38,6 +39,10 @@ pub(crate) struct JsonFacts {
     pub(super) estimate: usize,
     /// [`unhosted_fields::holds`]
     pub(crate) unhosted_fields: bool,
+    /// An item, a description or a term holds nothing that is written.
+    pub(super) empty_bodies: bool,
+    /// An extension has a source, whose fallback may leave such a body.
+    extension_sources: bool,
     /// The tree holds a line block.
     line_blocks: bool,
     /// The tree holds a line comment.
@@ -155,6 +160,8 @@ impl JsonFacts {
             block_slots: false,
             marker_nodes: false,
             unhosted_fields: false,
+            empty_bodies: false,
+            extension_sources: false,
             line_blocks: false,
             comments: false,
             estimate: 0,
@@ -190,6 +197,18 @@ impl JsonFacts {
         self
     }
 
+    /// Whether [`super::empty_bodies`] may change the tree.
+    pub(crate) const fn may_fill(&self) -> bool {
+        self.empty_bodies || self.extension_sources
+    }
+
+    /// The facts of a tree whose empty bodies are filled.
+    pub(crate) const fn filled(mut self) -> Self {
+        self.empty_bodies = false;
+        self.extension_sources = false;
+        self
+    }
+
     pub(crate) fn has_code(&self) -> bool {
         counted_at(NodeKind::Code)
             .and_then(|at| self.nodes.get(at))
@@ -206,21 +225,7 @@ impl JsonFacts {
     pub(super) fn read<'v>(&mut self, node: V<'v>) -> &'v str {
         let field = |key: &str| node.get(key);
         let kind = node.ty().as_str().unwrap_or("");
-        let attrs = if self.attribute_lines {
-            None
-        } else {
-            field("attrs")
-        };
-        if !self.attribute_lines {
-            self.attribute_lines = attrs
-                .and_then(|a| a.get("keyValues"))
-                .and_then(V::as_array)
-                .is_some_and(|pairs| {
-                    pairs
-                        .iter()
-                        .any(|pair| pair.item(1).as_str().is_some_and(|v| v.contains('\n')))
-                });
-        }
+        self.attribute_lines = self.attribute_lines || holds_value_line_feed(field("attrs"));
         let nk = match node {
             V::Node(n) => n.kind(),
             _ => NodeKind::from_name(kind),
@@ -237,6 +242,12 @@ impl JsonFacts {
             }
             NodeKind::LineBlock => self.line_blocks = true,
             NodeKind::Comment => self.comments = true,
+            NodeKind::ListItem | NodeKind::DefinitionDescription | NodeKind::DefinitionTerm => {
+                self.empty_bodies = self.empty_bodies || empty_bodies::is_empty_body(node);
+            }
+            NodeKind::BlockExtension | NodeKind::InlineExtension => {
+                self.extension_sources |= field("source").is_some();
+            }
             NodeKind::TableCell => {
                 let counted = |v: Option<V<'_>>| v.and_then(V::as_i64).unwrap_or(1) > 1;
                 self.counts |= counted(field("colspan")) || counted(field("rowspan"));
@@ -249,6 +260,12 @@ impl JsonFacts {
         }
         kind
     }
+}
+
+fn holds_value_line_feed(attrs: Option<V<'_>>) -> bool {
+    let pairs = attrs.and_then(|a| a.get("keyValues")).and_then(V::as_array);
+    let holds = |pair: V<'_>| pair.item(1).as_str().is_some_and(|v| v.contains('\n'));
+    pairs.is_some_and(|pairs| pairs.iter().any(holds))
 }
 
 fn opens_with_caret(children: Option<V<'_>>) -> bool {
@@ -265,21 +282,8 @@ fn opens_with_caret(children: Option<V<'_>>) -> bool {
 pub(super) fn has_attribute_lines(value: &Value) -> bool {
     match value {
         Value::Object(map) => {
-            if map
-                .get("attrs")
-                .and_then(|a| a.get("keyValues"))
-                .and_then(Value::as_array)
-                .is_some_and(|pairs| {
-                    pairs.iter().any(|pair| {
-                        pair.get(1)
-                            .and_then(Value::as_str)
-                            .is_some_and(|v| v.contains('\n'))
-                    })
-                })
-            {
-                return true;
-            }
-            map.values().any(has_attribute_lines)
+            holds_value_line_feed(map.get("attrs").map(V::Json))
+                || map.values().any(has_attribute_lines)
         }
         Value::Array(items) => items.iter().any(has_attribute_lines),
         _ => false,

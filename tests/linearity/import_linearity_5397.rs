@@ -60,3 +60,14 @@ fn notes_in_an_image_description() {
         )
     });
 }
+
+/// carve-rs#6322: a definition reads no lines below it that its title does not take.
+#[test]
+fn link_definitions() {
+    for title in ["", "\n\"t\""] {
+        assert_linear("definitions", |size| {
+            let one = |k| format!("[i{k}]: /u{k}{title}\n");
+            format!("x\n\n{}", (0..size / 16).map(one).collect::<String>())
+        });
+    }
+}

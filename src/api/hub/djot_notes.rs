@@ -364,6 +364,7 @@ fn block_entry(offset: usize, end: usize, source_line: usize) -> Entry {
         file: None,
         foreign_type: Some("block_attributes".into()),
         included_by: Vec::new(),
+        holds_fallback: false,
         assessment: Some(Assessment {
             source_line,
             fidelity: "dropped".into(),
@@ -393,6 +394,7 @@ fn entry(
         file: None,
         foreign_type: Some("footnote".into()),
         included_by: Vec::new(),
+        holds_fallback: false,
         assessment: Some(Assessment {
             source_line,
             fidelity: "dropped".into(),
