@@ -153,7 +153,8 @@ impl<'t> TableRepair<'t> {
         for (at, (table, other)) in self.wanted.iter().zip(&read).enumerate() {
             if table.rows.len() == other.rows.len() {
                 for index in table.lossy_rows(other) {
-                    if let Some(row) = table.rows.get(index) {
+                    if let Some((row, read)) = table.rows.get(index).zip(other.rows.get(index)) {
+                        self.recorded.keep_read(row, read);
                         failed.insert((at, index), row.clone());
                     }
                 }
