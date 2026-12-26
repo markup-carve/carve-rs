@@ -2,6 +2,7 @@
 //! definitions behind a selection (C2-N-053, C2-N-060, C2-N-075, C2-H-091).
 use carve::api::{self, Entry, RenderOptions, RenderResult};
 use carve::include::{Cause, Includes, Request};
+use carve::lint::LintOptions;
 use carve::options::Profile;
 use std::sync::Arc;
 
@@ -10,15 +11,19 @@ type Files = &'static [(&'static str, &'static str)];
 const BACK: &str =
     "<a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a>";
 
-fn rendered(source: &str, files: Files) -> RenderResult {
-    let mut options = RenderOptions::default();
-    options.includes = Some(Includes::new(Arc::new(move |request: &Request<'_>| {
+fn includes(files: Files) -> Option<Includes> {
+    Some(Includes::new(Arc::new(move |request: &Request<'_>| {
         files
             .iter()
             .find(|(name, _)| *name == request.path)
             .map(|(name, text)| api::IncludeAnswer::new(*text, *name))
             .ok_or(Cause::NotFound)
-    })));
+    })))
+}
+
+fn rendered(source: &str, files: Files) -> RenderResult {
+    let mut options = RenderOptions::default();
+    options.includes = includes(files);
     api::render_with_diagnostics(source, &options).expect("render")
 }
 
@@ -28,6 +33,20 @@ fn note(source: &str, files: Files) -> String {
     let (_, rest) = html.split_once("<li id=\"fn1\">\n").expect("a note");
     let (body, _) = rest.split_once("\n    </li>").expect("the end of the note");
     body.lines().map(str::trim).collect::<Vec<_>>().join("\n")
+}
+
+/// The offsets of the repeated definitions that lint reports in the included file.
+fn linted(source: &str, files: Files) -> Vec<u64> {
+    let mut options = LintOptions::default();
+    options.includes = includes(files);
+    let found = api::lint(source, &options).expect("lint").diagnostics;
+    let mut offsets: Vec<_> = found
+        .iter()
+        .filter(|d| d.code.to_string().starts_with("duplicate-"))
+        .map(|d| d.range.expect("range").start_offset as u64)
+        .collect();
+    offsets.sort_unstable();
+    offsets
 }
 
 fn duplicates(source: &str, files: Files) -> Vec<Entry> {
@@ -144,4 +163,44 @@ fn c2_n_060_a_duplicate_outside_the_selection_is_reported() {
         assert_eq!(entry.included_by.len(), files.len(), "{source}");
         assert_eq!(entry.range.expect("range").start_offset, start, "{source}");
     }
+}
+
+#[test]
+fn c2_n_086_lint_reports_the_repeated_definitions_of_the_selected_lines() {
+    let files: Files = &[
+        ("a", "x\n\n[^f]: 1\n\n[^f]: 2\n\n{$s}: 1\n\n{$s}: 2\n"),
+        ("b", "x\n\n[a]: /x\n[a]: /y\n"),
+        (
+            "c",
+            "# S\n\n[^f]: 2\n\ny\n\n# T\n\n[^f]: 1\n\n[^f]: 3\n\nq\n",
+        ),
+    ];
+    for (source, want) in [
+        ("{{ a }}\n", vec![12, 31]),
+        ("{{ a @lines:1-1 }}\n", vec![]),
+        ("{{ a @lines:5-5 }}\n", vec![]),
+        ("{{ a @lines:1-6 }}\n", vec![12]),
+        ("L[^n]\n\n[^n]: {{ a }}\n", vec![12, 31]),
+        ("{{ b @lines:1-1 }}\n\n{{ b @lines:3-4 }}\n", vec![11]),
+        ("{{ c #S }}\n", vec![]),
+        ("{{ c #T }}\n", vec![22, 31]),
+    ] {
+        assert_eq!(linted(source, files), want, "{source}");
+    }
+}
+
+#[test]
+fn a_prepared_lint_keeps_the_parse_findings_behind_a_selection() {
+    let files: Files = &[("a", "x\n\n[^f]: 1\n\n[^f]: 2\n")];
+    let source = "{{ a @lines:1-1 }}\n";
+    let mut options = LintOptions::default();
+    options.includes = includes(files);
+    let prepared = api::prepare_lint(source, &options).expect("prepare lint");
+    let codes: Vec<_> = prepared
+        .diagnostics()
+        .iter()
+        .map(|d| d.code.to_string())
+        .collect();
+    assert_eq!(codes, ["duplicate-footnote-definition"]);
+    assert_eq!(linted(source, files), Vec::<u64>::new());
 }

@@ -269,16 +269,28 @@ pub(crate) fn lint_keeping(
         }
         None => diagnostics,
     };
-    out.extend(
-        diagnostics
-            .into_iter()
-            .filter(|diagnostic| !data_rules::modeled_ids().contains(diagnostic.code)),
-    );
+    // C2-N-086: the parse also compares the definitions behind a selection, so the lint of each
+    // included file finds its repeated ones.
+    out.extend(diagnostics.into_iter().filter(|diagnostic| {
+        !data_rules::modeled_ids().contains(diagnostic.code)
+            && (diagnostic.included_by.is_empty() || !is_repeated_definition(diagnostic))
+    }));
     if includes {
         finish_includes(source, opts, &mut out, scanned, walk);
     }
     crate::entry_order::sort(&mut out);
     out
+}
+
+fn is_repeated_definition(diagnostic: &Diagnostic) -> bool {
+    [
+        "duplicate-link-reference-definition",
+        "duplicate-footnote-definition",
+        "duplicate-abbreviation-definition",
+        "duplicate-snippet",
+    ]
+    .iter()
+    .any(|code| diagnostic.code == *code)
 }
 
 fn finish_includes(
