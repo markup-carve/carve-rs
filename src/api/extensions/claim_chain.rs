@@ -6,13 +6,14 @@ use super::{Error, Pass};
 use crate::ast::NodeKind;
 use crate::view::V;
 use crate::write::node::{kind, list_has_span_marks, result_fields, skipped_in, trees_equal};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
 /// C2-X-031: a reader refuses more nested qualified extensions than this.
 const MAX_BUILT: usize = 32;
 
-type Node = Map<String, Value>;
+/// A node of the tree JSON.
+pub(super) type JsonNode = Map<String, Value>;
 
 /// Why a claim walk stops early.
 pub(super) enum Halt {
@@ -51,10 +52,17 @@ pub(super) struct HostClaim {
     pub(super) used: usize,
 }
 
+impl HostClaim {
+    /// Whether this claim of `core` is the same as one of `node`.
+    fn is_of(&self, core: &JsonNode, source: V<'_>, node: V<'_>) -> bool {
+        same_claim(V::from(&self.source), V::Map(core), source, node)
+    }
+}
+
 /// A host claim whose result the pass is reading.
 struct Link {
     claim: HostClaim,
-    core: Node,
+    core: JsonNode,
     /// The claims since the last one of a source node, whose nodes transforms
     /// built; at most this many until `settled`.
     built: usize,
@@ -65,7 +73,7 @@ struct Link {
 
 struct FailedClaim {
     claim: HostClaim,
-    core: Node,
+    core: JsonNode,
     reason: Reason,
 }
 
@@ -86,10 +94,10 @@ impl Chain {
 
     /// Whether a claim with `source` is of a node that a claim around it was
     /// given, or of a copy of one.
-    pub(super) fn repeats(&self, core: &Node, source: &Value) -> bool {
+    pub(super) fn repeats(&self, core: &JsonNode, source: V<'_>) -> bool {
         self.links
             .iter()
-            .any(|link| same_claim(&link.claim.source, &link.core, source, core))
+            .any(|link| link.claim.is_of(&link.core, source, V::Map(core)))
     }
 
     /// Why the claim is known to fail, if it is. Fails a claim around it if a
@@ -97,8 +105,8 @@ impl Chain {
     pub(super) fn failed(
         &mut self,
         extension: &str,
-        core: &Node,
-        source: &Value,
+        core: &JsonNode,
+        source: V<'_>,
     ) -> Result<Option<Reason>, Halt> {
         let Some(last) = self.links.len().checked_sub(1) else {
             return Ok(None);
@@ -106,7 +114,7 @@ impl Chain {
         let known = self.failed.get(body(source)).and_then(|claims| {
             claims.iter().find(|failed| {
                 failed.claim.extension == extension
-                    && same_claim(&failed.claim.source, &failed.core, source, core)
+                    && failed.claim.is_of(&failed.core, source, V::Map(core))
             })
         });
         let Some(reason) = known.map(|failed| failed.reason) else {
@@ -191,25 +199,23 @@ impl Chain {
     /// Whether `node` is a node of the source below the outermost claim, or a
     /// copy of one. There are finitely many, and none is claimed inside its
     /// own result, so claims of them end.
-    fn is_source(&mut self, node: &Node) -> bool {
+    fn is_source(&mut self, node: &JsonNode) -> bool {
         let Some(root) = self.links.first() else {
             return false;
         };
         self.sources
             .get_or_insert_with(|| {
                 let mut keys = HashSet::new();
-                root.core
-                    .values()
-                    .for_each(|value| add_claimable(value, &mut keys));
+                V::Map(&root.core).each(&mut |_, child| add_claimable(child, &mut keys));
                 keys
             })
-            .contains(&in_file(node, key(node)))
+            .contains(&in_file(V::Map(node), key(V::Map(node))))
     }
 }
 
 impl Pass<'_> {
     /// Puts the claim of `core` on the chain.
-    pub(super) fn enter(&mut self, core: Node, claim: HostClaim) -> Result<(), Halt> {
+    pub(super) fn enter(&mut self, core: JsonNode, claim: HostClaim) -> Result<(), Halt> {
         self.chain.push(Link {
             claim,
             core,
@@ -225,7 +231,7 @@ impl Pass<'_> {
         &mut self,
         at: usize,
         read: Result<(), Halt>,
-    ) -> Result<Option<Node>, Halt> {
+    ) -> Result<Option<JsonNode>, Halt> {
         self.chain.links.truncate(at + 1);
         let link = self.chain.links.pop();
         match (read, link) {
@@ -235,7 +241,7 @@ impl Pass<'_> {
                 self.fail_result(&link.claim.extension, reason);
                 self.chain
                     .failed
-                    .entry(body(&link.claim.source).to_owned())
+                    .entry(body(V::from(&link.claim.source)).to_owned())
                     .or_default()
                     .push(FailedClaim {
                         claim: link.claim,
@@ -259,88 +265,106 @@ impl Pass<'_> {
     }
 }
 
-fn body(source: &Value) -> &str {
-    source.get("body").and_then(Value::as_str).unwrap_or("")
+fn body(source: V<'_>) -> &str {
+    source.get("body").and_then(V::as_str).unwrap_or("")
 }
 
 /// Whether two claims have the same record (C2-X-024) and equal nodes
 /// (C2-A-161), not from two files.
-fn same_claim(a_source: &Value, a: &Node, b_source: &Value, b: &Node) -> bool {
-    a_source == b_source
-        && (!a.contains_key("pos") || !b.contains_key("pos") || file(a) == file(b))
-        && trees_equal(&Value::Object(a.clone()), &Value::Object(b.clone()))
+fn same_claim(a_source: V<'_>, a: V<'_>, b_source: V<'_>, b: V<'_>) -> bool {
+    trees_equal(a_source, b_source)
+        && (a.pos().is_none() || b.pos().is_none() || file(a) == file(b))
+        && trees_equal(a, b)
         // `trees_equal` takes a decorative image for one with an empty `alt`.
         && key(a) == key(b)
 }
 
-fn file(node: &Node) -> Option<&Value> {
-    node.get("pos").and_then(|pos| pos.get("file"))
+fn file(node: V<'_>) -> Option<&str> {
+    node.pos()?.get("file")?.as_str()
 }
 
-fn add_claimable(value: &Value, keys: &mut HashSet<String>) {
-    match value {
-        Value::Array(items) => items.iter().for_each(|item| add_claimable(item, keys)),
-        Value::Object(map) => {
-            if matches!(
-                map.get("type").and_then(Value::as_str),
-                Some("code_block" | "div" | "inline_extension" | "leaf_extension")
-            ) {
-                let key = key(map);
-                keys.insert(in_file(map, key.clone()));
-                keys.insert(key);
-            }
-            map.values().for_each(|value| add_claimable(value, keys));
-        }
-        _ => {}
+fn add_claimable(value: V<'_>, keys: &mut HashSet<String>) {
+    if let Some(items) = value.as_array() {
+        items.iter().for_each(|item| add_claimable(item, keys));
+        return;
     }
+    if matches!(
+        value.get("type").and_then(V::as_str),
+        Some("code_block" | "div" | "inline_extension" | "leaf_extension")
+    ) {
+        let key = key(value);
+        keys.insert(in_file(value, key.clone()));
+        keys.insert(key);
+    }
+    value.each(&mut |_, child| add_claimable(child, keys));
 }
 
 /// As in `same_claim`, a node with a position stands for those of its file only.
-fn in_file(node: &Node, key: String) -> String {
-    match node.get("pos") {
-        Some(pos) => format!("{}@{key}", pos.get("file").unwrap_or(&Value::Null)),
+fn in_file(node: V<'_>, key: String) -> String {
+    match node.pos() {
+        Some(_) => format!("{:?}@{key}", file(node)),
         None => key,
     }
 }
 
 /// The JSON of a node without source geometry and resolved fields
 /// (C2-A-162), adjacent texts as one (C2-A-040).
-fn key(node: &Node) -> String {
-    fn joined(items: impl Iterator<Item = Value>) -> Value {
-        let mut out: Vec<Value> = Vec::new();
+fn key(node: V<'_>) -> String {
+    let mut out = String::new();
+    write_key(&mut out, node, false);
+    out
+}
+
+fn write_key(out: &mut String, value: V<'_>, span_marks: bool) {
+    if let Some(items) = value.as_array() {
+        out.push('[');
+        let mut joined = String::new();
         for item in items {
-            if let (Some(last), Some(next)) = (out.last().and_then(text), text(&item)) {
-                let value = format!("{last}{next}");
-                out.pop();
-                out.push(json!({"type": "text", "value": value}));
-            } else {
-                out.push(item);
+            if let Some(text) = plain_text(item) {
+                joined.push_str(text);
+                continue;
             }
+            write_text(out, &mut joined);
+            write_key(out, item, span_marks);
+            out.push(',');
         }
-        Value::Array(out)
-    }
-    fn text(node: &Value) -> Option<&str> {
-        let map = node.as_object().filter(|map| map.len() == 2)?;
-        (map.get("type")? == "text").then(|| map.get("value")?.as_str())?
-    }
-    fn bare(value: &Value, span_marks: bool) -> Value {
-        match value {
-            Value::Array(items) => joined(items.iter().map(|item| bare(item, span_marks))),
-            Value::Object(map) => {
-                let view = V::from(value);
-                let fields = result_fields(view);
-                let span_marks = if kind(view) == NodeKind::Table {
-                    list_has_span_marks(view)
-                } else {
-                    span_marks
-                };
-                map.iter()
-                    .filter(|(name, _)| !skipped_in(view, fields, name, span_marks))
-                    .map(|(name, value)| (name.clone(), bare(value, span_marks)))
-                    .collect()
+        write_text(out, &mut joined);
+        out.push(']');
+    } else if value.is_object() {
+        let fields = result_fields(value);
+        let inner = if kind(value) == NodeKind::Table {
+            list_has_span_marks(value)
+        } else {
+            span_marks
+        };
+        out.push('{');
+        value.each(&mut |name, child| {
+            if !skipped_in(value, fields, name, inner) {
+                out.push_str(name);
+                out.push(':');
+                write_key(out, child, inner);
+                out.push(',');
             }
-            other => other.clone(),
-        }
+        });
+        out.push('}');
+    } else {
+        out.push_str(&value.to_string());
     }
-    bare(&Value::Object(node.clone()), false).to_string()
+}
+
+fn write_text(out: &mut String, joined: &mut String) {
+    if !joined.is_empty() {
+        out.extend([&format!("{joined:?}"), ","]);
+        joined.clear();
+    }
+}
+
+/// The text of a text node without further fields.
+fn plain_text(node: V<'_>) -> Option<&str> {
+    let fields = result_fields(node);
+    let mut plain = node.get("type")? == "text";
+    node.each(&mut |name, _| {
+        plain &= matches!(name, "type" | "value") || skipped_in(node, fields, name, false);
+    });
+    plain.then(|| node.get("value")?.as_str())?
 }

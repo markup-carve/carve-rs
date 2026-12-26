@@ -82,7 +82,7 @@ pub use wikilinks::{UrlFn, UrlGenerator, WikilinkRequest, WikilinksOptions, wiki
 
 use super::{Entry, Error, Extension, ExtensionDeclaration};
 use crate::write::{ClaimLines, Definition, SourceScope};
-use claim_chain::{Chain, Halt, HostClaim};
+use claim_chain::{Chain, Halt, HostClaim, JsonNode};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -730,8 +730,8 @@ impl Pass<'_> {
     /// if they cannot be claimed: `made` is the core node again.
     fn claim_result(
         &mut self,
-        made: &mut Map<String, Value>,
-        core: Map<String, Value>,
+        made: &mut JsonNode,
+        core: JsonNode,
         host: HostClaim,
         depth: usize,
     ) -> Result<bool, Halt> {
@@ -878,7 +878,7 @@ impl Pass<'_> {
     }
 
     /// The source name of a code block or div.
-    fn source_name(&self, node: &Map<String, Value>) -> Option<String> {
+    fn source_name(&self, node: &JsonNode) -> Option<String> {
         claim::json_source_name(node, self.opener)
     }
 
@@ -886,7 +886,7 @@ impl Pass<'_> {
         self.entries.push(entry(code, message));
     }
 
-    fn claim(&mut self, map: &Map<String, Value>) -> Result<Option<MadeNode>, Halt> {
+    fn claim(&mut self, map: &JsonNode) -> Result<Option<MadeNode>, Halt> {
         self.claim_in(map, None, None)
     }
 
@@ -901,7 +901,7 @@ impl Pass<'_> {
 
     fn claim_in(
         &mut self,
-        map: &Map<String, Value>,
+        map: &JsonNode,
         whole: Option<&Value>,
         typed: Option<&OwnedNode>,
     ) -> Result<Option<MadeNode>, Halt> {
@@ -955,7 +955,7 @@ impl Pass<'_> {
     fn try_claim(
         &mut self,
         m: &Matcher,
-        map: &Map<String, Value>,
+        map: &JsonNode,
         node: &Value,
         typed: &OwnedNode,
     ) -> Result<Attempt, Halt> {
@@ -982,10 +982,10 @@ impl Pass<'_> {
         // C2-X-029: a claimed node that its transform keeps would give the
         // same result without end, so it stays core.
         if !m.claimer.engine() {
-            if self.chain.repeats(map, &source) {
+            if self.chain.repeats(map, (&source).into()) {
                 return Ok(Attempt::Retained);
             }
-            if let Some(reason) = self.chain.failed(&m.extension, map, &source)? {
+            if let Some(reason) = self.chain.failed(&m.extension, map, (&source).into())? {
                 self.fail_result(&m.extension, reason);
                 return Ok(Attempt::Retained);
             }
@@ -1052,13 +1052,13 @@ impl Pass<'_> {
 enum Attempt {
     Declined,
     Retained,
-    Claimed(Map<String, Value>, Option<HostClaim>),
+    Claimed(JsonNode, Option<HostClaim>),
 }
 
 /// The node a claim made, and the claim if host code made it.
-type MadeNode = (Map<String, Value>, Option<HostClaim>);
+type MadeNode = (JsonNode, Option<HostClaim>);
 
-fn fits(m: &Matcher, ty: &str, name: Option<&str>, map: &Map<String, Value>) -> bool {
+fn fits(m: &Matcher, ty: &str, name: Option<&str>, map: &JsonNode) -> bool {
     match m.form {
         Form::Fence => ty == "code_block" && name == Some(m.name.as_str()),
         Form::Div => ty == "div" && name == Some(m.name.as_str()),
@@ -1080,10 +1080,10 @@ fn fits(m: &Matcher, ty: &str, name: Option<&str>, map: &Map<String, Value>) -> 
 fn finish(
     m: &Matcher,
     made: Value,
-    map: &Map<String, Value>,
+    map: &JsonNode,
     source: Value,
     decl: &ExtensionDeclaration,
-) -> Option<Map<String, Value>> {
+) -> Option<JsonNode> {
     let want = if m.form == Form::Inline {
         "inline_extension"
     } else {
@@ -1130,7 +1130,7 @@ fn finish(
 /// into one gives each of its unqualified inline extensions as the span the
 /// renderer writes for it (C2-A-124). The qualified nodes a claim makes in
 /// its slots, as the tabs of a group, are lowered too.
-pub(crate) fn core_fallbacks(node: &mut Map<String, Value>) {
+pub(crate) fn core_fallbacks(node: &mut JsonNode) {
     if let Some(fallback) = node.get_mut("fallback") {
         unclaim(fallback);
         if holds_core_extension(fallback) {
@@ -1209,7 +1209,7 @@ fn own_fallback(mut node: Value) -> Vec<Value> {
     }
 }
 
-fn core_extension(map: &Map<String, Value>) -> bool {
+fn core_extension(map: &JsonNode) -> bool {
     map.get("type").and_then(Value::as_str) == Some("inline_extension")
         && map
             .get("name")
