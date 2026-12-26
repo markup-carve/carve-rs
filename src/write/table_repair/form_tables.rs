@@ -418,6 +418,7 @@ fn missing_inside<'t>(
 }
 
 /// The fields of `form`, the form of `node`, that `other` has otherwise, without its content and those that a report names.
+/// A read node has more fields, as the number of a note.
 fn lost_fields(node: V<'_>, form: V<'_>, other: V<'_>, named: &Named<'_>) -> BTreeSet<String> {
     let mut lost = BTreeSet::new();
     let mut compare = |name: &str| {
@@ -430,7 +431,7 @@ fn lost_fields(node: V<'_>, form: V<'_>, other: V<'_>, named: &Named<'_>) -> BTr
         }
     };
     form.each(&mut |name, _| compare(name));
-    other.each(&mut |name, _| compare(name));
+    HOSTED.into_iter().for_each(compare);
     lost
 }
 

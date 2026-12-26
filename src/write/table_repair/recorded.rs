@@ -1,7 +1,8 @@
 //! C2-W-083: the tables with a recorded delimited form, and the recorded lines of the rows at the paths of the table that
 //! a row is written in again.
 
-use super::cell_forms::{Item, list_of};
+use super::cell_forms::{Item, list_of, same_cell};
+use super::form_tables::{FormRow, is_mark};
 use super::reports::Trees;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::V;
@@ -64,6 +65,30 @@ impl Recorded {
         self.rows.contains_key(&id(row))
     }
 
+    /// Leaves out the recorded lines of the cells of `row` that the first source, `read`, does not hold.
+    pub(super) fn keep_read(&mut self, row: &FormRow<'_>, read: &FormRow<'_>) {
+        let at = id(row.row);
+        let Some((path, entries)) = self.rows.get_mut(&at) else {
+            return;
+        };
+        let count = entries.len();
+        entries.retain(|entry| {
+            let below = entry.path.strip_prefix(path.as_str());
+            let cell = below.and_then(|below| below.strip_prefix("/children/"));
+            cell.is_none_or(|cell| {
+                let index = cell
+                    .parse()
+                    .ok()
+                    .and_then(|index| content_index(row.row, index));
+                let pair = index.and_then(|at| row.cells.get(at).zip(read.cells.get(at)));
+                pair.is_some_and(|(own, read)| same_cell(own, read))
+            })
+        });
+        if entries.len() < count && entries.iter().all(|entry| entry.facts.wraps.is_none()) {
+            self.rows.remove(&at);
+        }
+    }
+
     /// The entries of `row` at `place`, where it is written with the content `cells`. A cell with a wrap that its new
     /// content does not hold has none.
     pub(super) fn at(&self, row: V<'_>, cells: &[Vec<Item<'_>>], place: &str) -> Vec<Entry> {
@@ -109,13 +134,7 @@ fn moved_below(row: V<'_>, cells: &[Vec<Item<'_>>], below: &str) -> Option<Strin
     let index = cell.parse::<usize>().ok()?;
     let old = list_of(row, "children").get(index)?;
     let node = list_of(old.lookup("/children/0")?, "children").get(at.parse::<usize>().ok()?)?;
-    let is_mark = |cell: &V<'_>| super::form_tables::is_mark(*cell);
-    let marks = list_of(row, "children")
-        .iter()
-        .take(index)
-        .filter(is_mark)
-        .count();
-    let items = cells.get(index - marks)?;
+    let items = cells.get(content_index(row, index)?)?;
     let to = items.iter().position(|item| {
         matches!(item.from.as_slice(), [from] if id(*from) == id(node))
             && trees_equal(item.node, node)
@@ -126,4 +145,10 @@ fn moved_below(row: V<'_>, cells: &[Vec<Item<'_>>], below: &str) -> Option<Strin
         format!("/{tail}")
     };
     Some(format!("/children/{cell}/children/0/children/{to}{tail}"))
+}
+
+/// The place of the cell `index` of `row` among those that are no mark of a span.
+fn content_index(row: V<'_>, index: usize) -> Option<usize> {
+    let before = list_of(row, "children").iter().take(index);
+    index.checked_sub(before.filter(|cell| is_mark(*cell)).count())
 }
