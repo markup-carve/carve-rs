@@ -293,7 +293,7 @@ impl<'t> CellForms<'t> {
         let back = back.filter(|back| kind(*back) == kind(own));
         if is_qualified(own) {
             // Its source is copied as it is.
-            let name = own.lookup("/source/name").and_then(|name| name.as_str());
+            let name = own.lookup("/source/name").and_then(V::as_str);
             let read = back.filter(|back| name.is_some() && s(*back, "name") == name)?;
             return Some(V::Json(self.pool.json(read.to_value())));
         }
@@ -302,7 +302,7 @@ impl<'t> CellForms<'t> {
             lost.filter(|field| *field != "children" && !CONTENT_FIELDS.contains(&field.as_str()));
         let mut changed: Vec<_> = lost
             .map(|field| (field.clone(), back.and_then(|back| back.get(field))))
-            .map(|(field, value)| (field, value.map(|value| value.to_value())))
+            .map(|(field, value)| (field, value.map(V::to_value)))
             .collect();
         if let Some(children) = self.reported_inside(own, form, back) {
             let children: Vec<_> = children.iter().map(|node| node.to_value()).collect();

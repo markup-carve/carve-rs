@@ -89,7 +89,7 @@ fn is_plain_run(nodes: Arr<'_>) -> bool {
 fn is_plain_text(node: V<'_>, last: Option<V<'_>>, next: Option<V<'_>>) -> bool {
     let value = value_of(node);
     has_only(node, &["value"])
-        && value.trim_matches(' ') != ""
+        && !value.trim_matches(' ').is_empty()
         && next.is_none_or(|next| kind(next) != NodeKind::Text)
         && value.starts_with(is_blank) == last.is_some_and(is_wrapper)
         && value.ends_with(is_blank) == next.is_some_and(is_wrapper)
