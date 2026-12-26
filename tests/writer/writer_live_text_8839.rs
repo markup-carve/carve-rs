@@ -179,3 +179,28 @@ fn what_the_tree_holds_stays() {
     assert!(source.starts_with("`<i>`{=html} [t](u) "), "{source}");
     assert!(!source.contains('\\'), "{source}");
 }
+
+/// The template of a definition holds source that an import reads.
+#[test]
+fn text_in_a_snippet_template_stays_text() {
+    let children = json!([text("["), code("a"), code("b"), text("[a](b\u{a0}c)")]);
+    let tree = json!({"type": "document", "astVersion": "3.0", "children": [
+        {"type": "snippet_definition", "name": "s", "children": children},
+        block("paragraph", &json!([{"type": "snippet_use", "mode": "inline", "name": "s"}])),
+    ]});
+    let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default()).expect("a valid tree");
+    let mut options = api::RenderOptions::default();
+    options.roundtrip = true;
+    let html = api::render_tree(&tree, &options).expect("the tree renders");
+    assert!(html.contains("[`ab`"), "{}", html);
+    assert!(!html.contains("[a](b"), "{}", html);
+}
+
+/// The closer of a deleted span would end the name of a raw format: `{=html-}`.
+#[test]
+fn a_raw_name_that_the_closer_of_a_mark_ends_stays_text() {
+    let html = "<p><del><code>&lt;b&gt;</code>{=html</del></p>";
+    let imported = api::import_document(html, &ImportOptions::default()).expect("import succeeds");
+    assert_eq!(imported.source, "{-`<b>`\\{=html-}\n");
+    assert!(imported.diagnostics.is_empty());
+}
