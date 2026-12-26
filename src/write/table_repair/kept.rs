@@ -84,7 +84,9 @@ pub(super) fn samples<'t>(
     let mut seen = AddrSet::default();
     let named = entries.iter().filter_map(|entry| {
         let (node, step) = node_at(trees.supplied, entry.path.as_deref()?)?;
-        let field = step.strip_prefix('/')?;
+        // The last span of a code run gives the run its attributes.
+        let is_end = step.is_empty() && kind(node) == NodeKind::Code && node.get("attrs").is_some();
+        let field = step.strip_prefix('/').or(is_end.then_some("attrs"))?;
         let is_part = matches!(
             kind(node),
             NodeKind::TableHead

@@ -2,7 +2,7 @@
 //! and for a line feed in a value, the content of a form that is not written, no blanks at the ends of a line.
 
 use super::kept::Kept;
-use super::reports::{CONTENT_FIELDS, Named, is_in};
+use super::reports::{CONTENT_FIELDS, Named};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
@@ -233,13 +233,18 @@ impl<'t> CellForms<'t> {
 
     fn items(&mut self, nodes: Arr<'t>) -> Vec<Item<'t>> {
         let mut out = Vec::with_capacity(nodes.len());
+        self.add_items(nodes, &mut out);
+        out
+    }
+
+    fn add_items(&mut self, nodes: Arr<'t>, out: &mut Vec<Item<'t>>) {
         for node in nodes {
             if kind(node) == NodeKind::SoftBreak {
-                self.end_line(&mut out);
+                self.end_line(out);
             }
             if let Some(content) = self.unwritten(node) {
                 self.lose(node, None);
-                out.append(&mut self.items(content));
+                self.add_items(content, out);
             } else {
                 out.push(Item {
                     node: self.form(node),
@@ -247,7 +252,6 @@ impl<'t> CellForms<'t> {
                 });
             }
         }
-        out
     }
 
     /// C2-W-151: takes the blanks off that end the line of `items`.
@@ -368,12 +372,15 @@ impl<'t> CellForms<'t> {
     /// `read` with what a source holds of the fields of `own` behind an inline node.
     fn with_hosted(&self, read: V<'_>, own: V<'t>) -> V<'t> {
         let mut copy = read.to_value();
+        let is_whole = self
+            .lost
+            .as_ref()
+            .is_some_and(|lost| lost.contains(&id(own)));
         let lost = self.fields.get(&id(own));
-        let is_lost =
-            |name: &str| lost.is_some_and(|lost| lost.iter().any(|field| is_in(field, name)));
+        let is_lost = |name| is_whole || lost.is_some_and(|lost| lost.iter().any(|f| f == name));
         if let Some(fields) = copy.as_object_mut() {
             for name in HOSTED {
-                let value = if is_lost(name) {
+                let value = if self.kept.holds(own) && is_lost(name) {
                     self.kept.field(own, name)
                 } else {
                     own.get(name)
@@ -488,6 +495,7 @@ impl<'t> CellForms<'t> {
             let joins = matches!(own, NodeKind::Text | NodeKind::Code);
             let mut value: Option<String> = None;
             let mut last = item.node;
+            let mut end = item.node;
             while joins
                 && (own == NodeKind::Text || is_plain(last))
                 && let Some(next) = items.next_if(|next| kind(next.node) == own)
@@ -499,6 +507,7 @@ impl<'t> CellForms<'t> {
                 if own == NodeKind::Text {
                     item.from.extend(next.from);
                 } else if let Some(&first) = next.from.first() {
+                    end = first;
                     self.lose(first, None);
                 }
             }
@@ -506,7 +515,8 @@ impl<'t> CellForms<'t> {
                 item.node = if own == NodeKind::Text {
                     self.text(&value)
                 } else {
-                    self.with_value(last, &value)
+                    let joined = self.with_value(last, &value);
+                    self.with_hosted(joined, end)
                 };
             }
             out.push(item);
