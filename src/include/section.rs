@@ -30,7 +30,7 @@ fn inner_mut<'r, 'a>(n: &'r mut Node<'a>, k: usize) -> Option<&'r mut [Node<'a>]
     }
 }
 
-fn is_definition(n: &Node<'_>) -> bool {
+pub(super) fn is_definition(n: &Node<'_>) -> bool {
     matches!(
         n,
         Node::LinkReferenceDefinition(_)

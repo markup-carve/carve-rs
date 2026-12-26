@@ -181,7 +181,8 @@ impl<'a> Files<'a> {
             }
             deferred_root = false;
             self.record(n, file, later);
-            if !matches!(n, Node::Include(_)) {
+            // C2-N-074: only an unexpanded include has a caption that is read.
+            if !matches!(n, Node::Include(i) if i.children.is_some()) {
                 walk.descend(n, file);
             }
         }

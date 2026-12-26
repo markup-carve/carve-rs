@@ -74,7 +74,7 @@ impl Context<'_> {
                     }
                     Payload::Document | Payload::Section => {}
                 }
-                crate::with_lint_tree_keeping(
+                let (mut findings, parsed) = crate::with_lint_tree_keeping(
                     slice,
                     &self.defaults,
                     &self.defaults,
@@ -91,8 +91,13 @@ impl Context<'_> {
                         let child_options = included_options(self.options, start, tree);
                         lint_core(slice, &child_options, tree, arena, original)
                     },
-                )
-                .0
+                );
+                findings.extend(
+                    parsed
+                        .into_iter()
+                        .filter(super::super::is_repeated_definition),
+                );
+                findings
             })
             .clone()
     }

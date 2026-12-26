@@ -48,6 +48,35 @@ impl Exp<'_, '_> {
             owners.collect(children, self.diags, reached);
         }
     }
+
+    /// C2-N-060: the definitions of a file that an earlier child of its include shadows.
+    fn repeated_definitions(
+        &mut self,
+        children: &[Node<'_>],
+        text: &str,
+        id: &str,
+        chain: &[IncludeSite],
+    ) {
+        let Some(owners) = &mut self.owners else {
+            return;
+        };
+        let mut definitions = children.iter().filter(|n| section::is_definition(n));
+        if definitions.nth(1).is_none() {
+            return;
+        }
+        let (diags, keep) = (
+            &mut *self.diags,
+            self.opts.parse_paths == crate::parse_paths::Mode::Keep,
+        );
+        let src = crate::source::Source::new(text);
+        crate::duplicate_definitions(children, &src, Some(id), &mut |at, mut found| {
+            if keep && let Some(node) = children.get(at) {
+                owners.node(node, diags.len());
+            }
+            chain.clone_into(&mut found.included_by);
+            diags.push(found);
+        });
+    }
 }
 
 /// The cause of an include past the count cap (C2-N-067).
@@ -89,6 +118,9 @@ impl Failure {
 /// includes among them; `None` for a code include, whose child holds none.
 pub(super) struct Selected<'a> {
     pub children: &'a mut [Node<'a>],
+    /// How many of the children the findings of the selection are about; the
+    /// definitions outside it follow them and can span the same lines.
+    pub own: usize,
     pub scope: Option<Scope>,
 }
 
@@ -147,7 +179,7 @@ pub(crate) fn no_resolver(
 
 fn unresolved(n: &Node<'_>, diags: &mut Vec<Diagnostic>, owners: &mut crate::parse_paths::Owners) {
     if let Node::Include(i) = n {
-        owners.include(n, diags.len());
+        owners.node(n, diags.len());
         diags.push(Diagnostic::new(
             "include-no-resolver",
             &[("path", i.path)],
@@ -188,7 +220,7 @@ fn walk<'a>(nodes: &mut [Node<'a>], exp: &mut Exp<'_, 'a>, frame: &Frame<'_>) {
                 && exp.opts.parse_paths == crate::parse_paths::Mode::Keep
                 && let Some(owners) = &mut exp.owners
             {
-                owners.include(n, exp.diags.len() - 1);
+                owners.node(n, exp.diags.len() - 1);
             }
         } else if holds_blocks(n) {
             n.for_each_child_mut(&mut |c| walk(std::slice::from_mut(c), exp, frame));
@@ -259,8 +291,14 @@ fn expand_one<'a>(node: &mut ast::Include<'a>, exp: &mut Exp<'_, 'a>, frame: &Fr
         }
     };
     exp.shifts |= option(node, "shift").is_some();
-    let Selected { children, scope } = selected;
-    exp.locate_findings(children, reached, id, &chain);
+    let Selected {
+        children,
+        own,
+        scope,
+    } = selected;
+    let selection = children.get(..own).unwrap_or_default();
+    exp.locate_findings(selection, reached, id, &chain);
+    exp.repeated_definitions(children, text, id, &chain);
     let mut around = frame.around.clone();
     around.push(id);
     if let Some(scope) = scope {
@@ -443,6 +481,7 @@ fn select<'a>(
         let children = section::select(&mut doc, name, exp.opts.heading_ids, exp.arena)
             .ok_or_else(|| Failure::with("section-missing", "name", name))?;
         return Ok(Selected {
+            own: children.len(),
             children,
             scope: Some(inner),
         });
@@ -479,15 +518,9 @@ fn select<'a>(
         .iter_mut()
         .map(|n| std::mem::replace(n, empty_node(exp.arena)))
         .collect::<Vec<_>>();
+    let own = all.len();
     for n in whole.children.iter_mut() {
-        if !matches!(
-            n,
-            Node::LinkReferenceDefinition(_)
-                | Node::Footnote(_)
-                | Node::AbbreviationDef(_)
-                | Node::CitationDefinition(_)
-                | Node::SnippetDefinition(_)
-        ) {
+        if !section::is_definition(n) {
             continue;
         }
         let offset = n.pos().map_or(0, |p| p.start_offset as usize);
@@ -498,6 +531,7 @@ fn select<'a>(
     exp.diags.extend(found);
     Ok(Selected {
         children: exp.arena.fill(all.into_iter()),
+        own,
         scope: Some(whole_scope),
     })
 }
@@ -526,6 +560,7 @@ fn select_code<'a>(
         None => &mut [],
     };
     Ok(Selected {
+        own: children.len(),
         children,
         scope: None,
     })
@@ -580,14 +615,6 @@ pub(super) fn parse_file<'a>(
     if let Some((diags, file)) = report {
         let found = out.findings.iter().chain(&inner.findings);
         diags.extend(found.map(|f| Diagnostic::from_finding(f, &src, Some(file))));
-        // The selected children get their paths in the expanded document.
-        crate::duplicate_definitions(
-            &doc,
-            &src,
-            Some(file),
-            diags,
-            crate::parse_paths::Mode::Skip,
-        );
     }
     (doc, inner)
 }

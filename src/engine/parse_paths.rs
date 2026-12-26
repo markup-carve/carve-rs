@@ -45,8 +45,8 @@ fn locate(node: &Node<'_>, sites: &mut [Site]) {
 pub(crate) struct Owners(Vec<Site>);
 
 impl Owners {
-    /// Includes already have a unique tree slot when expansion fails.
-    pub(crate) fn include(&mut self, node: &Node<'_>, entry: usize) {
+    /// The owner of a finding about one node that already has its tree slot.
+    pub(crate) fn node(&mut self, node: &Node<'_>, entry: usize) {
         if let Some(pos) = node.pos() {
             self.0.push(Site {
                 start: pos.start_offset,
@@ -111,7 +111,10 @@ pub(super) fn findings(
     let first = entries.len();
     let diagnostic = |f: &block::Finding| Diagnostic::from_finding(f, src, None);
     entries.extend(blocks.iter().map(diagnostic));
-    duplicate_definitions(doc, src, None, entries, paths);
+    duplicate_definitions(doc.children, src, None, &mut |index, mut entry| {
+        entry.path = (paths == Mode::Keep).then(|| format!("/children/{index}"));
+        entries.push(entry);
+    });
     entries.extend(tree.iter().map(diagnostic));
     if paths == Mode::Skip {
         return;
@@ -160,19 +163,19 @@ fn id_paths(
     })
 }
 
-/// C2-B-083, C2-B-085: only the first definition of each label wins.
+/// C2-B-083, C2-B-085: only the first definition of each label among the blocks
+/// of a file wins; `report` gets the index of each later one and its finding.
 pub(crate) fn duplicate_definitions(
-    doc: &ast::Document<'_>,
+    blocks: &[Node<'_>],
     src: &source::Source<'_>,
     file: Option<&str>,
-    diags: &mut Vec<diagnostic::Diagnostic>,
-    paths: Mode,
+    report: &mut dyn FnMut(usize, Diagnostic),
 ) {
     let mut links = std::collections::HashSet::new();
     let mut abbreviations = std::collections::HashSet::new();
     let mut footnotes = std::collections::HashSet::new();
     let mut snippets = std::collections::HashSet::new();
-    for (index, node) in doc.children.iter().enumerate() {
+    for (index, node) in blocks.iter().enumerate() {
         // C2-N-090: a later definition of a snippet name reports at its `$` and name.
         if let ast::Node::SnippetDefinition(x) = node {
             if !snippets.insert(x.name) {
@@ -181,14 +184,11 @@ pub(crate) fn duplicate_definitions(
                     let at = p.start() + src.text().get(p.start()..)?.find(&marker)?;
                     Some(src.pos(at + 1, at + 2 + x.name.len()))
                 });
-                let mut diagnostic = diagnostic::Diagnostic::new(
-                    "duplicate-snippet",
-                    &[("name", x.name)],
-                    file,
-                    pos,
+                let values = [("name", x.name)];
+                report(
+                    index,
+                    Diagnostic::new("duplicate-snippet", &values, file, pos),
                 );
-                diagnostic.path = (paths == Mode::Keep).then(|| format!("/children/{index}"));
-                diags.push(diagnostic);
             }
             continue;
         }
@@ -213,9 +213,7 @@ pub(crate) fn duplicate_definitions(
             ast::Node::Footnote(x) => vec![("label", x.key)],
             _ => Vec::new(),
         };
-        let mut diagnostic = diagnostic::Diagnostic::new(code, &values, file, pos);
-        diagnostic.path = (paths == Mode::Keep).then(|| format!("/children/{index}"));
-        diags.push(diagnostic);
+        report(index, Diagnostic::new(code, &values, file, pos));
     }
 }
 
