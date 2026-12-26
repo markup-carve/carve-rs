@@ -5,8 +5,8 @@ use super::{
     Check, ListKey, N, ParsedInlines, ParsedSpan, RoundKind, Writer, children, closing_mark,
     escape_after, escape_at, escape_attribute_key, escape_before, escape_before_extension,
     escape_closer_before_brace, escape_in_content, escape_key_caret, escape_lone_bracket,
-    escape_owner_mark, escape_text_note, id, is_break, is_escaped, last_text, list_key,
-    lost_or_split, reads_on, s, scan_lone_brackets, sign_runs, text, text_at, texts_below,
+    escape_owner_mark, escape_text_note, id, is_break, is_escaped, is_unrepairable, last_text,
+    list_key, reads_on, s, scan_lone_brackets, sign_runs, text, text_at, texts_below,
     write_inlines, written_newlines, written_texts_below,
 };
 use crate::ast::NodeKind;
@@ -24,7 +24,7 @@ pub(super) fn repair<'t>(
     let Some(node) = nodes.get(index).copied() else {
         return false;
     };
-    if lost_or_split(w, node) || !check.respelled.insert(id(node)) {
+    if is_unrepairable(w, node) || !check.respelled.insert(id(node)) {
         return false;
     }
     let mut repair = Repair {

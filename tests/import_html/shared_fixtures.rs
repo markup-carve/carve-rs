@@ -367,7 +367,7 @@ fn shared_html_import_cases() {
 
 /// Holds of the pinned manifest that carve-rs passes ahead of the pin, with the carve PR that retires them. Once the
 /// pin carries that PR the id is no longer held, and the run asks to drop it here.
-const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[];
+const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[("ticket-carve-rs-5354", "carve#8806")];
 
 /// `(fixture id, its cause)` of the pinned fixtures that a later ruling changes, until the pin moves past them.
 const SUPERSEDED: &[(&str, &str)] = &[];

@@ -1,6 +1,7 @@
 //! C2-W-117, C2-W-124: the blocks that a verbatim span over a blank line takes in, as a fence in it does. The write
 //! without the spans tells where each block stands, since its source has the same lines but those of the spans.
 
+use super::code_value::join_blank_lines;
 use super::independent_losses::{ancestors, node_key};
 use super::inline::is_inline_node;
 use super::node::{children, kind, pointer, pos_field, ty};
@@ -92,11 +93,12 @@ pub(super) fn broken_spans(doc: V<'_>, named: &HashSet<&str>) -> BTreeMap<String
     let lines = |path: &&str| {
         let path = path.strip_suffix("/value").unwrap_or(path);
         let node = pointer(doc, path)?;
-        let verbatim = matches!(
-            kind(node),
-            NodeKind::Code | NodeKind::LiteralInline | NodeKind::Math
-        );
-        let count = verbatim.then(|| node.get("value")?.as_str().map(line_feeds))??;
+        let value = || node.get("value")?.as_str();
+        let count = match kind(node) {
+            NodeKind::Code => line_feeds(&join_blank_lines(value()?)),
+            NodeKind::LiteralInline | NodeKind::Math => line_feeds(value()?),
+            _ => return None,
+        };
         (count > 0).then(|| (path.to_string(), count))
     };
     named.iter().filter_map(lines).collect()

@@ -1,9 +1,10 @@
 //! Loss reporting after all Stage B candidates have failed.
 
-use super::super::node::id;
+use super::super::node::{id, kind};
 use super::super::report_unread;
 use super::super::state::Writer;
 use super::Check;
+use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 
 pub(super) fn report_losses<'t>(
@@ -38,7 +39,9 @@ pub(super) fn report_losses<'t>(
                 continue;
             }
         }
-        if field.is_none() && w.is_lost(*node) {
+        // A code span whose blank line was joined (C2-W-016) can still be lost itself.
+        let holds_value = kind(*node) == NodeKind::Code;
+        if field.is_none() && !holds_value && w.is_lost(*node) {
             continue;
         }
         super::super::state::lose_at(

@@ -1,5 +1,6 @@
 //! C2-W-112: the first node of an adjacent code run carries the joined value.
 
+use super::code_value::join_blank_lines;
 use super::inline::{holds_nothing, joins_next_code};
 use super::node::{for_each_slot, has, id, text, ty};
 use super::state::{Loss, Writer};
@@ -18,6 +19,48 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
         return;
     }
     let mut carriers = AddrSet::default();
+    let (mut attrs_lost, mut values_lost) = lost_fields(w);
+    let mut pending = vec![(root, false)];
+    while let Some((parent, above)) = pending.pop() {
+        let in_line = above || kind(parent) == NodeKind::Line;
+        for_each_slot(parent, false, &mut |slot, _, _| {
+            // A pair that is left out stands between no two spans.
+            let nodes: Vec<_> = slot.iter().filter(|node| !holds_nothing(*node)).collect();
+            report_empty_value_losses(w, &nodes, &mut attrs_lost, &mut values_lost);
+            for (at, pair) in nodes.windows(2).enumerate() {
+                let [first, _] = pair else { continue };
+                if carrier_survives(w, &nodes, at, in_line) {
+                    carriers.insert(id(*first));
+                }
+            }
+            pending.extend(nodes.into_iter().map(|node| (node, in_line)));
+        });
+    }
+    if !carriers.is_empty() {
+        w.sp.losses.retain(|loss| {
+            loss.code != "structure-unspellable"
+                || !loss.node.is_some_and(|node| carriers.contains(&node))
+        });
+        for carrier in carriers {
+            w.sp.lost.remove_place(carrier, None);
+        }
+    }
+    drop_values_of_lost_nodes(w, &values_lost);
+}
+
+/// C2-W-117: the loss of a code span covers that of its value.
+fn drop_values_of_lost_nodes(w: &mut Writer<'_>, values_lost: &AddrSet<usize>) {
+    let covered: AddrSet<usize> = (values_lost.iter().copied())
+        .filter(|node| w.sp.lost.contains_place(*node, None))
+        .collect();
+    w.sp.losses.retain(|loss| {
+        loss.step.as_deref() != Some("/value")
+            || !loss.node.is_some_and(|node| covered.contains(&node))
+    });
+}
+
+/// The nodes whose attributes and whose value are reported as lost.
+fn lost_fields(w: &Writer<'_>) -> (AddrSet<usize>, AddrSet<usize>) {
     let mut attrs_lost = AddrSet::default();
     let mut values_lost = AddrSet::default();
     for loss in &w.sp.losses {
@@ -35,31 +78,7 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
             }
         }
     }
-    let mut pending = vec![root];
-    while let Some(parent) = pending.pop() {
-        for_each_slot(parent, false, &mut |slot, _, _| {
-            // A pair that is left out stands between no two spans.
-            let nodes: Vec<_> = slot.iter().filter(|node| !holds_nothing(*node)).collect();
-            report_empty_value_losses(w, &nodes, &mut attrs_lost, &mut values_lost);
-            for (at, pair) in nodes.windows(2).enumerate() {
-                let [first, second] = pair else { continue };
-                if carrier_survives(w, &nodes, at, *second) {
-                    carriers.insert(id(*first));
-                }
-            }
-            pending.extend(nodes);
-        });
-    }
-    if carriers.is_empty() {
-        return;
-    }
-    w.sp.losses.retain(|loss| {
-        loss.code != "structure-unspellable"
-            || !loss.node.is_some_and(|node| carriers.contains(&node))
-    });
-    for carrier in carriers {
-        w.sp.lost.remove_place(carrier, None);
-    }
+    (attrs_lost, values_lost)
 }
 
 fn report_empty_value_losses(
@@ -114,20 +133,28 @@ fn report_empty_value_losses(
     }
 }
 
-fn carrier_survives(w: &Writer<'_>, nodes: &[V<'_>], at: usize, second: V<'_>) -> bool {
+/// Whether the run that starts at `at` reads back as one span. `in_line` tells of a line block, where a line feed ends it.
+fn carrier_survives(w: &Writer<'_>, nodes: &[V<'_>], at: usize, in_line: bool) -> bool {
     if (at > 0 && joins_next_code(nodes, at - 1))
         || !joins_next_code(nodes, at)
-        || !w.sp.lost.contains(id(second))
+        || !(nodes.get(at + 1)).is_some_and(|second| w.sp.lost.contains(id(*second)))
     {
         return false;
     }
-    let joined = nodes
-        .iter()
-        .skip(at)
-        .take_while(|node| kind(**node) == NodeKind::Code)
-        .map(|node| text(*node))
-        .collect::<String>();
-    !joined.is_empty() && !has_blank_line(&joined)
+    let run = nodes.get(at..).unwrap_or_default();
+    let count = run.iter().take_while(|n| kind(**n) == NodeKind::Code);
+    let (run, behind) = run.split_at(count.count());
+    // The run of a raw inline behind the spans closes no span of theirs, and all of them are raw.
+    if behind
+        .first()
+        .is_some_and(|n| kind(*n) == NodeKind::RawInline)
+    {
+        return false;
+    }
+    let joined: String = run.iter().map(|node| text(*node)).collect();
+    let written = join_blank_lines(&joined);
+    let is_cut = has_blank_line(&written) || in_line && written.contains('\n');
+    !written.is_empty() && !is_cut
 }
 
 fn has_blank_line(value: &str) -> bool {

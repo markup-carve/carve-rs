@@ -92,7 +92,7 @@ use resync::{
 };
 pub use unheld::{compare_blocks, escape_openers};
 use unheld::{
-    escape_nested_openers, escape_run_opener, escape_run_opener_at, lost_or_split, report_unheld,
+    escape_nested_openers, escape_run_opener, escape_run_opener_at, is_unrepairable, report_unheld,
 };
 
 fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
@@ -226,8 +226,9 @@ pub struct Check<'t> {
     pub forms: Vec<N<'t>>,
     pub respelled: AddrSet<usize>,
     pub misaligned: bool,
-    /// C2-B-067: how many lost lists are read back as more than the text of their paragraphs.
-    pub mixed_lists: usize,
+    /// C2-B-067, C2-W-124: how many lost lists and split blocks are read back as other blocks, so that the texts alone
+    /// tell what to repair.
+    pub text_only: usize,
     /// C2-W-088: the first byte of the nodes under comparison where these are the lines of a list that no term opens,
     /// found by their text (`placed_lines`). None elsewhere.
     pub(super) places: Option<AddrMap<usize, usize>>,
@@ -562,7 +563,7 @@ impl<'t> Check<'t> {
 
     fn preflight_respell(&mut self, w: &Writer<'t>, es: &[N<'t>], i: usize) -> Option<bool> {
         let node = es.get(i).copied()?;
-        if lost_or_split(w, node) {
+        if is_unrepairable(w, node) {
             return Some(false);
         }
         // A preceding literal brace is the first Stage B table repair. Its

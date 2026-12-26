@@ -13,8 +13,6 @@ use carve::api::{
 use holds::{Gate, Holds};
 use serde_json::Value;
 
-const BLANK_CODE_LINE: &str = "carve#8806: a blank line in a code span is written as spaces";
-
 /// `(entry id, reason)` of the `write` and `format` clause cases.
 const HELD: Holds = &[
     (
@@ -25,22 +23,6 @@ const HELD: Holds = &[
         "CC-9081",
         "carve#8736: comment lines above a lazy line move right",
     ),
-    ("CC-9034", BLANK_CODE_LINE),
-    ("CC-9082", BLANK_CODE_LINE),
-    ("CC-9115", BLANK_CODE_LINE),
-    ("CC-9116", BLANK_CODE_LINE),
-    ("CC-9117", BLANK_CODE_LINE),
-    ("CC-9149", BLANK_CODE_LINE),
-    ("CC-9150", BLANK_CODE_LINE),
-    ("CC-9151", BLANK_CODE_LINE),
-    ("CC-9152", BLANK_CODE_LINE),
-    ("CC-9217", BLANK_CODE_LINE),
-    ("CC-9218", BLANK_CODE_LINE),
-    ("CC-9219", BLANK_CODE_LINE),
-    ("CC-9220", BLANK_CODE_LINE),
-    ("CC-9221", BLANK_CODE_LINE),
-    ("CC-9222", BLANK_CODE_LINE),
-    ("CC-9240", BLANK_CODE_LINE),
 ];
 
 /// `(example id, reason)` of the `write` examples.
