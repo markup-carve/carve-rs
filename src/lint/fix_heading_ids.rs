@@ -6,6 +6,9 @@ use crate::write::node::for_each_slot;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+/// The start, the end and the length of the new text of each edit.
+pub type Spans = Vec<(usize, usize, usize)>;
+
 struct Edit {
     start: usize,
     end: usize,
@@ -95,7 +98,9 @@ fn reference_id(node: &Value) -> Option<&str> {
     }
 }
 
-fn decoded(fragment: &str) -> Option<String> {
+/// The id that a fragment names.
+#[must_use]
+pub fn decoded(fragment: &str) -> Option<String> {
     let bytes = fragment.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
@@ -381,6 +386,16 @@ pub fn apply(
     lint_settings: Option<&LintOptions>,
     reported: &BTreeSet<usize>,
 ) -> Option<(String, usize)> {
+    apply_with_spans(source, lint_settings, reported).map(|(output, count, _)| (output, count))
+}
+
+/// [`apply`] with the edits it made.
+#[must_use]
+pub fn apply_with_spans(
+    source: &str,
+    lint_settings: Option<&LintOptions>,
+    reported: &BTreeSet<usize>,
+) -> Option<(String, usize, Spans)> {
     let defaults = LintOptions::default();
     let options = lint_settings.unwrap_or(&defaults);
     if options.heading_ids == HeadingIds::Off || reported.is_empty() {
@@ -438,5 +453,9 @@ pub fn apply(
     if edits.is_empty() {
         return None;
     }
-    splice(source, edits).map(|output| (output, count))
+    let spans = edits
+        .iter()
+        .map(|edit| (edit.start, edit.end, edit.text.len()))
+        .collect();
+    splice(source, edits).map(|output| (output, count, spans))
 }

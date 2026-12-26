@@ -1,5 +1,6 @@
 //! Source edits for former semantic inline-extension spellings.
 
+use super::fix_map::Span;
 use crate::view::V;
 use std::collections::HashMap;
 
@@ -31,7 +32,14 @@ impl Plan {
     }
 }
 
-pub(super) fn apply(source: &str, ranges: &[(usize, usize)]) -> Option<(String, usize)> {
+/// The fixed source, the number of fixes and the edits.
+pub(super) struct Fixed {
+    pub(super) source: String,
+    pub(super) count: usize,
+    pub(super) spans: Vec<Span>,
+}
+
+pub(super) fn apply(source: &str, ranges: &[(usize, usize)]) -> Option<Fixed> {
     if ranges.is_empty() {
         return None;
     }
@@ -48,11 +56,20 @@ pub(super) fn apply(source: &str, ranges: &[(usize, usize)]) -> Option<(String, 
         return None;
     }
     plan.edits.sort_by_key(|edit| std::cmp::Reverse(edit.start));
+    let spans = plan
+        .edits
+        .iter()
+        .map(|edit| (edit.start, edit.end, edit.text.len()))
+        .collect();
     let mut output = source.to_string();
     for edit in plan.edits {
         output.replace_range(edit.start..edit.end, &edit.text);
     }
-    Some((output, plan.count))
+    Some(Fixed {
+        source: output,
+        count: plan.count,
+        spans,
+    })
 }
 
 fn plan(source: &str, tree: Option<V<'_>>, wanted: &HashMap<usize, usize>) -> Option<Plan> {
