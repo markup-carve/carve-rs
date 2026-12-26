@@ -320,7 +320,7 @@ pub(super) fn link<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
         ));
     }
     if let Some(text) = m.x.comment_link_text(node) {
-        return Ok(escape_text(&text, false));
+        return Ok(escape_text(&text, m.x.link_depth > 0));
     }
     if m.x.link_depth > 0 {
         return inlines(m, children(node));

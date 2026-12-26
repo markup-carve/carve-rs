@@ -2,7 +2,7 @@
 //! the type of a node.
 
 use super::text::{Part, XrefLabel};
-use super::{Filter, Parent, Place, Text, comment_denied_link};
+use super::{Filter, Parent, Place, Special, Text, comment_denied_link};
 use crate::export::common::is_skipped_break;
 use crate::view::JsonTree;
 use serde_json::{Value, json};
@@ -12,10 +12,6 @@ use std::collections::HashSet;
 #[derive(Clone, Copy)]
 pub(crate) struct View<'a> {
     pub label: XrefLabel<'a>,
-    /// The ids of the headings that the profile degrades, so a reference to one is unresolved (C2-H-177).
-    pub hidden: &'a HashSet<String>,
-    /// The keys of the link definitions.
-    pub defined: &'a HashSet<String>,
 }
 
 fn ty<T: JsonTree>(node: &T) -> &str {
@@ -43,32 +39,62 @@ fn is_break<T: JsonTree>(node: &T) -> bool {
     matches!(ty(node), "soft_break" | "hard_break")
 }
 
-impl View<'_> {
-    /// C2-H-081: an unresolved reference writes its text outside any link.
-    pub(super) fn is_anchor<T: JsonTree>(&self, node: &T) -> bool {
-        let defined = || sv(node, "key").is_some_and(|key| self.defined.contains(key));
-        ty(node) == "link"
-            && sv(node, "href").is_some_and(|href| {
-                defined()
-                    || !href
-                        .strip_prefix('#')
-                        .is_some_and(|id| self.hidden.contains(id))
+/// The targets that tell whether a reference still finds its heading under the profile (C2-H-177).
+pub(crate) struct Targets {
+    /// The ids of the headings that the profile degrades.
+    pub hidden: HashSet<String>,
+    /// The keys of the link definitions.
+    pub defined: HashSet<String>,
+}
+
+/// Read only at a reference to a fragment, so a caller can collect them there.
+pub(crate) type TargetSource<'a> = &'a dyn std::ops::Deref<Target = Targets>;
+
+/// Whether a link stands below `node`. Without one nothing asks for the targets, which costs a walk of the document.
+fn holds_link<T: JsonTree>(node: &T) -> bool {
+    let mut entries = node.entries().into_iter().flatten();
+    entries.any(|(key, value)| {
+        let mut items = value.items().unwrap_or_default().iter();
+        key == "slots" && holds_link(value)
+            || items.any(|item| match ty(item) {
+                "" | "text" => false,
+                kind => kind == "link" || holds_link(item),
             })
-    }
+    })
+}
+
+/// C2-H-081, C2-H-085: whether the link `node` writes its anchor outside any link; an unresolved reference does not.
+fn is_anchor<T: JsonTree>(node: &T, targets: TargetSource<'_>) -> bool {
+    let Some(href) = sv(node, "href") else {
+        return false;
+    };
+    let (Some(key), Some(id)) = (sv(node, "key"), href.strip_prefix('#')) else {
+        return true;
+    };
+    targets.defined.contains(key) || !targets.hidden.contains(id)
 }
 
 impl Filter<'_> {
-    /// Walks an admitted node of the view.
-    pub(super) fn walk_view(
-        &mut self,
-        node: &mut Value,
-        parent: Parent,
-        depth: usize,
-        view: View<'_>,
-    ) {
+    /// C2-H-163: whether `node` is a refused link that is written as its text. Link text writes no anchor, so nothing in it
+    /// is refused.
+    pub(super) fn is_text_link<T: JsonTree>(&self, node: &T) -> bool {
+        !self.in_link
+            && self
+                .denied
+                .is_some_and(|policy| comment_denied_link(node, policy))
+    }
+
+    /// Walks an admitted node; the children of a link that writes its anchor are link text.
+    pub(super) fn walk_admitted(&mut self, node: &mut Value, parent: Parent, depth: usize) {
         let outer = self.in_link;
-        self.in_link |= view.is_anchor(node);
+        if parent.special == Some(Special::Link) && !outer && self.denied.is_some() {
+            self.in_link = holds_link(node) && is_anchor(node, self.targets);
+        }
         self.walk(node, parent, depth);
+        if self.view.is_none() {
+            self.in_link = outer;
+            return;
+        }
         let slots = node
             .get_mut("slots")
             .and_then(|slots| slots.as_object_mut());
@@ -125,23 +151,21 @@ impl Filter<'_> {
         }
     }
 
-    /// C2-H-163: the text of a refused destination. Link text writes no anchor, so nothing in it is refused.
+    /// C2-H-163: the text of a refused destination.
     fn refused<T: JsonTree>(&self, node: &T, view: View<'_>) -> Option<String> {
         let policy = self.denied?;
         match ty(node) {
             "autolink" if !crate::html::url::allowed(sv(node, "href").unwrap_or(""), policy) => {
                 Some(sv(node, "text").or_else(|| sv(node, "href"))?.into())
             }
-            "link"
-                if !self.in_link && view.is_anchor(node) && comment_denied_link(node, policy) =>
-            {
+            "link" if self.is_text_link(node) => {
                 let text = Text {
                     smart: true,
                     ..self.text
                 };
                 Some(text.text(
                     node.field("children").and_then(T::items).unwrap_or(&[]),
-                    true,
+                    false,
                     Some(view.label),
                 ))
             }

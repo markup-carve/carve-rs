@@ -60,7 +60,7 @@ fn inline_text_styled(
     out: &mut String,
 ) {
     for n in nodes {
-        node_text(n, symbols, quotes, smart, out, None);
+        node_text(n, symbols, quotes, smart, out, Form::Plain);
     }
 }
 
@@ -115,13 +115,48 @@ pub trait XrefText {
     fn resolved_text(&self, n: &Node, x: &crate::ast::Xref, href: &str, out: &mut String);
 }
 
+/// Which text the nodes of a list give.
+#[derive(Clone, Copy)]
+enum Form<'x> {
+    /// C2-H-143.
+    Plain,
+    /// C2-H-165, inside a block degraded as a whole.
+    Block(&'x dyn XrefText),
+    /// C2-H-165, inside a degraded inline node: a note leaves its mark or its text.
+    Inline(&'x dyn XrefText),
+}
+
+impl<'x> Form<'x> {
+    const fn is_inline(self) -> bool {
+        matches!(self, Self::Inline(_))
+    }
+
+    /// The texts of the cross-references, for degraded text.
+    const fn degraded(self) -> Option<&'x dyn XrefText> {
+        match self {
+            Self::Plain => None,
+            Self::Block(xrefs) | Self::Inline(xrefs) => Some(xrefs),
+        }
+    }
+}
+
+/// C2-H-163, C2-H-165: the text of a link written as text, in the inline forms.
+#[must_use]
+pub fn text_of_degraded_link(nodes: &[Node], smart: bool, xrefs: &dyn XrefText) -> String {
+    let mut s = String::new();
+    for n in nodes {
+        node_text(n, Symbols::Nothing, None, smart, &mut s, Form::Inline(xrefs));
+    }
+    s
+}
+
 /// C2-H-165: block degradation keeps an image's fallback spelling and a cross-reference's target text (C2-H-096);
 /// with `smart` off smart punctuation is its source (C2-H-078).
 #[must_use]
 pub fn text_of_degraded_block(nodes: &[Node], smart: bool, xrefs: &dyn XrefText) -> String {
     let mut s = String::new();
     for n in nodes {
-        node_text(n, Symbols::Nothing, None, smart, &mut s, Some(xrefs));
+        node_text(n, Symbols::Nothing, None, smart, &mut s, Form::Block(xrefs));
     }
     s
 }
@@ -137,14 +172,16 @@ fn node_text(
     quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
-    degraded: Option<&dyn XrefText>,
+    form: Form<'_>,
 ) {
+    let degraded = form.degraded();
     let mut pending = Vec::new();
     let mut rest = std::slice::from_ref(n);
     loop {
         while let Some((node, tail)) = rest.split_first() {
             rest = tail;
-            if leaf_text(node, symbols, quotes, smart, out, degraded) {
+            if leaf_text(node, symbols, quotes, smart, out, degraded) || note_mark(node, form, out)
+            {
                 continue;
             }
             match node {
@@ -160,18 +197,12 @@ fn node_text(
                         }
                     }
                 }
-                Node::InlineExtension(e) if e.name == "index" => {}
                 Node::Xref(x) => {
                     if let Some(xrefs) = degraded {
                         xref_text(node, x, xrefs, out);
                     }
                 }
-                Node::FootnoteRef(_)
-                | Node::InlineFootnote(_)
-                | Node::RawInline(_)
-                | Node::CriticComment(_)
-                | Node::Comment(_)
-                | Node::CitationGroup(_) => {}
+                other if omitted(other, form) => {}
                 other => {
                     if let Some(children) = text_children(other, degraded.is_some()) {
                         if !tail.is_empty() {
@@ -187,6 +218,33 @@ fn node_text(
             Some(TextStep::Punctuation(ch)) => out.push(ch),
             None => break,
         }
+    }
+}
+
+/// The mark that a footnote reference leaves in the inline forms; true when it wrote one.
+fn note_mark(n: &Node, form: Form<'_>, out: &mut String) -> bool {
+    let Node::FootnoteRef(r) = n else {
+        return false;
+    };
+    if form.is_inline() {
+        out.push_str("[^");
+        out.push_str(r.key);
+        out.push(']');
+    }
+    form.is_inline()
+}
+
+/// Whether `n` gives no text; the inline forms keep that of a note and an index entry.
+fn omitted(n: &Node, form: Form<'_>) -> bool {
+    match n {
+        Node::InlineFootnote(_) => !form.is_inline(),
+        Node::InlineExtension(e) => e.name == "index" && !form.is_inline(),
+        Node::FootnoteRef(_)
+        | Node::RawInline(_)
+        | Node::CriticComment(_)
+        | Node::Comment(_)
+        | Node::CitationGroup(_) => true,
+        _ => false,
     }
 }
 

@@ -9,7 +9,7 @@ use super::super::kinds::writes_fallback;
 use super::super::list_table::{list_table_rows, list_table_title};
 use super::super::order::Kind;
 use super::super::places::Around;
-use super::{Filter, Parent};
+use super::{Filter, Parent, Special};
 use crate::api::ByteRange;
 
 /// The losses found in one list of an extension, by the name of the list.
@@ -20,13 +20,16 @@ type Site<'s> = Option<&'s (Option<ByteRange>, String)>;
 
 impl Filter<'_> {
     pub(super) fn walk(&mut self, node: &mut Value, parent: Parent, depth: usize) {
-        let include = parent.include.then(|| Around::include_site(node)).flatten();
+        let include = (parent.special == Some(Special::Include))
+            .then(|| Around::include_site(node))
+            .flatten();
         let kind = parent
             .kind
             .at(self.target, || list_table_rows(node).is_some());
         // The slots that no export writes stay as they are.
-        let table =
-            parent.block_extension && self.view.is_none() && list_table_title(node).is_some();
+        let table = parent.special == Some(Special::BlockExtension)
+            && self.view.is_none()
+            && list_table_title(node).is_some();
         let extension = matches!(ty(node), "block_extension" | "inline_extension");
         let mut found = Found::new();
         let Some(fields) = node.as_object_mut() else {
