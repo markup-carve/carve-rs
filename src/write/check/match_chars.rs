@@ -311,15 +311,17 @@ fn only_line_feeds_left(t: N<'_>, es: &[N<'_>], at: &Cursor, owner: N<'_>) -> bo
 }
 
 /// C2-W-151: whether the parse ended and only empty texts, or at the end of a leaf block blanks, are left of a content that
-/// lost a line end or the start of a line. The comparison goes on past such a loss, and what is left here is none.
+/// lost a line end or the start of a line. The comparison goes on past such a loss, and what is left here is none. An empty
+/// text behind a break is a loss of its own (C2-W-117).
 pub(super) fn ends_in_blanks(
     c: &Check<'_>,
-    es: &[N<'_>],
-    as_: Arr<'_>,
+    (es, as_): (&[N<'_>], Arr<'_>),
     at: &Cursor,
     owner: N<'_>,
+    unread_before: usize,
 ) -> bool {
-    if at.j < as_.len() || (!c.inline_context.lost_blanks && c.unread.is_empty()) {
+    let lost_blanks = c.inline_context.lost_blanks || c.unread.len() > unread_before;
+    if at.j < as_.len() || !lost_blanks {
         return false;
     }
     let blanks: &[char] = if super::compare::is_leaf_block(owner) {
@@ -330,7 +332,9 @@ pub(super) fn ends_in_blanks(
     let mut left = es.get(at.i..).unwrap_or_default().iter().enumerate();
     left.all(|(i, node)| {
         let from = if i == 0 { at.vi } else { 0 };
+        let before = (at.i + i).checked_sub(1).and_then(|before| es.get(before));
         kind(*node) == NodeKind::Text
+            && (from > 0 || !text(*node).is_empty() || !is_break(before.copied()))
             && attrs(*node).is_none()
             && (text(*node).get(from..)).is_some_and(|rest| rest.trim_matches(blanks).is_empty())
     })

@@ -58,6 +58,8 @@ mod notes;
 mod plain;
 #[path = "stage_b_prune.rs"]
 mod prune;
+#[path = "stage_b_reported_openers.rs"]
+mod reported_openers;
 #[path = "stage_b_siblings.rs"]
 mod siblings;
 #[path = "stage_b_signs.rs"]
@@ -340,31 +342,6 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         self.fallback(bare, &verified, choices, original, losses);
     }
 
-    /// C2-W-088, C2-W-124: a group with a text that loses only its first blanks takes the escapes of the reported openers
-    /// alone where those are enough, and the bulk candidate just written where they are not. The text is reported either
-    /// way.
-    fn take_reported_openers(
-        &mut self,
-        verified: &Check<'t>,
-        choices: &Choices<'t>,
-        original: &SavedGroup<'t>,
-        losses: usize,
-    ) {
-        let bulk = SavedGroup::new(self.w, self.group);
-        original.clone().restore(self.w, losses, self.group);
-        self.apply_fallback(verified, choices);
-        self.write();
-        if self.may_parse() {
-            let check = self.compare();
-            if self.round.equal || misses_only_blank_texts(self.w, &check) {
-                return;
-            }
-        }
-        bulk.restore(self.w, losses, self.group);
-        self.write();
-        self.round.equal = true;
-    }
-
     fn exposed_closers_read_back(&mut self, verified: &Check<'t>) -> bool {
         let freed: Vec<_> = (verified.escapes.iter().copied())
             .filter(|(node, at)| verified.closers.contains(&(id(*node), *at)))
@@ -616,17 +593,6 @@ pub(super) fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) ->
     texts
 }
 
-/// Whether `check` asks for nothing but backticks in texts that lost their blanks. carve#6451 (option 1): the code span
-/// that such a text then holds is reported with it.
-fn misses_only_blank_texts(w: &Writer<'_>, check: &Check<'_>) -> bool {
-    let is_reported = |node: N<'_>| w.sources.unread.contains_key(&id(node));
-    let is_backtick = |node: N<'_>, at| text(node).as_bytes().get(at) == Some(&byte::TICK);
-    !check.escapes.is_empty()
-        && check.forms.is_empty()
-        && (check.escapes.iter()).all(|(node, at)| is_reported(*node) && is_backtick(*node, *at))
-        && check.losses.iter().all(|(node, _)| is_reported(*node))
-}
-
 /// The extensions among the losses from `before` on whose fallback is written in place of their source.
 fn written_fallbacks(w: &Writer<'_>, before: usize) -> HashSet<usize> {
     let losses = w.sp.losses.iter().skip(before);
@@ -678,6 +644,8 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
             continue;
         }
         let below = losses::below(node, &within);
+        // `report_line_ends` reports what is unread behind this.
+        let is_lost = lost.contains(&id(node)) || w.sources.unread.contains_key(&id(node));
         if lost.contains(&id(node))
             && below.covers(node)
             && !fallbacks.contains(&id(node))
@@ -685,7 +653,7 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
         {
             drop.insert(id(node));
         }
-        within.insert(id(node), below.with(w, node, lost.contains(&id(node))));
+        within.insert(id(node), below.with(w, node, is_lost));
     }
     let mut recent = w.sp.losses.split_off(before);
     let key_losses: HashSet<_> = recent

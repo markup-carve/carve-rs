@@ -219,3 +219,60 @@ fn a_blank_text_keeps_the_escapes_behind_it() -> Result<(), Error> {
     }
     Ok(())
 }
+
+/// C2-W-088: the openers alone are no spelling where a closer left open takes in the nodes behind it.
+#[test]
+fn a_backtick_behind_a_lost_blank_takes_no_sibling_in() -> Result<(), Error> {
+    let strong = block("strong", &json!([text("b")]));
+    let hard = json!({"type": "hard_break"});
+    let space = json!({"type": "non_breaking_space"});
+    for (sibling, after, source) in [
+        (strong, " `y`", " \\`x\\`*b* \\`y`\n"),
+        (space, "`y`", " \\`x\\`\\ \\`y`\n"),
+        (hard, "`y`", " \\`x\\`\\\n\\`y`\n"),
+    ] {
+        let content = json!([text(" `x`"), sibling, text(after)]);
+        check(&[paragraph(&content)], source, &[(FIELD, "/0/0/value")])?;
+        let heading = json!({"type": "heading", "level": 1, "children": content});
+        let lines = source.trim_end().replace('\n', "\n  ");
+        check(
+            &[heading],
+            &format!("= {lines}\n"),
+            &[(FIELD, "/0/0/value")],
+        )?;
+    }
+    Ok(())
+}
+
+/// C2-W-117: an empty text behind a break is lost beside the blank, and a blank hides no loss of another paragraph.
+#[test]
+fn an_empty_text_behind_a_break_is_reported_beside_a_blank() -> Result<(), Error> {
+    let hard = json!({"type": "hard_break"});
+    let empty = paragraph(&json!([text("a"), hard, text("")]));
+    let content = json!([text(" x"), hard, text("")]);
+    check(
+        &[paragraph(&content)],
+        " x\\\n",
+        &[(FIELD, "/0/0/value"), (NODE, "/0/2")],
+    )?;
+    let blank = paragraph(&json!([text(" x")]));
+    check(
+        &[block("block_quote", &json!([blank, empty]))],
+        ">  x\n>\n> a\\\n",
+        &[(FIELD, "/0/0/0/value"), (NODE, "/0/1/2")],
+    )
+}
+
+/// C2-W-117: a hard break that splits a line of a line block is reported alone, without the line.
+#[test]
+fn a_break_that_splits_a_line_is_reported_once() -> Result<(), Error> {
+    let strong = block("strong", &json!([text("b")]));
+    let hard = json!({"type": "hard_break"});
+    let line = block("line", &json!([text("a"), hard, strong]));
+    let last = block("line", &json!([text("z")]));
+    check(
+        &[block("line_block", &json!([line, last]))],
+        "::: |\na\n*b*\nz\n:::\n",
+        &[(NODE, "/0/0/1")],
+    )
+}

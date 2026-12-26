@@ -101,7 +101,7 @@ fn lost_cr(w: &mut Writer<'_>, node: V<'_>) -> String {
 }
 
 /// `nodes` as their spelling reads back: without the text of each CR that [`line_end_space`] left out, and with text for
-/// the no-break space that ends a line. An empty text beside them has no part in the source.
+/// the no-break space that ends a line. An empty text that joins one of them has no part in the source.
 pub(in crate::write) fn with_read_line_ends<'n, 't>(
     w: &mut Writer<'t>,
     nodes: &'n [N<'t>],
@@ -110,17 +110,25 @@ pub(in crate::write) fn with_read_line_ends<'n, 't>(
     if w.sources.line_ends.is_empty() || !nodes.iter().any(|&node| ends(w, node)) {
         return nodes.into();
     }
+    let is_text = |node: N<'t>| kind(node) == NodeKind::Text && attrs(node).is_none();
     let mut read = Vec::with_capacity(nodes.len());
-    for &node in nodes {
-        if !ends(w, node) {
-            let is_empty = kind(node) == NodeKind::Text && text(node).is_empty();
-            if !is_empty || attrs(node).is_some() {
-                read.push(node);
+    // Texts and line ends that follow each other are one text in the source.
+    let joins = |w: &Writer<'t>, node: N<'t>| is_text(node) || ends(w, node);
+    let runs: Vec<_> = nodes
+        .chunk_by(|a, b| joins(w, *a) && joins(w, *b))
+        .collect();
+    for run in runs {
+        let has_end = run.iter().any(|&node| ends(w, node));
+        for &node in run {
+            if !ends(w, node) {
+                if !has_end || !is_text(node) || !text(node).is_empty() {
+                    read.push(node);
+                }
+            } else if kind(node) == NodeKind::NonBreakingSpace {
+                let space = w.stand_in(node, "line-end", UNSPELLED_SPACE);
+                w.sources.read_ends.insert(id(space));
+                read.push(space);
             }
-        } else if kind(node) == NodeKind::NonBreakingSpace {
-            let space = w.stand_in(node, "line-end", UNSPELLED_SPACE);
-            w.sources.read_ends.insert(id(space));
-            read.push(space);
         }
     }
     read.into()

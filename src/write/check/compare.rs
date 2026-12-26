@@ -145,7 +145,8 @@ pub(super) fn compare_written<'t>(
     let outer_scan = c.note_scan.take();
     let mut at = behind_box(c, es);
     let mut done = false;
-    while at.i < es.len() && !ends_in_blanks(c, es, as_, &at, owner) {
+    let unread_before = c.unread.len();
+    while at.i < es.len() && !ends_in_blanks(c, (es, as_), &at, owner, unread_before) {
         skip_line_start(w, c, es, as_, (&mut at, owner));
         // Behind a content that ended early both cursors can stand at a node start without standing at the same byte.
         if !(c.round == RoundKind::Repeated && c.cut) {

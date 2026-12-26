@@ -672,8 +672,8 @@ pub(super) mod collapsed;
 mod content_end;
 mod edges;
 pub(super) use edges::{
-    empty_wrapper, fallback, holds_nothing, invisible_text, lose_extensions_below, lose_left_out,
-    placed_form, source_form, text_suffix, writes_nothing,
+    code_behind, empty_wrapper, fallback, holds_nothing, invisible_text, lose_extensions_below,
+    lose_left_out, placed_form, source_form, text_suffix, writes_nothing,
 };
 mod image;
 mod line_comment;

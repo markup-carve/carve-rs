@@ -1,6 +1,6 @@
 //! C2-W-022 (carve-rs#6353): at the end of a line a no-break space is written as U+00A0, whatever node holds it, and it is
 //! reported.
-use crate::tree_losses::{NODE, block, check, extension, row, soft, text};
+use crate::tree_losses::{FIELD, NODE, block, check, extension, row, soft, text};
 use carve::api::Error;
 use serde_json::{Value, json};
 
@@ -113,4 +113,35 @@ fn an_empty_text_behind_the_space_is_no_loss() -> Result<(), Error> {
         "a\u{a0}\n",
         &[(NODE, "/0/1")],
     )
+}
+
+/// C2-W-117: an empty text that joins no line end keeps its own report.
+#[test]
+fn an_empty_text_apart_from_the_space_is_reported() -> Result<(), Error> {
+    let strong = |value| block("strong", &json!([text(value)]));
+    let nodes = json!([strong("b"), text(""), strong("c"), space()]);
+    check(
+        &[block("paragraph", &nodes)],
+        "*b*{*c*}\u{a0}\n",
+        &[(FIELD, "/0/1/value"), (NODE, "/0/3")],
+    )
+}
+
+/// C2-L-035: a soft break at the end of a cell is padding, so the space before it ends the cell.
+#[test]
+fn a_space_before_the_last_break_of_a_cell_ends_the_cell() -> Result<(), Error> {
+    for (wrap, slot) in [(caps as fn(&Value) -> Value, ""), (fallback, "/fallback")] {
+        let content = json!([wrap(&json!([text("a"), space(), soft()]))]);
+        let node = "/0/0/0/0/0/0";
+        check(
+            &[row(&[content])],
+            "| a\u{a0}  |\n",
+            &[
+                (NODE, node),
+                (NODE, &format!("{node}{slot}/1")),
+                (NODE, &format!("{node}{slot}/2")),
+            ],
+        )?;
+    }
+    Ok(())
 }

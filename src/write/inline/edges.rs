@@ -134,7 +134,7 @@ fn code_end(text: &str, run: usize) -> Option<usize> {
 }
 
 /// The offset behind the code span that the backticks at `at` open, or behind those backticks where they open none.
-pub(super) fn code_behind(text: &str, at: usize) -> usize {
+pub(in crate::write) fn code_behind(text: &str, at: usize) -> usize {
     let rest = text.get(at..).unwrap_or_default();
     let run = rest.len() - rest.trim_start_matches('`').len();
     at + code_end(rest, run).unwrap_or(run)
@@ -324,8 +324,8 @@ pub(super) fn following(w: &mut Writer<'_>, nodes: &[V<'_>]) -> Option<char> {
     }
 }
 
-/// Whether a no-break space, or a text of a CR that can stand behind one, ends the content of the transparent wrapper
-/// `node`.
+/// Whether a no-break space can end the last line of the transparent wrapper `node`: its content ends in one, in a text of
+/// a CR or in a soft break, which can both stand behind one.
 pub(super) fn ends_in_space(w: &mut Writer<'_>, node: V<'_>) -> bool {
     let mut edges = InlineEdges {
         writer: w,
@@ -335,7 +335,7 @@ pub(super) fn ends_in_space(w: &mut Writer<'_>, node: V<'_>) -> bool {
         .content(node)
         .and_then(|content| edges.edge(content, Side::End));
     last.is_some_and(|last| match kind(last) {
-        NodeKind::NonBreakingSpace => true,
+        NodeKind::NonBreakingSpace | NodeKind::SoftBreak => true,
         NodeKind::Text => text(last).ends_with('\r'),
         _ => false,
     })
