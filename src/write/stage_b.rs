@@ -402,7 +402,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
     ) {
         // C2-B-067, C2-W-124: a lost list or a node over a blank line never reads back, so its group is settled where every
         // text of it does.
-        if verified.settles_by_text && verified.changes() == 0 {
+        if verified.text_only > 0 && verified.changes() == 0 {
             let read = self.round.last;
             report_losses(
                 self.w,

@@ -225,9 +225,9 @@ pub struct Check<'t> {
     pub forms: Vec<N<'t>>,
     pub respelled: AddrSet<usize>,
     pub misaligned: bool,
-    /// C2-B-067, C2-W-124: the blocks hold a lost list or node that other blocks are read from, so the texts alone tell
-    /// what to repair.
-    pub settles_by_text: bool,
+    /// C2-B-067, C2-W-124: how many lost lists and split blocks are read back as other blocks, so that the texts alone
+    /// tell what to repair.
+    pub text_only: usize,
     /// C2-W-088: the first byte of the nodes under comparison where these are the lines of a list that no term opens,
     /// found by their text (`placed_lines`). None elsewhere.
     pub(super) places: Option<AddrMap<usize, usize>>,

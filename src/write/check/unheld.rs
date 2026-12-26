@@ -711,9 +711,7 @@ pub fn compare_blocks<'t>(
         && es
             .iter()
             .any(|e| is_inline_parent(e) && holds_blank_line(e));
-    if is_split {
-        c.settles_by_text = true;
-    }
+    c.text_only += usize::from(is_split);
     super::placed_lines::compare(w, c, es, as_, (forms, is_split));
 }
 

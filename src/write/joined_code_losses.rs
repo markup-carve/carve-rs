@@ -137,7 +137,8 @@ fn carrier_survives(w: &Writer<'_>, nodes: &[V<'_>], at: usize, in_line: bool) -
         .map(|node| text(*node))
         .collect::<String>();
     let written = join_blank_lines(&joined);
-    !written.is_empty() && !has_blank_line(&written) && !(in_line && written.contains('\n'))
+    let is_cut = has_blank_line(&written) || in_line && written.contains('\n');
+    !written.is_empty() && !is_cut
 }
 
 fn has_blank_line(value: &str) -> bool {
