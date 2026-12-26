@@ -200,7 +200,7 @@ fn a_claimed_container_keeps_the_places() {
         details
             .enable_standard(StandardExtension::Details, renderer)
             .unwrap();
-        for (name, _) in FILES.iter().filter(|(name, _)| *name != "attribute") {
+        for (name, _) in FILES {
             let source = format!("a\n\n::: details S\n{{{{ {name} }}}}\n:::\n");
             for at in [0, 1, 3] {
                 let options = &options()[at];
