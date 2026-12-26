@@ -165,6 +165,8 @@ Includes use the resolver of `includes.md`:
 
 `api::fs::resolver(root)` permits absolute paths that resolve inside the root. Use `api::fs::resolver_with(root, false)` to refuse every absolute include path before reading it. The command line uses the default, which permits contained absolute paths.
 
+`Includes` also holds limits a host can lower and not raise: `depth` (16 levels), `bytes` (8,388,608 bytes of included text) and `count` (1,000 includes per expansion, refused ones too). Past `bytes` or `count` an include stays unexpanded and reports `include-budget`.
+
 ```rust,no_run
 use carve::api::{self, Includes, RenderOptions};
 use carve::api::fs::resolver;

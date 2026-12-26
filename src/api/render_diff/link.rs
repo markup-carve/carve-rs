@@ -1,5 +1,6 @@
 //! A changed link: its text holds no anchor (C2-H-081), and its note marks stand behind it (C2-H-088).
 
+use super::plain::PlainNode;
 use super::{Diff, Error, Kind, Source, Value, children, inside, json, kind, marker};
 
 /// Each note mark ends so (C2-H-088).
@@ -91,6 +92,17 @@ impl Diff<'_> {
     /// An inline node as it renders at its place: in the text of a changed link, inside a carrier link.
     pub(super) fn inline_html(&self, source: Source, node: &Value) -> Result<InlineHtml, Error> {
         let in_link = kind(node) != "text" && self.link_notes.borrow().is_some();
+        // Text has one form, so it needs no carrier.
+        let held = match self.plain.borrow().as_ref() {
+            Some(PlainNode::Link(href)) if kind(node) != "text" => {
+                Some(json!({"type":"link", "href":href, "children": [node]}))
+            }
+            Some(PlainNode::Span) if kind(node) != "text" => {
+                Some(json!({"type":"span", "children": [node]}))
+            }
+            _ => None,
+        };
+        let node = held.as_ref().unwrap_or(node);
         let para = if in_link {
             json!({"type":"paragraph", "children": [{"type":"link", "href":"#", "children": [node]}]})
         } else {
