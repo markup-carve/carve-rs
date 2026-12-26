@@ -106,6 +106,20 @@ fn texts_behind_a_hard_break_inside_a_node_take_their_escapes() {
     assert_eq!(reports.len(), 1);
 }
 
+/// A hard break that loses only its attributes still ends the row, so the text behind the mark is not lost.
+#[test]
+fn a_hard_break_that_loses_only_its_attributes_still_breaks_the_line() {
+    let hard = json!({ "type": "hard_break", "attrs": { "keyValues": [["title", "x"]] } });
+    let content = [text("p"), mark("emphasis", &[hard, text("%%")]), text(" q")];
+    let (source, reports) = write_cell(&content);
+    assert_eq!(source, "| p\\ |\n+ /%%/ q |\n");
+    let mark = "/children/0/children/0/children/0/children/0/children/0/children/1";
+    assert_eq!(
+        reports,
+        [mark.to_string(), format!("{mark}/children/0/attrs")]
+    );
+}
+
 /// carve-rs#6339, C2-W-117: the comment takes `^[n]` and `q`. The report of joined texts read the edges of a spelling
 /// that a later round had rejected.
 #[test]

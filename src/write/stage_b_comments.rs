@@ -63,9 +63,9 @@ impl Before {
     fn behind(self, w: &Writer<'_>, node: N<'_>) -> Self {
         match kind(node) {
             NodeKind::Comment if is_line_comment(node) => Self::Comment,
-            NodeKind::HardBreak if !w.is_lost(node) => Self::Other,
+            NodeKind::HardBreak if !w.sp.lost.contains_place(id(node), None) => Self::Other,
             _ if self == Self::Comment => self,
-            NodeKind::SoftBreak if !w.is_lost(node) => Self::Other,
+            NodeKind::SoftBreak if !w.sp.lost.contains_place(id(node), None) => Self::Other,
             NodeKind::HardBreak | NodeKind::SoftBreak | NodeKind::NonBreakingSpace => Self::Blank,
             NodeKind::Text if text(node).is_empty() => self,
             NodeKind::Text if ends_blank(text(node)) => Self::Blank,

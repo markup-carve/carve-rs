@@ -48,7 +48,7 @@ fn is_space(w: &Writer<'_>, c: &Check<'_>, es: &[N<'_>], at: usize) -> bool {
     let in_cell = c.flags & IN_CELL != 0;
     let is_written_as_space = match kind(node) {
         NodeKind::SoftBreak => in_cell || c.places.is_some() && w.is_lost(node),
-        NodeKind::HardBreak => in_cell && w.is_lost(node),
+        NodeKind::HardBreak => in_cell && w.sp.lost.contains_place(id(node), None),
         _ => false,
     };
     let before = at.checked_sub(1).and_then(|before| es.get(before));
@@ -192,7 +192,8 @@ fn holds_lost_break(w: &Writer<'_>, cell: N<'_>) -> bool {
 pub(in crate::write) fn holds_lost_hard_break(w: &Writer<'_>, group: Arr<'_>) -> bool {
     let mut pending: Vec<_> = group.iter().map(|node| (node, false)).collect();
     while let Some((node, in_cell)) = pending.pop() {
-        if in_cell && kind(node) == NodeKind::HardBreak && w.is_lost(node) {
+        if in_cell && kind(node) == NodeKind::HardBreak && w.sp.lost.contains_place(id(node), None)
+        {
             return true;
         }
         let in_cell = in_cell || kind(node) == NodeKind::CellParagraph;
