@@ -82,11 +82,14 @@ fn lists_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Compa
     if same == left.len() && same == right.len() {
         return true;
     }
-    // Up to here the runs of both lists end at the same places, so only a run at the difference can still be equal.
+    // Up to here the runs of both lists end at the same places, so only the run at the difference can still be equal.
     if !joined_at(left, same) && !joined_at(right, same) {
         return false;
     }
-    let (mut left, mut right) = (runs(left), runs(right));
+    // Nodes before that run are not compared again, which would double the work at each level of nesting.
+    let texts = left[..same].iter().rev().take_while(|node| is_text(*node));
+    let start = same - texts.count();
+    let (mut left, mut right) = (runs(&left[start..]), runs(&right[start..]));
     loop {
         match (left.next(), right.next()) {
             (None, None) => return true,

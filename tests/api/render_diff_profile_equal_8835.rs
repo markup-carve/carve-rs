@@ -238,3 +238,17 @@ fn a_loss_of_the_old_tree_counts_unless_its_own_code_is_allowed() {
         assert!(try_diff(before, "z\n", &opts).is_ok(), "{before}");
     }
 }
+
+#[test]
+fn nested_texts_are_compared_once() {
+    let nest = |tail: &str, word: &str| {
+        let open = "{+".repeat(60);
+        format!("{open}x{} {word}\n", format!(" {tail}+}}").repeat(60))
+    };
+    let opts = options(Profile::Comment);
+    let parse = |source: &str| api::parse(source, &opts.parse_options()).unwrap();
+    let (before, after) = (nest("a [b]{.p}", "one"), nest("a b", "two"));
+    let html = api::render_diff(&parse(&before), &parse(&after), &opts).unwrap();
+    let render = |source: &str| api::render(source, &opts).unwrap();
+    assert_eq!(html, render(&after).replace("two", ONE_TWO));
+}
