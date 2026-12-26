@@ -19,23 +19,7 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
         return;
     }
     let mut carriers = AddrSet::default();
-    let mut attrs_lost = AddrSet::default();
-    let mut values_lost = AddrSet::default();
-    for loss in &w.sp.losses {
-        if loss.code == "field-unspellable"
-            && let Some(node) = loss.node
-        {
-            match loss.step.as_deref() {
-                Some("/attrs") => {
-                    attrs_lost.insert(node);
-                }
-                Some("/value") => {
-                    values_lost.insert(node);
-                }
-                _ => {}
-            }
-        }
-    }
+    let (mut attrs_lost, mut values_lost) = lost_fields(w);
     let mut pending = vec![(root, false)];
     while let Some((parent, above)) = pending.pop() {
         let in_line = above || kind(parent) == NodeKind::Line;
@@ -62,6 +46,28 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
     for carrier in carriers {
         w.sp.lost.remove_place(carrier, None);
     }
+}
+
+/// The nodes whose attributes and whose value are reported as lost.
+fn lost_fields(w: &Writer<'_>) -> (AddrSet<usize>, AddrSet<usize>) {
+    let mut attrs_lost = AddrSet::default();
+    let mut values_lost = AddrSet::default();
+    for loss in &w.sp.losses {
+        if loss.code == "field-unspellable"
+            && let Some(node) = loss.node
+        {
+            match loss.step.as_deref() {
+                Some("/attrs") => {
+                    attrs_lost.insert(node);
+                }
+                Some("/value") => {
+                    values_lost.insert(node);
+                }
+                _ => {}
+            }
+        }
+    }
+    (attrs_lost, values_lost)
 }
 
 fn report_empty_value_losses(
