@@ -13,7 +13,7 @@ use super::typed::for_each_owned_node_mut;
 use crate::api::{ByteRange, Entry};
 use crate::ast::NodeKind;
 use crate::ast::owned::{Document, Node};
-use crate::import::attrs::is_language_tag;
+use crate::chars::is_language_tag;
 use crate::view::V;
 use std::collections::{HashMap, HashSet};
 
