@@ -52,31 +52,59 @@ fn it_keeps_them_in_each_part_of_the_line() {
     let link = json!({ "type": "link", "href": "u", "children": [raw(), text(" *x*")] });
     let strong = block("strong", &json!([raw()]));
     let soft = json!({ "type": "soft_break" });
-    for (children, expected) in [
+    for (children, expected, lost) in [
         (
             json!([text("*x*"), raw(), text(" *y*")]),
             "\\*x*`a\n\nb`{=html} \\*y*\n",
+            vec!["/0/1"],
         ),
         (
             json!([raw(), text(" *x* "), raw(), text(" *y*")]),
             "`a\n\nb`{=html} \\*x* `a\n\nb`{=html} \\*y*\n",
+            vec!["/0/0", "/0/2"],
         ),
         (
             json!([raw(), text(" *x*"), soft, text("*y*")]),
             "`a\n\nb`{=html} \\*x*\n\\*y*\n",
+            vec!["/0/0"],
         ),
         (
             json!([link, text(" /z/")]),
             "[`a\n\nb`{=html} \\*x*](u) \\/z/\n",
+            vec!["/0/0"],
         ),
-        (json!([strong, text(" /x/")]), "*`a\n\nb`{=html}* \\/x/\n"),
+        (
+            json!([strong, text(" /x/")]),
+            "*`a\n\nb`{=html}* \\/x/\n",
+            vec!["/0/0"],
+        ),
     ] {
-        let (source, _) = write(&json!([block("paragraph", &children)]));
+        let (source, losses) = write(&json!([block("paragraph", &children)]));
         assert_eq!(source, expected);
+        assert_eq!(losses, lost, "{source}");
     }
     let inner = block("paragraph", &json!([raw(), text(" *x*")]));
-    let (source, _) = write(&json!([block("block_quote", &json!([inner]))]));
+    let (source, losses) = write(&json!([block("block_quote", &json!([inner]))]));
     assert_eq!(source, "> `a\n>\n> b`{=html} \\*x*\n");
+    assert_eq!(losses, ["/0/0/0"]);
+}
+
+#[test]
+fn only_such_nodes_are_reported_among_the_blocks_of_a_quote() {
+    let paragraph = |children: Value| block("paragraph", &children);
+    let comment = json!({ "type": "comment", "form": "braced", "value": "a\n\nb" });
+    let image = json!({ "type": "image", "src": "a\nb", "alt": "x" });
+    let quote = json!([
+        paragraph(json!([raw(), text(" x")])),
+        paragraph(json!([text("*v*")])),
+        paragraph(json!([comment, text(" y")])),
+        paragraph(json!([text("*w*")])),
+        paragraph(json!([image])),
+    ]);
+    let (source, losses) = write(&json!([block("block_quote", &quote)]));
+    let expected = "> `a\n>\n> b`{=html} x\n>\n> \\*v*\n>\n> {% a\n>\n> b %} y\n>\n> \\*w*\n>\n> ![x](a\n> b)\n";
+    assert_eq!(source, expected);
+    assert_eq!(losses, ["/0/0/0", "/0/2/0", "/0/4/0"]);
 }
 
 #[test]

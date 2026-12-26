@@ -36,16 +36,27 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
             pending.extend(nodes.into_iter().map(|node| (node, in_line)));
         });
     }
-    if carriers.is_empty() {
-        return;
+    if !carriers.is_empty() {
+        w.sp.losses.retain(|loss| {
+            loss.code != "structure-unspellable"
+                || !loss.node.is_some_and(|node| carriers.contains(&node))
+        });
+        for carrier in carriers {
+            w.sp.lost.remove_place(carrier, None);
+        }
     }
+    drop_values_of_lost_nodes(w, &values_lost);
+}
+
+/// C2-W-117: the loss of a code span covers that of its value.
+fn drop_values_of_lost_nodes(w: &mut Writer<'_>, values_lost: &AddrSet<usize>) {
+    let covered: AddrSet<usize> = (values_lost.iter().copied())
+        .filter(|node| w.sp.lost.contains_place(*node, None))
+        .collect();
     w.sp.losses.retain(|loss| {
-        loss.code != "structure-unspellable"
-            || !loss.node.is_some_and(|node| carriers.contains(&node))
+        loss.step.as_deref() != Some("/value")
+            || !loss.node.is_some_and(|node| covered.contains(&node))
     });
-    for carrier in carriers {
-        w.sp.lost.remove_place(carrier, None);
-    }
 }
 
 /// The nodes whose attributes and whose value are reported as lost.
@@ -130,12 +141,17 @@ fn carrier_survives(w: &Writer<'_>, nodes: &[V<'_>], at: usize, in_line: bool) -
     {
         return false;
     }
-    let joined = nodes
-        .iter()
-        .skip(at)
-        .take_while(|node| kind(**node) == NodeKind::Code)
-        .map(|node| text(*node))
-        .collect::<String>();
+    let run = nodes.get(at..).unwrap_or_default();
+    let count = run.iter().take_while(|n| kind(**n) == NodeKind::Code);
+    let (run, behind) = run.split_at(count.count());
+    // The run of a raw inline behind the spans closes no span of theirs, and all of them are raw.
+    if behind
+        .first()
+        .is_some_and(|n| kind(*n) == NodeKind::RawInline)
+    {
+        return false;
+    }
+    let joined: String = run.iter().map(|node| text(*node)).collect();
     let written = join_blank_lines(&joined);
     let is_cut = has_blank_line(&written) || in_line && written.contains('\n');
     !written.is_empty() && !is_cut

@@ -156,13 +156,34 @@ pub(super) fn compare<'t>(
     drop_stand_ins(c, &comparison.stand_ins, &asked);
 }
 
-/// Whether the source of `node` holds a blank line, which ends the block there. A code span is written without one.
+/// Whether the value of a node holds a blank line, which ends the block there. A code span is written without one.
 pub(super) fn holds_blank_line(node: V<'_>) -> bool {
     let is_leaf = !matches!(kind(node), NodeKind::Text | NodeKind::Code);
     if is_leaf && let Some(value) = node.get("value").and_then(V::as_str) {
         return super::super::code_value::holds_blank_line(value);
     }
     is_inline_parent(node) && children(node).iter().any(holds_blank_line)
+}
+
+/// Whether a node over a blank line splits the leaf block `block`.
+pub(super) fn splits(block: N<'_>) -> bool {
+    is_inline_parent(block) && holds_blank_line(block)
+}
+
+/// C2-W-124: the comparison ends at the first node that splits a block, so each further one is reported here. The losses
+/// of `c` from `from` on are those of `blocks`.
+pub(super) fn lose_split_nodes<'t>(c: &mut Check<'t>, blocks: Arr<'t>, from: usize) {
+    let lost = c.losses.get(from..).unwrap_or_default();
+    let lost: AddrSet<usize> = lost.iter().map(|(node, _)| id(*node)).collect();
+    let nodes = blocks.iter().filter(|block| splits(*block));
+    let nodes = nodes.flat_map(|block| children(block).iter());
+    let unread = nodes.filter(|node| holds_blank_line(*node) && !is_below(&lost, *node));
+    c.losses.extend(unread.map(|node| (node, None)));
+}
+
+fn is_below(lost: &AddrSet<usize>, node: N<'_>) -> bool {
+    lost.contains(&id(node))
+        || is_inline_parent(node) && children(node).iter().any(|child| is_below(lost, child))
 }
 
 /// The parts of a line: a node over a blank line stands alone, since the parse has what follows it in another block. So

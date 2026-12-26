@@ -15,8 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 const STRUCTURE: &str = "structure-unspellable";
 
-/// Puts a word in the place of each math or literal span of `doc` over a blank line and returns the line feeds of these spans
-/// by path.
+/// Puts a word in place of each math or literal span of `doc` over a blank line, and returns their line feeds by path.
 pub(crate) fn replace_spans(doc: &mut Document) -> BTreeMap<String, usize> {
     let mut spans = BTreeMap::new();
     let mut skipped: Option<String> = None;

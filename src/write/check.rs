@@ -91,7 +91,7 @@ use resync::{
 };
 pub use unheld::{compare_blocks, escape_openers};
 use unheld::{
-    escape_nested_openers, escape_run_opener, escape_run_opener_at, lost_or_split, report_unheld,
+    escape_nested_openers, escape_run_opener, escape_run_opener_at, is_unrepairable, report_unheld,
 };
 
 fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
@@ -562,7 +562,7 @@ impl<'t> Check<'t> {
 
     fn preflight_respell(&mut self, w: &Writer<'t>, es: &[N<'t>], i: usize) -> Option<bool> {
         let node = es.get(i).copied()?;
-        if lost_or_split(w, node) {
+        if is_unrepairable(w, node) {
             return Some(false);
         }
         // A preceding literal brace is the first Stage B table repair. Its

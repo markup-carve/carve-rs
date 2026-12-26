@@ -510,8 +510,13 @@ pub(super) fn pass_unformed<'t>(
     as_: Arr<'_>,
     at: &mut Cursor,
 ) -> bool {
+    let run = es.iter().skip(at.i);
+    let code = run.take_while(|n| kind(**n) == NodeKind::Code).count();
     if es.get(at.i).is_some_and(|&n| w.is_lost(n)) {
-        return step_over(w, c, es, as_, at);
+        let is_passed = step_over(w, c, es, as_, at);
+        if is_passed || code == 0 {
+            return is_passed;
+        }
     }
     if let Some(end) = joined_head_run(w, c, es, at.i) {
         // The backslash before the run restores it (C2-W-090), so no trial escapes the text behind it.
@@ -524,8 +529,10 @@ pub(super) fn pass_unformed<'t>(
     }
     let losses = c.losses.len();
     c.attribute_text.look(as_.get(at.j), at.aj);
+    // Joined code spans take a suffix from the text behind the last one (C2-W-112).
+    let asked = at.i + code.saturating_sub(1);
     // A confirmed loss may still be followed by another node in the same parsed text.
-    (respell(w, c, es, at.i) || c.losses.len() > losses) && step_over(w, c, es, as_, at)
+    (respell(w, c, es, asked) || c.losses.len() > losses) && step_over(w, c, es, as_, at)
 }
 
 /// The end of the run of the sign `es[i]` where the bare text before it joins that run.

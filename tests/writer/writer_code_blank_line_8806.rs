@@ -120,3 +120,41 @@ fn a_math_span_keeps_its_blank_line() {
     assert_eq!(source, "$`a\n\nb`\n");
     assert_eq!(losses, ["structure-unspellable /0/0"]);
 }
+
+#[test]
+fn text_behind_a_span_does_not_make_it_a_raw_inline() {
+    let suffix = json!({ "type": "text", "value": "{=html} *y*" });
+    let value = "field-unspellable /0/0/value";
+    for (spans, expected, lost) in [
+        (vec!["a\n\n<b>"], "`a  <b>`", vec![value]),
+        (
+            vec!["a\n\n<b>", "c"],
+            "`a  <b>c`",
+            vec![value, "structure-unspellable /0/1"],
+        ),
+        (
+            vec!["a", "<b>", "c"],
+            "`a<b>c`",
+            vec!["structure-unspellable /0/1", "structure-unspellable /0/2"],
+        ),
+    ] {
+        let mut children: Vec<_> = spans.into_iter().map(code).collect();
+        children.push(suffix.clone());
+        let (source, losses) = write(&json!([block("paragraph", &json!(children))]));
+        assert_eq!(source, format!("{expected}\\{{=html}} \\*y*\n"));
+        assert_eq!(losses, lost, "{expected:?}");
+    }
+}
+
+#[test]
+fn spans_that_a_raw_inline_takes_are_lost_themselves() {
+    let raw = json!({ "type": "raw_inline", "format": "html", "value": "<b>" });
+    for spans in [vec!["a\n\nb"], vec!["a", "b"]] {
+        let count = spans.len();
+        let mut children: Vec<_> = spans.into_iter().map(code).collect();
+        children.push(raw.clone());
+        let (_, losses) = write(&json!([block("paragraph", &json!(children))]));
+        let lost = (0..count).map(|at| format!("structure-unspellable /0/{at}"));
+        assert_eq!(losses, lost.collect::<Vec<_>>());
+    }
+}
