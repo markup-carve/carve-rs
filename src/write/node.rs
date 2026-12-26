@@ -529,7 +529,9 @@ pub fn skipped_in(node: V<'_>, fields: Option<&Fields>, name: &str, span_marks: 
 
 #[path = "node_equal.rs"]
 mod equal;
-pub use equal::{equal_scalars, lists_equal, trees_equal, unmarked_trees_equal};
+pub use equal::{
+    equal_scalars, list_has_span_marks, lists_equal, trees_equal, unmarked_trees_equal,
+};
 pub(super) use equal::{is_unset_field, joinable_texts, written_equal, written_lists_equal};
 
 const STANDARD_DATA: [&str; 3] = ["carve.source", "carve.style", "carve.annotation"];

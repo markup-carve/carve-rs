@@ -207,7 +207,7 @@ fn a_copy_without_the_resolved_fields_stays_core() {
         let host = host(vec![("o.x", Form::Inline, "foo", transform)], json);
         assert_eq!(
             claimed(&host, "a :foo[[x][r]]\n\n[r]: /u\n").0,
-            "paragraph(a  o.x(foo(link(x))))"
+            "paragraph(a  o.x(foo(link(x)))) link_reference_definition()"
         );
     }
 }
@@ -417,12 +417,12 @@ fn a_nest_of_the_source_is_claimed_below_the_limit() {
             source = format!("{run} foo\n{source}\n{run}");
         }
         let host = host(vec![("o.x", Form::Div, "foo", keep())], json);
-        assert_eq!(
-            claimed(&host, &source),
-            (
-                format!("{}paragraph(b){}", "o.x(div(".repeat(70), "))".repeat(70)),
-                vec![]
-            )
-        );
+        // The JSON nests deeper than `serde_json` reads.
+        let parsed = host
+            .parse_with_diagnostics(source.as_str(), &ParseOptions::default())
+            .unwrap();
+        assert!(parsed.diagnostics.is_empty());
+        let tree = encode_tree(&parsed.tree);
+        assert_eq!(tree.matches("\"block_extension\"").count(), 70);
     }
 }

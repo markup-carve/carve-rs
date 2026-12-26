@@ -3,8 +3,9 @@
 //! claimed again without end fails (C2-X-029, C2-X-050).
 
 use super::{Error, Pass};
+use crate::ast::NodeKind;
 use crate::view::V;
-use crate::write::node::{result_fields, skipped_in, trees_equal};
+use crate::write::node::{kind, list_has_span_marks, result_fields, skipped_in, trees_equal};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -110,7 +111,7 @@ impl Chain {
             return Ok(());
         }
         self.settle();
-        if self.links[at].built < MAX_BUILT {
+        if self.links.last().is_none_or(|link| link.built < MAX_BUILT) {
             return Ok(());
         }
         Err(Halt::Endless(self.source_at(at)))
@@ -118,8 +119,9 @@ impl Chain {
 
     /// The last claim up to `at` whose node stands in the source.
     fn source_at(&self, at: usize) -> usize {
-        self.links[..=at]
+        self.links
             .iter()
+            .take(at + 1)
             .rposition(|link| link.built == 0)
             .unwrap_or(0)
     }
@@ -131,17 +133,21 @@ impl Chain {
             .iter()
             .rposition(|link| link.settled)
             .map_or(0, |at| at + 1);
+        let mut built = from
+            .checked_sub(1)
+            .and_then(|at| self.links.get(at))
+            .map_or(0, |link| link.built);
         for at in from..self.links.len() {
-            let core = std::mem::take(&mut self.links[at].core);
-            let built = if self.is_source(&core) {
-                0
-            } else {
-                self.links[at - 1].built + 1
+            let Some(link) = self.links.get_mut(at) else {
+                return;
             };
-            let link = &mut self.links[at];
-            link.core = core;
-            link.built = built;
-            link.settled = true;
+            let core = std::mem::take(&mut link.core);
+            built = if self.is_source(&core) { 0 } else { built + 1 };
+            if let Some(link) = self.links.get_mut(at) {
+                link.core = core;
+                link.built = built;
+                link.settled = true;
+            }
         }
     }
 
@@ -149,11 +155,14 @@ impl Chain {
     /// copy of one. There are finitely many, and none is claimed inside its
     /// own result, so claims of them end.
     fn is_source(&mut self, node: &Node) -> bool {
-        let root = &self.links[0].core;
+        let Some(root) = self.links.first() else {
+            return false;
+        };
         self.sources
             .get_or_insert_with(|| {
                 let mut keys = HashSet::new();
-                root.values()
+                root.core
+                    .values()
                     .for_each(|value| add_claimable(value, &mut keys));
                 keys
             })
@@ -272,19 +281,24 @@ fn key(node: &Node) -> String {
         let map = node.as_object().filter(|map| map.len() == 2)?;
         (map.get("type")? == "text").then(|| map.get("value")?.as_str())?
     }
-    fn bare(value: &Value) -> Value {
+    fn bare(value: &Value, span_marks: bool) -> Value {
         match value {
-            Value::Array(items) => joined(items.iter().map(bare)),
+            Value::Array(items) => joined(items.iter().map(|item| bare(item, span_marks))),
             Value::Object(map) => {
                 let view = V::from(value);
                 let fields = result_fields(view);
+                let span_marks = if kind(view) == NodeKind::Table {
+                    list_has_span_marks(view)
+                } else {
+                    span_marks
+                };
                 map.iter()
-                    .filter(|(name, _)| !skipped_in(view, fields, name, false))
-                    .map(|(name, value)| (name.clone(), bare(value)))
+                    .filter(|(name, _)| !skipped_in(view, fields, name, span_marks))
+                    .map(|(name, value)| (name.clone(), bare(value, span_marks)))
                     .collect()
             }
             other => other.clone(),
         }
     }
-    bare(&Value::Object(node.clone())).to_string()
+    bare(&Value::Object(node.clone()), false).to_string()
 }
