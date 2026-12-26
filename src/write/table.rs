@@ -315,8 +315,9 @@ fn ends_in_break(nodes: &[N<'_>], authored: &str) -> bool {
 
 /// C2-W-063: only the first physical fragment can stand for a span.
 fn literal_fragment(mut text: String) -> String {
-    if matches!(text.as_str(), "^" | "<") {
-        text.insert(0, '\\');
+    let mark = text.trim_start_matches([' ', '\t']);
+    if matches!(mark, "^" | "<") {
+        text.insert(text.len() - mark.len(), '\\');
     }
     text
 }
@@ -425,7 +426,7 @@ fn written_cell<'t>(
     let mut parts: Vec<String> = content.split('\n').map(str::to_string).collect();
     let recorded = recorded_places(w, (row, cell), &mut parts, soft);
     let count = parts.len();
-    if count > 1 {
+    if soft || count > 1 {
         lose_leading_blanks(w, cell);
     }
     let is_recorded = recorded.is_some();

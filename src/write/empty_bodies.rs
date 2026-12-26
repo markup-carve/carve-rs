@@ -3,6 +3,7 @@
 //! blank blocks and line breaks that open any other body are taken out before the write, so its first content takes the
 //! place behind the marker (C2-W-117).
 
+use super::flatten::may_hold_break;
 use super::lead_cuts::LeadCuts;
 use super::line_block_comments::written_lists;
 use super::located::{in_document_order, loss_entry};
@@ -574,8 +575,10 @@ fn has_source(doc: V<'_>, path: &str) -> bool {
 
 /// Writes the tree `doc` with `write`, which gets the bodies that take a comment. The fallback of a source that does not
 /// read back (C2-X-023) may leave a body empty or with a blank start or hold such a body, so the tree is then written again.
+/// With `limited`, the breaks of such a fallback may take its row past the limit of C2-L-035, with the same effect.
 pub(crate) fn with_filled_bodies<S>(
     doc: V<'_>,
+    limited: bool,
     mut write: impl FnMut(Option<&EmptyBodies>) -> (S, Vec<Entry>),
 ) -> (S, Vec<Entry>) {
     let mut bodies = EmptyBodies::of(doc, HashSet::new());
@@ -598,8 +601,12 @@ pub(crate) fn with_filled_bodies<S>(
             }
         }
         if refused.len() > bodies.refused.len() {
+            let breaks = limited
+                && (refused.difference(&bodies.refused))
+                    .filter_map(|path| pointer(doc, path))
+                    .any(|node| may_hold_break(fallback(node).0));
             let next = EmptyBodies::of(doc, refused);
-            if !next.is_within(&bodies) {
+            if breaks || !next.is_within(&bodies) {
                 bodies = next;
                 continue;
             }

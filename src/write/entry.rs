@@ -41,7 +41,7 @@ pub(crate) fn write_value_with(
     let pool = Pool::new();
     let editable = || doc.clone();
     if facts.may_fill() {
-        return with_filled_bodies(V::Json(doc), |bodies| {
+        return with_filled_bodies(V::Json(doc), facts.may_pass_row_limit(), |bodies| {
             let Some(bodies) = bodies else {
                 return write_value_with(doc, settings, facts.filled());
             };
@@ -346,10 +346,12 @@ pub(super) fn write_tree<'t>(
 ) -> Written {
     // A parse gives no such slot.
     let may_flatten = match facts {
-        Some(facts) => facts.block_slots,
-        None => !matches!(doc, V::Doc(_)),
+        Some(facts) => facts.block_slots || facts.may_pass_row_limit(),
+        None => !matches!(doc, V::Doc(_)) || flatten::may_pass_row_limit(doc),
     };
-    let flat = may_flatten.then(|| flatten::flatten(doc, pool)).flatten();
+    let flat = may_flatten
+        .then(|| flatten::flatten(doc, pool, settings.layout.as_deref()))
+        .flatten();
     // The facts of `doc` are not those of its copy.
     let facts = facts.filter(|_| flat.is_none());
     let tree = (doc, flat.as_ref());

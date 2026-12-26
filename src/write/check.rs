@@ -423,8 +423,8 @@ pub(super) struct InlineContext {
     pub(super) leaf: Option<NodeKind>,
     /// C2-W-088: the parse of the leaf block holds a code span the tree does not; its opener is reported.
     pub(super) unheld_code: bool,
-    /// C2-W-022: a line lost the space and the CR at its end, so the group cannot equal its parse.
-    pub(in crate::write) lost_line_end: bool,
+    /// C2-W-022, C2-W-117: a line lost its end, or a row of a cell its first blanks, so no parse equals the group.
+    pub(in crate::write) lost_blanks: bool,
 }
 
 /// Which comparison a check makes: an ordinary round, or one of the rounds that each add

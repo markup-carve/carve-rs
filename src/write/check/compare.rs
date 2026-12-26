@@ -7,6 +7,7 @@ use super::super::node::{
 };
 use super::super::read_form::blank_lines;
 use super::super::state::Writer;
+use super::cell_spaces::{skip_row_start, step_over_commented_break};
 use super::placed_lines::resume_by_place;
 use super::unheld::written_children;
 use super::{
@@ -117,7 +118,8 @@ fn resume_behind<'t>(
     as_: Arr<'_>,
     at: &mut Cursor,
 ) -> bool {
-    let resumed = at.seeks_places && step_over_lost_text(es, as_, at)
+    let resumed = step_over_commented_break(c, es, as_, at)
+        || at.seeks_places && step_over_lost_text(es, as_, at)
         || resume_by_place(c, es, as_, at)
         || resync(w, c, es, as_, at)
         || step_over_lost_text(es, as_, at)
@@ -142,6 +144,7 @@ pub(super) fn compare_written<'t>(
     let mut at = behind_box(c, es);
     let mut done = false;
     while at.i < es.len() {
+        skip_row_start(w, c, es, as_, &mut at);
         // Behind a content that ended early both cursors can stand at a node start without standing at the same byte.
         if !(c.round == RoundKind::Repeated && c.cut) {
             set_anchor(es, as_, &mut at);
@@ -653,7 +656,7 @@ fn lose_blank_cr_lines<'t>(
             break;
         }
         w.sources.line_ends.insert(id(*cr));
-        c.inline_context.lost_line_end = true;
+        c.inline_context.lost_blanks = true;
         lines += 1;
     }
     2 * lines

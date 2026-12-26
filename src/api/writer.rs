@@ -415,13 +415,14 @@ impl CarveWriter {
         if !facts.may_fill() {
             return Ok(Self::write_hosted(tree, (view, &pool), &settings, facts));
         }
-        let (output, diagnostics) = with_filled_bodies(view, |bodies| {
-            let result = match bodies {
-                Some(bodies) => Self::write_filled(tree, bodies, &settings),
-                None => Self::write_hosted(tree, (view, &pool), &settings, facts),
-            };
-            (result.output, result.diagnostics)
-        });
+        let (output, diagnostics) =
+            with_filled_bodies(view, facts.may_pass_row_limit(), |bodies| {
+                let result = match bodies {
+                    Some(bodies) => Self::write_filled(tree, bodies, &settings),
+                    None => Self::write_hosted(tree, (view, &pool), &settings, facts),
+                };
+                (result.output, result.diagnostics)
+            });
         Ok(WriterResult {
             suppressed_diagnostics: 0,
             output,

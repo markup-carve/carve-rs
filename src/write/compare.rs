@@ -250,7 +250,7 @@ pub(super) fn compare_group<'t>(
     }
     escape_openers(w, &mut c, parsed, if first { 1 } else { 2 });
     check::place_opened_line_escapes(w, &mut c);
-    round.equal = round.equal || misses_only_line_ends(w, &c, group);
+    round.equal = round.equal || misses_only_blanks(w, &c, group);
     c
 }
 
@@ -275,9 +275,9 @@ pub(super) fn reads_back(w: &Writer<'_>, node: V<'_>, read: V<'_>) -> bool {
     same_as_written(w, node, read) || writer_equal(w, node, read)
 }
 
-/// Whether the candidate misses nothing but line ends, which no spelling keeps.
-fn misses_only_line_ends<'t>(w: &mut Writer<'t>, c: &Check<'t>, group: Arr<'t>) -> bool {
-    (c.inline_context.lost_line_end && c.asks_nothing()) || reads_back_but_for_cr(w, c, group)
+/// Whether the candidate misses nothing but line ends and the blanks at a row start, which no spelling keeps.
+fn misses_only_blanks<'t>(w: &mut Writer<'t>, c: &Check<'t>, group: Arr<'t>) -> bool {
+    (c.inline_context.lost_blanks && c.asks_nothing()) || reads_back_but_for_cr(w, c, group)
 }
 
 /// C2-W-016: a lone CR that ends the group has no spelling, so a candidate that misses nothing else reads back as far

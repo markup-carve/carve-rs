@@ -182,7 +182,7 @@ fn text_behind_a_break_in_a_cell_stays_text() {
             "<b>Bob<br></b> <i>CEO</i> #tag *x* [z](u)",
             r"+ /CEO/ \#tag \*x* \[z](u) |",
         ),
-        ("<b>a<br></b> <i>c</i> *x* {+y+}", r"+ /c/ \*x\* \{+y+} |"),
+        ("<b>a<br></b> <i>c</i> *x* {+y+}", r"+ /c/ \*x* \{+y+} |"),
     ] {
         let html = format!("<table><tr><td>{cell}</td></tr></table>");
         let carve = run(&["import", "--from", "html"], &html);

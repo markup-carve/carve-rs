@@ -58,7 +58,7 @@ pub(super) fn leading_caret_text(pair: N<'_>) -> Option<N<'_>> {
 }
 
 /// Whether the extension `node` is written as its fallback, because it has no source (C2-X-023).
-fn writes_fallback(node: N<'_>) -> bool {
+pub(super) fn writes_fallback(node: N<'_>) -> bool {
     !has(node, "source") && s(node, "name").is_some_and(|name| name.contains('.'))
 }
 
