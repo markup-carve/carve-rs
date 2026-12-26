@@ -376,6 +376,9 @@ mod authored_fallback_test;
 mod repair_limit_test;
 
 #[cfg(test)]
+#[path = "tests/cell_break_fallback_test.rs"]
+mod cell_break_fallback_test;
+#[cfg(test)]
 #[path = "tests/closer_chain_work_test.rs"]
 mod closer_chain_work_test;
 #[cfg(test)]

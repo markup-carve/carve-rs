@@ -2,6 +2,7 @@
 //! writes a copy of the tree in which the slot holds that text as one paragraph, which gets the escapes of any other
 //! content (carve-js `write-flatten.ts`), and maps the losses of the copy back.
 
+use super::boundaries::MarkPart;
 use super::captions::Part;
 use super::inline::holds_nothing;
 use super::inline::is_inline_node;
@@ -16,6 +17,7 @@ use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use crate::write::node::kind;
 use serde_json::{Map, Value, json};
+use std::collections::VecDeque;
 
 mod cell_marks;
 use cell_marks::{has_split_mark, ruby_pairs, slot};
@@ -608,17 +610,22 @@ impl<'t> Flat<'t> {
         if let Some(edges) = &w.boundaries {
             origins.extend(edges.keys().map(|n| (n, None)));
         }
+        let mut parts = Vec::new();
         if !origins.is_empty() {
             self.each_origin(copy, doc, &mut |copy, origin| {
                 if let Some(found) = origins.get_mut(&id(copy)) {
                     *found = Some(origin);
+                    if let Some(mark) = origin.node.filter(|_| origin.part) {
+                        let (part, mark) = (id(copy), id(mark));
+                        parts.push(MarkPart { part, mark });
+                    }
                 }
             });
         }
         let moved = |n: usize| origins.get(&n).copied().flatten();
         let to = |n: usize| moved(n).and_then(|origin| origin.node).map(id);
         if let Some(edges) = &mut w.boundaries {
-            edges.relocate(to);
+            edges.relocate(to, &parts);
         }
         let lost = std::mem::take(&mut w.sp.lost.0);
         w.sp.lost.0 = (lost.into_iter())
@@ -696,8 +703,9 @@ impl<'t> Slot<'t> {
         };
         let same = self.split;
         f(paragraph, Origin::of(node, same));
-        let mut lists = vec![(children(paragraph), &self.content)];
-        while let Some((copies, content)) = lists.pop() {
+        // Breadth first, so the parts of one mark come in document order.
+        let mut lists = VecDeque::from([(children(paragraph), &self.content)]);
+        while let Some((copies, content)) = lists.pop_front() {
             for (copy, out) in copies.iter().zip(content) {
                 let node = match out {
                     Out::Kept(node) => {
@@ -710,7 +718,7 @@ impl<'t> Slot<'t> {
                         content: inner,
                         ..
                     } => {
-                        lists.push((children(copy), inner));
+                        lists.push_back((children(copy), inner));
                         Some(*node)
                     }
                     Out::Ruby(node, bases) => {
@@ -721,7 +729,7 @@ impl<'t> Slot<'t> {
                                 continue;
                             };
                             f(copy, Origin::of(Some(pair), false));
-                            lists.push((slot(copy, "base"), base));
+                            lists.push_back((slot(copy, "base"), base));
                             pending.extend(
                                 slot(copy, "annotation")
                                     .iter()

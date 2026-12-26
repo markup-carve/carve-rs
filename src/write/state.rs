@@ -110,6 +110,8 @@ pub struct Settlement {
     /// C2-W-016: the last text of the current group and the offset of the lone CR that ends it, where a candidate
     /// read back but for that CR.
     pub(super) terminal_cr: Option<(usize, usize)>,
+    /// A cell holds a soft break that no spelling gives back, so every write of the tree reports a loss.
+    pub(super) unreadable_break: bool,
 }
 
 /// What the nodes read so far hold below them.

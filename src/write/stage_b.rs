@@ -450,8 +450,12 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
     }
 
     /// The plain fallback of C2-W-088, or its state for after the authored-block fallback. True where the group is
-    /// settled here.
+    /// settled here. It keeps only what reads back, so a group that never does skips it.
     fn plain_fallback(&mut self, failed: &Check<'t>, bulk: &Check<'t>) -> bool {
+        if super::check::holds_unreadable_break(self.w, self.group) {
+            self.w.settlement.unreadable_break |= self.w.authored.is_none();
+            return false;
+        }
         let plain = PlainFallback::new(self.w, self.group, failed, bulk);
         if self.w.authored.is_some() || self.w.facts.is_some() {
             self.w.waiting.plain = plain;
