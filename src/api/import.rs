@@ -18,6 +18,8 @@ mod target_options;
 pub use directory::try_migrate_markdown_for_directory;
 #[cfg(carve_internal)]
 pub use directory::try_migrate_markdown_for_directory_with_destinations;
+#[cfg(feature = "fs")]
+pub(crate) use fragments::heading_aliases;
 #[cfg(carve_internal)]
 pub use options::ImportOptions;
 #[cfg(not(carve_internal))]
