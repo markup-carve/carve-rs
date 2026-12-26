@@ -34,6 +34,7 @@ mod ref_attrs;
 mod sections;
 mod snippets;
 mod template;
+mod wide_tags;
 pub(crate) use crate::shared_value as value;
 
 use crate::api::{ByteRange, Entry};

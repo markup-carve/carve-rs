@@ -11,7 +11,14 @@ impl Located {
             return false;
         }
         *check = open + open / 8;
-        self.stays_deeper_than(self.limit, rest)
+        if !self.stays_deep(rest) {
+            return false;
+        }
+        if !self.may_drop_body(rest) {
+            return true;
+        }
+        self.lose_body(rest);
+        false
     }
 }
 
@@ -21,56 +28,72 @@ enum Step {
     Special,
     /// The `form` element: special, but it can leave the stack before its content does.
     Form,
-    Formatting,
+    Formatting(LocalName),
     Other,
 }
 
+/// How many times one tag can move a special element out of a formatting element (the adoption agency).
+const MOVES: usize = 8;
+
+/// What the ancestors of the innermost open element say about its depth.
+#[derive(Default)]
+struct Ancestors {
+    depth: usize,
+    /// The elements between two special ones that the adoption agency can take away, one entry at a time.
+    lost: Vec<usize>,
+    /// The names of the formatting elements.
+    formatting: Vec<LocalName>,
+}
+
 impl Located {
-    /// Whether the innermost open element stays deeper than `limit`, whatever `rest`, the unread input, holds.
-    fn stays_deeper_than(&self, limit: usize, rest: &str) -> bool {
-        self.settled_depth() > limit && !self.may_drop_body(rest)
+    /// Whether the innermost open element stays deeper than the limit, whatever `rest`, the unread input, holds.
+    fn stays_deep(&self, rest: &str) -> bool {
+        let Ancestors {
+            depth,
+            mut lost,
+            formatting,
+        } = self.ancestors();
+        if depth <= self.limit {
+            return false;
+        }
+        lost.sort_unstable_by(|a, b| b.cmp(a));
+        let sure = depth - lost.iter().sum::<usize>();
+        if sure > self.limit {
+            return true;
+        }
+        let moves = MOVES * moving_tags(rest, &formatting).take(lost.len()).count();
+        depth - lost.iter().take(moves).sum::<usize>() > self.limit
     }
 
-    /// A `<frameset>` start tag replaces the body of a document and all that is in it, unless there is text in it.
-    fn may_drop_body(&self, rest: &str) -> bool {
-        const TAG: &[u8] = b"<frameset";
-        self.t.context.get().is_none()
-            && rest
-                .as_bytes()
-                .windows(TAG.len())
-                .any(|w| w.eq_ignore_ascii_case(TAG))
-            && !self.has_body_text()
-    }
-
-    fn has_body_text(&self) -> bool {
-        let nodes = self.tb.sink.nodes.borrow();
-        nodes.iter().any(|node| {
-            matches!(&node.data, Built::Text(text) if text.contains(|c: char| !c.is_ascii_whitespace()))
-                && !matches!(
-                    node.parent.and_then(|parent| nodes.get(parent)).map(|parent| &parent.data),
-                    Some(Built::Element { name, .. }) if is_head_text(&name.local)
-                )
-        })
-    }
-
-    /// The depth the innermost open element is certain to keep. The adoption agency can still move a special
-    /// element out of a formatting element, and drops what lies between the two from its ancestors. So below a
-    /// formatting element only the special elements count for good, plus the elements since the last of them.
-    fn settled_depth(&self) -> usize {
-        let (mut kept, mut run, mut formatting) = (0, 0, false);
+    /// The adoption agency can still move a special element out of a formatting element, and drops what lies between
+    /// the two from its ancestors. So below a formatting element only the special elements count for good, plus the
+    /// elements since the last of them.
+    fn ancestors(&self) -> Ancestors {
+        let mut found = Ancestors::default();
+        // The elements since the last special one, in front of a form and from it on.
+        let (mut before_form, mut run) = (0, 0);
         for step in self.steps().into_iter().rev() {
-            formatting |= matches!(step, Step::Formatting);
+            found.depth += 1;
+            if let Step::Formatting(name) = &step
+                && !found.formatting.contains(name)
+            {
+                found.formatting.push(name.clone());
+            }
             match step {
-                _ if !formatting => kept += 1,
+                _ if found.formatting.is_empty() => {}
                 Step::Special => {
-                    kept += 1;
-                    run = 0;
+                    found.lost.push(before_form + run);
+                    (before_form, run) = (0, 0);
                 }
-                Step::Form => run = 1,
-                Step::Formatting | Step::Other => run += 1,
+                Step::Form => {
+                    before_form += run;
+                    run = 1;
+                }
+                Step::Formatting(_) | Step::Other => run += 1,
             }
         }
-        kept + run
+        found.lost.push(before_form);
+        found
     }
 
     /// The innermost open element and its ancestors below the root; empty when it is not in the tree.
@@ -98,17 +121,32 @@ impl Located {
     }
 }
 
-/// The elements whose text can stand in the head.
-fn is_head_text(local: &LocalName) -> bool {
-    matches!(
-        local.as_ref(),
-        "title" | "style" | "script" | "noscript" | "noframes"
-    )
+/// The tags in `rest` that start the adoption agency for an element of one of the `names`. A tag name in a comment or
+/// in raw text counts as well.
+fn moving_tags(rest: &str, names: &[LocalName]) -> impl Iterator<Item = usize> {
+    let bytes = rest.as_bytes();
+    memchr::memchr_iter(b'<', bytes).filter(move |&at| {
+        let tag = bytes.get(at + 1..).unwrap_or_default();
+        let (tag, is_end) = tag
+            .strip_prefix(b"/")
+            .map_or((tag, false), |tag| (tag, true));
+        names.iter().any(|name| {
+            (is_end || matches!(name.as_ref(), "a" | "nobr"))
+                && tag
+                    .get(..name.len())
+                    .is_some_and(|found| found.eq_ignore_ascii_case(name.as_bytes()))
+                && tag
+                    .get(name.len())
+                    .is_some_and(|&next| next.is_ascii_whitespace() || matches!(next, b'/' | b'>'))
+        })
+    })
 }
 
 fn step(data: &Built) -> Step {
     match data {
-        Built::Element { name, .. } if is_formatting_element(&name.local) => Step::Formatting,
+        Built::Element { name, .. } if is_formatting_element(&name.local) => {
+            Step::Formatting(name.local.clone())
+        }
         Built::Element { name, .. } if name.ns != ns!(html) => Step::Other,
         Built::Element { name, .. } if name.local == local_name!("form") => Step::Form,
         Built::Element { name, .. } if !is_special(&name.local) => Step::Other,
