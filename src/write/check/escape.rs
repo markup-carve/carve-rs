@@ -244,7 +244,7 @@ pub(in crate::write) fn last_text(node: Option<V<'_>>) -> Option<V<'_>> {
 /// The text that ends the last line of `node`, with no closing mark behind it.
 pub(in crate::write) fn line_end_text(node: Option<V<'_>>) -> Option<V<'_>> {
     let mut at = node?;
-    while !super::compare::is_leaf_block(at) {
+    while !super::compare::is_leaf_block(at) && kind(at) != NodeKind::SnippetDefinition {
         at = children(at).last()?;
     }
     let last = children(at).last()?;

@@ -35,6 +35,31 @@ fn a_source_with_a_blank_before_its_last_cr() -> Result<(), Error> {
     Ok(())
 }
 
+/// C2-B-236: a snippet value that a source gives loses its last CR as a paragraph does (carve#8857).
+#[test]
+fn a_snippet_value_that_ends_in_a_cr() -> Result<(), Error> {
+    for (source, written, path) in [
+        ("{$v}: a\r", "{$v}: a\r\n", "/0/0"),
+        ("{$v}: a\rb\r", "{$v}: a\rb\r\n", "/0/0"),
+        ("{$v}: \\*a\r", "{$v}: *a\r\n", "/0/0"),
+        ("{$v}: {/a/}\r", "{$v}: /a/\r\n", "/0/1"),
+        ("b\n\n{$v}: *a*\r", "b\n\n{$v}: *a*\r\n", "/1/1"),
+        (
+            "{$v}: #upgrade}\r= Upgrade {{ $v }}\r",
+            "{$v}: #upgrade}\r= Upgrade {{ $v }}\r\n",
+            "/0/3",
+        ),
+        (
+            "{$s}: }\r\r[^n]: Note\r",
+            "{$s}: }\r\r[^n]: Note\r\n",
+            "/0/2",
+        ),
+    ] {
+        check_format(source, written, path)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn texts_of_a_tree() -> Result<(), Error> {
     let paragraph = |content| [block("paragraph", &content)];
