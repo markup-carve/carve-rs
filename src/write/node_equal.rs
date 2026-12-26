@@ -150,7 +150,7 @@ fn append_items<'a>(
     }
 }
 
-fn list_has_span_marks(table: V<'_>) -> bool {
+pub fn list_has_span_marks(table: V<'_>) -> bool {
     children(table).iter().any(|g| {
         children(g).iter().any(|r| {
             children(r)

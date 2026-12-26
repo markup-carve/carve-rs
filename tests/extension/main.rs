@@ -1,5 +1,6 @@
 //! The standard extensions and host extensions: slots, fallbacks and losses.
 mod attribute_losses_once_6328;
+mod claim_chain_8852;
 mod claimed_and_included_trees;
 mod extension_attributes_8631;
 mod extension_fallback_6075;
