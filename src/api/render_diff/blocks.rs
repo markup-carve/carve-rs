@@ -104,6 +104,10 @@ impl Diff<'_> {
     }
 
     fn paired_text_block(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
+        // C2-H-019: a paragraph that writes nothing has no element for the marks.
+        if after.is_empty() {
+            return Ok(block_marker(Kind::Old, &self.fragment(self.old, a, true)?));
+        }
         if after.starts_with("<figure") || after.starts_with("<img") {
             if results_differ(&a["children"], &b["children"]) {
                 return Ok(format!(
@@ -127,6 +131,9 @@ impl Diff<'_> {
             && next_children.len() == 1
             && kind(&old_children[0]) == "paragraph"
             && kind(&next_children[0]) == "paragraph"
+            && !self
+                .fragment(self.next, &next_children[0], false)?
+                .is_empty()
         {
             let mut html = replace_text_element(
                 after,
