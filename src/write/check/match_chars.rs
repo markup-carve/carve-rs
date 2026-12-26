@@ -3,12 +3,13 @@
 
 use super::super::attrs::{BlockParts, brace_block};
 use super::super::inline::IN_CELL;
-use super::super::node::{N, children, id, is_break, text, written_inlines};
+use super::super::node::{N, attrs, children, id, is_break, text, written_inlines};
 use super::super::state::Writer;
 use super::{
-    Check, change_form, closing_mark, ends_line_with_cr, escape_at, escape_end, escape_in_content,
-    escape_line_start, has_lone_bracket, has_other_form, holds_spelling, joins_next, last_text,
-    lose_value, pass_unformed, past_blanks, refs, texts_below,
+    Check, ParsedInlines, RepairProcedure, change_form, closing_mark, ends_line_with_cr, escape_at,
+    escape_end, escape_in_content, escape_line_start, has_lone_bracket, has_other_form,
+    holds_spelling, joins_next, last_text, lose_value, pass_unformed, past_blanks, refs,
+    texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -210,7 +211,7 @@ pub(super) fn match_characters<'t>(
         // C2-W-124, C2-W-091: the parse drops the blanks that start a line. They are the loss of the text, and the
         // comparison goes on behind them, so that a construct there is reported in the same round.
         if is_blank(value.get(at.vi + k)) && at_line_start(e, es, at.i, at.vi + k, owner) {
-            lose_value(c, e, at.vi + k);
+            lose_line_start(c, e, at.vi + k);
             at.vi += k;
             at.aj += k;
             while is_blank(value.get(at.vi)) {
@@ -251,7 +252,27 @@ pub(super) fn at_line_start(e: V<'_>, es: &[N<'_>], i: usize, at: usize, owner: 
     if i > 0 {
         return is_break(es.get(i - 1).copied());
     }
-    matches!(kind(owner), NodeKind::Paragraph | NodeKind::CellParagraph)
+    drops_first_blanks(owner)
+}
+
+/// Whether the parse drops the blanks at the start of the content of `owner`. A line of a line block keeps them.
+pub(super) fn drops_first_blanks(owner: V<'_>) -> bool {
+    matches!(
+        kind(owner),
+        NodeKind::Paragraph
+            | NodeKind::CellParagraph
+            | NodeKind::Heading
+            | NodeKind::DefinitionTerm
+    )
+}
+
+/// C2-W-088: the blanks at offset `at` of the text `e` start a line, so they count as absent and are still reported.
+pub(super) fn lose_line_start<'t>(c: &mut Check<'t>, e: N<'t>, at: usize) {
+    if c.procedure == RepairProcedure::StageB {
+        c.unread.push((e, Some(at)));
+    } else {
+        lose_value(c, e, at);
+    }
 }
 
 /// Where the construct `a` starts in `e`: past the blanks that start a line, which the parse drops (a lost value,
@@ -287,6 +308,32 @@ fn only_line_feeds_left(t: N<'_>, es: &[N<'_>], at: &Cursor, owner: N<'_>) -> bo
         && at.i + 1 == es.len()
         && super::compare::is_leaf_block(owner)
         && (text(t).get(at.vi..)).is_some_and(|rest| rest.bytes().all(|b| b == b'\n'))
+}
+
+/// C2-W-151: whether the parse ended and only empty texts, or at the end of a leaf block blanks, are left of a content that
+/// lost a line end or the start of a line. The comparison goes on past such a loss, and what is left here is none.
+pub(super) fn ends_in_blanks(
+    c: &Check<'_>,
+    es: &[N<'_>],
+    as_: Arr<'_>,
+    at: &Cursor,
+    owner: N<'_>,
+) -> bool {
+    if at.j < as_.len() || (!c.inline_context.lost_blanks && c.unread.is_empty()) {
+        return false;
+    }
+    let blanks: &[char] = if super::compare::is_leaf_block(owner) {
+        &[' ', '\t']
+    } else {
+        &[]
+    };
+    let mut left = es.get(at.i..).unwrap_or_default().iter().enumerate();
+    left.all(|(i, node)| {
+        let from = if i == 0 { at.vi } else { 0 };
+        kind(*node) == NodeKind::Text
+            && attrs(*node).is_none()
+            && (text(*node).get(from..)).is_some_and(|rest| rest.trim_matches(blanks).is_empty())
+    })
 }
 
 pub(super) fn parse_ends_in_text<'t>(
@@ -533,4 +580,16 @@ pub(super) fn ends_in_own_opener(pair: V<'_>) -> bool {
 /// A note or extension that a lone bracket of its content keeps from forming reads as text.
 pub(super) fn reads_as_text(w: &Writer<'_>, c: &Check<'_>, node: V<'_>) -> bool {
     grammar::non_link_barrier(kind(node)) && has_lone_bracket(w, c, node)
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::write) struct InlineContext {
+    pub(in crate::write) parsed: ParsedInlines,
+    pub(in crate::write) text_note_in_list: bool,
+    /// The block whose inline children are under comparison; None in a caption and other slots.
+    pub(in crate::write) leaf: Option<NodeKind>,
+    /// C2-W-088: the parse of the leaf block holds a code span the tree does not; its opener is reported.
+    pub(in crate::write) unheld_code: bool,
+    /// C2-W-022, C2-W-117: a line lost its end, or a row of a cell its first blanks, so no parse equals the group.
+    pub(in crate::write) lost_blanks: bool,
 }

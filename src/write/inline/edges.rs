@@ -285,9 +285,16 @@ pub(super) fn flank_wrapper(
     }
 }
 
-/// The first visible character after the closer, including a bare atom
-/// exposed by a transparent wrapper. A suffix ends the search.
-pub(super) fn following(w: &mut Writer<'_>, nodes: &[V<'_>]) -> Option<char> {
+/// What `nodes` give first, also through transparent wrappers.
+pub(super) enum Ahead<'a> {
+    Node(V<'a>),
+    /// The parenthesis of a ruby without a base.
+    Mark,
+    /// They write nothing.
+    End,
+}
+
+pub(super) fn ahead<'a>(w: &mut Writer<'_>, nodes: &[V<'a>]) -> Ahead<'a> {
     let mut edges = InlineEdges {
         writer: w,
         past_comments: false,
@@ -296,18 +303,42 @@ pub(super) fn following(w: &mut Writer<'_>, nodes: &[V<'_>]) -> Option<char> {
         if invisible_at(node, nodes.get(i + 1).copied()) {
             continue;
         }
-        let visible = if let Some(content) = edges.content(node) {
-            match edges.first_content(content) {
-                Some(child) => child,
-                None if has_suffix(node) => return None,
-                None => continue,
-            }
-        } else {
-            node
+        let Some(content) = edges.content(node) else {
+            return Ahead::Node(node);
         };
-        return bare_text(visible)?.chars().next();
+        match edges.first_content(content) {
+            Some(child) => return Ahead::Node(child),
+            None if has_suffix(node) => return Ahead::Mark,
+            None => {}
+        }
     }
-    None
+    Ahead::End
+}
+
+/// The first visible character after the closer, including a bare atom
+/// exposed by a transparent wrapper. A suffix ends the search.
+pub(super) fn following(w: &mut Writer<'_>, nodes: &[V<'_>]) -> Option<char> {
+    match ahead(w, nodes) {
+        Ahead::Node(node) => bare_text(node)?.chars().next(),
+        Ahead::Mark | Ahead::End => None,
+    }
+}
+
+/// Whether a no-break space, or a text of a CR that can stand behind one, ends the content of the transparent wrapper
+/// `node`.
+pub(super) fn ends_in_space(w: &mut Writer<'_>, node: V<'_>) -> bool {
+    let mut edges = InlineEdges {
+        writer: w,
+        past_comments: false,
+    };
+    let last = edges
+        .content(node)
+        .and_then(|content| edges.edge(content, Side::End));
+    last.is_some_and(|last| match kind(last) {
+        NodeKind::NonBreakingSpace => true,
+        NodeKind::Text => text(last).ends_with('\r'),
+        _ => false,
+    })
 }
 
 pub(super) fn braced_comment(node: V<'_>) -> bool {

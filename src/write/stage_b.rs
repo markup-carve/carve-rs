@@ -223,6 +223,9 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
 
     fn run(&mut self) {
         self.settle();
+        // C2-W-117: such a break is lost in every write, so no other write of the tree is worth a try.
+        self.w.settlement.unreadable_break |=
+            self.w.authored.is_none() && super::check::holds_unreadable_break(self.w, self.group);
         self.bare_note_carets();
         self.clause_alts();
         self.drop_context_blank();
@@ -317,6 +320,9 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         }
         let mut verified = self.compare();
         if self.round.equal {
+            if !verified.unread.is_empty() {
+                self.take_reported_openers(&verified, choices, original, losses);
+            }
             return;
         }
         // A proposed bulk opener escape can expose a closer of its enclosing pair. That closer belongs to the
@@ -331,6 +337,30 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             super::check::drop_dependent_trials(&mut verified);
         }
         self.fallback(bare, &verified, choices, original, losses);
+    }
+
+    /// C2-W-088, C2-W-124: a group that loses blanks takes the escapes of the reported openers alone where those are enough,
+    /// and the bulk candidate just written where they are not. A text that lost its blanks is reported either way.
+    fn take_reported_openers(
+        &mut self,
+        verified: &Check<'t>,
+        choices: &Choices<'t>,
+        original: &SavedGroup<'t>,
+        losses: usize,
+    ) {
+        let bulk = SavedGroup::new(self.w, self.group);
+        original.clone().restore(self.w, losses, self.group);
+        self.apply_fallback(verified, choices);
+        self.write();
+        if self.may_parse() {
+            let check = self.compare();
+            if self.round.equal || misses_only_blank_texts(self.w, &check) {
+                return;
+            }
+        }
+        bulk.restore(self.w, losses, self.group);
+        self.write();
+        self.round.equal = true;
     }
 
     fn exposed_closers_read_back(&mut self, verified: &Check<'t>) -> bool {
@@ -458,10 +488,6 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
     /// The plain fallback of C2-W-088, or its state for after the authored-block fallback. True where the group is
     /// settled here. It keeps only what reads back, so a group that never does skips it.
     fn plain_fallback(&mut self, failed: &Check<'t>, bulk: &Check<'t>) -> bool {
-        if super::check::holds_unreadable_break(self.w, self.group) {
-            self.w.settlement.unreadable_break |= self.w.authored.is_none();
-            return false;
-        }
         let plain = PlainFallback::new(self.w, self.group, failed, bulk);
         if self.w.authored.is_some() || self.w.facts.is_some() {
             self.w.waiting.plain = plain;
@@ -588,6 +614,17 @@ pub(super) fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) ->
     texts
 }
 
+/// Whether `check` asks for nothing but backticks in texts that lost their blanks. carve#6451 (option 1): the code span
+/// that such a text then holds is reported with it.
+fn misses_only_blank_texts(w: &Writer<'_>, check: &Check<'_>) -> bool {
+    let is_reported = |node: N<'_>| w.sources.unread.contains_key(&id(node));
+    let is_backtick = |node: N<'_>, at| text(node).as_bytes().get(at) == Some(&byte::TICK);
+    !check.escapes.is_empty()
+        && check.forms.is_empty()
+        && (check.escapes.iter()).all(|(node, at)| is_reported(*node) && is_backtick(*node, *at))
+        && check.losses.iter().all(|(node, _)| is_reported(*node))
+}
+
 /// The extensions among the losses from `before` on whose fallback is written in place of their source.
 fn written_fallbacks(w: &Writer<'_>, before: usize) -> HashSet<usize> {
     let losses = w.sp.losses.iter().skip(before);
@@ -638,20 +675,15 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
             });
             continue;
         }
-        let mut below = false;
-        super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            below |= slot
-                .iter()
-                .any(|child| within.get(&id(child)) == Some(&true));
-        });
+        let below = losses::below(node, &within);
         if lost.contains(&id(node))
-            && below
+            && below.covers(node)
             && !fallbacks.contains(&id(node))
             && !loses_own_structure(w, node)
         {
             drop.insert(id(node));
         }
-        within.insert(id(node), below || lost.contains(&id(node)));
+        within.insert(id(node), below.with(w, node, lost.contains(&id(node))));
     }
     let mut recent = w.sp.losses.split_off(before);
     let key_losses: HashSet<_> = recent

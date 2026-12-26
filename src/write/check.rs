@@ -69,8 +69,8 @@ use escape::{
 pub(super) use escape::{closing_mark, last_text, line_end_text, terminal_cr_loss};
 use list_key::{ListKey, list_key};
 use match_chars::{
-    Cursor, after_text_node, construct_start, ended_early, escape_closer, escape_mark, is_blank,
-    match_characters, parse_ends_in_text, reads_into_closer, repairs_inside,
+    Cursor, InlineContext, after_text_node, construct_start, ended_early, escape_closer,
+    escape_mark, is_blank, match_characters, parse_ends_in_text, reads_into_closer, repairs_inside,
 };
 use match_nodes::{holds_spelling, match_node, match_text, pass_unformed, reads_on};
 use note_scan::escape_text_note;
@@ -233,6 +233,8 @@ pub struct Check<'t> {
     /// found by their text (`placed_lines`). None elsewhere.
     pub(super) places: Option<AddrMap<usize, usize>>,
     pub losses: Vec<(N<'t>, Option<String>)>,
+    /// C2-W-088: like `Sources::unread`, for this comparison. These are lost in every spelling and end no comparison.
+    pub(super) unread: Vec<(N<'t>, Option<usize>)>,
     /// For a text in `losses`: the offset in its value of the first character that does not read back.
     pub value_at: AddrMap<usize, usize>,
     pub flags: u32,
@@ -413,18 +415,6 @@ impl ParsedSpan {
             ParsedInlines::TextOnly
         }
     }
-}
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct InlineContext {
-    pub(super) parsed: ParsedInlines,
-    pub(super) text_note_in_list: bool,
-    /// The block whose inline children are under comparison; None in a caption and other slots.
-    pub(super) leaf: Option<NodeKind>,
-    /// C2-W-088: the parse of the leaf block holds a code span the tree does not; its opener is reported.
-    pub(super) unheld_code: bool,
-    /// C2-W-022, C2-W-117: a line lost its end, or a row of a cell its first blanks, so no parse equals the group.
-    pub(in crate::write) lost_blanks: bool,
 }
 
 /// Which comparison a check makes: an ordinary round, or one of the rounds that each add

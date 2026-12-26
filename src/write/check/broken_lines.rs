@@ -37,7 +37,7 @@ pub(super) fn compare<'t>(
             compare_block(w, c, e, only);
         } else {
             compare_joined(w, c, e, read);
-            c.losses.extend(line.breaks.iter().map(|&n| (n, None)));
+            c.unread.extend(line.breaks.iter().map(|&n| (n, None)));
         }
     }
     true

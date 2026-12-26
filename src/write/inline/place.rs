@@ -2,6 +2,7 @@
 //! that the parser finds before it decides that, so each list settles its sources while it writes them.
 
 use super::edges::{empty_wrapper, invisible_text, written_fallback};
+use super::line_end::LineEndsBehind;
 use super::{Arr, N, NodeKind, V, Writer, ch, children, id, kind, s, text};
 use crate::chars::{is_flank_space, is_word};
 use crate::hash::{AddrMap, AddrSet};
@@ -26,10 +27,15 @@ pub struct Sources {
     pub settling: bool,
     /// C2-B-144: whether the content of a line block is written, where `%%` is text.
     pub in_line_block: bool,
-    /// C2-W-022: the no-break space that ends the content being written, which is written as U+00A0.
-    pub(super) last_space: Option<usize>,
+    /// C2-W-022: where a no-break space at the end of a list is written as U+00A0.
+    pub(super) line_ends_behind: LineEndsBehind,
     /// C2-W-016, C2-W-022: the no-break spaces and the CRs that ended a line, where neither has a spelling.
     pub(in crate::write) line_ends: AddrSet<usize>,
+    /// C2-W-088, C2-W-117: what a comparison read as absent or as another node, since no spelling gives it back: a break,
+    /// or a text with the offset of the blanks that start its line.
+    pub(in crate::write) unread: AddrMap<usize, Option<usize>>,
+    /// Like `unread`: the soft breaks of the pipe cells and the blanks that start their rows.
+    pub(in crate::write) cell_blanks: AddrMap<usize, Option<usize>>,
     /// The stand-ins that a comparison reads for the no-break spaces among `line_ends`.
     pub(in crate::write) read_ends: AddrSet<usize>,
     /// The rows of each cell of a pipe table whose content is not one line of its own.
@@ -49,6 +55,12 @@ impl Sources {
     pub fn gives_fallback(&self, node: V<'_>) -> bool {
         s(node, "name").is_some_and(|name| name.contains('.'))
             && (self.is_closed(node) || self.readable.get(&id(node)) != Some(&true))
+    }
+
+    /// C2-W-088: whether every spelling loses `node`, or the blanks at its start, so that its loss tells nothing about the
+    /// spelling.
+    pub(in crate::write) fn is_never_read(&self, node: usize) -> bool {
+        self.line_ends.contains(&node) || self.unread.contains_key(&node)
     }
 
     /// Whether the form of the inline extension `node` opens nothing where it stands.

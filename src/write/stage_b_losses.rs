@@ -1,12 +1,14 @@
 //! Loss reporting after all Stage B candidates have failed.
 
-use super::super::node::{N, descendants, for_each_slot, id, kind};
+use super::super::node::{N, children, descendants, for_each_slot, id, kind, text};
 use super::super::report_unread;
 use super::super::state::Writer;
 use super::Check;
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
+use std::cell::LazyCell;
+use std::collections::HashMap;
 
 pub(super) fn report_losses<'t>(
     w: &mut Writer<'_>,
@@ -26,17 +28,23 @@ pub(super) fn report_losses<'t>(
     };
     let surviving = shifted_values(w, group);
     let mut above_lost = AddrSet::default();
+    let read_back = LazyCell::new(|| marked_leaves_read_back(group, last));
     for (node, field) in &relevant.losses {
         if surviving.contains(&id(*node)) {
             continue;
         }
         if field.is_none() {
+            // `report_line_ends` names the blanks of this text or this break.
+            if w.sources.unread.contains_key(&id(*node)) {
+                continue;
+            }
             // A code span whose blank line was joined (C2-W-016) can still be lost itself.
             let holds_value = kind(*node) == NodeKind::Code;
             if (!holds_value && w.is_lost(*node)) || above_lost.contains(&id(*node)) {
                 continue;
             }
-            if is_above_lost(w, doc, *node) {
+            let stands = is_paragraph(*node) || (is_marked_leaf(*node) && *read_back);
+            if is_above_lost(w, doc, (*node, stands)) {
                 above_lost.insert(id(*node));
                 continue;
             }
@@ -55,9 +63,10 @@ pub(super) fn report_losses<'t>(
     }
 }
 
-/// Whether a node below `node` is lost. Every group can ask for the document `doc`, so none walks it again.
-fn is_above_lost(w: &mut Writer<'_>, doc: N<'_>, node: V<'_>) -> bool {
-    if w.sp.lost.is_empty() {
+/// Whether a loss below `node` explains the one of `node`: any where the node itself `stands` in the parse. Every group can
+/// ask for the document `doc`, so none walks it again.
+fn is_above_lost(w: &mut Writer<'_>, doc: N<'_>, (node, stands): (V<'_>, bool)) -> bool {
+    if w.sp.lost.is_empty() && w.sources.unread.is_empty() {
         return false;
     }
     if id(node) == id(doc) {
@@ -69,16 +78,19 @@ fn is_above_lost(w: &mut Writer<'_>, doc: N<'_>, node: V<'_>) -> bool {
         });
         return w.sp.lost.0.keys().any(|lost| below.contains(lost));
     }
-    let mut pending = vec![node];
-    while let Some(parent) = pending.pop() {
+    let is_lost = |child| w.is_lost(child) || w.sources.unread.contains_key(&id(child));
+    let mut pending = vec![(node, stands)];
+    while let Some((parent, in_lines)) = pending.pop() {
+        let in_lines = in_lines || holds_lines(parent);
+        let explains = |child| explains_loss_above(w, child) || (in_lines && is_lost(child));
         let mut found = false;
         for_each_slot(parent, false, &mut |slot, _, _| {
             found = found
                 || slot
                     .iter()
-                    .any(|child| id(child) != id(node) && w.is_lost(child));
+                    .any(|child| id(child) != id(node) && explains(child));
             if !found {
-                pending.extend(slot.iter());
+                pending.extend(slot.iter().map(|child| (child, in_lines)));
             }
         });
         if found {
@@ -86,6 +98,79 @@ fn is_above_lost(w: &mut Writer<'_>, doc: N<'_>, node: V<'_>) -> bool {
         }
     }
     false
+}
+
+/// The losses below a node.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Below {
+    pub(super) any: bool,
+    /// Whether one of them can be why the node did not read back.
+    pub(super) explains: bool,
+}
+
+impl Below {
+    /// The losses that the node above `node` finds below itself.
+    pub(super) fn with(self, w: &Writer<'_>, node: V<'_>, is_lost: bool) -> Self {
+        Self {
+            any: self.any || is_lost,
+            explains: self.explains || (is_lost && explains_loss_above(w, node)),
+        }
+    }
+
+    /// Whether they make the loss of `node` above them no loss of its own.
+    pub(super) fn covers(self, node: V<'_>) -> bool {
+        self.explains || (self.any && is_paragraph(node))
+    }
+}
+
+pub(super) fn below(node: V<'_>, within: &HashMap<usize, Below>) -> Below {
+    let mut below = Below::default();
+    for_each_slot(node, false, &mut |slot, _, _| {
+        for loss in slot.iter().filter_map(|child| within.get(&id(child))) {
+            below.any |= loss.any;
+            below.explains |= loss.explains;
+        }
+    });
+    below.explains |= below.any && holds_lines(node);
+    below
+}
+
+/// C2-W-124: a paragraph needs no mark, so it reads back also where its content does not.
+fn is_paragraph(node: V<'_>) -> bool {
+    matches!(kind(node), NodeKind::Paragraph | NodeKind::CellParagraph)
+}
+
+fn is_marked_leaf(node: V<'_>) -> bool {
+    matches!(kind(node), NodeKind::Heading | NodeKind::DefinitionTerm)
+}
+
+/// Whether the parse holds as many headings and terms as `group`.
+fn marked_leaves_read_back(group: Arr<'_>, parsed: Option<V<'_>>) -> bool {
+    let count = |nodes: Arr<'_>| {
+        let mut below: Vec<_> = nodes.iter().collect();
+        nodes.iter().for_each(|node| descendants(node, &mut below));
+        below
+            .into_iter()
+            .filter(|node| is_marked_leaf(*node))
+            .count()
+    };
+    parsed.is_some_and(|parsed| count(children(parsed)) == count(group))
+}
+
+/// C2-W-124: a line block has a line for each break in it, so any loss in a line can change how many there are.
+fn holds_lines(node: V<'_>) -> bool {
+    matches!(kind(node), NodeKind::Line | NodeKind::LineBlock)
+}
+
+/// Whether the loss of `node` can be why a node above it did not read back. A blank, a break that no spelling keeps and a
+/// node that is written as its content are losses of their own (C2-W-117, C2-W-124).
+fn explains_loss_above(w: &Writer<'_>, node: V<'_>) -> bool {
+    let is_blank =
+        || kind(node) == NodeKind::Text && text(node).trim_matches([' ', '\t']).is_empty();
+    w.sp.lost.contains(id(node))
+        && !w.sources.is_never_read(id(node))
+        && !is_blank()
+        && !super::super::check::has_no_spelling(w, node)
 }
 
 /// Whether every loss behind `before` is a line end, which no spelling keeps and which says nothing about the round.
@@ -96,14 +181,13 @@ fn only_line_ends_lost(w: &Writer<'_>, group: Arr<'_>, before: usize) -> bool {
     let losses = w.sp.losses.get(before..).unwrap_or_default();
     losses.iter().all(|loss| {
         loss.node
-            .is_some_and(|node| Some(node) == last || w.sources.line_ends.contains(&node))
+            .is_some_and(|node| Some(node) == last || w.sources.is_never_read(node))
     })
 }
 
 /// C2-W-016: comparison can stop at the first missing line. A CR
 /// immediately before each written LF is lost independently.
 fn report_line_endings(w: &mut Writer<'_>, group: Arr<'_>) {
-    use super::super::node::{children, kind, text};
     use crate::ast::NodeKind;
     if !w.lines.iter().any(|line| line.ends_with('\r')) {
         return;
@@ -133,7 +217,6 @@ fn report_line_endings(w: &mut Writer<'_>, group: Arr<'_>) {
 /// Compare the remaining plain lines against the written bytes, since
 /// matching by child index then pairs each value with its successor.
 fn shifted_values(w: &Writer<'_>, group: Arr<'_>) -> std::collections::HashSet<usize> {
-    use super::super::node::{children, kind, text};
     use crate::ast::NodeKind;
     let mut surviving = std::collections::HashSet::new();
     if !w.lines.iter().any(|line| line == "\r") || group.len() != 1 {

@@ -105,6 +105,7 @@ pub(in crate::write) fn write_cell_inlines<'t>(
     nodes: &[N<'t>],
     flags: u32,
 ) -> String {
+    w.sources.line_ends_behind.next = true;
     let mut out = write_inlines(w, nodes, flags | IN_CELL);
     if nodes.last().is_some_and(|last| ends_with_fold(w, *last)) {
         out.truncate(trim_end(&out).len());
