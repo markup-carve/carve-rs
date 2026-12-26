@@ -401,6 +401,18 @@ fn grid_table<'a>(
     Some(converted)
 }
 
+/// The caption and the label of a recognized list table, which its fallback does not hold; `None` for any other node.
+pub(super) fn list_table_title(node: &Value) -> Option<(&[Value], Option<&str>)> {
+    if sv(node, "name") != Some("carve.listTable") || sv(node, "version") != Some("1") {
+        return None;
+    }
+    let caption = node
+        .get("slots")
+        .map_or(&[][..], |slots| list(slots, "caption"));
+    let label = node.get("props").and_then(|props| sv(props, "label"));
+    Some((caption, label))
+}
+
 /// The table a recognized list table writes as; `None` for any other node.
 pub(super) fn list_table_as_table<'v>(
     x: &mut Exporter<'v>,

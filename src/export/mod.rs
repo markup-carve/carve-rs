@@ -17,6 +17,7 @@
 //! # Ok::<(), api::Error>(())
 //! ```
 
+mod caption_slot;
 mod common;
 mod definitions;
 mod kinds;
@@ -29,6 +30,7 @@ mod notes;
 mod order;
 mod places;
 pub(crate) mod profile;
+mod row_results;
 mod terminal;
 mod text;
 pub(crate) mod value;
@@ -264,11 +266,13 @@ pub(crate) fn check_write_options(
 /// predate snippet expansion, so a tree with snippet uses regenerates them
 /// under the value it was resolved with while its ids still carry it
 /// (carve#7175); otherwise an id that fits several values takes the first.
-/// The second value holds the kept ids by heading address.
+/// The parse gave no id to the headings of a note that only the caption of a
+/// claimed list table refers to (C2-X-032), so those take one here.
+/// The second value holds the kept ids.
 fn export_heading_ids(
     doc: &crate::ast::Document<'_>,
     resolved: Option<HeadingIds>,
-) -> (HeadingIds, Option<HashMap<usize, String>>) {
+) -> (HeadingIds, Option<crate::resolve::ParseIds>) {
     if !doc
         .stages
         .is_some_and(|s| s.contains(&"referenceResolution"))
@@ -277,27 +281,46 @@ fn export_heading_ids(
     }
     let mut headings = Vec::new();
     collect_headings(doc.children, &mut headings, 1);
-    if !crate::snippet::expand::holds_use(doc.children) {
-        let kept = headings
-            .iter()
-            .filter(|(_, h)| h.attrs.and_then(|a| a.id).is_none())
-            .filter_map(|(at, h)| h.generated_id.map(|id| (*at, id.to_string())))
-            .collect();
-        return (HeadingIds::KeepCase, Some(kept));
+    headings.retain(|(_, h)| h.attrs.and_then(|a| a.id).is_none());
+    if crate::snippet::expand::holds_use(doc.children) {
+        return (parse_heading_ids(doc, &headings, resolved), None);
     }
-    let unnamed: Vec<_> = headings
+    let lacks_id = headings.iter().any(|(_, h)| h.generated_id.is_none());
+    let missing = if lacks_id && caption_slot::refers_to_note(doc) {
+        parse_heading_ids(doc, &headings, resolved)
+    } else {
+        HeadingIds::Off
+    };
+    let kept = headings
         .iter()
-        .map(|(_, h)| h)
-        .filter(|h| h.attrs.and_then(|a| a.id).is_none())
+        .filter_map(|(at, h)| h.generated_id.map(|id| (*at, id.to_string())))
         .collect();
+    let ids = crate::resolve::ParseIds { kept, missing };
+    (HeadingIds::KeepCase, Some(ids))
+}
+
+/// The value the parse resolved `doc` with, as far as its headings without an authored id tell.
+fn parse_heading_ids(
+    doc: &crate::ast::Document<'_>,
+    unnamed: &[(usize, &crate::ast::Heading<'_>)],
+    resolved: Option<HeadingIds>,
+) -> HeadingIds {
     if unnamed.is_empty() {
-        return (HeadingIds::KeepCase, None);
+        return HeadingIds::KeepCase;
     }
-    if unnamed.iter().all(|h| h.generated_id.is_none()) {
-        return (HeadingIds::Off, None);
+    if unnamed.iter().all(|(_, h)| h.generated_id.is_none()) {
+        if !caption_slot::refers_to_note(doc) {
+            return HeadingIds::Off;
+        }
+        // With `off`, a heading outside the notes lacks its id too.
+        return resolved.unwrap_or(if has_unnamed_outside_notes(doc.children, 1) {
+            HeadingIds::Off
+        } else {
+            HeadingIds::KeepCase
+        });
     }
     let carries = |mode: HeadingIds| {
-        unnamed.iter().all(|h| {
+        unnamed.iter().all(|(_, h)| {
             h.generated_id.is_none_or(|id| {
                 carries_slug(
                     id,
@@ -308,7 +331,7 @@ fn export_heading_ids(
     };
     // A tree edited after its resolve may no longer carry the value it was resolved with.
     if let Some(mode) = resolved.filter(|m| *m != HeadingIds::Off && carries(*m)) {
-        return (mode, None);
+        return mode;
     }
     let modes = [
         HeadingIds::KeepCase,
@@ -318,13 +341,10 @@ fn export_heading_ids(
         HeadingIds::AsciiStrict,
         HeadingIds::AsciiStrictLower,
     ];
-    (
-        modes
-            .into_iter()
-            .find(|m| carries(*m))
-            .unwrap_or(HeadingIds::KeepCase),
-        None,
-    )
+    modes
+        .into_iter()
+        .find(|m| carries(*m))
+        .unwrap_or(HeadingIds::KeepCase)
 }
 
 /// Whether `id` is `slug`, or `slug` with the suffix of C2-H-024.
@@ -337,6 +357,18 @@ fn carries_slug(id: &str, slug: &str) -> bool {
                 n.starts_with(|c: char| ('1'..='9').contains(&c))
                     && n.bytes().all(|b| b.is_ascii_digit())
             })
+}
+
+/// Whether a heading without an authored id stands outside the footnote definitions.
+fn has_unnamed_outside_notes(nodes: &[crate::ast::Node<'_>], depth: usize) -> bool {
+    use crate::ast::Node;
+    depth <= crate::resolve::WALK_CAP
+        && nodes.iter().any(|node| match node {
+            Node::Footnote(_) => false,
+            Node::Heading(h) if h.attrs.and_then(|a| a.id).is_none() => true,
+            _ => crate::resolve::order::slots(node)
+                .any(|child| has_unnamed_outside_notes(std::slice::from_ref(child), depth + 1)),
+        })
 }
 
 /// Every heading of the tree with its address, in walk order.
@@ -484,17 +516,15 @@ fn resolved<'a>(
     let text_quotes = options.smart_typography.then_some(glyphs).flatten();
     let xref_text =
         crate::resolve::plain::with_text_typography(options.smart_typography, text_quotes, || {
-            let _ = crate::resolve::with_parse_ids(parse_ids, || {
-                crate::resolve_tree_unflattened(&mut doc, &resolve_opts, arena)
-            });
-            crate::html::xref_targets_with_quotes(
-                &doc,
-                &resolve_opts,
-                glyphs,
-                options.smart_typography,
-            )
-            .into_iter()
-            .collect()
+            caption_slot::resolved_with(&mut doc, arena, |doc| {
+                let _ = crate::resolve::with_parse_ids(parse_ids, || {
+                    crate::resolve_tree_unflattened(doc, &resolve_opts, arena)
+                });
+                let smart = options.smart_typography;
+                crate::html::xref_targets_with_quotes(doc, &resolve_opts, glyphs, smart)
+                    .into_iter()
+                    .collect()
+            })
         });
     Resolved {
         doc,

@@ -8,6 +8,7 @@ use super::common::{
     Exporter, children, each_node, finds_note, flag, footnote_definitions, int, is_skipped_break,
     is_unresolved, key_value, list, reference_label, slot, strip_bidi, sv, ty,
 };
+use super::list_table::list_table_title;
 use super::places::NodeId;
 use crate::api::Error;
 use serde_json::Value;
@@ -281,8 +282,9 @@ fn captioned<'v>(
 }
 
 fn title_line<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
+    let (title, label) =
+        list_table_title(node).unwrap_or_else(|| (list(node, "title"), sv(node, "groupLabel")));
     let mut out = String::new();
-    let title = list(node, "title");
     if !title.is_empty() {
         if s.ansi {
             s.unwrap_strong += 1;
@@ -296,7 +298,7 @@ fn title_line<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
             let _ = write!(out, "{}\n\n", s.style(&text, BOLD));
         }
     }
-    if let Some(label) = sv(node, "groupLabel").filter(|l| !l.is_empty()) {
+    if let Some(label) = label.filter(|l| !l.is_empty()) {
         let label = s.clean(label);
         let _ = write!(out, "{}\n\n", s.style(&label, BOLD));
     }
@@ -452,12 +454,14 @@ fn block_include<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
 }
 
 fn block_block_extension<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
+    let title = title_line(s, node)?;
     let fallback = list(node, "fallback");
-    if fallback.is_empty() {
-        blocks(s, children(node))
+    let body = if fallback.is_empty() {
+        children(node)
     } else {
-        blocks(s, fallback)
-    }
+        fallback
+    };
+    Ok(format!("{title}{}", blocks(s, body)?))
 }
 
 fn block_raw_block<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {

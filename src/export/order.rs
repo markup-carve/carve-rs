@@ -56,6 +56,7 @@ impl Order {
         let mut kinds = kinds.iter().copied();
         // Whether the list being read holds the panels of a figure group.
         let mut panels = false;
+        let mut in_slots = false;
         let caption = |kind: Kind, panels: bool| {
             let first = (panels && kind == Kind::Host)
                 || (kind == Kind::Group && target != Target::Markdown);
@@ -67,12 +68,18 @@ impl Order {
                 continue;
             }
             let kind = kinds.next().unwrap_or(Kind::Plain);
-            steps.push(match step {
-                "title" | "prefix" | "base" if kind != Kind::Table => 1,
-                "caption" => caption(kind, panels),
-                "title" | "short" | "suffix" | "longDescription" => BEHIND,
-                _ => 2,
+            if step == "slots" {
+                in_slots = true;
+                continue;
+            }
+            steps.push(if step == "caption" {
+                // Plain text and ANSI write the caption of a claimed list table before its fallback.
+                let first = in_slots && target != Target::Markdown;
+                if first { 1 } else { caption(kind, panels) }
+            } else {
+                slot_step(step, kind)
             });
+            in_slots = false;
             panels = kind == Kind::Group && step == "children";
             if kind == Kind::Note
                 && let Some(section) = steps.first_mut()
@@ -103,6 +110,15 @@ impl Order {
         let mut at = self.clone();
         at.steps.push(usize::MAX);
         at
+    }
+}
+
+/// The place of a slot among those of its node, the caption aside.
+fn slot_step(slot: &str, kind: Kind) -> usize {
+    match slot {
+        "title" | "prefix" | "base" if kind != Kind::Table => 1,
+        "title" | "short" | "suffix" | "longDescription" => BEHIND,
+        _ => 2,
     }
 }
 
