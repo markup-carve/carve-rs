@@ -1,8 +1,9 @@
 //! C2-L-035: a pipe table cell has no soft break, so the comparison reads a space in its place.
 
 use super::super::inline::{IN_CELL, is_line_comment, without_breaks_around};
-use super::super::node::{N, attrs, children, for_each_slot, id, text};
+use super::super::node::{N, attrs, children, for_each_slot, id, is_break, text};
 use super::super::state::Writer;
+use super::match_chars::{drops_first_blanks, lose_line_start};
 use super::{Check, Cursor};
 use crate::ast::NodeKind;
 use crate::view::Arr;
@@ -55,48 +56,89 @@ fn is_space(w: &Writer<'_>, c: &Check<'_>, es: &[N<'_>], at: usize) -> bool {
     is_written_as_space && !before.is_some_and(|before| is_line_comment(*before))
 }
 
-/// C2-W-117: a row of a cell drops the blanks at its start, so the comparison goes on with the first character that the
-/// parse holds. Only the blanks that [`super::super::cell_rows::lose_leading_blanks`] reported are passed.
-pub(super) fn skip_row_start<'t>(
+/// C2-W-088, C2-W-117: the blanks that start a line, or a row of a cell, count as absent, so the comparison goes on with
+/// the first character that the parse holds. In a cell only those that
+/// [`super::super::cell_rows::lose_leading_blanks`] reported are passed.
+pub(super) fn skip_line_start<'t>(
     w: &Writer<'t>,
     c: &mut Check<'t>,
     es: &[N<'t>],
     as_: Arr<'_>,
-    at: &mut Cursor,
+    (at, owner): (&mut Cursor, N<'t>),
 ) {
+    let may_be_blank = |node: &N<'t>| {
+        kind(*node) == NodeKind::Text
+            && (text(*node).is_empty() || text(*node).starts_with([' ', '\t']))
+    };
+    if (at.vi, at.aj) != (0, 0) || !es.get(at.i).is_some_and(may_be_blank) {
+        return;
+    }
+    let in_cell = c.flags & IN_CELL != 0;
     let before = at.i.checked_sub(1).and_then(|before| es.get(before));
-    let starts_row = before.is_none_or(|node| kind(*node) == NodeKind::HardBreak);
-    let is_lost = |node: N<'t>| {
+    let starts_line = match before {
+        None => in_cell || drops_first_blanks(owner),
+        Some(node) if in_cell => kind(*node) == NodeKind::HardBreak,
+        Some(node) => is_break(Some(*node)),
+    };
+    // A cell of a delimited table keeps its blanks, and so does a line of a line block.
+    let first = as_.get(at.j).filter(|node| kind(*node) == NodeKind::Text);
+    if !starts_line || first.is_some_and(|node| text(node).starts_with([' ', '\t'])) {
+        return;
+    }
+    let Some((i, vi)) = behind_blanks(w, es, at.i, in_cell) else {
+        return;
+    };
+    if in_cell {
+        c.inline_context.lost_blanks = true;
+    } else {
+        // C2-A-040: an empty text beside another text is no node of its own.
+        let skipped = es.get(at.i..i + usize::from(vi > 0)).unwrap_or_default();
+        let is_empty = |node: &N<'t>| text(*node).is_empty();
+        let next = es.get(i).map(|node| kind(*node));
+        if skipped.iter().all(is_empty) && next == Some(NodeKind::Text) {
+            return;
+        }
+        lose_skipped(c, skipped);
+    }
+    (at.i, at.vi) = (i, vi);
+}
+
+/// Reports the texts that start a line: those with blanks, or empty ones where they stand alone.
+fn lose_skipped<'t>(c: &mut Check<'t>, skipped: &[N<'t>]) {
+    let holds_blank = skipped.iter().any(|node| !text(*node).is_empty());
+    for &node in skipped {
+        if !holds_blank || !text(node).is_empty() {
+            lose_line_start(c, node, 0);
+        }
+    }
+}
+
+/// The node of `es` and the offset in its value behind the blanks that start at `from`. None where they fill the line,
+/// and where a blank of a cell has no report.
+fn behind_blanks(
+    w: &Writer<'_>,
+    es: &[N<'_>],
+    from: usize,
+    in_cell: bool,
+) -> Option<(usize, usize)> {
+    let is_lost = |node: N<'_>| {
         w.lost_content.get(&id(node)) == Some(&NodeKind::SoftBreak)
             || w.sp.lost.contains_place(id(node), Some("value"))
     };
-    if (at.vi, at.aj) != (0, 0) || !starts_row || c.flags & IN_CELL == 0 {
-        return;
-    }
-    // A cell of a delimited table keeps its blanks.
-    let first = as_.get(at.j).filter(|node| kind(*node) == NodeKind::Text);
-    if first.is_some_and(|node| text(node).starts_with([' ', '\t'])) {
-        return;
-    }
-    let (mut i, mut vi) = (at.i, 0);
-    while let Some(node) = es.get(i) {
+    for (i, node) in es.iter().enumerate().skip(from) {
         if kind(*node) != NodeKind::Text || attrs(*node).is_some() {
-            break;
+            let fills_line = !in_cell && is_break(Some(*node));
+            return (!fills_line && i > from).then_some((i, 0));
         }
         let kept = text(*node).trim_start_matches([' ', '\t']);
-        if kept.len() < text(*node).len() && !is_lost(*node) {
-            break;
+        if in_cell && kept.len() < text(*node).len() && !is_lost(*node) {
+            return (i > from).then_some((i, 0));
         }
         if !kept.is_empty() {
-            vi = text(*node).len() - kept.len();
-            break;
+            return Some((i, text(*node).len() - kept.len())).filter(|place| *place != (from, 0));
         }
-        i += 1;
     }
-    if i < es.len() {
-        c.inline_context.lost_blanks |= (i, vi) != (at.i, 0);
-        (at.i, at.vi) = (i, vi);
-    }
+    None
 }
 
 /// C2-W-059: a line comment of a cell takes the rest of its row, up to the backslash of the next hard break, and that
@@ -139,10 +181,10 @@ pub(super) fn step_over_commented_break(
     true
 }
 
-/// Whether no spelling of `group` counts as read back, since a cell holds a soft break that is reported as lost. False
-/// also where that is not certain: a group that misses only line ends, a CR or a no-break space, counts as read back
-/// (C2-W-016, C2-W-022), an extension can read back as other nodes (C2-X-023), and behind a line comment a row gives the
-/// break back (C2-L-021). The report of joined texts reads which comments each spelling opens (carve-rs#6339).
+/// Whether every write of `group` reports a loss, since a cell holds a soft break. False also where that is not certain:
+/// a CR or a no-break space can end the line instead (C2-W-016, C2-W-022), an extension can read back as other nodes
+/// (C2-X-023), and behind a line comment a row gives the break back (C2-L-021). The report of joined texts reads which
+/// comments each spelling opens (carve-rs#6339).
 pub(in crate::write) fn holds_unreadable_break(w: &Writer<'_>, group: Arr<'_>) -> bool {
     if w.sp.lost.is_empty() {
         return false;
@@ -172,7 +214,7 @@ pub(in crate::write) fn holds_unreadable_break(w: &Writer<'_>, group: Arr<'_>) -
     found
 }
 
-/// The breaks at the start of a row are lost with its blanks, which [`skip_row_start`] passes.
+/// The breaks at the start of a row are lost with its blanks, which [`skip_line_start`] passes.
 fn holds_lost_break(w: &Writer<'_>, cell: N<'_>) -> bool {
     let mut starts_row = true;
     children(cell).iter().any(|child| {

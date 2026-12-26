@@ -4,7 +4,7 @@
 use super::attrs::{BlockParts, brace_block, plain_block};
 use super::cell_rows::{
     CellRows, broken_rows, lose_leading_blanks, lose_soft_breaks, note_held_breaks,
-    recorded_places, terminal_break,
+    recorded_places, without_padding,
 };
 use super::inline::{
     BARE_BREAKS, CLASS_BREAKS, PIPED_CELL, TICKED_CELL, line_comment_text, refs, write_cell_inlines,
@@ -413,7 +413,7 @@ fn written_cell<'t>(
         };
     }
     note_held_breaks(w, cell);
-    let content = terminal_break(cell, cell_content(w, cell, flags));
+    let content = without_padding(cell, cell_content(w, cell, flags), w);
     let soft = lose_soft_breaks(w, cell, &content);
     if !soft && !content.contains('\n') {
         return WrittenCell {

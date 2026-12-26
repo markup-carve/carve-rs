@@ -107,7 +107,7 @@ pub(super) fn take_authored_blocks<'t>(
             .unwrap_or_default()
             .iter()
             .filter_map(|l| l.node)
-            .filter(|node| !w.sources.line_ends.contains(node))
+            .filter(|node| !w.sources.is_never_read(*node))
             .collect();
     let mut failing = authored_leaves(group, Some(&lost));
     failing.retain(|n| !titles.owners.contains(&id(*n)));

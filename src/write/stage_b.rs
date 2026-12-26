@@ -58,6 +58,8 @@ mod notes;
 mod plain;
 #[path = "stage_b_prune.rs"]
 mod prune;
+#[path = "stage_b_reported_openers.rs"]
+mod reported_openers;
 #[path = "stage_b_siblings.rs"]
 mod siblings;
 #[path = "stage_b_signs.rs"]
@@ -223,6 +225,9 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
 
     fn run(&mut self) {
         self.settle();
+        // C2-W-117: such a break is lost in every write, so no other write of the tree is worth a try.
+        self.w.settlement.unreadable_break |=
+            self.w.authored.is_none() && super::check::holds_unreadable_break(self.w, self.group);
         self.bare_note_carets();
         self.clause_alts();
         self.drop_context_blank();
@@ -317,6 +322,10 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         }
         let mut verified = self.compare();
         if self.round.equal {
+            // CC-9233: a text of blanks alone leaves the lines as they would be without it.
+            if (verified.unread.iter()).any(|(node, _)| !losses::is_blank_text(*node)) {
+                self.take_reported_openers(&verified, choices, original, losses);
+            }
             return;
         }
         // A proposed bulk opener escape can expose a closer of its enclosing pair. That closer belongs to the
@@ -458,10 +467,6 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
     /// The plain fallback of C2-W-088, or its state for after the authored-block fallback. True where the group is
     /// settled here. It keeps only what reads back, so a group that never does skips it.
     fn plain_fallback(&mut self, failed: &Check<'t>, bulk: &Check<'t>) -> bool {
-        if super::check::holds_unreadable_break(self.w, self.group) {
-            self.w.settlement.unreadable_break |= self.w.authored.is_none();
-            return false;
-        }
         let plain = PlainFallback::new(self.w, self.group, failed, bulk);
         if self.w.authored.is_some() || self.w.facts.is_some() {
             self.w.waiting.plain = plain;
@@ -638,20 +643,17 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
             });
             continue;
         }
-        let mut below = false;
-        super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            below |= slot
-                .iter()
-                .any(|child| within.get(&id(child)) == Some(&true));
-        });
+        let below = losses::below(node, &within);
+        // `report_line_ends` reports what is unread behind this.
+        let is_lost = lost.contains(&id(node)) || w.sources.unread.contains_key(&id(node));
         if lost.contains(&id(node))
-            && below
+            && below.covers(node)
             && !fallbacks.contains(&id(node))
             && !loses_own_structure(w, node)
         {
             drop.insert(id(node));
         }
-        within.insert(id(node), below || lost.contains(&id(node)));
+        within.insert(id(node), below.with(w, node, is_lost));
     }
     let mut recent = w.sp.losses.split_off(before);
     let key_losses: HashSet<_> = recent

@@ -38,8 +38,8 @@ fn unread_node<'t>(w: &Writer<'_>, expected: V<'t>, actual: V<'_>) -> V<'t> {
             let read_kids = slots.iter().find(|(s, _)| s == step).map(|(_, k)| *k);
             // Where the parse joined the slot into one text, no single child is the node that did not read back.
             let joined = read_kids.filter(|k| k.len() == 1).and_then(Arr::first);
-            if kids.len() > 1 && joined.is_some_and(|t| kind(t) == NodeKind::Text) {
-                next = Some(None);
+            if let Some(joined) = joined.filter(|t| kids.len() > 1 && kind(*t) == NodeKind::Text) {
+                next = Some(missing_break(w, kids, joined).map(|lost| (lost, None)));
                 return;
             }
             next = kids.iter().enumerate().find_map(|(at, child)| {
@@ -63,6 +63,24 @@ fn unread_node<'t>(w: &Writer<'_>, expected: V<'t>, actual: V<'_>) -> V<'t> {
         read = candidate;
     }
     node
+}
+
+/// C2-W-124: the first unreported break between texts that `read` starts with, which one text cannot hold.
+fn missing_break<'t>(w: &Writer<'_>, kids: Arr<'t>, read: V<'_>) -> Option<V<'t>> {
+    let is_break = |node: &V<'_>| matches!(kind(*node), NodeKind::SoftBreak | NodeKind::HardBreak);
+    let is_plain = |node: V<'_>| kind(node) == NodeKind::Text || is_break(&node);
+    if !kids.iter().all(is_plain) {
+        return None;
+    }
+    let mut written = kids
+        .iter()
+        .filter(|node| !is_break(node))
+        .flat_map(|node| text(node).chars().filter(|c| !c.is_whitespace()));
+    let mut found = text(read).chars().filter(|c| !c.is_whitespace());
+    if !found.all(|c| written.next() == Some(c)) {
+        return None;
+    }
+    kids.iter().find(|node| is_break(node) && !w.is_lost(*node))
 }
 
 /// C2-A-040 and C2-A-175: text beside a flattened wrapper can read back

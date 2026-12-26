@@ -27,7 +27,7 @@ fn write(tree: &Value) -> (String, Vec<String>, usize) {
     (source, reports, parses)
 }
 
-/// carve-rs#6334: no spelling gives the break back, so the group takes the three candidates of one write, with no
+/// carve-rs#6334: no spelling gives the break back, so the group takes the two candidates of one write, with no
 /// fallback behind them and no second write.
 #[test]
 fn a_soft_break_in_a_cell_takes_no_plain_fallback() {
@@ -38,7 +38,7 @@ fn a_soft_break_in_a_cell_takes_no_plain_fallback() {
         "| some \\*b* words | and \\[a](u) more |\n".repeat(3)
     );
     assert_eq!(losses.len(), 3, "{losses:?}");
-    assert_eq!(parses, 3);
+    assert_eq!(parses, 2);
 }
 
 /// C2-W-022: the no-break space before the break misses only a line end, so the fallback still escapes the texts.

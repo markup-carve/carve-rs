@@ -178,26 +178,53 @@ pub(super) fn lose_soft_breaks(w: &mut Writer<'_>, cell: N<'_>, content: &str) -
     for node in written_breaks(w, children(cell)) {
         if kind(node) == NodeKind::SoftBreak {
             lose(w, node, None);
+            w.sources.cell_blanks.insert(id(node), None);
             lost = true;
         }
     }
     lost
 }
 
-/// C2-W-117: reports each text of `cell` whose leading spaces end up as the padding of a continuation row, or of the first
-/// row behind the space of a soft break.
+/// C2-W-117: `content` without the blanks at its start, which read as the padding of the cell. A cell of texts keeps them,
+/// since a delimited table can hold them.
+pub(super) fn without_padding(cell: N<'_>, content: String, w: &mut Writer<'_>) -> String {
+    let content = terminal_break(cell, content);
+    let kept = content.trim_start_matches([' ', '\t']);
+    if kept.len() == content.len() || !holds_mark(w, cell) {
+        return content;
+    }
+    lose_leading_blanks(w, cell);
+    kept.to_string()
+}
+
+/// Whether `cell` holds more than texts, breaks, comments and nodes that are written as those.
+fn holds_mark(w: &Writer<'_>, cell: N<'_>) -> bool {
+    let mut nodes = Vec::new();
+    let content = children(cell).first().map_or_else(Arr::empty, children);
+    row_nodes(w, content, &mut nodes);
+    nodes.iter().any(|node| {
+        !matches!(
+            kind(*node),
+            NodeKind::Text | NodeKind::SoftBreak | NodeKind::HardBreak | NodeKind::Comment
+        ) && !w.is_lost(*node)
+    })
+}
+
+/// C2-W-117: reports each text of `cell` whose leading spaces end up as the padding of a row.
 pub(super) fn lose_leading_blanks(w: &mut Writer<'_>, cell: N<'_>) {
     let mut nodes = Vec::new();
     row_nodes(
+        w,
         children(cell).first().map_or_else(Arr::empty, children),
         &mut nodes,
     );
     let mut before = None;
-    let mut starts_row = nodes.first().map(|node| kind(*node)) == Some(NodeKind::SoftBreak);
+    let mut starts_row = true;
     for node in nodes {
-        let first = first_leaf(node).filter(|_| starts_row);
+        let first = Some(node).filter(|node| starts_row && kind(*node) == NodeKind::Text);
         if let Some(first) = first.filter(|first| text(*first).starts_with([' ', '\t'])) {
             lose_at(w, first, Some("value"), Some(0));
+            w.sources.cell_blanks.insert(id(first), Some(0));
         }
         let is_blank = first.is_some_and(|first| text(first).trim_matches([' ', '\t']).is_empty());
         starts_row = match kind(node) {
@@ -210,26 +237,24 @@ pub(super) fn lose_leading_blanks(w: &mut Writer<'_>, cell: N<'_>) {
 }
 
 /// The nodes of the row, with each ruby behind the nodes of its bases. C2-A-175: a base is written flat into the row, and
-/// the annotation behind it ends no row.
-fn row_nodes<'v>(nodes: Arr<'v>, out: &mut Vec<V<'v>>) {
+/// the annotation behind it ends no row. Small caps and a fallback are written as their content too.
+fn row_nodes<'v>(w: &Writer<'_>, nodes: Arr<'v>, out: &mut Vec<V<'v>>) {
     for node in nodes {
-        if kind(node) == NodeKind::Ruby {
-            for pair in list(node, "pairs").unwrap_or_else(Arr::empty) {
-                row_nodes(list(pair, "base").unwrap_or_else(Arr::empty), out);
-                out.push(pair);
+        match kind(node) {
+            NodeKind::Ruby => {
+                for pair in list(node, "pairs").unwrap_or_else(Arr::empty) {
+                    row_nodes(w, list(pair, "base").unwrap_or_else(Arr::empty), out);
+                    out.push(pair);
+                }
             }
-        } else {
-            out.push(node);
+            NodeKind::SmallCaps => row_nodes(w, children(node), out),
+            NodeKind::InlineExtension if w.is_lost(node) => {
+                let content = list(node, "fallback").unwrap_or_else(|| children(node));
+                row_nodes(w, content, out);
+            }
+            _ => out.push(node),
         }
     }
-}
-
-/// The first text written for `node`, also through small caps, which are written as their content (C2-A-175).
-fn first_leaf(mut node: V<'_>) -> Option<V<'_>> {
-    while kind(node) == NodeKind::SmallCaps {
-        node = children(node).first()?;
-    }
-    (kind(node) == NodeKind::Text).then_some(node)
 }
 
 /// Whether `node` is a line comment whose last backslash pairs with the one of a hard break behind it.
@@ -240,7 +265,7 @@ pub(super) fn ends_in_backslash(node: V<'_>) -> bool {
 
 /// C2-I-102: a hard break that ends the cell is its backslash before the closing pad. A cell holding only a hard break
 /// has no first line to break from, so it stands in the first row, whatever row the record names.
-pub(super) fn terminal_break(cell: N<'_>, mut content: String) -> String {
+fn terminal_break(cell: N<'_>, mut content: String) -> String {
     let nodes = children(cell).first().map_or_else(Arr::empty, children);
     if nodes.last().map(kind) != Some(NodeKind::HardBreak) || !content.ends_with("\\\n") {
         return content;

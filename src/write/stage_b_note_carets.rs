@@ -237,7 +237,7 @@ pub(in crate::write) fn keep_lost_pairs<'t>(
     let lost = w.sp.losses.get(reported..).unwrap_or_default().iter();
     let nodes: Vec<_> = lost
         .filter_map(|loss| loss.node)
-        .filter(|node| !w.sources.line_ends.contains(node))
+        .filter(|node| !w.sources.is_never_read(*node))
         .collect();
     if nodes.is_empty() {
         return false;
