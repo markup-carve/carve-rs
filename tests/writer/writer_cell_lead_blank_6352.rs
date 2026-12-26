@@ -133,7 +133,7 @@ fn a_span_behind_a_lost_soft_break_reads_back() -> Result<(), Error> {
     let content = json!([text("y"), soft(), text("x"), span()]);
     let lost = [(NODE, "/0/0/0/0/0/1")];
     check(
-        &[row(&[content.clone()])],
+        &[row(std::slice::from_ref(&content))],
         &format!("| y x{ESCAPED} |\n"),
         &lost,
     )?;
