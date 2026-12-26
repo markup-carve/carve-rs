@@ -77,6 +77,8 @@ pub struct Files<'a> {
     first_definitions: HashMap<(&'a str, usize), Pos>,
     /// The file of each expanded include, by [`Node::payload_addr`].
     includes: AddrMap<usize, usize>,
+    /// C2-N-079: the outermost expanded includes, read under `roundtrip` before the tree is flattened.
+    pub(crate) expanded: Vec<crate::include::Place>,
     /// Where the items of each list the include flattening built stand in the tree (C2-A-173).
     pub(crate) flat: crate::snippet::origin::Kept,
 }
@@ -191,6 +193,9 @@ impl<'a> Files<'a> {
             self.reaches.push((id, p.start(), p.end(), file));
         }
         if let Node::Include(i) = n {
+            if let Some(pos) = &i.pos {
+                self.of_pos.insert(std::ptr::from_ref(pos).addr(), file);
+            }
             if let Some(children) = i.children.as_deref() {
                 let site = i.pos.map(|pos| IncludeSite {
                     file: id.map(str::to_string),

@@ -5,6 +5,7 @@ use super::Value;
 #[cfg(test)]
 use super::WRITTEN_BLOCKS;
 use super::boundaries::Boundaries;
+use super::empty_bodies::with_filled_bodies;
 use super::joined_losses::{WrittenLines, append_new_losses, joined_value_losses};
 use super::line_block_comments::without_line_comments;
 use super::node::children;
@@ -39,6 +40,17 @@ pub(crate) fn write_value_with(
 ) -> (String, Vec<Entry>) {
     let pool = Pool::new();
     let editable = || doc.clone();
+    if facts.may_fill() {
+        return with_filled_bodies(V::Json(doc), |bodies| {
+            let Some(bodies) = bodies else {
+                return write_value_with(doc, settings, facts.filled());
+            };
+            let mut copy = editable();
+            bodies.fill_json(&mut copy);
+            let facts = JsonFacts::of(&copy).filled();
+            write_value_with(&copy, &bodies.moved_settings(settings), facts)
+        });
+    }
     if !facts.unhosted_fields && facts.line_comments() {
         return without_line_comments(V::Json(doc), |comments| {
             let Some(comments) = comments else {
@@ -56,12 +68,10 @@ pub(crate) fn write_value_with(
     let mut normalized = editable();
     if facts.unhosted_fields {
         let unhosted = Unhosted::of(V::Json(doc), &settings.extensions);
-        unhosted.for_each_removal(|path, fields| {
+        unhosted.for_each_removal(|path, field| {
             let node = normalized.pointer_mut(path);
             if let Some(node) = node.and_then(|node| node.as_object_mut()) {
-                for field in fields {
-                    node.remove(*field);
-                }
+                node.remove(field);
             }
         });
         let mut facts = JsonFacts::of(&normalized);
@@ -132,6 +142,7 @@ pub(crate) fn write_imported(
     if facts.attribute_lines
         || facts.adjacent_plain_text
         || facts.unhosted_fields
+        || facts.empty_bodies
         || facts.line_comments()
         || (facts.spaced_text && trim::has_trim_target(doc))
     {
@@ -163,6 +174,7 @@ pub(crate) struct Spelled {
 pub(crate) fn spell_value(doc: &Value, settings: &Settings) -> Spelled {
     let facts = JsonFacts::of(doc);
     if facts.unhosted_fields
+        || facts.empty_bodies
         || facts.line_comments()
         || facts.attribute_lines
         || facts.adjacent_plain_text

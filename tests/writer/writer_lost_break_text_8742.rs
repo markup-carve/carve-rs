@@ -81,13 +81,13 @@ fn entries_of_a_definition_list() -> Result<(), Error> {
         ),
         (
             json!([k, description(&json!([soft()])), term(&json!([a]))]),
-            ":: k\n:\n:: \\*a*\n",
-            vec!["/0/1", "/0/1/0/0", "/0/2"],
+            ":: k\n: %%\n:: \\*a*\n",
+            vec!["/0/1", "/0/1/0/0"],
         ),
         (
             json!([k, description(&json!([text("")])), term(&json!([a]))]),
-            ":: k\n:\n:: \\*a*\n",
-            vec!["/0/1", "/0/2"],
+            ":: k\n: %%\n:: \\*a*\n",
+            vec!["/0/1", "/0/1/0"],
         ),
         (
             json!([k, description(&json!([soft(), c])), term(&json!([a]))]),
@@ -96,7 +96,7 @@ fn entries_of_a_definition_list() -> Result<(), Error> {
         ),
         (
             json!([k, b, description(&json!([soft()])), term(&json!([c])), b]),
-            ":: k\n: \\*b*\n:\n:: \\*c*\n: \\*b*\n",
+            ":: k\n: \\*b*\n: %%\n:: \\*c*\n: \\*b*\n",
             vec!["/0/2", "/0/2/0/0"],
         ),
         (
@@ -114,12 +114,12 @@ fn entries_of_a_definition_list() -> Result<(), Error> {
         ),
         (
             json!([term(&json!([soft()])), b]),
-            ": \\*b*\n",
-            vec!["/0", "/0/0"],
+            ":: %%\n: \\*b*\n",
+            vec!["/0/0"],
         ),
         (
             json!([term(&json!([text("")])), k, b]),
-            ":: k\n: \\*b*\n",
+            ":: %%\n:: k\n: \\*b*\n",
             vec!["/0/0"],
         ),
     ] {
@@ -169,13 +169,13 @@ fn entries_of_other_blocks() -> Result<(), Error> {
         ),
         (
             json!([k, entry(&json!([paragraph, empty])), blank, last]),
-            ":: k\n: \\*c*\n:\n:: \\*a*\n",
+            ":: k\n: \\*c*\n: %%\n:: \\*a*\n",
             vec!["/0/1/1", "/0/2", "/0/2/0/0"],
         ),
         (
             json!([k, description(&json!([soft(), soft()])), last]),
-            ":: k\n:\n:: \\*a*\n",
-            vec!["/0/1", "/0/1/0/0", "/0/1/0/1", "/0/2"],
+            ":: k\n: %%\n:: \\*a*\n",
+            vec!["/0/1", "/0/1/0/0", "/0/1/0/1"],
         ),
     ] {
         check_lost(block("definition_list", &entries), source, &lost)?;
@@ -205,10 +205,8 @@ fn a_long_list_behind_a_lost_entry() -> Result<(), Error> {
     let mut entries = vec![term(&json!([text("k")])), description(&json!([soft()]))];
     entries.resize(count + 2, description(&json!([text("*b*")])));
     let definitions = block("definition_list", &json!(entries));
-    let paths: Vec<_> = (1..count + 2).map(|at| format!("/0/0/{at}")).collect();
-    let mut lost: Vec<_> = paths.iter().map(String::as_str).collect();
-    lost.insert(1, "/0/0/1/0/0");
-    let source = format!("> :: k\n> :\n{}", "> : \\*b*\n".repeat(count));
+    let lost = ["/0/0/1", "/0/0/1/0/0"];
+    let source = format!("> :: k\n> : %%\n{}", "> : \\*b*\n".repeat(count));
     check_lost(block("block_quote", &json!([definitions])), &source, &lost)
 }
 

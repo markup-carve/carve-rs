@@ -467,8 +467,9 @@ The flags below were in the 0.1 `carve` command and have no row in [`spec/0.2/UP
 | ANSI renderer without colors | Set `AnsiExportOptions.use_colors` to `Some(false)`, or use `render --to ansi --no-color` |
 | `--carve`, `--to carve` | `carve fmt` writes Carve source; `carve flatten` writes it with includes expanded |
 | `--interactive` | `render --mode interactive` (the default); `--mode static` replaces `--static` |
-| `--max-depth`, `--max-bytes` (render, fmt, flatten, lint) | gone: the command uses the include limits of `data/limits.json`, 16 levels and 8 MiB. A library host lowers them with `Includes::depth` and `Includes::bytes` |
-| `--max-resolver-calls`, `--max-warnings` (render, fmt, flatten, lint) | gone: no resolver-call or warning budget in 0.2 |
+| `--max-depth`, `--max-bytes` (render, fmt, flatten, lint) | gone: the command uses the include limits of `data/limits.json`, 16 levels, 8 MiB and 1,000 includes. A library host lowers them with `Includes::depth`, `Includes::bytes` and `Includes::count` |
+| `--max-resolver-calls` (render, fmt, flatten, lint) | gone: one expansion tests at most 1,000 includes, refused ones too, and reports `include-budget` past that (C2-N-067) |
+| `--max-warnings` (render, fmt, flatten, lint) | gone: no warning budget in 0.2 |
 | `--profile-base-host` | gone from the command line; library hosts set `LinkPolicyOptions::base_host` on `api::extensions::link_policy` |
 | `--stamp`, `--stamp-block` (fmt), `--stamp-info`, `--stamp-check` | gone: version stamps belong to the 0.1 upgrade flow |
 | `carve migrate` | `carve import --from html\|markdown\|gfm\|djot`; a Markdown folder is `carve import --from gfm --directory SOURCE --output TARGET` |

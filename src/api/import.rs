@@ -10,6 +10,7 @@ mod bbcode;
 mod directory;
 mod djot_keys;
 mod fragments;
+mod heading_anchors;
 pub(super) mod heading_ids;
 mod options;
 mod target_options;
@@ -594,6 +595,7 @@ fn trimmed_raw_spans(input: &str, lines: &[usize]) -> Vec<Entry> {
                 file: None,
                 foreign_type: Some("htmlText".into()),
                 included_by: Vec::new(),
+                holds_fallback: false,
                 assessment: None,
             }
         })

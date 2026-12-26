@@ -258,5 +258,6 @@ pub(super) fn refuse_repair(w: &mut Writer<'_>, node: V<'_>) {
         node: Some(id(node)),
         step: None,
         at: None,
+        holds_fallback: false,
     });
 }

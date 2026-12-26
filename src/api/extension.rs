@@ -517,6 +517,7 @@ fn failure_entry(code: &str, message: &str) -> Entry {
         foreign_type: None,
         assessment: None,
         included_by: Vec::new(),
+        holds_fallback: false,
     }
 }
 
@@ -656,7 +657,8 @@ impl<'a> Host<'a> {
             self.opts,
             files.as_ref(),
             Some(self),
-            None,
+            // C2-H-208: the render of the document reports the shift, once.
+            Some(None),
             depth,
             None,
         );

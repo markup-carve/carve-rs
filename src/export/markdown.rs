@@ -7,7 +7,7 @@
 #![allow(clippy::unnecessary_wraps)]
 
 use super::common::{
-    Converting, Exporter, children, flag, footnote_definitions, gfm_heading_text, int,
+    Converting, Exporter, children, finds_note, flag, footnote_definitions, gfm_heading_text, int,
     is_skipped_break, is_unresolved, key_value, list, plain_inline_text, reference_label, slot,
     strip_bidi, sv, ty,
 };
@@ -106,7 +106,10 @@ mod inline;
 mod pairing;
 
 use blank_lines::collapse_blank_lines;
-use blocks::{BlockRun, blocks, captioned, fence, fence_info, paragraph_text, write_block};
+use blocks::{
+    BlockRun, blocks, caption_loss, caption_text, captioned, fence, fence_info, paragraph_text,
+    write_block,
+};
 use blocks_more::{
     code_block, converted_table, each_owned_node, footnote_section, frontmatter, heading_slugs,
     holds_slug_heading, list_block, quote, table, visible_footnotes, with_marker,

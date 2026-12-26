@@ -240,7 +240,7 @@ pub enum Input<'a> {
 struct RenderInput<'a> {
     arena: &'a crate::Arena,
     shift_override: Option<&'a crate::heading_shift::Found>,
-    source: Option<&'a str>,
+    source: Option<&'a [u8]>,
 }
 
 impl<'a> From<&'a str> for Input<'a> {
@@ -270,6 +270,15 @@ impl<'a> From<&'a Vec<u8>> for Input<'a> {
 impl<'a, const N: usize> From<&'a [u8; N]> for Input<'a> {
     fn from(b: &'a [u8; N]) -> Self {
         Self::Bytes(b)
+    }
+}
+
+impl<'a> Input<'a> {
+    fn bytes(self) -> &'a [u8] {
+        match self {
+            Self::Text(s) => s.as_bytes(),
+            Self::Bytes(b) => b,
+        }
     }
 }
 

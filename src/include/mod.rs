@@ -282,6 +282,9 @@ pub struct Includes {
     pub depth: usize,
     /// C2-N-065: lowered, never raised, past `include_bytes`.
     pub bytes: usize,
+    /// C2-N-067: how many includes one expansion tests, refused ones too;
+    /// lowered, never raised, past `include_count`.
+    pub count: usize,
 }
 
 impl Includes {
@@ -293,6 +296,7 @@ impl Includes {
             file: None,
             depth: crate::tables::INCLUDE_DEPTH,
             bytes: crate::tables::INCLUDE_BYTES,
+            count: crate::tables::INCLUDE_COUNT,
         }
     }
 
@@ -303,6 +307,10 @@ impl Includes {
     fn bytes_limit(&self) -> usize {
         self.bytes.min(crate::tables::INCLUDE_BYTES)
     }
+
+    fn count_limit(&self) -> usize {
+        self.count.min(crate::tables::INCLUDE_COUNT)
+    }
 }
 
 impl std::fmt::Debug for Includes {
@@ -311,6 +319,7 @@ impl std::fmt::Debug for Includes {
             .field("file", &self.file)
             .field("depth", &self.depth)
             .field("bytes", &self.bytes)
+            .field("count", &self.count)
             .finish_non_exhaustive()
     }
 }
@@ -464,30 +473,13 @@ fn flatten_node<'a>(n: &mut Node<'a>, arena: &'a Arena, kept: &mut Kept) {
     }
 }
 
-/// The file (`None` at the top level), the path and the position of an include a loss names.
-pub(crate) type Place = (Option<String>, String, Option<crate::ast::Pos>);
-
-/// The place of each unexpanded include in tree order, for the
-/// `include-unresolved` the render reports (C2-N-063, C2-N-070).
-pub(crate) fn unexpanded(
-    nodes: &[Node<'_>],
-    file: Option<&str>,
-    out: &mut Vec<Place>,
-) {
-    for n in nodes {
-        if let Node::Include(i) = n {
-            match i.children.as_deref() {
-                Some(children) => unexpanded(children, i.file, out),
-                None => out.push((
-                    file.map(str::to_string),
-                    i.path.to_string(),
-                    n.pos().copied(),
-                )),
-            }
-        } else if expand::holds_blocks(n) || matches!(n, Node::List(_) | Node::DefinitionList(_)) {
-            n.for_each_child(&mut |c| unexpanded(std::slice::from_ref(c), file, out));
-        }
-    }
+/// The include a loss names.
+#[derive(Debug, Clone)]
+pub(crate) struct Place {
+    /// The included file the directive stands in, `None` at the top level.
+    pub file: Option<String>,
+    pub path: String,
+    pub pos: Option<crate::ast::Pos>,
 }
 
 /// Whether an include of the tree was expanded.
@@ -547,7 +539,11 @@ fn outermost(nodes: &[Node<'_>], out: &mut Vec<Place>) {
     for n in nodes {
         if let Node::Include(i) = n {
             if i.children.is_some() {
-                out.push((None, i.path.to_string(), n.pos().copied()));
+                out.push(Place {
+                    file: None,
+                    path: i.path.to_string(),
+                    pos: i.pos,
+                });
             }
         } else if expand::holds_blocks(n) || matches!(n, Node::List(_) | Node::DefinitionList(_)) {
             n.for_each_child(&mut |c| outermost(std::slice::from_ref(c), out));

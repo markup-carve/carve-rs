@@ -121,7 +121,7 @@ impl<'r, 'a> SlotsMut<'r, 'a> {
 
 /// Apply results to structural children first, then rendered extension slots.
 /// The generated slot visitor lends each disjoint field for the walk's lifetime.
-pub(super) fn visit_mut<'a>(
+pub(crate) fn visit_mut<'a>(
     nodes: &mut [Node<'a>],
     clear: bool,
     mut visit: impl FnMut(&mut Node<'a>) -> bool,

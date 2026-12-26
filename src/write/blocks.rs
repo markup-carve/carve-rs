@@ -18,7 +18,7 @@ use super::node::{
     text,
 };
 use super::read_form::lose_unread_entries;
-use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
+use super::state::{Below, Writer, emit, emit_lines, lose, lose_to_fallback, note_place};
 use super::table::{table_attribute, write_table};
 use crate::ast::NodeKind;
 use crate::syntax::{div_kind, is_fence_word};
@@ -601,9 +601,10 @@ fn body<'t>(
     if w.lead.is_none() {
         return;
     }
-    // C2-W-057: an empty body has no spelling.
+    // C2-W-057: an empty body is its marker and a comment, also where an extension gave way to an empty fallback.
     lose(w, node, None);
-    emit(w, prefix, "");
+    let is_note = kind(node) == NodeKind::Footnote;
+    emit(w, prefix, if is_note { "" } else { "%%" });
 }
 
 fn footnote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
@@ -1029,7 +1030,7 @@ fn block_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32
         write_caption(w, written_caption(node), prefix, flags);
         return;
     }
-    lose(w, node, None);
+    lose_to_fallback(w, node);
     write_blocks(
         w,
         list(node, "fallback").unwrap_or_else(Arr::empty),

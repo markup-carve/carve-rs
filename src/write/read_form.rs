@@ -33,6 +33,8 @@ pub(super) struct ReadForm<'t> {
     lost: Vec<N<'t>>,
     /// Whether every entry opens in the list and stays whole.
     keeps_entries: bool,
+    /// Whether the list goes on behind line comments that a blank line takes out of a term.
+    goes_on: bool,
     /// The markers and line ends that the parse reads as text.
     pub(super) stand_ins: AddrSet<usize>,
 }
@@ -92,13 +94,13 @@ pub(super) fn form<'t>(w: &mut Writer<'t>, list: N<'t>) -> Rc<ReadForm<'t>> {
     form
 }
 
-/// Whether `node` is a lost list whose lines are read as blocks that its form does not give.
+/// Whether `node` is a list with lost entries whose lines are read as blocks that its form may not give.
 pub(super) fn has_unknown_form<'t>(w: &mut Writer<'t>, node: N<'t>) -> bool {
     if kind(node) != NodeKind::DefinitionList || children(node).is_empty() {
         return false;
     }
     let form = form(w, node);
-    form.blocks.is_none() && !form.keeps_entries
+    form.goes_on || form.blocks.is_none() && !form.keeps_entries
 }
 
 fn is_term(entry: N<'_>) -> bool {
@@ -232,6 +234,13 @@ fn leading_comments(mut part: Vec<N<'_>>) -> (Vec<ReadBlock<'_>>, Vec<N<'_>>) {
     (comments, part)
 }
 
+fn whole_node<'t>(block: &ReadBlock<'t>) -> Option<N<'t>> {
+    match block {
+        ReadBlock::Whole(node) => Some(*node),
+        _ => None,
+    }
+}
+
 /// The blocks that later lines are read into, so what follows them in the list is not known here.
 fn is_container(block: &ReadBlock<'_>) -> bool {
     match block {
@@ -251,6 +260,7 @@ struct EntryReader<'t> {
     /// The entries of the list that is open.
     entries: Option<Vec<ReadBlock<'t>>>,
     opened: bool,
+    goes_on: bool,
     /// The lines of the paragraph that the next line goes on, and the node that owns them.
     lines: Option<(N<'t>, Vec<N<'t>>)>,
     /// Whether these lines are a paragraph of the tree.
@@ -266,6 +276,7 @@ impl<'t> EntryReader<'t> {
             blocks: Vec::new(),
             entries: None,
             opened: false,
+            goes_on: false,
             lines: None,
             is_whole: false,
             lost: Vec::new(),
@@ -281,6 +292,7 @@ impl<'t> EntryReader<'t> {
             blocks: Some(reader.blocks),
             lost: reader.lost,
             keeps_entries: false,
+            goes_on: reader.goes_on,
             stand_ins: reader.stand_ins,
         }
     }
@@ -330,7 +342,7 @@ impl<'t> EntryReader<'t> {
             Some(ReadBlock::Whole(above)) if kind(*above) == NodeKind::DefinitionDescription => {
                 self.lazy_line(entry)
             }
-            Some(ReadBlock::Whole(above)) if is_term(*above) => {
+            Some(ReadBlock::Whole(above)) if is_term(*above) || is_line_comment(*above) => {
                 self.end_list();
                 self.entry_line(entry)
             }
@@ -353,11 +365,23 @@ impl<'t> EntryReader<'t> {
             ReadBlock::Whole(entry)
         };
         self.entries.get_or_insert_default().push(read);
-        if is_split {
-            self.end_list();
-            for part in parts {
+        if !is_split {
+            return;
+        }
+        // C2-B-067: a line comment behind the blank line is an entry of the list, which only text ends.
+        for part in parts.by_ref() {
+            let (comments, part) = leading_comments(part);
+            self.lost.extend(comments.iter().filter_map(whole_node));
+            self.entries.get_or_insert_default().extend(comments);
+            if !part.is_empty() {
+                self.end_list();
                 self.paragraph(entry, part);
+                break;
             }
+        }
+        self.goes_on |= self.entries.is_some();
+        for part in parts {
+            self.paragraph(entry, part);
         }
     }
 

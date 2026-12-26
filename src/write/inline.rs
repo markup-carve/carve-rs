@@ -4,7 +4,7 @@
 
 use super::attrs::{BlockParts, brace_block, plain_block, quoted_ticks};
 use super::node::{N, attrs, children, has, id, s, text, written_inlines};
-use super::state::{Writer, lose, trim_end};
+use super::state::{Writer, lose, lose_to_fallback, trim_end};
 use crate::ast::NodeKind;
 use crate::block::line::Cursor;
 use crate::block::shapes::{MarkerKind, div_opener, list_marker};
@@ -705,7 +705,8 @@ use backslash::TrailingBackslash;
 pub(super) use collapsed::{CollapsedCandidates, CollapsedForms};
 use collapsed::{collapsed_alt, collapsed_content, is_label_space};
 pub(super) use content_end::{
-    is_blank_content, line_nodes, without_end_breaks, write_content, write_title,
+    is_blank_content, line_nodes, without_breaks_around, without_end_breaks, write_content,
+    write_title,
 };
 use line_comment::{
     cell_comment, ends_with_fold, is_behind_comment, open_line_comment, placed_break,
@@ -1038,7 +1039,7 @@ fn inline_extension<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     if let Some(form) = edges::inline_source(w, node) {
         return placed_form(form, flags & IN_CELL != 0);
     }
-    lose(w, node, None);
+    lose_to_fallback(w, node);
     mark_lost_content(w, node);
     let kids = super::node::list(node, "fallback").unwrap_or_else(|| children(node));
     write_inlines(w, &refs(kids), flags)

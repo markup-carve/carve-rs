@@ -163,10 +163,12 @@ impl Carve {
         let top = tree.top.take();
         // The standard claims are engine code and each host claim was read
         // back on its own (C2-X-031), so the rest of the tree needs no checks.
+        let sources = std::mem::take(&mut tree.sources);
         *tree = Tree::trusted(value, top)?;
         re_resolve_claimed(tree, opts)?;
         diagnostics.extend(claimed);
         diagnostics.extend(failed.into_iter().map(failed_claim));
+        tree.sources = sources;
         Ok(())
     }
 
@@ -392,6 +394,7 @@ fn failed_claim(name: &str) -> Entry {
         foreign_type: None,
         assessment: None,
         included_by: Vec::new(),
+        holds_fallback: false,
     }
 }
 

@@ -19,6 +19,7 @@ mod gfm_email_boundaries_5786;
 mod gfm_empty_reference_destination_5202;
 mod gfm_escaped_bracket_note_5909;
 mod gfm_escaped_title_5387;
+mod gfm_heading_anchors_8811;
 mod gfm_image_alt_html_5815;
 mod gfm_image_link_assessment_5794;
 mod gfm_import_0pt27;

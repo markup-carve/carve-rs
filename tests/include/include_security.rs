@@ -1,9 +1,12 @@
 //! Containment and limits of include expansion with the file resolver
 //! (C2-N-011 to C2-N-014, C2-N-064 to C2-N-068).
 use crate::cli_stdin::WriteStdin;
-use carve::include::{Includes, fs};
+use carve::include::{Cause, IncludeAnswer, Includes, Request, fs};
 use carve::options::RenderOptions;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Tree {
     base: PathBuf,
@@ -230,6 +233,95 @@ fn c2_n_065_a_file_over_the_budget_is_refused() {
         "{}",
         &out.html[out.html.len() - 40..]
     );
+}
+
+/// Renders `entry` over `files`, whose names are their ids, and counts the resolver calls.
+fn render_counted(
+    entry: &str,
+    files: &[(&str, String)],
+    count: Option<usize>,
+) -> (carve::Rendered, usize) {
+    let files: HashMap<String, String> = files
+        .iter()
+        .map(|(name, text)| ((*name).to_string(), text.clone()))
+        .collect();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let mut inc = Includes::new(Arc::new(move |request: &Request<'_>| {
+        seen.fetch_add(1, Ordering::Relaxed);
+        files
+            .get(request.path)
+            .map(|text| IncludeAnswer::new(text.as_str(), request.path))
+            .ok_or(Cause::NotFound)
+    }));
+    inc.count = count.unwrap_or(inc.count);
+    let mut opts = RenderOptions::default();
+    opts.includes = Some(inc);
+    let out = carve::render_with_diagnostics(entry, &opts);
+    (out, calls.load(Ordering::Relaxed))
+}
+
+#[test]
+fn c2_n_067_include_1000_is_the_last_that_calls_the_resolver() {
+    let files = [("a", "x\n".to_string())];
+    // A raised count does not lift the cap.
+    for count in [None, Some(5000)] {
+        let (out, calls) = render_counted(&"{{ a }}\n\n".repeat(1000), &files, count);
+        assert!(codes(&out).is_empty());
+        assert_eq!(calls, 1000);
+        let (out, calls) = render_counted(&"{{ a }}\n\n".repeat(1001), &files, count);
+        assert_eq!(codes(&out), ["include-budget"]);
+        assert_eq!(calls, 1000);
+        assert_eq!(
+            out.diagnostics[0].message,
+            "Include \"a\" was not expanded: the document reaches the cap of 1000 includes."
+        );
+        assert!(out.html.ends_with("<p>{{ a }}</p>"));
+    }
+}
+
+#[test]
+fn c2_n_067_refused_and_nested_includes_count_and_an_earlier_cause_keeps_its_code() {
+    let files = [
+        ("a", "{{ b }}\n\n{{ gone }}\n".to_string()),
+        ("b", "x\n".to_string()),
+    ];
+    let entry = "{{ a @lines:5-2 }}\n\n{{ a }}\n\n{{ a @lines:5-2 }}\n\n{{ b }}";
+    let (out, calls) = render_counted(entry, &files, Some(4));
+    assert_eq!(
+        codes(&out),
+        [
+            "include-option-invalid",
+            "include-not-found",
+            "include-option-invalid",
+            "include-budget"
+        ]
+    );
+    assert_eq!(calls, 3);
+    assert_eq!(
+        render_counted("{{ b }}", &files, Some(0)).0.html,
+        "<p>{{ b }}</p>"
+    );
+}
+
+#[test]
+fn c2_n_067_files_that_include_each_other_end_at_the_cap() {
+    let names: Vec<String> = (0..12).map(|i| format!("f{i}")).collect();
+    let all = names
+        .iter()
+        .map(|name| format!("x\n\n{{{{ {name} }}}}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let mesh: Vec<_> = names.iter().map(|n| (n.as_str(), all.clone())).collect();
+    let chain: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.as_str(), format!("{{{{ f{} }}}}\n\n", i + 1).repeat(8)))
+        .collect();
+    for files in [mesh, chain] {
+        let (_, calls) = render_counted("{{ f0 }}", &files, None);
+        assert!(calls <= 1000, "{calls}");
+    }
 }
 
 #[test]
