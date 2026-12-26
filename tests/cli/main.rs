@@ -24,6 +24,7 @@ mod cli_top_level_help_5101;
 mod common;
 mod content_kept_in_views;
 mod fix_keeps_lint_default_6523;
+mod fix_references_8817;
 mod fix_snippet_heading_id_7619;
 #[path = "../support/holds.rs"]
 mod holds;

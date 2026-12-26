@@ -21,6 +21,7 @@ pub(crate) mod empty_bodies;
 mod extension;
 mod facts;
 pub(crate) mod format_fields;
+mod lead_cuts;
 pub(crate) use facts::{joined_text_ranges, locate_wraps};
 mod code_loss_alignment;
 pub(crate) mod code_value;
@@ -375,6 +376,9 @@ mod authored_fallback_test;
 #[path = "tests/repair_limit_test.rs"]
 mod repair_limit_test;
 
+#[cfg(test)]
+#[path = "tests/cell_break_fallback_test.rs"]
+mod cell_break_fallback_test;
 #[cfg(test)]
 #[path = "tests/closer_chain_work_test.rs"]
 mod closer_chain_work_test;

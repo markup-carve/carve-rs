@@ -243,7 +243,7 @@ impl JsonFacts {
             NodeKind::LineBlock => self.line_blocks = true,
             NodeKind::Comment => self.comments = true,
             NodeKind::ListItem | NodeKind::DefinitionDescription | NodeKind::DefinitionTerm => {
-                self.empty_bodies = self.empty_bodies || empty_bodies::is_empty_body(node);
+                self.empty_bodies = self.empty_bodies || empty_bodies::is_blank_body(node);
             }
             NodeKind::BlockExtension | NodeKind::InlineExtension => {
                 self.extension_sources |= field("source").is_some();

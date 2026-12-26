@@ -100,6 +100,17 @@ pub(crate) struct TreeParts {
     pub pending: String,
 }
 
+/// The included file of a position. A slot rendered apart is not in `files`, and its positions name their files.
+fn file_name(
+    files: Option<&crate::resolve::files::Files<'_>>,
+    arena: Option<&crate::Arena>,
+    pos: Option<&crate::ast::Pos>,
+) -> Option<String> {
+    let pos = pos?;
+    let known = files.and_then(|files| files.file_of_pos(pos));
+    known.map(str::to_string).or_else(|| Some(arena?.file_of(pos.file?)?.to_string()))
+}
+
 /// [`render_with_details`] of a supplied tree with its include files and host renderers.
 pub(crate) fn render_tree_parts<'a>(
     doc: &Document<'a>,
@@ -665,6 +676,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         };
         let Ok(hooked) = hook.render_node(n, &origin, block, depth, captioned)? else {
             self.extension_loss(extension_loss::FAILED, n);
+            self.fallback_attributes(n);
             return Some(false);
         };
         match out {
@@ -723,9 +735,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     fn file_of(&self, pos: Option<&crate::ast::Pos>) -> Option<String> {
-        self.files
-            .and_then(|files| pos.and_then(|pos| files.file_of_pos(pos)))
-            .map(str::to_string)
+        file_name(self.files, self.arena, pos)
     }
 
     /// C2-H-208: the first heading of the view a shift raised above 6.

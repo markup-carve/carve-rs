@@ -28,6 +28,7 @@ mod writer_bare_delimiter_runs_4762;
 mod writer_bare_dot_text_6666;
 mod writer_behind_blank_line_8812;
 mod writer_blank_before_cr_8741;
+mod writer_blank_lead_8831;
 mod writer_boundary_6012;
 mod writer_brace_4747;
 mod writer_brace_before_comment_6685;

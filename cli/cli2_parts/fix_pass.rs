@@ -1,18 +1,23 @@
-//! The fixes of `lint --fix` and `fix` (C2-T-049). A fix that adds a finding is left out: a label that no longer
-//! matches its definition would lose its link.
+//! The fixes of `lint --fix` and `fix` (C2-T-049). A fix that adds a finding is left out, and so is one in the label of
+//! a reference that would be lost.
+use super::fix_map::{EditMap, Span, spans_of};
+use super::fix_references::{KeptLabels, KeptText, LostUse, References, lost_uses};
 use super::{api_fail, fence_options_fix, semantic_fix};
 use crate::api::{self, Entry, LintOptions, LintResult, PreparedLint};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 const MAX_PASSES: usize = 10;
-/// Attempts that each hold back one edit per added finding. After them every edit of the blamed rule is held back, the
-/// harmless ones too, which bounds the lint runs on a document with many such edits.
-const MAX_SINGLE_EXCLUSIONS: usize = 20;
+/// Attempts that each hold back one edit per added finding. After them the number doubles, which bounds the lint runs.
+const MAX_SINGLE_EXCLUSIONS: u32 = 20;
+/// Runs that each may keep the labels of more references. After them every label is kept.
+const MAX_LABEL_ROUNDS: usize = 10;
 const HEADING_IDS: &str = "snippet-in-heading-id";
 const SEMANTIC_NAMES: &str = "deprecated-semantic-name-form";
 const FENCE_TITLE: &str = "fence-title-syntax";
+const PLUS_ATTACH: &str = "plus-attach";
 
 pub(super) struct Fixed {
     pub(super) source: String,
@@ -86,6 +91,20 @@ impl Linted {
         self.entries().any(|entry| entry.code.as_str() == rule)
     }
 
+    /// Whether a finding of the rule stands outside the text that no fix may touch.
+    fn has_outside(&self, rule: &str, kept: &KeptText) -> bool {
+        self.entries().any(|entry| {
+            entry.code.as_str() == rule
+                && entry
+                    .range
+                    .is_none_or(|range| !kept.meets(rule, range.start_offset, range.end_offset))
+        })
+    }
+
+    fn references(&self) -> References {
+        References::read(self.prepared.document().document(), &self.source)
+    }
+
     fn counts(&self) -> HashMap<&str, usize> {
         let mut counts = HashMap::new();
         for entry in self.entries() {
@@ -155,12 +174,28 @@ struct Run {
     linted: Option<Linted>,
     applied: Vec<Finding>,
     counts: Counts,
+    maps: Vec<EditMap>,
+    /// The text no fix may touch, at its place in the fixed source. `None` where a pass rewrote a block around it,
+    /// which ends the run.
+    kept: Option<KeptText>,
+}
+
+/// What one pass leaves.
+struct Pass {
+    source: String,
+    applied: Vec<Finding>,
+    counts: Counts,
+    spans: Vec<Span>,
 }
 
 struct Fixer<'o> {
     options: &'o LintOptions,
     /// The findings this attempt leaves alone.
     excluded: HashSet<Key>,
+    /// The labels this attempt leaves alone.
+    kept: KeptText,
+    /// The one rule this attempt applies.
+    only: Option<&'static str>,
 }
 
 pub(super) fn fix(bytes: &[u8], options: &LintOptions) -> Result<Fixed, i32> {
@@ -168,18 +203,27 @@ pub(super) fn fix(bytes: &[u8], options: &LintOptions) -> Result<Fixed, i32> {
     let mut fixer = Fixer {
         options,
         excluded: HashSet::new(),
+        kept: KeptText::default(),
+        only: None,
     };
     let mut counts = Counts::new();
-    for _ in 0..MAX_PASSES {
+    // A plus fix rewrites a whole block, so it runs before the fixes that must keep the labels in it.
+    let first = linted.has(PLUS_ATTACH).then_some(Some(PLUS_ATTACH));
+    for only in first.into_iter().chain([None; MAX_PASSES]) {
+        fixer.only = only;
         let run = fixer.quiet_run(&linted)?;
+        let withheld = fixer.withheld(&run);
         let Some(next) = run.linted.filter(|next| next.source != linted.source) else {
+            if only.is_some() {
+                continue;
+            }
             break;
         };
         linted = next;
         for (rule, count) in run.counts {
             add_count(&mut counts, &rule, count);
         }
-        if fixer.excluded.is_empty() {
+        if only.is_none() && !withheld {
             break;
         }
     }
@@ -191,34 +235,77 @@ pub(super) fn fix(bytes: &[u8], options: &LintOptions) -> Result<Fixed, i32> {
 }
 
 impl Fixer<'_> {
-    /// The fixes that add no finding. One that adds a finding is held back, and with it every other edit of a rule
-    /// that then still reports, since a label can stand in several places.
+    /// Whether another attempt from the fixed source can find more.
+    fn withheld(&self, run: &Run) -> bool {
+        !self.excluded.is_empty()
+            || run.kept.as_ref().is_none_or(|kept| {
+                !kept.is_empty()
+                    && run
+                        .applied
+                        .iter()
+                        .any(|finding| finding.key.rule == PLUS_ATTACH)
+            })
+    }
+
+    /// The fixes that add no finding and keep each reference. One in the label of a reference that would be lost is
+    /// held back, and so is one that adds a finding, with every other edit of a rule that then still reports.
     fn quiet_run(&mut self, original: &Linted) -> Result<Run, i32> {
         self.excluded.clear();
-        let mut attempt = 0;
+        self.kept = KeptText::default();
+        let mut references = None;
+        let mut labels = None;
+        let mut rounds = 0;
+        let mut attempt: u32 = 0;
         loop {
             let run = self.run(original)?;
             let Some(fixed) = &run.linted else {
                 return Ok(run);
             };
+            let references = &*references.get_or_insert_with(|| Rc::new(original.references()));
+            let lost = lost(references, fixed, &run.maps);
+            if !lost.is_empty() {
+                let labels = labels.get_or_insert_with(|| KeptLabels::new(Rc::clone(references)));
+                rounds += 1;
+                let more = if rounds > MAX_LABEL_ROUNDS {
+                    labels.add_all()
+                } else {
+                    labels.add(&lost)
+                };
+                if more {
+                    self.kept = labels.text(&original.source);
+                    continue;
+                }
+            }
             let added = fixed.added_sites(
                 original,
                 plus_refused_allowed(original, fixed, &run.applied),
             );
-            if added.is_none() && self.excluded.is_empty() {
+            // A run that ends at the limit may repeat one edit that leaves its own finding, as in `~{~`.
+            let ended = run.maps.len() < MAX_PASSES;
+            if added.is_none() && lost.is_empty() && self.excluded.is_empty() && ended {
                 return Ok(run);
             }
-            if self.exclude_incomplete(fixed, &run.applied) {
+            if self.exclude_incomplete(fixed, &run) {
                 continue;
             }
-            let Some(added) = added else {
+            if added.is_none() && lost.is_empty() {
                 return Ok(run);
-            };
-            if !self.exclude_cause(&added, &run.applied, attempt >= MAX_SINGLE_EXCLUSIONS) {
+            }
+            let mut sites = added.unwrap_or_default();
+            sites.extend(
+                lost.iter()
+                    .map(|own| fixed.site(own.at.unwrap_or(fixed.source.len()))),
+            );
+            let count = 1usize
+                .checked_shl(attempt.saturating_sub(MAX_SINGLE_EXCLUSIONS))
+                .unwrap_or(usize::MAX);
+            if !self.exclude_cause(&sites, &run.applied, count) {
                 return Ok(Run {
                     linted: None,
                     applied: Vec::new(),
                     counts: Counts::new(),
+                    maps: Vec::new(),
+                    kept: Some(self.kept.clone()),
                 });
             }
             attempt += 1;
@@ -230,15 +317,24 @@ impl Fixer<'_> {
             linted: None,
             applied: Vec::new(),
             counts: Counts::new(),
+            maps: Vec::new(),
+            kept: Some(self.kept.clone()),
         };
         let mut seen = HashSet::from([original.source.clone()]);
         for _ in 0..MAX_PASSES {
             let current = run.linted.as_ref().unwrap_or(original);
-            let Some(source) = self.pass(current, &mut run.applied, &mut run.counts) else {
+            let Some(pass) = run.kept.as_ref().and_then(|kept| self.pass(current, kept)) else {
                 break;
             };
-            let repeated = !seen.insert(source.clone());
-            run.linted = Some(Linted::new(source, self.options)?);
+            run.applied.extend(pass.applied);
+            for (rule, count) in pass.counts {
+                add_count(&mut run.counts, &rule, count);
+            }
+            let map = EditMap::new(pass.spans);
+            run.kept = run.kept.and_then(|kept| kept.moved(&map));
+            run.maps.push(map);
+            let repeated = !seen.insert(pass.source.clone());
+            run.linted = Some(Linted::new(pass.source, self.options)?);
             if repeated {
                 break;
             }
@@ -247,40 +343,54 @@ impl Fixer<'_> {
     }
 
     /// The source after one pass, or `None` where it has nothing to fix.
-    fn pass(
-        &self,
-        linted: &Linted,
-        applied: &mut Vec<Finding>,
-        counts: &mut Counts,
-    ) -> Option<String> {
+    fn pass(&self, linted: &Linted, kept: &KeptText) -> Option<Pass> {
         let source = &linted.source;
-        let plan = self.plan(linted);
+        let plan = self.plan(linted, kept);
+        let mut counts = Counts::new();
         let semantic: Vec<_> = plan.semantic.keys().copied().collect();
-        if let Some((fixed, count)) = semantic_fix::apply(source, &semantic) {
-            applied.extend(plan.semantic.into_values());
-            add_count(counts, SEMANTIC_NAMES, count);
-            return Some(fixed);
+        if let Some(fixed) = semantic_fix::apply(source, &semantic) {
+            add_count(&mut counts, SEMANTIC_NAMES, fixed.count);
+            return Some(Pass {
+                source: fixed.source,
+                applied: plan.semantic.into_values().collect(),
+                counts,
+                spans: fixed.spans,
+            });
         }
-        if let Some((fixed, findings)) = replaced(source, plan.replacements) {
+        if let Some((fixed, findings, spans)) = replaced(source, plan.replacements) {
             for rule in &plan.order {
                 let count = findings
                     .iter()
                     .filter(|finding| finding.key.rule == *rule)
                     .count();
-                add_count(counts, rule, count);
+                add_count(&mut counts, rule, count);
             }
-            applied.extend(findings);
-            return Some(fixed);
+            return Some(Pass {
+                source: fixed,
+                applied: findings,
+                counts,
+                spans,
+            });
         }
         // The edits of a heading hold only together, so they wait for a pass without other edits.
         let headings = plan.headings.keys().copied().collect();
-        let (fixed, count) = crate::lint::fix_heading_ids(source, Some(self.options), &headings)?;
-        applied.extend(plan.headings.into_values());
-        add_count(counts, HEADING_IDS, count);
-        Some(fixed)
+        let (fixed, applied) = crate::lint::fix_heading_ids(source, Some(self.options), &headings)?;
+        add_count(&mut counts, HEADING_IDS, applied.count);
+        Some(Pass {
+            source: fixed,
+            applied: plan.headings.into_values().collect(),
+            counts,
+            spans: applied.spans,
+        })
     }
 
-    fn plan(&self, linted: &Linted) -> Plan {
+    /// An id line above a heading changes no label.
+    fn may_fix(&self, rule: &str, range: (usize, usize), kept: &KeptText) -> bool {
+        self.only.is_none_or(|only| only == rule)
+            && (rule == HEADING_IDS || !kept.meets(rule, range.0, range.1))
+    }
+
+    fn plan(&self, linted: &Linted, kept: &KeptText) -> Plan {
         let source = linted.source.as_str();
         let mut plan = Plan::default();
         let mut ordinals = HashMap::<(&str, usize), usize>::new();
@@ -298,7 +408,7 @@ impl Fixer<'_> {
                         fences.get_or_init(|| fence_options_fix::Fences::collect(document()));
                     fence_options_fix::candidate(source, blocks, start, end)
                 }
-                "plus-attach" => {
+                PLUS_ATTACH => {
                     plus_replacement(plus.get_or_init(|| crate::lint::plus_fixes(source)), start)
                 }
                 _ => fragment_candidate(source, rule, start, end),
@@ -314,7 +424,7 @@ impl Fixer<'_> {
                 ordinal: *ordinal,
             };
             *ordinal += 1;
-            if !self.excluded.contains(&key) {
+            if !self.excluded.contains(&key) && self.may_fix(rule, (start, end), kept) {
                 plan.add((start, end), Finding { key, site }, replacement);
             }
         }
@@ -323,47 +433,39 @@ impl Fixer<'_> {
 
     /// Holds back all edits of a rule that still reports a finding. The edits of the three rules named here do not
     /// depend on each other.
-    fn exclude_incomplete(&mut self, fixed: &Linted, applied: &[Finding]) -> bool {
+    fn exclude_incomplete(&mut self, fixed: &Linted, run: &Run) -> bool {
         let before = self.excluded.len();
-        let rules: BTreeSet<&str> = applied
+        let nothing = KeptText::default();
+        let kept = run.kept.as_ref().unwrap_or(&nothing);
+        let rules: BTreeSet<&str> = run
+            .applied
             .iter()
             .map(|finding| finding.key.rule.as_str())
             .collect();
         for rule in rules {
-            if !matches!(rule, HEADING_IDS | SEMANTIC_NAMES | FENCE_TITLE) && fixed.has(rule) {
-                self.exclude_rule(rule, applied);
+            if !matches!(rule, HEADING_IDS | SEMANTIC_NAMES | FENCE_TITLE)
+                && fixed.has_outside(rule, kept)
+            {
+                self.exclude_rule(rule, &run.applied);
             }
         }
         self.excluded.len() > before
     }
 
-    /// Holds back the last edit at or before each added finding, or every edit of its rule.
-    fn exclude_cause(
-        &mut self,
-        added: &BTreeSet<Site>,
-        applied: &[Finding],
-        whole_rule: bool,
-    ) -> bool {
+    /// Holds back the last `count` edits at or before each site.
+    fn exclude_cause(&mut self, added: &BTreeSet<Site>, applied: &[Finding], count: usize) -> bool {
         let before = self.excluded.len();
-        let mut findings: Vec<&Finding> = applied.iter().collect();
+        let mut findings: Vec<&Finding> = applied
+            .iter()
+            .filter(|finding| !self.excluded.contains(&finding.key))
+            .collect();
         findings.sort_by_key(|finding| Reverse(finding.site));
         let mut findings = findings.into_iter().peekable();
-        let mut rules = BTreeSet::new();
         for site in added.iter().rev() {
-            while findings
-                .next_if(|finding| finding.site > *site || self.excluded.contains(&finding.key))
-                .is_some()
-            {}
-            let Some(finding) = findings.next() else {
-                break;
-            };
-            self.excluded.insert(finding.key.clone());
-            rules.insert(finding.key.rule.as_str());
-        }
-        if whole_rule {
-            for rule in rules {
-                self.exclude_rule(rule, applied);
-            }
+            while findings.next_if(|finding| finding.site > *site).is_some() {}
+            let held = findings.by_ref().take(count);
+            self.excluded
+                .extend(held.map(|finding| finding.key.clone()));
         }
         self.excluded.len() > before
     }
@@ -400,29 +502,40 @@ impl Plan {
     }
 }
 
-/// The source with every replacement that meets no other, or `None` without one. Two rules that report one range with
-/// different replacements leave it to the author.
-fn replaced(source: &str, replacements: Replacements) -> Option<(String, Vec<Finding>)> {
+/// The source with every replacement that meets no other, or `None` without one. Of two nested ones the outer goes first.
+/// Two rules that report one range with different replacements leave it to the author.
+fn replaced(source: &str, replacements: Replacements) -> Option<(String, Vec<Finding>, Vec<Span>)> {
     let mut changes: Vec<_> = replacements
         .into_iter()
         .filter(|(_, found)| found.iter().all(|other| other.text == found[0].text))
         .collect();
-    changes.sort_by_key(|(range, _)| Reverse(range.0));
-    let mut fixed = source.to_string();
-    let mut boundary = source.len();
+    changes.sort_by_key(|((start, end), _)| (*start, Reverse(*end)));
+    let mut fixed = String::with_capacity(source.len());
+    let mut at = 0;
     let mut findings = Vec::new();
+    let mut spans = Vec::new();
     for ((start, end), found) in changes {
-        if end > boundary {
+        let (Some(before), Some(own)) = (source.get(at..start), source.get(start..end)) else {
             continue;
-        }
+        };
         let Some(replacement) = found.into_iter().next() else {
             continue;
         };
-        fixed.replace_range(start..end, &replacement.text);
+        spans.extend(spans_of(start, own, &replacement.text));
+        fixed.push_str(before);
+        fixed.push_str(&replacement.text);
         findings.push(replacement.finding);
-        boundary = start;
+        at = end;
     }
-    (!findings.is_empty()).then_some((fixed, findings))
+    fixed.push_str(source.get(at..).unwrap_or_default());
+    (!findings.is_empty()).then_some((fixed, findings, spans))
+}
+
+fn lost(references: &References, fixed: &Linted, maps: &[EditMap]) -> Vec<LostUse> {
+    if references.is_empty() {
+        return Vec::new();
+    }
+    lost_uses(references, &fixed.references(), maps)
 }
 
 /// A plus-free rewrite may turn a literal plus into a new hint while the tree stays the same.
@@ -430,7 +543,7 @@ fn plus_refused_allowed(original: &Linted, fixed: &Linted, applied: &[Finding]) 
     fixed.has("plus-refused")
         && applied
             .iter()
-            .all(|finding| finding.key.rule == "plus-attach")
+            .all(|finding| finding.key.rule == PLUS_ATTACH)
         && tree_without_length(&original.source) == tree_without_length(&fixed.source)
 }
 

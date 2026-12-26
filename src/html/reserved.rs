@@ -2,15 +2,30 @@
 use super::{
     CarrierLoss, DestinationLoss, DestinationOrigin, Node, OwnSource, Renderer, attrs, destination, url,
 };
+use crate::resolve::order::{caption_of, captioned_fence};
 
 impl Renderer<'_, '_> {
+    /// Reports the attributes of `nodes` and of what the core writes below them. The slots of a node with a renderer
+    /// are reported where the renderer places them, and its fallback only when the renderer fails.
     pub(super) fn reserved_attributes(&mut self, nodes: &[Node<'_>]) {
+        let hook = self.hook;
+        let block = self.profile_allows_type("block_extension", true);
+        let inline = self.profile_allows_type("inline_extension", false);
+        let hooked = |node: &Node<'_>| {
+            let admitted = match node {
+                Node::BlockExtension(_) => block,
+                Node::InlineExtension(_) => inline,
+                _ => false,
+            };
+            admitted && hook.is_some_and(|hook| hook.takes(node))
+        };
         let mut walk = Reserved {
             losses: &mut self.losses,
             destinations: &mut self.destination_losses,
             carriers: &mut self.carrier_losses,
             policy: &self.opts.url_policy,
             files: self.files,
+            arena: self.arena,
         };
         let mut pending = Vec::new();
         for root in nodes {
@@ -21,12 +36,32 @@ impl Renderer<'_, '_> {
                     continue;
                 }
                 walk.node(node);
+                if hooked(node) {
+                    pending.extend(caption_of(node));
+                    continue;
+                }
                 let start = pending.len();
-                node.for_each_child(&mut |child| pending.push(child));
+                match node {
+                    // The core writes the fallback, not the children it stands for.
+                    Node::InlineExtension(e) if e.fallback.is_some() => pending.extend(e.fallback.as_deref().unwrap_or_default()),
+                    _ => node.for_each_child(&mut |child| pending.push(child)),
+                }
                 if let Some(children) = pending.get_mut(start..) {
                     children.reverse();
                 }
             }
+        }
+    }
+
+    /// The attributes of the fallback a failed renderer leaves to the core. The caption of a fence is reported already.
+    pub(super) fn fallback_attributes(&mut self, node: &Node<'_>) {
+        if captioned_fence(node).is_some() {
+            return;
+        }
+        match node {
+            Node::BlockExtension(e) => self.reserved_attributes(e.fallback),
+            Node::InlineExtension(e) => self.reserved_attributes(e.fallback.as_deref().unwrap_or_default()),
+            _ => {}
         }
     }
 }
@@ -38,6 +73,7 @@ struct Reserved<'w, 'f> {
     carriers: &'w mut Vec<CarrierLoss>,
     policy: &'w crate::options::UrlPolicy,
     files: Option<&'w crate::resolve::files::Files<'f>>,
+    arena: Option<&'w crate::Arena>,
 }
 
 impl Reserved<'_, '_> {
@@ -53,9 +89,7 @@ impl Reserved<'_, '_> {
     }
 
     fn file_of(&self, node: &Node<'_>) -> Option<String> {
-        self.files
-            .and_then(|files| node.pos().and_then(|pos| files.file_of_pos(pos)))
-            .map(str::to_string)
+        super::file_name(self.files, self.arena, node.pos())
     }
 
     fn key_value(&mut self, node: &Node<'_>, index: usize, key: &str, value: &str) {

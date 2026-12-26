@@ -149,6 +149,8 @@ pub use hub::ImportFormat;
 pub use import::ImportOptions;
 #[cfg(not(carve_internal))]
 pub(crate) use import::ImportOptions;
+#[cfg(feature = "fs")]
+pub(crate) use import::heading_aliases;
 pub use import::{
     Abbreviations, BbcodeImportOptions, CommonImportOptions, DjotImportOptions, GfmImportOptions,
     HtmlImportOptions, ImportAdapter, ImportTargetOptions, Imported, MarkdownDialect,

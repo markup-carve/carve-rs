@@ -270,6 +270,57 @@ fn directory_import_rejects_source_containment_and_reports_missing_links() {
 }
 
 #[test]
+fn directory_import_matches_no_numbered_heading_id_by_case() {
+    let root = std::env::temp_dir().join(format!(
+        "carve-import-directory-numbered-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let source = root.join("source");
+    let output = root.join("output");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join("a.md"),
+        "# Intro\n\n# Intro\n\n# Intro\n\n# Part 2\n\n<h1 id=\"Raw\">Raw</h1>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        source.join("b.md"),
+        "[third](a.md#intro-2) [exact](a.md#Intro-2) [first](a.md#intro) [part](a.md#part-2) [raw](a.md#raw)\n",
+    )
+    .unwrap();
+    let args = [
+        "import",
+        "--from",
+        "gfm",
+        "--directory",
+        source.to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+    ];
+    assert_eq!(run(&args, "").0, 0);
+    assert_eq!(
+        std::fs::read_to_string(output.join("b.crv")).unwrap(),
+        "[third](a.md#intro-2) [exact](a.crv#Intro-2) [first](a.crv#Intro) [part](a.crv#Part-2) [raw](a.md#raw)\n"
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.join("migration-report.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        report["files"][1]["links"][0],
+        serde_json::json!({
+            "target": "a.md#intro-2",
+            "status": "unresolved",
+            "reason": "fragment missing from target"
+        })
+    );
+    assert_eq!(report["review"], serde_json::json!(["b.md"]));
+}
+
+#[test]
 fn directory_import_reports_invalid_utf8_as_loss() {
     let root = std::env::temp_dir().join(format!(
         "carve-import-invalid-utf8-{}-{}",

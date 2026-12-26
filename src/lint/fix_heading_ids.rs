@@ -6,6 +6,14 @@ use crate::write::node::for_each_slot;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+/// The edits of [`apply`].
+pub struct Applied {
+    /// How many headings they fix.
+    pub count: usize,
+    /// The start, the end and the length of the new text of each edit.
+    pub spans: Vec<(usize, usize, usize)>,
+}
+
 struct Edit {
     start: usize,
     end: usize,
@@ -95,7 +103,9 @@ fn reference_id(node: &Value) -> Option<&str> {
     }
 }
 
-fn decoded(fragment: &str) -> Option<String> {
+/// The id that a fragment names.
+#[must_use]
+pub fn decoded(fragment: &str) -> Option<String> {
     let bytes = fragment.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
@@ -373,14 +383,14 @@ fn splice(source: &str, mut edits: Vec<Edit>) -> Option<String> {
     Some(output)
 }
 
-/// The source with the fix of each heading whose finding starts at an offset in `reported`, and their number. Without
+/// The source with the fix of each heading whose finding starts at an offset in `reported`, and the edits. Without
 /// `lint_settings` the mode of the ids is unknown, so a reference to an id that the default mode does not give stops them.
 #[must_use]
 pub fn apply(
     source: &str,
     lint_settings: Option<&LintOptions>,
     reported: &BTreeSet<usize>,
-) -> Option<(String, usize)> {
+) -> Option<(String, Applied)> {
     let defaults = LintOptions::default();
     let options = lint_settings.unwrap_or(&defaults);
     if options.heading_ids == HeadingIds::Off || reported.is_empty() {
@@ -438,5 +448,9 @@ pub fn apply(
     if edits.is_empty() {
         return None;
     }
-    splice(source, edits).map(|output| (output, count))
+    let spans = edits
+        .iter()
+        .map(|edit| (edit.start, edit.end, edit.text.len()))
+        .collect();
+    splice(source, edits).map(|output| (output, Applied { count, spans }))
 }
