@@ -7,6 +7,8 @@ use crate::import::dom::{Dom, Id, Kind};
 use serde_json::{Map, Value, json};
 use std::fmt::Write as _;
 
+mod nested_html;
+
 /// The fence languages and the extensions that claim them.
 pub(crate) const MATCHERS: &[(&str, &str)] = &[
     ("image", "carve.imgFence.image"),
@@ -237,9 +239,10 @@ pub(crate) fn render(node: &Node, cx: &RenderContext<'_>) -> Option<Output> {
 /// C2-X-059, C2-X-060: the sanitized SVG as a `data:image/svg+xml` URL.
 pub(crate) fn image_url(body: &str) -> Option<String> {
     // The HTML parser repairs markup, so well-formedness is checked first.
-    if !well_formed(body) {
-        return None;
-    }
+    image_url_of(&nested_html::read(body)?)
+}
+
+fn image_url_of(body: &str) -> Option<String> {
     let dom = crate::import::parse::fragment(body);
     let mut root = None;
     for &id in dom.children(dom.root) {
@@ -332,43 +335,6 @@ fn foreign_namespace(attrs: &[(String, String)]) -> bool {
     attrs.iter().any(|(key, value)| {
         default_namespace(key) && writable_namespace(value) && value != "http://www.w3.org/2000/svg"
     })
-}
-
-/// XML well-formedness of the tags: every element closed in order, attribute
-/// values quoted, no document type declaration.
-fn well_formed(body: &str) -> bool {
-    let mut open: Vec<&str> = Vec::new();
-    let mut rest = body;
-    while let Some(at) = rest.find('<') {
-        rest = rest.get(at..).unwrap_or("");
-        let skip = [("<!--", "-->"), ("<?", "?>"), ("<![CDATA[", "]]>")]
-            .iter()
-            .find(|(start, _)| rest.starts_with(start));
-        if let Some((_, end)) = skip {
-            let Some(close) = rest.find(end) else {
-                return false;
-            };
-            rest = rest.get(close + end.len()..).unwrap_or("");
-            continue;
-        }
-        if rest.starts_with("<!") {
-            return false;
-        }
-        let Some(tag) = tag(rest) else {
-            return false;
-        };
-        rest = rest.get(tag.len..).unwrap_or("");
-        match tag.kind {
-            Tag::Close => {
-                if open.pop() != Some(tag.name) {
-                    return false;
-                }
-            }
-            Tag::Open => open.push(tag.name),
-            Tag::Empty => {}
-        }
-    }
-    open.is_empty()
 }
 
 enum Tag {
