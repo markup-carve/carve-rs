@@ -7,6 +7,7 @@ use super::super::node::{
 };
 use super::super::read_form::blank_lines;
 use super::super::state::Writer;
+use super::placed_lines::resume_by_place;
 use super::unheld::written_children;
 use super::{
     Check, Cursor, RepairProcedure, RoundKind, change_form, compare_blocks, compare_inlines,
@@ -82,7 +83,10 @@ pub(super) fn pair_mark<'t>(w: &mut Writer<'t>, pair: N<'t>, mark: &str) -> N<'t
 
 /// Where the comparison of `es` starts: the parse holds no text for a task box and the blanks behind it.
 pub(super) fn behind_box(c: &Check<'_>, es: &[N<'_>]) -> Cursor {
-    let mut at = Cursor::default();
+    let mut at = Cursor {
+        seeks_places: c.places.is_some(),
+        ..Cursor::default()
+    };
     if c.boxed.is_none() || es.first().map(|n| id(*n)) != c.boxed {
         return at;
     }
@@ -113,17 +117,16 @@ fn resume_behind<'t>(
     as_: Arr<'_>,
     at: &mut Cursor,
 ) -> bool {
-    if !resync(w, c, es, as_, at)
-        && !step_over_lost_text(es, as_, at)
-        && (c.round != RoundKind::Repeated || !resync_repeated_line(w, c.flags, es, as_, at))
-        && !resync_next_line(w, c, es, as_, at)
-    {
-        return false;
-    }
-    if c.round == RoundKind::Repeated {
+    let resumed = at.seeks_places && step_over_lost_text(es, as_, at)
+        || resume_by_place(c, es, as_, at)
+        || resync(w, c, es, as_, at)
+        || step_over_lost_text(es, as_, at)
+        || c.round == RoundKind::Repeated && resync_repeated_line(w, c.flags, es, as_, at)
+        || resync_next_line(w, c, es, as_, at);
+    if resumed && c.round == RoundKind::Repeated {
         c.cut = false;
     }
-    true
+    resumed
 }
 
 pub(super) fn compare_written<'t>(

@@ -21,6 +21,7 @@ mod across;
 mod brackets;
 mod broken_lines;
 mod caret_label;
+mod cell_spaces;
 mod closer_chain;
 mod compare;
 mod escape;
@@ -227,6 +228,9 @@ pub struct Check<'t> {
     /// C2-B-067, C2-W-124: the blocks hold a lost list or node that other blocks are read from, so the texts alone tell
     /// what to repair.
     pub settles_by_text: bool,
+    /// C2-W-088: the first byte of the nodes under comparison where these are the lines of a list that no term opens,
+    /// found by their text (`placed_lines`). None elsewhere.
+    pub(super) places: Option<AddrMap<usize, usize>>,
     pub losses: Vec<(N<'t>, Option<String>)>,
     /// For a text in `losses`: the offset in its value of the first character that does not read back.
     pub value_at: AddrMap<usize, usize>,
