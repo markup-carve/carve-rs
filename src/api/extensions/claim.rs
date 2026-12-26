@@ -138,6 +138,7 @@ impl Claimed {
             Self::Inline(ext) => Node::InlineExtension(Box::new(ext)),
         };
         if nests_deeper(&node, MAX_LEVELS) {
+            discard(node);
             return Ok(Value::Null);
         }
         crate::ast::owned::to_value(&node).map_err(|e| Error::option("extensions", e.to_string()))
@@ -161,6 +162,16 @@ fn nests_deeper(node: &Node, left: usize) -> bool {
         deeper = deeper || below.is_none_or(|left| nests_deeper(child, left));
     });
     deeper
+}
+
+/// Drops `node` without recursion, however deep it nests.
+fn discard(node: Node) {
+    let mut pending = vec![node];
+    while let Some(mut node) = pending.pop() {
+        node.for_each_child_mut(&mut |child| {
+            pending.push(std::mem::replace(child, Node::Text(Box::default())));
+        });
+    }
 }
 
 /// Host code that turns a claim into an extension node, or declines it.

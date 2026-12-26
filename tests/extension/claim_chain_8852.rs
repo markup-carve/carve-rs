@@ -241,7 +241,7 @@ fn nest(levels: usize, mut node: Node) -> Node {
 #[test]
 fn a_result_deeper_than_a_reader_takes_is_refused() {
     for json in [false, true] {
-        for levels in [300, 5_000] {
+        for levels in [300, 5_000, 100_000] {
             let transform: Transform = Box::new(move |_| vec![nest(levels, text("x"))]);
             let host = host(vec![("o.x", Form::Inline, "foo", transform)], json);
             let parsed = host
