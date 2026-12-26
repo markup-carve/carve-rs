@@ -1,14 +1,14 @@
 //! C2-W-057: an item, a description or a term without content is written as its marker and an empty line comment. The
 //! comment stands in for the content before the write, so the read-back compares the list around it as it is written. The
-//! blank blocks that open any other body are taken out before the write, so its first content takes the place behind the
-//! marker (C2-W-117).
+//! blank blocks and line breaks that open any other body are taken out before the write, so its first content takes the
+//! place behind the marker (C2-W-117).
 
 use super::lead_cuts::LeadCuts;
 use super::line_block_comments::written_lists;
 use super::located::{in_document_order, loss_entry};
 use super::node::{caption, children, kind, list, pointer, s, span, text, ty};
 use super::trim::moved_layout;
-use super::unhosted_fields::losses_below;
+use super::unhosted_fields::{field_losses, losses_below};
 use super::{Settings, Value, facts, for_each_owned_node_mut, inline};
 use crate::api::{ByteRange, Entry};
 use crate::ast::owned::{Children, Comment, Document, Node};
@@ -17,13 +17,17 @@ use crate::view::{Arr, V};
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-/// The bodies of a tree without content, by path, and the blank blocks that open the others.
+/// The bodies of a tree without content, by path, and the blank blocks and line breaks that open the others.
 #[derive(Default)]
 pub(crate) struct EmptyBodies {
     hosts: HashSet<String>,
     cuts: LeadCuts,
+    /// The texts behind a marker that lose the line breaks they start with.
+    opened: HashSet<String>,
     /// The losses of the bodies, of the blocks that are taken out, and of what they held.
     losses: Vec<Entry>,
+    /// The losses of the values of the texts that lost a line break.
+    values: Vec<Entry>,
     /// The extensions that are written as their fallback, although they have a source.
     refused: HashSet<String>,
 }
@@ -31,7 +35,17 @@ pub(crate) struct EmptyBodies {
 /// Whether `node` is an item, a description or a term that is left with no content, or that blank blocks open.
 pub(super) fn is_blank_body(node: V<'_>) -> bool {
     let bodies = EmptyBodies::default();
-    bodies.is_empty(node, "") || !bodies.leads(node, "").is_empty()
+    if bodies.is_empty(node, "") {
+        return true;
+    }
+    let (blocks, breaks) = bodies.leads(node, "");
+    !blocks.is_empty() || !breaks.is_empty()
+}
+
+/// The end of the line breaks that open `text`, or 0.
+fn opening_breaks(text: &str) -> usize {
+    let blank = text.len() - text.trim_start_matches([' ', '\t', '\n']).len();
+    (text.get(..blank).unwrap_or("").rfind('\n')).map_or(0, |at| at + 1)
 }
 
 /// The first `count` blocks of `nodes`, which stand at the path `slot`.
@@ -39,6 +53,15 @@ struct Lead<'t> {
     nodes: Arr<'t>,
     slot: String,
     count: usize,
+}
+
+/// Blank inline nodes up to a line break in front of the first content of a body.
+struct BreakLead<'t> {
+    lead: Lead<'t>,
+    /// Whether the nodes stand in small caps, whose loss names the breaks in them.
+    in_caps: bool,
+    /// Whether the text behind the nodes starts with a line break.
+    opens_text: bool,
 }
 
 fn is_qualified(node: V<'_>) -> bool {
@@ -76,28 +99,32 @@ enum Held {
 /// Calls `lost` with each lost node of the blank inline `nodes` at `slot` and its path.
 fn for_each_held(nodes: Arr<'_>, slot: &str, which: Held, lost: &mut dyn FnMut(V<'_>, String)) {
     for (at, node) in nodes.iter().enumerate() {
-        let path = format!("{slot}/{at}");
-        let kind = kind(node);
-        let is_named = match kind {
-            NodeKind::InlineExtension => true,
-            NodeKind::Text => false,
-            NodeKind::SoftBreak => which == Held::All,
-            _ => which != Held::Extensions,
+        for_each_held_at(node, &format!("{slot}/{at}"), which, lost);
+    }
+}
+
+/// [`for_each_held`] of the one `node` at `path`.
+fn for_each_held_at(node: V<'_>, path: &str, which: Held, lost: &mut dyn FnMut(V<'_>, String)) {
+    let kind = kind(node);
+    let is_named = match kind {
+        NodeKind::InlineExtension => true,
+        NodeKind::Text => false,
+        NodeKind::SoftBreak => which == Held::All,
+        _ => which != Held::Extensions,
+    };
+    if is_named {
+        lost(node, path.to_string());
+    }
+    if kind == NodeKind::InlineExtension {
+        let (own, step) = fallback(node);
+        for_each_held(own, &format!("{path}/{step}"), Held::All, lost);
+    } else if kind == NodeKind::SmallCaps {
+        let which = if which == Held::All {
+            Held::Caps
+        } else {
+            which
         };
-        if is_named {
-            lost(node, path.clone());
-        }
-        if kind == NodeKind::InlineExtension {
-            let (own, step) = fallback(node);
-            for_each_held(own, &format!("{path}/{step}"), Held::All, lost);
-        } else if kind == NodeKind::SmallCaps {
-            let which = if which == Held::All {
-                Held::Caps
-            } else {
-                which
-            };
-            for_each_held(children(node), &format!("{path}/children"), which, lost);
-        }
+        for_each_held(children(node), &format!("{path}/children"), which, lost);
     }
 }
 
@@ -156,22 +183,22 @@ impl EmptyBodies {
         }
     }
 
-    /// The bare blocks before the first content of the item or description `node`, also those in a section or an
-    /// extension that gives that content. None where the body is empty.
-    fn leads<'t>(&self, node: V<'t>, path: &str) -> Vec<Lead<'t>> {
-        let mut leads = Vec::new();
+    /// What stands before the first content of the item or description `node`: the bare blocks, also those in a section
+    /// or an extension that gives that content, and the line breaks that open it. None where the body is empty.
+    fn leads<'t>(&self, node: V<'t>, path: &str) -> (Vec<Lead<'t>>, Vec<BreakLead<'t>>) {
+        let (mut leads, mut breaks) = (Vec::new(), Vec::new());
         if !matches!(
             kind(node),
             NodeKind::ListItem | NodeKind::DefinitionDescription
         ) {
-            return leads;
+            return (leads, breaks);
         }
         let (mut nodes, mut slot) = (children(node), format!("{path}/children"));
         loop {
             let first = (nodes.iter().enumerate())
                 .find(|(at, block)| !self.is_bare(*block, &|| format!("{slot}/{at}")));
             let Some((count, first)) = first else {
-                return Vec::new();
+                return (Vec::new(), breaks);
             };
             let path = format!("{slot}/{count}");
             if count > 0 {
@@ -180,27 +207,102 @@ impl EmptyBodies {
             let (own, step) = match kind(first) {
                 NodeKind::Section => (children(first), "children"),
                 NodeKind::BlockExtension if self.drops_source(first, &path) => fallback(first),
+                NodeKind::Paragraph | NodeKind::Heading => {
+                    self.find_breaks(
+                        children(first),
+                        format!("{path}/children"),
+                        false,
+                        &mut breaks,
+                    );
+                    break;
+                }
                 _ => break,
             };
             (nodes, slot) = (own, format!("{path}/{step}"));
         }
-        leads
+        (leads, breaks)
+    }
+
+    /// Adds to `found` the blank nodes up to the last line break in front of the first content of the inline nodes at
+    /// `slot`, also those in that content. Returns whether it added any.
+    fn find_breaks<'t>(
+        &self,
+        nodes: Arr<'t>,
+        slot: String,
+        in_caps: bool,
+        found: &mut Vec<BreakLead<'t>>,
+    ) -> bool {
+        let is_blank = |(at, node): (usize, V<'t>)| self.is_blank(node, &|| format!("{slot}/{at}"));
+        let Some(content) = nodes.iter().enumerate().position(|entry| !is_blank(entry)) else {
+            return false;
+        };
+        let Some(first) = nodes.iter().nth(content) else {
+            return false;
+        };
+        let opens_text = kind(first) == NodeKind::Text && opening_breaks(text(first)) > 0;
+        let path = format!("{slot}/{content}");
+        let opens_below = self.inner(first, &path).is_some_and(|(own, step)| {
+            let is_caps = kind(first) == NodeKind::SmallCaps;
+            self.find_breaks(own, format!("{path}/{step}"), is_caps, found)
+        });
+        let count = if opens_text || opens_below {
+            content
+        } else {
+            (nodes.iter().take(content).enumerate())
+                .filter(|(at, node)| self.breaks_line(*node, &format!("{slot}/{at}")))
+                .next_back()
+                .map_or(0, |(at, _)| at + 1)
+        };
+        if count > 0 || opens_text {
+            found.push(BreakLead {
+                lead: Lead { nodes, slot, count },
+                in_caps,
+                opens_text,
+            });
+        }
+        count > 0 || opens_text || opens_below
+    }
+
+    /// The inline content that the writer writes in the place of the node at `path`, which has no form of its own.
+    fn inner<'t>(&self, node: V<'t>, path: &str) -> Option<(Arr<'t>, &'static str)> {
+        match kind(node) {
+            NodeKind::SmallCaps => Some((children(node), "children")),
+            NodeKind::InlineExtension if is_qualified(node) && self.drops_source(node, path) => {
+                Some(fallback(node))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the blank inline node at `path` starts a line.
+    fn breaks_line(&self, node: V<'_>, path: &str) -> bool {
+        match kind(node) {
+            NodeKind::Text => text(node).contains('\n'),
+            NodeKind::SoftBreak => true,
+            _ => self.inner(node, path).is_some_and(|(own, step)| {
+                (own.iter().enumerate())
+                    .any(|(at, child)| self.breaks_line(child, &format!("{path}/{step}/{at}")))
+            }),
+        }
     }
 
     /// Whether each of the inline nodes at `slot` leaves its line empty.
     fn are_blank(&self, nodes: Arr<'_>, slot: &dyn Fn() -> String) -> bool {
-        nodes.iter().enumerate().all(|(at, node)| {
-            let path = || format!("{}/{at}", slot());
-            match kind(node) {
-                NodeKind::Text => text(node).trim_matches([' ', '\t', '\n']).is_empty(),
-                NodeKind::SoftBreak => true,
-                NodeKind::SmallCaps => {
-                    self.are_blank(children(node), &|| format!("{}/children", path()))
-                }
-                NodeKind::InlineExtension => self.is_blank_extension(node, &path()),
-                _ => inline::holds_nothing(node),
+        (nodes.iter().enumerate())
+            .all(|(at, node)| self.is_blank(node, &|| format!("{}/{at}", slot())))
+    }
+
+    /// Whether the inline node at `path` leaves its line empty.
+    fn is_blank(&self, node: V<'_>, path: &dyn Fn() -> String) -> bool {
+        match kind(node) {
+            NodeKind::Text => text(node).trim_matches([' ', '\t', '\n']).is_empty(),
+            NodeKind::SoftBreak => true,
+            NodeKind::SmallCaps => {
+                self.are_blank(children(node), &|| format!("{}/children", path()))
             }
-        })
+            NodeKind::InlineExtension => self.is_blank_extension(node, &path()),
+            _ => inline::holds_nothing(node),
+        }
     }
 
     fn is_blank_extension(&self, node: V<'_>, path: &str) -> bool {
@@ -232,9 +334,13 @@ impl EmptyBodies {
             }
             return;
         }
-        for Lead { nodes, slot, count } in self.leads(node, path) {
+        let (blocks, breaks) = self.leads(node, path);
+        for Lead { nodes, slot, count } in blocks {
             self.lose_blocks(nodes.iter().take(count), &slot, false);
             self.cuts.add(slot, count);
+        }
+        for lead in breaks {
+            self.lose_breaks(lead);
         }
         for (nodes, step) in written_lists(node, || self.refused.contains(path)) {
             for (at, child) in nodes.iter().enumerate() {
@@ -276,6 +382,40 @@ impl EmptyBodies {
         }
     }
 
+    fn lose_breaks(&mut self, found: BreakLead<'_>) {
+        let Lead { nodes, slot, count } = found.lead;
+        let which = if found.in_caps { Held::Caps } else { Held::All };
+        for (at, node) in nodes.iter().take(count).enumerate() {
+            let path = format!("{slot}/{at}");
+            let mut lost = |node: V<'_>, path: String| self.lose(node, path);
+            for_each_held_at(node, &path, which, &mut lost);
+            self.lose_values(node, &path);
+        }
+        if let Some(text) = nodes.iter().nth(count).filter(|_| found.opens_text) {
+            let path = format!("{slot}/{count}");
+            self.lose_value(text, &path);
+            self.opened.insert(path);
+        }
+        self.cuts.add(slot, count);
+    }
+
+    /// Loses the values of the texts with a line feed in the blank inline `node` at `path`.
+    fn lose_values(&mut self, node: V<'_>, path: &str) {
+        if kind(node) == NodeKind::Text && text(node).contains('\n') {
+            self.lose_value(node, path);
+        }
+        let Some((own, step)) = self.inner(node, path) else {
+            return;
+        };
+        for (at, child) in own.iter().enumerate() {
+            self.lose_values(child, &format!("{path}/{step}/{at}"));
+        }
+    }
+
+    fn lose_value(&mut self, text: V<'_>, path: &str) {
+        self.values.extend(field_losses(text, path, &["value"]));
+    }
+
     fn lose(&mut self, node: V<'_>, path: String) {
         let range = span(node).map(|(start_offset, end_offset)| ByteRange {
             start_offset,
@@ -297,6 +437,15 @@ impl EmptyBodies {
         for path in &self.hosts {
             if let Some(slot) = doc.pointer_mut(&format!("{path}/children")) {
                 *slot = serde_json::json!([{"type": "comment", "form": "line", "value": ""}]);
+            }
+        }
+        for path in &self.opened {
+            let Some(value) = doc.pointer_mut(&format!("{path}/value")) else {
+                continue;
+            };
+            let kept = (value.as_str()).and_then(|text| text.get(opening_breaks(text)..));
+            if let Some(kept) = kept.map(str::to_string) {
+                *value = kept.into();
             }
         }
         for (slot, count) in self.cuts.innermost_first() {
@@ -324,6 +473,9 @@ impl EmptyBodies {
             match node {
                 Node::BlockExtension(n) if self.refused.contains(path) => n.source = None,
                 Node::InlineExtension(n) if self.refused.contains(path) => n.source = None,
+                Node::Text(n) if self.opened.contains(path) => {
+                    n.value = n.value.get(opening_breaks(&n.value)..).unwrap_or("").into();
+                }
                 Node::ListItem(n) if self.hosts.contains(path) => n.children = comment(),
                 Node::DefinitionTerm(n) if self.hosts.contains(path) => n.children = comment(),
                 Node::DefinitionDescription(n) if self.hosts.contains(path) => {
@@ -335,12 +487,19 @@ impl EmptyBodies {
         });
     }
 
-    /// Takes the blank blocks that open the slot of `node`, which stands at `path` in the supplied tree, out of it.
+    /// Takes the blank nodes that open the slot of `node`, which stands at `path` in the supplied tree, out of it.
     fn cut_owned(&self, node: &mut Node, path: &str) {
         let (own, step) = match node {
             Node::ListItem(n) => (&mut n.children, "children"),
             Node::DefinitionDescription(n) => (&mut n.children, "children"),
             Node::Section(n) => (&mut n.children, "children"),
+            Node::Paragraph(n) => (&mut n.children, "children"),
+            Node::Heading(n) => (&mut n.children, "children"),
+            Node::SmallCaps(n) => (&mut n.children, "children"),
+            Node::InlineExtension(n) => match &mut n.fallback {
+                Some(own) => (own, "fallback"),
+                None => (&mut n.children, "children"),
+            },
             Node::BlockExtension(n) => (&mut n.fallback, "fallback"),
             _ => return,
         };
@@ -372,15 +531,17 @@ impl EmptyBodies {
         if !self.fills() {
             return entries;
         }
-        let lost: HashSet<_> = self.losses.iter().filter_map(|e| e.path.clone()).collect();
+        let place = |entry: &Entry| (entry.code.as_str().to_string(), entry.path.clone());
+        let own = || self.losses.iter().chain(&self.values);
+        let lost: HashSet<_> = own().map(place).collect();
         entries.retain(|entry| {
             let path = entry.path.as_deref().unwrap_or("");
             let node = path.strip_suffix("/value").unwrap_or(path);
             let host = node.strip_suffix("/children/0");
             let is_comment = host.is_some_and(|host| self.hosts.contains(host));
-            !(is_comment || entry.code == "structure-unspellable" && lost.contains(path))
+            !(is_comment || lost.contains(&place(entry)))
         });
-        entries.extend(self.losses.iter().cloned());
+        entries.extend(own().cloned());
         in_document_order(doc, entries)
     }
 
@@ -388,14 +549,16 @@ impl EmptyBodies {
         self.fills() || !self.refused.is_empty()
     }
 
-    /// Whether the copy has a comment more or a block less.
+    /// Whether the copy has a comment more, or a node or a line break less.
     fn fills(&self) -> bool {
-        !self.hosts.is_empty() || !self.cuts.is_empty()
+        !(self.hosts.is_empty() && self.cuts.is_empty() && self.opened.is_empty())
     }
 
     /// Whether each blank body is one of `other`.
     fn is_within(&self, other: &Self) -> bool {
-        self.hosts.is_subset(&other.hosts) && self.cuts.removed().is_subset(&other.cuts.removed())
+        self.hosts.is_subset(&other.hosts)
+            && self.opened.is_subset(&other.opened)
+            && self.cuts.removed().is_subset(&other.cuts.removed())
     }
 }
 

@@ -163,7 +163,7 @@ impl Unhosted {
     }
 }
 
-/// The losses of the fields below the nodes at the paths `hosts`, which the write never meets. `structures` holds the
+/// The losses of the fields of and below the nodes at the paths `hosts`, which the write never meets. `structures` holds the
 /// paths of the extensions that are lost there.
 pub(super) fn losses_below(
     doc: V<'_>,
@@ -178,12 +178,9 @@ pub(super) fn losses_below(
     walk((doc, None), &mut String::new(), &mut |node, path, step| {
         if hosts.contains(path) {
             host = Some(path.to_string());
+        } else if !host.as_ref().is_some_and(|host| is_below(path, host)) {
             return true;
-        }
-        if !host.as_ref().is_some_and(|host| is_below(path, host)) {
-            return true;
-        }
-        if !step.is_written(structures, &HashSet::new()) {
+        } else if !step.is_written(structures, &HashSet::new()) {
             return false;
         }
         if let Some(fields) = found.texts.get(path) {
@@ -194,7 +191,12 @@ pub(super) fn losses_below(
     losses
 }
 
-fn field_losses(node: V<'_>, path: &str, fields: &[&str]) -> impl Iterator<Item = Entry> {
+/// The losses of the `fields` of the node at `path`.
+pub(super) fn field_losses(
+    node: V<'_>,
+    path: &str,
+    fields: &[&str],
+) -> impl Iterator<Item = Entry> {
     let range = span(node).map(|(start_offset, end_offset)| ByteRange {
         start_offset,
         end_offset,

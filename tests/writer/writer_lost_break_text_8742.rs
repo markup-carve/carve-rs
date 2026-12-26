@@ -91,8 +91,8 @@ fn entries_of_a_definition_list() -> Result<(), Error> {
         ),
         (
             json!([k, description(&json!([soft(), c])), term(&json!([a]))]),
-            ":: k\n:\n  \\*c*\n:: \\*a*\n",
-            vec!["/0/1", "/0/2"],
+            ":: k\n: \\*c*\n:: \\*a*\n",
+            vec!["/0/1/0/0"],
         ),
         (
             json!([k, b, description(&json!([soft()])), term(&json!([c])), b]),
@@ -149,8 +149,8 @@ fn entries_of_other_blocks() -> Result<(), Error> {
     for (entries, source, lost) in [
         (
             json!([k, quote, description(&json!([soft(), c])), b]),
-            ":: k\n: > \\*a*\n:\n  \\*c*\n: \\*b*\n",
-            vec!["/0/2"],
+            ":: k\n: > \\*a*\n: \\*c*\n: \\*b*\n",
+            vec!["/0/2/0/0"],
         ),
         (
             json!([lost_term, quote, b]),
