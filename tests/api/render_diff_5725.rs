@@ -198,7 +198,7 @@ $$`x`
   <p>Equation 1: Mass</p>
 </ins>
 <ul>
-  <li>See <del class="carve-diff">&lt;/#t&gt;</del><ins class="carve-diff">Equation 1</ins> <del class="carve-diff">old</del><ins class="carve-diff">new</ins></li>
+  <li>See <del class="carve-diff">&lt;/#t&gt;</del><ins class="carve-diff">Equation</ins> <del class="carve-diff">old</del><ins class="carve-diff">1 new</ins></li>
 </ul>"#
     );
 }

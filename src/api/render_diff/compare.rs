@@ -38,13 +38,44 @@ fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
     true
 }
 
+pub(super) fn is_text<T: JsonTree>(node: &T) -> bool {
+    node.field("type").and_then(T::string) == Some("text")
+}
+
+/// The nodes of a list, adjacent texts together: they are one text (C2-A-040).
+fn runs<T: JsonTree>(nodes: &[T]) -> impl Iterator<Item = &[T]> {
+    nodes.chunk_by(|a, b| is_text(a) && is_text(b))
+}
+
+fn run_text<T: JsonTree>(run: &[T]) -> impl Iterator<Item = &str> {
+    run.iter()
+        .filter_map(|node| node.field("value").and_then(T::string))
+}
+
+fn runs_equal<T: JsonTree + PartialEq>(a: &[T], b: &[T], compared: Compared) -> bool {
+    match (a, b) {
+        ([x], [y]) => compared_equal(x, y, compared),
+        ([x, ..], [y, ..]) => {
+            is_text(x)
+                && is_text(y)
+                && run_text(a)
+                    .flat_map(str::bytes)
+                    .eq(run_text(b).flat_map(str::bytes))
+        }
+        _ => false,
+    }
+}
+
 fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> bool {
     if let (Some(left), Some(right)) = (a.items(), b.items()) {
-        return left.len() == right.len()
-            && left
-                .iter()
-                .zip(right)
-                .all(|(x, y)| compared_equal(x, y, compared));
+        let (mut left, mut right) = (runs(left), runs(right));
+        loop {
+            match (left.next(), right.next()) {
+                (None, None) => return true,
+                (Some(x), Some(y)) if runs_equal(x, y, compared) => {}
+                _ => return false,
+            }
+        }
     }
     if let (Some(left), Some(right)) = (a.entries(), b.entries()) {
         let mut left = left.filter(|(key, _)| included(a, key, compared));
@@ -73,10 +104,18 @@ pub(super) fn authored_fingerprint<T: JsonTree>(node: &T) -> u64 {
 fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher) {
     if let Some(items) = node.items() {
         4u8.hash(hasher);
-        items.len().hash(hasher);
-        for item in items {
-            hash_authored(item, hasher);
+        for run in runs(items) {
+            8u8.hash(hasher);
+            match run {
+                [one] if !is_text(one) => hash_authored(one, hasher),
+                texts => {
+                    for byte in run_text(texts).flat_map(str::bytes) {
+                        hasher.write_u8(byte);
+                    }
+                }
+            }
         }
+        9u8.hash(hasher);
     } else if let Some(entries) = node.entries() {
         5u8.hash(hasher);
         for (key, value) in entries {
@@ -274,28 +313,27 @@ impl Diff<'_> {
         self.fragment(doc, node, source == Source::Deleted)
     }
 
-    /// `step` as a pair when it is anchored but `render` writes its two sides differently.
+    /// `step` as a pair when it is anchored but `render` writes its two sides differently. Under a profile a pair that
+    /// `render` writes the same is no change (C2-H-219).
     pub(super) fn settled<'s>(
         &self,
         step: Step<'s>,
         render: impl Fn(Source, &Value) -> Result<String, Error>,
     ) -> Result<Step<'s>, Error> {
-        let (Kind::Same, Some(old), Some(next)) = (step.kind, step.old, step.next) else {
+        let (Some(old), Some(next)) = (step.old, step.next) else {
             return Ok(step);
         };
-        let unchanged = !(results_differ(old, next) || self.changed.used_by(old, next))
+        if step.kind == Kind::Pair && self.next_hidden.is_none() {
+            return Ok(step);
+        }
+        let same = step.kind == Kind::Same;
+        let unchanged = same && !(results_differ(old, next) || self.changed.used_by(old, next))
             || same_rendered(
                 &number_notes(old, render(Source::LiveOld, old)?),
                 &number_notes(next, render(Source::Next, next)?),
             );
-        Ok(if unchanged {
-            step
-        } else {
-            Step {
-                kind: Kind::Pair,
-                ..step
-            }
-        })
+        let kind = if unchanged { Kind::Same } else { Kind::Pair };
+        Ok(Step { kind, ..step })
     }
 
     /// An anchored inline: reuse the after render that tests an anchored pair.

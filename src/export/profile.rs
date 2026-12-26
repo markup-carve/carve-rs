@@ -4,6 +4,7 @@
 use crate::api::{ByteRange, Entry};
 use crate::options::{Profile, UrlPolicy};
 use crate::tables::{PROFILES, ProfileRow};
+use crate::view::JsonTree;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -16,6 +17,11 @@ use super::list_table::list_table_rows;
 use super::notes::{live_notes, written_losses};
 use super::order::{Kind, Order, Reached};
 use super::places::Around;
+
+mod leaf;
+mod text;
+pub use leaf::View;
+pub use text::Xref;
 
 enum Step {
     /// Stays as it is, unvisited.
@@ -36,8 +42,18 @@ enum Step {
 #[derive(Clone, Copy)]
 enum Axis {
     Block,
-    Inline,
+    Inline(Place),
     Member,
+}
+
+/// Where an inline list stands.
+#[derive(Clone, Copy)]
+enum Place {
+    Paragraph,
+    /// Another leaf of its own, as a heading or a title.
+    Leaf,
+    /// In an inline node.
+    Nested,
 }
 
 struct Filter<'a> {
@@ -60,11 +76,16 @@ struct Filter<'a> {
     notes: Vec<(String, Vec<String>)>,
     /// The index in `notes` of the definition being filtered.
     owner: Option<usize>,
-    /// Leaves inline lists alone: only blocks are degraded.
-    blocks_only: bool,
+    /// Set for the tree that `render_diff` compares.
+    view: Option<View<'a>>,
+    /// Inside a link that writes its anchor.
+    in_link: bool,
+    /// The inline nodes that text stands for in the view.
+    lost: Vec<Value>,
 }
 
 /// The degraded text of inline nodes (C2-H-165).
+#[derive(Clone, Copy)]
 pub(crate) struct Text<'a> {
     pub xrefs: &'a HashMap<String, String>,
     pub smart: bool,
@@ -82,6 +103,8 @@ pub struct Applied {
     pub(super) losses: Vec<Reached>,
     pub live_notes: Option<HashSet<String>>,
     pub origins: Origins,
+    /// The inline nodes that text stands for in a view.
+    pub lost: Vec<Value>,
 }
 
 /// The source index of each item of a list the pass changed, by the list's
@@ -92,9 +115,9 @@ pub type Origins = HashMap<*const Vec<Value>, Vec<usize>>;
 /// What the pass degrades a tree for.
 #[derive(Clone, Copy)]
 #[non_exhaustive]
-pub enum Scope {
-    /// The render, which degrades the inline lists itself.
-    Blocks,
+pub enum Scope<'a> {
+    /// The form in which the HTML render writes the tree, for `render_diff`.
+    View(View<'a>),
     Export(Target),
 }
 
@@ -105,17 +128,18 @@ pub fn apply(
     profile: Profile,
     text: Text<'_>,
     url_policy: &UrlPolicy,
-    scope: Scope,
+    scope: Scope<'_>,
 ) -> Applied {
     let none = || Applied {
         losses: Vec::new(),
         live_notes: None,
         origins: Origins::new(),
+        lost: Vec::new(),
     };
     if profile == Profile::Full {
         return none();
     }
-    let Some(row) = PROFILES.iter().find(|row| row.name == profile.as_str()) else {
+    let Some(row) = row_of(profile) else {
         return none();
     };
     let mut filter = Filter {
@@ -125,7 +149,7 @@ pub fn apply(
         losses: Vec::new(),
         origins: Origins::new(),
         target: match scope {
-            Scope::Blocks => Target::Markdown,
+            Scope::View(_) => Target::Markdown,
             Scope::Export(target) => target,
         },
         kinds: Vec::new(),
@@ -134,7 +158,12 @@ pub fn apply(
         live: HashSet::new(),
         notes: Vec::new(),
         owner: None,
-        blocks_only: matches!(scope, Scope::Blocks),
+        view: match scope {
+            Scope::View(view) => Some(view),
+            Scope::Export(_) => None,
+        },
+        in_link: false,
+        lost: Vec::new(),
     };
     filter.node(document, 0);
     let keys = filter.notes.iter().map(|(key, _)| key.clone()).collect();
@@ -143,35 +172,38 @@ pub fn apply(
         losses: written_losses(filter.losses, keys, &live),
         live_notes: Some(live),
         origins: filter.origins,
+        lost: filter.lost,
     }
 }
 
 /// Whether `profile` admits the block type `kind`, for a definition that stays in the filtered tree.
 pub fn admits_block(profile: Profile, kind: &str) -> bool {
-    PROFILES
-        .iter()
-        .find(|row| row.name == profile.as_str())
-        .is_none_or(|row| {
-            !row.denied_block.contains(&kind)
-                && row.allowed_block.is_none_or(|names| names.contains(&kind))
-        })
+    row_of(profile).is_none_or(|row| row_admits(row, kind, true))
 }
 
 /// Whether `profile` admits the inline type `kind` (C2-H-163).
 pub fn admits_inline(profile: Profile, kind: &str) -> bool {
-    PROFILES
-        .iter()
-        .find(|row| row.name == profile.as_str())
-        .is_none_or(|row| {
-            !row.denied_inline.contains(&kind)
-                && row.allowed_inline.is_none_or(|names| names.contains(&kind))
-        })
+    row_of(profile).is_none_or(|row| row_admits(row, kind, false))
 }
 
-pub fn comment_denied_link(node: &Value, policy: &UrlPolicy) -> bool {
-    ty(node) == "link"
-        && !(node.get("key").is_some() && node.get("href").is_none())
-        && !crate::html::url::allowed(sv(node, "href").unwrap_or(""), policy)
+fn row_of(profile: Profile) -> Option<&'static ProfileRow> {
+    PROFILES.iter().find(|row| row.name == profile.as_str())
+}
+
+fn row_admits(row: &ProfileRow, kind: &str, block: bool) -> bool {
+    let (denied, allowed) = if block {
+        (row.denied_block, row.allowed_block)
+    } else {
+        (row.denied_inline, row.allowed_inline)
+    };
+    !denied.contains(&kind) && allowed.is_none_or(|names| names.contains(&kind))
+}
+
+pub fn comment_denied_link<T: JsonTree>(node: &T, policy: &UrlPolicy) -> bool {
+    let text = |key| node.field(key).and_then(T::string);
+    text("type") == Some("link")
+        && !(node.field("key").is_some() && node.field("href").is_none())
+        && !crate::html::url::allowed(text("href").unwrap_or(""), policy)
 }
 
 impl Filter<'_> {
@@ -238,8 +270,8 @@ impl Filter<'_> {
 
     /// Filters a list in place; it is rebuilt only when a node leaves or degrades.
     fn nodes(&mut self, items: &mut Vec<Value>, depth: usize, axis: Axis) {
-        if self.blocks_only && matches!(axis, Axis::Inline) {
-            return;
+        if let Axis::Inline(place) = axis {
+            self.leaf(items, place);
         }
         let block = matches!(axis, Axis::Block);
         let mut replaced: Vec<(usize, Vec<Value>)> = Vec::new();
@@ -255,7 +287,10 @@ impl Filter<'_> {
             match step {
                 Step::Keep => {}
                 Step::Drop => replaced.push((index, Vec::new())),
-                Step::Walk => self.walk(node, parent, depth),
+                Step::Walk => match self.view {
+                    Some(view) => self.walk_view(node, parent, depth, view),
+                    None => self.walk(node, parent, depth),
+                },
                 Step::Note => self.note_body(node, depth),
                 Step::Flag => self.report(node, block, depth),
                 Step::Report => {
@@ -264,19 +299,18 @@ impl Filter<'_> {
                 }
                 Step::Degrade => {
                     self.report(node, block, depth);
-                    let degraded = if block {
-                        self.degraded_blocks(node)
-                    } else {
-                        self.degraded_inline(node).into_iter().collect()
-                    };
-                    replaced.push((index, degraded));
+                    replaced.push((index, self.degraded(node, block)));
                 }
             }
             self.path.truncate(len);
         }
-        if replaced.is_empty() {
-            return;
+        if !replaced.is_empty() {
+            self.replace(items, replaced, block);
         }
+    }
+
+    fn replace(&mut self, items: &mut Vec<Value>, replaced: Vec<(usize, Vec<Value>)>, block: bool) {
+        let view = self.view.is_some() && !block;
         let mut out = Vec::with_capacity(items.len());
         let mut origin = Vec::with_capacity(items.len());
         let mut changes = replaced.into_iter().peekable();
@@ -284,10 +318,16 @@ impl Filter<'_> {
             if let Some((_, nodes)) = changes.next_if(|(at, _)| *at == index) {
                 origin.extend(std::iter::repeat_n(index, nodes.len()));
                 out.extend(nodes);
+                if view {
+                    self.lost.push(node);
+                }
             } else {
                 origin.push(index);
                 out.push(node);
             }
+        }
+        if view && out.is_empty() {
+            out.push(leaf::nothing());
         }
         *items = out;
         self.origins.insert(std::ptr::from_ref(items), origin);
@@ -300,12 +340,15 @@ impl Filter<'_> {
         }
         let outside = self.outside_kind(node, kind, matches!(axis, Axis::Block), depth);
         if is_unwritten(kind) {
+            // The diff renders definitions as they are, and notes from the whole trees.
+            if self.view.is_some() {
+                return Step::Keep;
+            }
             return match (outside, kind) {
                 (false, _) => Step::Note,
                 (true, "abbreviation_def") => Step::Drop,
-                (true, "comment") => Step::Flag,
                 // The links of an export that name a definition still read its title.
-                (true, "link_reference_definition") if !self.blocks_only => Step::Flag,
+                (true, "comment" | "link_reference_definition") => Step::Flag,
                 (true, _) => Step::Report,
             };
         }
@@ -318,11 +361,13 @@ impl Filter<'_> {
                 self.reference(node);
                 Step::Keep
             }
-            // A denied link under `comment` is written as text, so nothing inside it degrades.
+            // A denied link under `comment` is written as text, so nothing inside it degrades. In a view it is text by now,
+            // but for one in link text, which writes its children.
             "link"
-                if self
-                    .denied
-                    .is_some_and(|policy| comment_denied_link(node, policy)) =>
+                if self.view.is_none()
+                    && self
+                        .denied
+                        .is_some_and(|policy| comment_denied_link(node, policy)) =>
             {
                 Step::Keep
             }
@@ -359,13 +404,7 @@ impl Filter<'_> {
     fn outside_kind(&self, node: &Value, kind: &str, block: bool, depth: usize) -> bool {
         let container = is_container_kind(kind);
         let kind = profile_kind(node, kind, block);
-        let (denied, allowed) = if block {
-            (self.row.denied_block, self.row.allowed_block)
-        } else {
-            (self.row.denied_inline, self.row.allowed_inline)
-        };
-        denied.contains(&kind)
-            || allowed.is_some_and(|names| !names.contains(&kind))
+        !row_admits(self.row, kind, block)
             || self
                 .row
                 .max_nesting
@@ -374,24 +413,14 @@ impl Filter<'_> {
 
     fn report(&mut self, node: &Value, block: bool, depth: usize) {
         let kind = profile_type(node, block);
-        let allowed = if block {
-            self.row.allowed_block
-        } else {
-            self.row.allowed_inline
-        };
-        let denied = if block {
-            self.row.denied_block
-        } else {
-            self.row.denied_inline
-        };
-        let message = if denied.contains(&kind) || allowed.is_some_and(|a| !a.contains(&kind)) {
+        let message = if row_admits(self.row, kind, block) {
             format!(
-                "Degraded a construct the profile \"{}\" does not allow: {kind}.",
+                "Degraded {kind} because it exceeds the nesting limit of profile \"{}\" at depth {depth}.",
                 self.row.name
             )
         } else {
             format!(
-                "Degraded {kind} because it exceeds the nesting limit of profile \"{}\" at depth {depth}.",
+                "Degraded a construct the profile \"{}\" does not allow: {kind}.",
                 self.row.name
             )
         };
@@ -418,9 +447,25 @@ impl Filter<'_> {
         self.losses.push((self.owner, Reached { entry, order }));
     }
 
-    fn degraded_inline(&self, node: &Value) -> Option<Value> {
-        let text = self.text.inline_text(node, false);
-        (!text.is_empty()).then(|| json!({ "type": "text", "value": text }))
+    fn degraded(&self, node: &Value, block: bool) -> Vec<Value> {
+        if block {
+            return self.degraded_blocks(node);
+        }
+        if let Some(view) = self.view {
+            let parts = self.text.parts(node, view.label);
+            return parts.into_iter().map(leaf::part).collect();
+        }
+        let text = self.text.inlines(std::slice::from_ref(node), false);
+        if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![leaf::part(text::Part::Text(text))]
+        }
+    }
+
+    fn block_inlines<T: JsonTree>(&self, nodes: &[T]) -> String {
+        self.text
+            .text(nodes, true, self.view.map(|view| view.label))
     }
 
     fn degraded_blocks(&self, node: &Value) -> Vec<Value> {
@@ -442,7 +487,7 @@ impl Filter<'_> {
                         .unwrap_or(1)
                         + usize::from(self.text.heading_shift)
                 ),
-                self.text.inlines(children(node), true)
+                self.block_inlines(children(node))
             ),
             // A quote or list item whose blocks leave no text leaves none either.
             "block_quote" => {
@@ -466,10 +511,10 @@ impl Filter<'_> {
                 .trim_end_matches('\n')
                 .into(),
             "paragraph" | "cell_paragraph" | "line" | "definition_term" | "leaf_extension" => {
-                self.text.inlines(children(node), true)
+                self.block_inlines(children(node))
             }
             "div" | "admonition" | "directive" => {
-                let title = self.text.inlines(list(node, "title"), true);
+                let title = self.block_inlines(list(node, "title"));
                 [title, self.block_text(children(node))]
                     .into_iter()
                     .filter(|text| !text.is_empty())
@@ -537,108 +582,10 @@ impl Filter<'_> {
         nodes
             .iter()
             .flat_map(|node| self.degraded_blocks(node))
-            .map(|paragraph| self.text.inlines(children(&paragraph), true))
+            .map(|paragraph| self.block_inlines(children(&paragraph)))
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join(" ")
-    }
-}
-
-impl Text<'_> {
-    fn inline_text(&self, node: &Value, block: bool) -> String {
-        // C2-H-165: inside a block degraded as a whole a note reference takes its C2-H-143 text, which is empty.
-        if block && matches!(ty(node), "footnote_ref" | "inline_footnote") {
-            return String::new();
-        }
-        if let Some(text) = inline_leaf(node).or_else(|| self.inline_named(node)) {
-            return text;
-        }
-        if ty(node) == "ruby" {
-            return self.ruby_text(node, block);
-        }
-        if ty(node) == "inline_extension" && sv(node, "name").is_some_and(|name| name.contains('.'))
-        {
-            return self.inlines(
-                node.get("fallback")
-                    .and_then(Value::as_array)
-                    .map_or_else(|| children(node), Vec::as_slice),
-                block,
-            );
-        }
-        self.inlines(children(node), block)
-    }
-
-    fn inline_named(&self, node: &Value) -> Option<String> {
-        match ty(node) {
-            "smart_punctuation" => Some(if self.smart {
-                let glyph = sv(node, "glyph")
-                    .or_else(|| sv(node, "source"))
-                    .unwrap_or("");
-                sv(node, "kind")
-                    .and_then(crate::ast::SmartPunctuationKind::from_name)
-                    .map_or(glyph, |kind| {
-                        crate::resolve::plain::quote_glyph(kind, glyph, self.quotes)
-                    })
-                    .into()
-            } else {
-                sv(node, "source").unwrap_or("").into()
-            }),
-            "symbol" => Some(format!(":{}:", sv(node, "name").unwrap_or(""))),
-            "xref" => Some(
-                sv(node, "href")
-                    .and_then(|href| self.xrefs.get(href.trim_start_matches('#')))
-                    .cloned()
-                    .unwrap_or_else(|| format!("</#{}>", sv(node, "key").unwrap_or(""))),
-            ),
-            "mention" => Some(format!("@{}", sv(node, "target").unwrap_or(""))),
-            "tag" => Some(format!("#{}", sv(node, "name").unwrap_or(""))),
-            "footnote_ref" => Some(format!("[^{}]", sv(node, "key").unwrap_or(""))),
-            "caption_number" => Some(
-                node.get("n")
-                    .and_then(Value::as_u64)
-                    .map_or_else(|| "#".into(), |number| number.to_string()),
-            ),
-            "abbreviation" => Some(sv(node, "key").unwrap_or("").into()),
-            _ => None,
-        }
-    }
-
-    pub(super) fn inlines(&self, nodes: &[Value], block: bool) -> String {
-        nodes
-            .iter()
-            .map(|node| self.inline_text(node, block))
-            .collect()
-    }
-
-    fn ruby_text(&self, node: &Value, block: bool) -> String {
-        let mut out = String::new();
-        for pair in list(node, "pairs") {
-            out.push_str(&self.inlines(list(pair, "base"), block));
-            out.push('(');
-            out.push_str(&self.inlines(list(pair, "annotation"), block));
-            out.push(')');
-        }
-        out
-    }
-}
-
-fn inline_leaf(node: &Value) -> Option<String> {
-    match ty(node) {
-        "image" => Some(format!("[img: {}]", sv(node, "alt").unwrap_or(""))),
-        "comment" | "critic_comment" => Some(String::new()),
-        "text" | "literal_inline" | "code" | "math" | "raw_inline" => {
-            Some(sv(node, "value").unwrap_or("").into())
-        }
-        "autolink" => Some(
-            sv(node, "text")
-                .or_else(|| sv(node, "href"))
-                .unwrap_or("")
-                .into(),
-        ),
-        "citation_group" => Some(sv(node, "raw").unwrap_or("").into()),
-        "non_breaking_space" => Some("\u{a0}".into()),
-        "soft_break" | "hard_break" => Some(" ".into()),
-        _ => None,
     }
 }
 
@@ -665,11 +612,15 @@ impl Parent {
         let container = is_container_kind(kind);
         Self {
             children: match kind {
-                "paragraph" | "cell_paragraph" | "heading" | "definition_term" | "line"
-                | "caption_number" | "emphasis" | "strong" | "underline" | "strike"
-                | "highlight" | "insert" | "delete" | "subscript" | "superscript"
-                | "small_caps" | "span" | "link" | "ruby_pair" | "inline_footnote"
-                | "inline_extension" => Axis::Inline,
+                "paragraph" => Axis::Inline(Place::Paragraph),
+                "cell_paragraph" | "heading" | "definition_term" | "line" => {
+                    Axis::Inline(Place::Leaf)
+                }
+                "caption_number" | "emphasis" | "strong" | "underline" | "strike" | "highlight"
+                | "insert" | "delete" | "subscript" | "superscript" | "small_caps" | "span"
+                | "link" | "ruby_pair" | "inline_footnote" | "inline_extension" => {
+                    Axis::Inline(Place::Nested)
+                }
                 "table" | "table_group" | "table_row" => Axis::Member,
                 _ => Axis::Block,
             },
@@ -693,7 +644,7 @@ impl Parent {
         if items.first().is_some_and(|node| is_block_type(ty(node))) {
             Axis::Block
         } else {
-            Axis::Inline
+            Axis::Inline(Place::Leaf)
         }
     }
 }

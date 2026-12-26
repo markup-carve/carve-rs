@@ -56,6 +56,10 @@ impl Diff<'_> {
                 &self.fragment(self.next, next, false)?,
             )),
             (Kind::Same, Some(old), Some(next)) => self.same_block(old, next),
+            // C2-H-219: a pair that the profile writes the same is no change.
+            (Kind::Pair, Some(old), Some(next)) if self.next_hidden.is_some() => {
+                self.same_block(old, next)
+            }
             (Kind::Pair, Some(old), Some(next)) => {
                 let after = self.fragment(self.next, next, false)?;
                 self.paired_block(old, next, &after)

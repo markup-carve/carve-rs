@@ -9,7 +9,7 @@ use crate::ast::{Document, Node, owned};
 use crate::hash::AddrMap;
 use crate::options::RenderOptions;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
@@ -41,6 +41,7 @@ pub(crate) struct Facts {
 thread_local! {
     static FACTS: RefCell<Option<Rc<Facts>>> = const { RefCell::new(None) };
     static INTERNAL_POSITIONS: Cell<bool> = const { Cell::new(false) };
+    static PROFILED: RefCell<Option<Rc<HashSet<String>>>> = const { RefCell::new(None) };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -321,6 +322,11 @@ impl Facts {
         f()
     }
 
+    /// The ids of the headings.
+    pub(crate) fn heading_ids(&self) -> impl Iterator<Item = &String> {
+        self.heading_ids.iter()
+    }
+
     /// The id a cross-reference key names, the key NFC-folded.
     pub(super) fn target(&self, key: &str) -> Option<&str> {
         self.targets.get(key).map(String::as_str)
@@ -344,12 +350,25 @@ impl Facts {
     }
 }
 
+/// Runs `f` for trees that are already in the form their profile writes, so no render degrades them again. `hidden`
+/// holds the ids of the headings the profile degraded.
+pub(crate) fn profiled_scope<T>(hidden: Option<&Rc<HashSet<String>>>, f: impl FnOnce() -> T) -> T {
+    let _restore = crate::scoped::replace(&PROFILED, hidden.cloned());
+    f()
+}
+
+/// The degraded headings of the tree in scope, `None` where its render runs the profile.
+pub(crate) fn profiled() -> Option<Rc<HashSet<String>>> {
+    PROFILED.with(|cell| cell.borrow().clone())
+}
+
 /// Runs a host callback outside the facts in scope, so a render it starts resolves its own tree.
 pub(crate) fn suspended<T>(f: impl FnOnce() -> T) -> T {
-    if FACTS.with(|cell| cell.borrow().is_none()) && !INTERNAL_POSITIONS.with(Cell::get) {
+    if !in_scope() {
         return f();
     }
     let _restore = crate::scoped::replace(&FACTS, None);
+    let _profiled = crate::scoped::replace(&PROFILED, None);
     let _internal = crate::scoped::set(&INTERNAL_POSITIONS, false);
     f()
 }
@@ -403,7 +422,7 @@ fn clear_node_position(node: &mut Node<'_>, depth: usize) {
 
 /// Whether this thread holds the state of a fragment render.
 pub(crate) fn in_scope() -> bool {
-    current().is_some() || INTERNAL_POSITIONS.get()
+    current().is_some() || INTERNAL_POSITIONS.get() || profiled().is_some()
 }
 
 /// The facts in scope.

@@ -264,6 +264,27 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 }
 
+/// The row whose nodes a render degrades, and whether it degrades headings. The tree of a diff fragment is in the form
+/// of its profile already.
+pub(super) fn active(opts: &crate::options::RenderOptions) -> (Option<&'static ProfileRow>, bool) {
+    if crate::resolve::fragment::profiled().is_some() {
+        return (None, false);
+    }
+    let row = crate::tables::PROFILES
+        .iter()
+        .find(|p| p.name == opts.profile.as_str());
+    let hides_headings = row.is_some_and(|row| !allows(row, "heading", true));
+    // A row that restricts nothing answers every check as no row does.
+    let row = row.filter(|row| {
+        !row.denied_block.is_empty()
+            || !row.denied_inline.is_empty()
+            || row.allowed_block.is_some()
+            || row.allowed_inline.is_some()
+            || row.max_nesting.is_some()
+    });
+    (row, hides_headings)
+}
+
 pub(super) fn profile_container(n: &Node) -> bool {
     matches!(
         n,
