@@ -1,11 +1,7 @@
 //! Private Markdown export blocks more stage.
 
-use super::{
-    BlockRun, Content, Converted, Converting, Error, Exporter, HashMap, HashSet, LazyLock, NodeId,
-    R, Re, Regex, Source, State, Value, blocks, captioned, children, clean, escape_html,
-    escape_text, fence, fence_info, flag, footnote_definitions, gfm_heading_text, hit, inlines,
-    int, list, list_table_rows, single_line, slot, sv, trim_end_line, trim_line, ty, write_block,
-};
+#[allow(clippy::wildcard_imports)]
+use super::*;
 
 pub(super) fn code_block<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     let content = clean(sv(node, "value").unwrap_or(""));

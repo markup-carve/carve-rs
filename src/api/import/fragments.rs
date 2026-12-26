@@ -117,15 +117,15 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     for node in &*resolved.children {
         collect_headings(node, &mut aliases, 0);
     }
-    let results = LazyCell::new(|| resolved_value(&resolved));
+    let results = stamp.then(|| resolved_value(&resolved));
     let diagnostics = if sites.links.is_empty() {
         Vec::new()
     } else {
         rewrite_resolved(host, value, &tree, sites.links, aliases, || {
-            of_tree(&results)
+            of_tree(&resolved)
         })
     };
-    if stamp {
+    if let Some(results) = results {
         keep_results(value, &results, 0);
     }
     diagnostics

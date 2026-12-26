@@ -1,8 +1,8 @@
 //! The Carve id of each heading by the anchor GitHub gives it (carve#8811).
 
 use crate::api::hub::character_reference;
+use crate::ast::{Document, Footnote, FootnoteRef, Node};
 use crate::gfm_anchors::{Anchors, anchor, composed};
-use crate::import::value::Value;
 use std::collections::HashMap;
 
 /// A heading in the order GitHub numbers them; one in raw HTML has no Carve id and still takes its number.
@@ -28,9 +28,11 @@ pub(super) fn number(headings: impl IntoIterator<Item = Numbered>) -> HashMap<St
 }
 
 /// The anchors of a resolved tree. GitHub writes the notes behind the body, in the order of their first use.
-pub(super) fn of_tree(resolved: &Value) -> HashMap<String, String> {
+pub(super) fn of_tree(resolved: &Document<'_>) -> HashMap<String, String> {
     let mut reader = Reader::default();
-    reader.read(resolved, 0);
+    for node in &*resolved.children {
+        reader.node(node, 0);
+    }
     let mut headings = reader.found;
     let Notes {
         mut found,
@@ -50,7 +52,7 @@ struct Notes {
     /// The headings of each note by its key.
     found: Vec<(String, Vec<Numbered>)>,
     /// The number the resolve gave each note, which counts them by first use.
-    numbers: HashMap<String, u64>,
+    numbers: HashMap<String, i64>,
     /// Whether a note refers to another: the tree no longer says where GitHub counts that one.
     chained: bool,
 }
@@ -66,31 +68,30 @@ struct Reader {
 }
 
 impl Reader {
-    fn read(&mut self, node: &Value, depth: usize) {
+    fn read(&mut self, node: &Node<'_>, depth: usize) {
+        node.for_each_child(&mut |child| self.node(child, depth + 1));
+    }
+
+    fn node(&mut self, node: &Node<'_>, depth: usize) {
         if depth > crate::resolve::WALK_CAP + 16 {
             return;
         }
-        for child in children(node) {
-            self.node(child, depth + 1);
-        }
-    }
-
-    fn node(&mut self, node: &Value, depth: usize) {
-        match field(node, "type") {
-            "heading" => {
-                self.start(heading_id(node));
+        match node {
+            Node::Heading(heading) => {
+                let id = heading.attrs.and_then(|attrs| attrs.id);
+                self.start(id.or(heading.generated_id).map(str::to_owned));
                 self.read(node, depth);
                 self.open = false;
             }
-            "raw_block" | "raw_inline" if field(node, "format") == "html" => {
-                self.html(field(node, "value"));
+            Node::RawBlock(raw) if raw.format == "html" => self.html(raw.value),
+            Node::RawInline(raw) if raw.format == "html" => self.html(raw.value),
+            Node::Footnote(note) => self.note(note, depth),
+            Node::FootnoteRef(reference) => self.reference(reference),
+            Node::Image(_) | Node::InlineFootnote(_) => {}
+            _ => {
+                self.push(own_text(node));
+                self.read(node, depth);
             }
-            "footnote" => self.note(node, depth),
-            "footnote_ref" => self.reference(node),
-            "image" | "soft_break" | "hard_break" | "inline_footnote" | "raw_block"
-            | "raw_inline" => {}
-            _ if node.get("children").is_some() => self.read(node, depth),
-            _ => self.push(own_text(node)),
         }
     }
 
@@ -116,25 +117,25 @@ impl Reader {
         }
     }
 
-    fn note(&mut self, node: &Value, depth: usize) {
+    fn note(&mut self, note: &Footnote<'_>, depth: usize) {
         let mut inner = Self {
             in_note: true,
             notes: std::mem::take(&mut self.notes),
             ..Self::default()
         };
-        inner.read(node, depth);
+        for child in &*note.children {
+            inner.node(child, depth + 1);
+        }
         self.notes = inner.notes;
         if !inner.found.is_empty() {
-            let key = field(node, "key").to_owned();
-            self.notes.found.push((key, inner.found));
+            self.notes.found.push((note.key.to_owned(), inner.found));
         }
     }
 
-    fn reference(&mut self, node: &Value) {
+    fn reference(&mut self, reference: &FootnoteRef<'_>) {
         self.notes.chained |= self.in_note;
-        if let Some(number) = node.get("number").and_then(Value::as_u64) {
-            let key = field(node, "key").to_owned();
-            self.notes.numbers.insert(key, number);
+        if let Some(number) = reference.number {
+            self.notes.numbers.insert(reference.key.to_owned(), number);
         }
     }
 
@@ -176,34 +177,21 @@ impl Reader {
     }
 }
 
-fn field<'v>(node: &'v Value, name: &str) -> &'v str {
-    node.get(name).and_then(Value::as_str).unwrap_or("")
-}
-
-fn own_text(node: &Value) -> &str {
-    let name = match field(node, "type") {
-        "symbol" | "tag" => "name",
-        "mention" => "target",
-        "abbreviation" => "key",
-        "autolink" if node.get("text").is_none() => "href",
-        "autolink" => "text",
-        _ => "value",
-    };
-    field(node, name)
-}
-
-fn children(node: &Value) -> &[Value] {
-    node.get("children")
-        .and_then(Value::as_array)
-        .map_or(&[], |items| items)
-}
-
-fn heading_id(node: &Value) -> Option<String> {
-    node.get("attrs")
-        .and_then(|attrs| attrs.get("id"))
-        .or_else(|| node.get("generatedId"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
+/// The text of a node without children; empty for any other.
+fn own_text<'a>(node: &Node<'a>) -> &'a str {
+    match node {
+        Node::Text(n) => n.value,
+        Node::Code(n) => n.value,
+        Node::CodeBlock(n) => n.value,
+        Node::Math(n) => n.value,
+        Node::LiteralInline(n) => n.value,
+        Node::Symbol(n) => n.name,
+        Node::Tag(n) => n.name,
+        Node::Mention(n) => n.target,
+        Node::Abbreviation(n) => n.key,
+        Node::Autolink(n) => n.text.unwrap_or(n.href),
+        _ => "",
+    }
 }
 
 fn holds_heading_tag(html: &str) -> bool {
