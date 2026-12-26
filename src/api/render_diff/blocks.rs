@@ -1,11 +1,29 @@
 //! Diffed blocks, tables, and captions in render layout.
 
+use super::items::fixed;
 use super::{
-    Diff, Error, Kind, Source, Step, Value, align, block_marker, captioned_quote, children,
-    compare, compatible, inert, kind, mark_cell, mark_row, quote_body, replace_text_element,
-    results_differ, with_inside,
+    Diff, Error, Kind, OPEN_DEL, OPEN_INS, Source, Step, Value, align, block_marker,
+    captioned_quote, children, compare, compatible, inert, kind, mark_cell, mark_row, quote_body,
+    replace_text_element, results_differ, with_inside,
 };
 use serde_json::json;
+use std::ops::Range;
+use std::sync::LazyLock;
+
+static TABLE_CAPTION: LazyLock<regex::Regex> =
+    LazyLock::new(|| fixed(r"(?s)<caption[^>]*>.*?</caption>"));
+
+/// The caption of the outermost figure or table. The body before the caption of a figure can hold captions of its own,
+/// and raw HTML in it a tag of the same name.
+fn own_caption(html: &str, table: bool) -> Option<Range<usize>> {
+    const CLOSE: &str = "</figcaption>";
+    if table {
+        return TABLE_CAPTION.find(html).map(|found| found.range());
+    }
+    let start = html.rfind("\n  <figcaption")? + 3;
+    let end = html.rfind(CLOSE)? + CLOSE.len();
+    (start < end).then_some(start..end)
+}
 
 impl Diff<'_> {
     /// The blocks of a container, aligned and written without section wrappers.
@@ -38,6 +56,10 @@ impl Diff<'_> {
                 &self.fragment(self.next, next, false)?,
             )),
             (Kind::Same, Some(old), Some(next)) => self.same_block(old, next),
+            // C2-H-219: a pair that the profile writes the same is no change.
+            (Kind::Pair, Some(old), Some(next)) if self.next_hidden.is_some() => {
+                self.same_block(old, next)
+            }
             (Kind::Pair, Some(old), Some(next)) => {
                 let after = self.fragment(self.next, next, false)?;
                 self.paired_block(old, next, &after)
@@ -124,21 +146,39 @@ impl Diff<'_> {
         ))
     }
 
+    /// The marked text of two containers that hold one paragraph each, `None` where those are compared as blocks: a
+    /// caption stands outside the text, and so do changed attributes, which no mark in the text would show.
+    pub(super) fn lone_text(&self, a: &[Value], b: &[Value]) -> Result<Option<String>, Error> {
+        let ([old], [next]) = (a, b) else {
+            return Ok(None);
+        };
+        let has = |key: &str| old.get(key).is_some() || next.get(key).is_some();
+        // An image or equation alone writes no element that would hold the attributes.
+        let bare = has("role") && (has("attrs") || has("lang"));
+        if kind(old) != "paragraph" || kind(next) != "paragraph" || has("caption") || bare {
+            return Ok(None);
+        }
+        let text = self.inlines(children(old), children(next))?;
+        let same = ["attrs", "lang"]
+            .iter()
+            .all(|key| old.get(key) == next.get(key));
+        Ok(Some(text).filter(|text| same || text.contains(OPEN_INS) || text.contains(OPEN_DEL)))
+    }
+
     fn paired_quote(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
         let old_children = children(a);
         let next_children = children(b);
-        if old_children.len() == 1
-            && next_children.len() == 1
-            && kind(&old_children[0]) == "paragraph"
-            && kind(&next_children[0]) == "paragraph"
-            && !self
-                .fragment(self.next, &next_children[0], false)?
-                .is_empty()
-        {
-            let mut html = replace_text_element(
-                after,
-                &self.inlines(children(&old_children[0]), children(&next_children[0]))?,
-            );
+        let written = match next_children {
+            [only] => !self.fragment(self.next, only, false)?.is_empty(),
+            _ => false,
+        };
+        let text = if written {
+            self.lone_text(old_children, next_children)?
+        } else {
+            None
+        };
+        if let Some(text) = text {
+            let mut html = replace_text_element(after, &text);
             if after.starts_with("<figure") {
                 html = captioned_quote(&html);
             }
@@ -335,21 +375,18 @@ impl Diff<'_> {
         else {
             return Ok(html.to_string());
         };
-        let re =
-            regex::Regex::new(r"(?s)<(?:caption|figcaption)[^>]*>.*?</(?:caption|figcaption)>")
-                .expect("fixed caption regex");
-        let Some(found) = re.find(html) else {
+        let Some(found) = own_caption(html, kind(b) == "table") else {
             return Ok(html.to_string());
         };
         let marked = with_inside(
-            found.as_str(),
+            &html[found.clone()],
             &self.inlines(children(old_para), children(next_para))?,
         );
         Ok(format!(
             "{}{}{}",
-            &html[..found.start()],
+            &html[..found.start],
             marked,
-            &html[found.end()..]
+            &html[found.end..]
         ))
     }
 }

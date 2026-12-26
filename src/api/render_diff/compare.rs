@@ -3,6 +3,7 @@
 
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
 use crate::view::JsonTree;
+use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
@@ -38,13 +39,69 @@ fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
     true
 }
 
+pub(super) fn is_text<T: JsonTree>(node: &T) -> bool {
+    node.field("type").and_then(T::string) == Some("text")
+}
+
+/// The nodes of a list, adjacent texts together: they are one text (C2-A-040).
+fn runs<T: JsonTree>(nodes: &[T]) -> impl Iterator<Item = &[T]> {
+    nodes.chunk_by(|a, b| is_text(a) && is_text(b))
+}
+
+fn run_text<T: JsonTree>(run: &[T]) -> impl Iterator<Item = &str> {
+    run.iter()
+        .filter_map(|node| node.field("value").and_then(T::string))
+}
+
+fn runs_equal<T: JsonTree + PartialEq>(a: &[T], b: &[T], compared: Compared) -> bool {
+    match (a, b) {
+        ([x], [y]) => compared_equal(x, y, compared),
+        ([x, ..], [y, ..]) => {
+            is_text(x)
+                && is_text(y)
+                && run_text(a)
+                    .flat_map(str::bytes)
+                    .eq(run_text(b).flat_map(str::bytes))
+        }
+        _ => false,
+    }
+}
+
+/// Whether two texts stand side by side at `at`, or directly before or behind it.
+fn joined_at<T: JsonTree>(nodes: &[T], at: usize) -> bool {
+    let near = &nodes[at.saturating_sub(1).min(nodes.len())..(at + 2).min(nodes.len())];
+    near.windows(2).any(|pair| pair.iter().all(is_text))
+}
+
+fn lists_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Compared) -> bool {
+    let same = left
+        .iter()
+        .zip(right)
+        .take_while(|(x, y)| compared_equal(*x, *y, compared))
+        .count();
+    if same == left.len() && same == right.len() {
+        return true;
+    }
+    // Up to here the runs of both lists end at the same places, so only the run at the difference can still be equal.
+    if !joined_at(left, same) && !joined_at(right, same) {
+        return false;
+    }
+    // Nodes before that run are not compared again, which would double the work at each level of nesting.
+    let texts = left[..same].iter().rev().take_while(|node| is_text(*node));
+    let start = same - texts.count();
+    let (mut left, mut right) = (runs(&left[start..]), runs(&right[start..]));
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) if runs_equal(x, y, compared) => {}
+            _ => return false,
+        }
+    }
+}
+
 fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> bool {
     if let (Some(left), Some(right)) = (a.items(), b.items()) {
-        return left.len() == right.len()
-            && left
-                .iter()
-                .zip(right)
-                .all(|(x, y)| compared_equal(x, y, compared));
+        return lists_equal(left, right, compared);
     }
     if let (Some(left), Some(right)) = (a.entries(), b.entries()) {
         let mut left = left.filter(|(key, _)| included(a, key, compared));
@@ -61,10 +118,31 @@ fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> 
     a == b
 }
 
-pub(super) struct Authored<'a>(pub(super) &'a Value);
+/// A node as a key of the alignment, which compares it with many others: from its second difference on, by fingerprint.
+pub(super) struct Authored<'a, T> {
+    node: &'a T,
+    differed: Cell<bool>,
+    fingerprint: OnceCell<u64>,
+}
 
-/// A prefilter for exact authored equality. Collisions fall back to the ordinary LCS.
-pub(super) fn authored_fingerprint<T: JsonTree>(node: &T) -> u64 {
+impl<'a, T: JsonTree> Authored<'a, T> {
+    pub(super) fn new(node: &'a T) -> Self {
+        Self {
+            node,
+            differed: Cell::new(false),
+            fingerprint: OnceCell::new(),
+        }
+    }
+
+    pub(super) fn fingerprint(&self) -> u64 {
+        *self
+            .fingerprint
+            .get_or_init(|| authored_fingerprint(self.node))
+    }
+}
+
+/// Equal for equal nodes. Nodes with the same one are still compared.
+fn authored_fingerprint<T: JsonTree>(node: &T) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     hash_authored(node, &mut hasher);
     hasher.finish()
@@ -73,10 +151,15 @@ pub(super) fn authored_fingerprint<T: JsonTree>(node: &T) -> u64 {
 fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher) {
     if let Some(items) = node.items() {
         4u8.hash(hasher);
-        items.len().hash(hasher);
-        for item in items {
-            hash_authored(item, hasher);
+        for run in runs(items) {
+            8u8.hash(hasher);
+            match run {
+                [one] if !is_text(one) => hash_authored(one, hasher),
+                [text] => run_text(std::slice::from_ref(text)).for_each(|value| value.hash(hasher)),
+                texts => run_text(texts).collect::<String>().hash(hasher),
+            }
         }
+        9u8.hash(hasher);
     } else if let Some(entries) = node.entries() {
         5u8.hash(hasher);
         for (key, value) in entries {
@@ -107,9 +190,19 @@ fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher) {
     }
 }
 
-impl PartialEq for Authored<'_> {
+impl<T: JsonTree + PartialEq> PartialEq for Authored<'_, T> {
     fn eq(&self, other: &Self) -> bool {
-        compared_equal(self.0, other.0, Compared::Authored)
+        if (self.differed.get() || other.differed.get())
+            && self.fingerprint() != other.fingerprint()
+        {
+            return false;
+        }
+        let same = compared_equal(self.node, other.node, Compared::Authored);
+        if !same {
+            self.differed.set(true);
+            other.differed.set(true);
+        }
+        same
     }
 }
 
@@ -274,28 +367,27 @@ impl Diff<'_> {
         self.fragment(doc, node, source == Source::Deleted)
     }
 
-    /// `step` as a pair when it is anchored but `render` writes its two sides differently.
+    /// `step` as a pair when it is anchored but `render` writes its two sides differently. Under a profile a pair that
+    /// `render` writes the same is no change (C2-H-219).
     pub(super) fn settled<'s>(
         &self,
         step: Step<'s>,
         render: impl Fn(Source, &Value) -> Result<String, Error>,
     ) -> Result<Step<'s>, Error> {
-        let (Kind::Same, Some(old), Some(next)) = (step.kind, step.old, step.next) else {
+        let (Some(old), Some(next)) = (step.old, step.next) else {
             return Ok(step);
         };
-        let unchanged = !(results_differ(old, next) || self.changed.used_by(old, next))
+        if step.kind == Kind::Pair && self.next_hidden.is_none() {
+            return Ok(step);
+        }
+        let same = step.kind == Kind::Same;
+        let unchanged = same && !(results_differ(old, next) || self.changed.used_by(old, next))
             || same_rendered(
                 &number_notes(old, render(Source::LiveOld, old)?),
                 &number_notes(next, render(Source::Next, next)?),
             );
-        Ok(if unchanged {
-            step
-        } else {
-            Step {
-                kind: Kind::Pair,
-                ..step
-            }
-        })
+        let kind = if unchanged { Kind::Same } else { Kind::Pair };
+        Ok(Step { kind, ..step })
     }
 
     /// An anchored inline: reuse the after render that tests an anchored pair.

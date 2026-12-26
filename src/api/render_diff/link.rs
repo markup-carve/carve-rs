@@ -1,7 +1,8 @@
 //! A changed link: its text holds no anchor (C2-H-081), and its note marks stand behind it (C2-H-088).
 
-use super::plain::PlainNode;
-use super::{Diff, Error, Kind, Source, Value, children, inside, json, kind, marker};
+use super::{Diff, Error, Kind, Source, Tree, Value, children, inside, kind, marker};
+use crate::resolve::fragment::Facts;
+use serde_json::json;
 
 /// Each note mark ends so (C2-H-088).
 const MARK_END: &str = "</sup></a>";
@@ -91,18 +92,8 @@ fn own_paragraph(html: &str) -> &str {
 impl Diff<'_> {
     /// An inline node as it renders at its place: in the text of a changed link, inside a carrier link.
     pub(super) fn inline_html(&self, source: Source, node: &Value) -> Result<InlineHtml, Error> {
-        let in_link = kind(node) != "text" && self.link_notes.borrow().is_some();
         // Text has one form, so it needs no carrier.
-        let held = match self.plain.borrow().as_ref() {
-            Some(PlainNode::Link(href)) if kind(node) != "text" => {
-                Some(json!({"type":"link", "href":href, "children": [node]}))
-            }
-            Some(PlainNode::Span) if kind(node) != "text" => {
-                Some(json!({"type":"span", "children": [node]}))
-            }
-            _ => None,
-        };
-        let node = held.as_ref().unwrap_or(node);
+        let in_link = kind(node) != "text" && self.link_notes.borrow().is_some();
         let para = if in_link {
             json!({"type":"paragraph", "children": [{"type":"link", "href":"#", "children": [node]}]})
         } else {
@@ -118,6 +109,19 @@ impl Diff<'_> {
                 notes: String::new(),
             }
         })
+    }
+
+    /// C2-H-130: the fragments no longer hold what the old side lost to the profile, so each node renders here once.
+    pub(super) fn check_lost(&self, lost: &[Value]) -> Result<(), Error> {
+        if !self.opts.strict_losses || lost.is_empty() {
+            return Ok(());
+        }
+        let node = json!({ "type": "paragraph", "children": lost });
+        let tree = Tree::trusted_view(self.old_base.for_node(&node), None)?;
+        Facts::scope(self.old_facts.as_ref(), self.old_internal_positions, || {
+            self.old_host().render_tree(&tree, &self.old_options())
+        })
+        .map(drop)
     }
 
     pub(super) fn add_notes(&self, kind: Kind, notes: &str) {

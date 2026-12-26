@@ -381,6 +381,8 @@ pub(crate) struct Renderer<'r, 'a> {
     links: HashMap<&'a str, &'r LinkReferenceDefinition<'a>>,
     abbreviation_definitions: HashMap<&'a str, &'a str>,
     hidden_heading_ids: HashSet<&'a str>,
+    /// The headings that the profile degraded before the render of a diff fragment.
+    view_headings: Option<std::rc::Rc<HashSet<String>>>,
     xref_text: HashMap<String, String>,
     xref_forms: HashMap<String, (String, String)>,
     derived: DerivedBudget,
@@ -526,23 +528,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         files: Option<&'r crate::resolve::files::Files<'a>>,
         speller: &'r dyn CanonicalSpeller,
     ) -> Self {
-        let profile = crate::tables::PROFILES
-            .iter()
-            .find(|p| p.name == opts.profile.as_str());
-        let hides_headings = profile.is_some_and(|row| {
-            row.denied_block.contains(&"heading")
-                || row
-                    .allowed_block
-                    .is_some_and(|allow| !allow.contains(&"heading"))
-        });
-        // A row that restricts nothing answers every check as no row does.
-        let profile = profile.filter(|row| {
-            !row.denied_block.is_empty()
-                || !row.denied_inline.is_empty()
-                || row.allowed_block.is_some()
-                || row.allowed_inline.is_some()
-                || row.max_nesting.is_some()
-        });
+        let (profile, hides_headings) = profile::active(opts);
         let _view = (ordered || hides_headings).then(crate::resolve::view::scope);
         let order = if ordered || hides_headings {
             Order::build_with(doc, files)
@@ -598,6 +584,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             links: HashMap::new(),
             abbreviation_definitions: HashMap::new(),
             hidden_heading_ids: HashSet::new(),
+            view_headings: crate::resolve::fragment::profiled(),
             xref_text: HashMap::new(),
             xref_forms: HashMap::new(),
             derived: DerivedBudget::new(derived_budget),
@@ -757,7 +744,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     fn hidden_heading(&self, href: &str) -> bool {
         href.strip_prefix('#')
-            .is_some_and(|id| self.hidden_heading_ids.contains(id))
+            .is_some_and(|id| {
+                self.hidden_heading_ids.contains(id)
+                    || self.view_headings.as_ref().is_some_and(|ids| ids.contains(id))
+            })
     }
 
     /// The definition in the reference's file, then its outward include chain.

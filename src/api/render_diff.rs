@@ -7,12 +7,12 @@ mod blocks;
 mod compare;
 mod fragment_context;
 mod identity;
+mod inlines;
 mod items;
 mod layout;
 mod lcs;
 mod link;
 mod old_identity;
-mod plain;
 mod profile;
 mod resolution;
 
@@ -21,13 +21,11 @@ use compare::{Source, compatible, equal, results_differ};
 use fragment_context::{FragmentContext, fragment_base};
 use identity::stable_fragment_positions;
 use layout::indent_html;
-use link::Pair;
 use old_identity::map_live_tags;
 
 use super::{Carve, Error, RenderOptions, Tree};
-use finl_unicode::categories::{CharacterCategories, MajorCategory};
-use serde_json::{Value, json};
-use std::collections::HashMap;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 const OPEN_INS: &str = "<ins class=\"carve-diff\">";
@@ -71,8 +69,9 @@ struct Diff<'a> {
     next_admonition_ranks: HashMap<usize, usize>,
     /// Set while the text of a changed link renders.
     link_notes: std::cell::RefCell<Option<link::LinkNotes>>,
-    /// The node around the ones that render, where the profile writes it as plain text.
-    plain: std::cell::RefCell<Option<plain::PlainNode>>,
+    /// The headings each side degraded, `None` without a profile.
+    old_hidden: Option<std::rc::Rc<HashSet<String>>>,
+    next_hidden: Option<std::rc::Rc<HashSet<String>>>,
 }
 /// Renders the change from `before` to `after` as a safe HTML fragment.
 /// The trees are left unchanged and ordinary render options apply.
@@ -122,28 +121,34 @@ impl Carve {
             compared_opts.heading_shift = 0;
         }
         // C2-H-096: fragments resolve against the authored trees, as the profile degrades after resolution.
-        let old_facts =
-            crate::resolve::fragment::Facts::scope(None, old_internal_positions, || {
+        let facts = |tree: &Tree, internal_positions| {
+            crate::resolve::fragment::Facts::scope(None, internal_positions, || {
                 fragment_host
                     .as_ref()
                     .unwrap_or(self)
-                    .fragment_facts(&before_tree, &compared_opts)
-            });
-        let next_facts =
-            crate::resolve::fragment::Facts::scope(None, next_internal_positions, || {
-                fragment_host
-                    .as_ref()
-                    .unwrap_or(self)
-                    .fragment_facts(&after_tree, &compared_opts)
-            });
-        // The degraded blocks still resolve against the authored definitions, which the profile drops.
+                    .fragment_facts(tree, &compared_opts)
+            })
+        };
+        let old_facts = facts(&before_tree, old_internal_positions);
+        let next_facts = facts(&after_tree, next_internal_positions);
+        // The degraded trees still resolve against the authored definitions, which the profile drops.
         let old_base = fragment_base(&old);
         let next_base = fragment_base(&next);
-        // C2-H-219: the blocks are compared in the form the profile writes them (C2-H-165).
-        let labels =
-            self.degrade_profile_blocks(&mut next, after, &compared_opts, next_internal_positions)?;
-        let old_labels =
-            self.degrade_profile_blocks(&mut old, before, &compared_opts, old_internal_positions)?;
+        // C2-H-219: the trees are compared in the form the profile writes them (C2-H-165).
+        let next_view = self.profile_view(
+            &mut next,
+            after,
+            &compared_opts,
+            next_facts.as_ref(),
+            next_internal_positions,
+        )?;
+        let old_view = self.profile_view(
+            &mut old,
+            before,
+            &compared_opts,
+            old_facts.as_ref(),
+            old_internal_positions,
+        )?;
         let diff = Diff {
             host: self,
             fragment_host,
@@ -156,36 +161,32 @@ impl Carve {
             next_base: FragmentContext::new(next_base),
             opts: &compared_opts,
             live_opts: opts,
-            old_tasks: profile::OldTasks::new(old_labels, &old),
+            old_tasks: profile::OldTasks::new(old_view.labels, &old),
             old_facts,
             next_facts,
             old_internal_positions,
             next_internal_positions,
             nested: std::cell::Cell::new(0),
             link_notes: std::cell::RefCell::default(),
-            plain: std::cell::RefCell::default(),
+            old_hidden: old_view.hidden,
+            next_hidden: next_view.hidden,
         };
-        let a = children(&old);
-        let b = children(&next);
-        let body = diff.document(a, b)?;
-        let notes = if with_notes {
-            diff.notes(before, after)?
-        } else {
-            String::new()
-        };
-        let html = [body, notes]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
+        diff.check_lost(&old_view.lost)?;
+        let html = diff.page(before, after, with_notes)?;
         let html = old_identity::reconcile_if_needed(&diff, before, html)?;
         let html = reconcile_live(&html, &self.render_tree(after, opts)?);
-        Ok(labels.restore(html))
+        Ok(next_view.labels.restore(html))
     }
 
     fn diff_view(&self, tree: &Tree, opts: &RenderOptions) -> Result<Tree, Error> {
         match self.transformed_view(tree, opts)? {
             Some(view) => Ok(view),
+            // The profile reads what the resolution found, which a supplied tree can lack.
+            None if opts.profile != crate::options::Profile::Full => {
+                let (view, ..) =
+                    crate::resolved_owned_expanded(tree.document(), opts, &mut Vec::new());
+                Tree::from_owned(view, tree.top.clone())
+            }
             None => expanded(tree, opts),
         }
     }
@@ -214,12 +215,12 @@ fn kind(node: &Value) -> &str {
 /// Pairs within one gap; `None` pairs nothing, so all deletions come before all insertions.
 type CanPair = Option<fn(&Value, &Value) -> bool>;
 
-fn gap<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'a>> {
+fn gap<'a>(old: &[&'a Value], next: &[&'a Value], can_pair: CanPair) -> Vec<Step<'a>> {
     let mut out = Vec::new();
     let mut search = 0;
     for a in old {
         let found =
-            can_pair.and_then(|can_pair| (search..next.len()).find(|&j| can_pair(a, &next[j])));
+            can_pair.and_then(|can_pair| (search..next.len()).find(|&j| can_pair(a, next[j])));
         if let Some(j) = found {
             for b in &next[search..j] {
                 out.push(Step {
@@ -231,7 +232,7 @@ fn gap<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'
             out.push(Step {
                 kind: Kind::Pair,
                 old: Some(a),
-                next: Some(&next[j]),
+                next: Some(next[j]),
             });
             search = j + 1;
         } else {
@@ -252,21 +253,26 @@ fn gap<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'
     out
 }
 
-fn align<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'a>> {
-    let old_keys = old.iter().map(Authored).collect::<Vec<_>>();
-    let next_keys = next.iter().map(Authored).collect::<Vec<_>>();
+fn align<'a>(
+    old: impl IntoIterator<Item = &'a Value>,
+    next: impl IntoIterator<Item = &'a Value>,
+    can_pair: CanPair,
+) -> Vec<Step<'a>> {
+    let (old, next): (Vec<_>, Vec<_>) = (old.into_iter().collect(), next.into_iter().collect());
+    let old_keys = old.iter().copied().map(Authored::new).collect::<Vec<_>>();
+    let next_keys = next.iter().copied().map(Authored::new).collect::<Vec<_>>();
     let found = if old.len().saturating_mul(next.len()) <= 4_096
         || lcs::middle_pairs(&old_keys, &next_keys) <= 4_096
     {
         lcs::align(&old_keys, &next_keys)
     } else {
-        let old_hashes = old
+        let old_hashes = old_keys
             .iter()
-            .map(compare::authored_fingerprint)
+            .map(Authored::fingerprint)
             .collect::<Vec<_>>();
-        let next_hashes = next
+        let next_hashes = next_keys
             .iter()
-            .map(compare::authored_fingerprint)
+            .map(Authored::fingerprint)
             .collect::<Vec<_>>();
         lcs::align_unique(&old_keys, &next_keys, &old_hashes, &next_hashes)
             .unwrap_or_else(|| lcs::align(&old_keys, &next_keys))
@@ -278,8 +284,8 @@ fn align<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step
         out.extend(gap(&old[oi..o], &next[ni..n], can_pair));
         out.push(Step {
             kind: Kind::Same,
-            old: Some(&old[o]),
-            next: Some(&next[n]),
+            old: Some(old[o]),
+            next: Some(next[n]),
         });
         oi = o + 1;
         ni = n + 1;
@@ -587,6 +593,21 @@ impl Diff<'_> {
         Ok(old == next)
     }
 
+    /// The document and the notes section below it.
+    fn page(&self, before: &Tree, after: &Tree, with_notes: bool) -> Result<String, Error> {
+        let body = self.document(children(self.old), children(self.next))?;
+        let notes = if with_notes {
+            self.notes(before, after)?
+        } else {
+            String::new()
+        };
+        Ok([body, notes]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+
     fn document(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
         if !self.opts.sections {
             return self.blocks(old, next);
@@ -634,17 +655,19 @@ impl Diff<'_> {
     }
     fn fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
         debug_assert!(std::ptr::eq(doc, self.old) || std::ptr::eq(doc, self.next));
-        let (base, facts, internal_positions) = if std::ptr::eq(doc, self.old) {
+        let (base, facts, internal_positions, hidden) = if std::ptr::eq(doc, self.old) {
             (
                 &self.old_base,
                 self.old_facts.as_ref(),
                 self.old_internal_positions,
+                self.old_hidden.as_ref(),
             )
         } else {
             (
                 &self.next_base,
                 self.next_facts.as_ref(),
                 self.next_internal_positions,
+                self.next_hidden.as_ref(),
             )
         };
         let tree = Tree::trusted_view(base.for_node(node), None)?;
@@ -666,7 +689,7 @@ impl Diff<'_> {
             .or(self.fragment_host.as_ref())
             .unwrap_or(self.host);
         let mut html = crate::resolve::fragment::Facts::scope(facts, internal_positions, || {
-            host.render_tree(&tree, &options)
+            crate::resolve::fragment::profiled_scope(hidden, || host.render_tree(&tree, &options))
         })?;
         if let Some(at) = html.find("\n<section role=\"doc-endnotes\"") {
             html.truncate(at);
@@ -681,116 +704,4 @@ impl Diff<'_> {
     fn inline_fragment(&self, source: Source, node: &Value) -> Result<String, Error> {
         Ok(self.inline_html(source, node)?.html)
     }
-
-    fn text_diff(&self, a: &str, b: &str) -> Result<String, Error> {
-        let old = tokens(a)
-            .into_iter()
-            .map(|s| json!({"type":"text", "value":s}))
-            .collect::<Vec<_>>();
-        let next = tokens(b)
-            .into_iter()
-            .map(|s| json!({"type":"text", "value":s}))
-            .collect::<Vec<_>>();
-        let mut out = String::new();
-        let (mut removed, mut added) = (String::new(), String::new());
-        for step in align(&old, &next, None) {
-            match step.kind {
-                Kind::Same => {
-                    out.push_str(&marker(Kind::Old, &removed));
-                    out.push_str(&marker(Kind::New, &added));
-                    removed.clear();
-                    added.clear();
-                    out.push_str(&self.inline_fragment(Source::Next, step.next.expect("same"))?);
-                }
-                Kind::Old => removed
-                    .push_str(&self.inline_fragment(Source::Deleted, step.old.expect("old"))?),
-                Kind::New => {
-                    added.push_str(&self.inline_fragment(Source::Next, step.next.expect("new"))?);
-                }
-                Kind::Pair => {}
-            }
-        }
-        out.push_str(&marker(Kind::Old, &removed));
-        out.push_str(&marker(Kind::New, &added));
-        Ok(out)
-    }
-
-    fn inlines(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
-        let mut out = String::new();
-        for step in align(old, next, Some(compatible)) {
-            let html = match step.kind {
-                Kind::Old => self.marked_inline(Kind::Old, step.old.expect("old"))?,
-                Kind::New => self.marked_inline(Kind::New, step.next.expect("new"))?,
-                Kind::Same => self.same_inline(step)?,
-                Kind::Pair => self.paired_inline(Pair {
-                    old: step.old.expect("pair"),
-                    next: step.next.expect("pair"),
-                })?,
-            };
-            out.push_str(&html);
-        }
-        Ok(out)
-    }
-
-    fn paired_inline(&self, pair: Pair<'_>) -> Result<String, Error> {
-        let Pair { old: a, next: b } = pair;
-        if kind(a) == "text" {
-            return self.text_diff(
-                a["value"].as_str().unwrap_or(""),
-                b["value"].as_str().unwrap_or(""),
-            );
-        }
-        // Its body stands in the endnotes; its place writes a note mark alone.
-        if kind(a) == "inline_footnote" && kind(b) == "inline_footnote" {
-            return self.same_inline(Step {
-                kind: Kind::Same,
-                old: Some(a),
-                next: Some(b),
-            });
-        }
-        if a.get("children").is_none() || b.get("children").is_none() {
-            return self.replaced_inline(pair);
-        }
-        if let Some(text) = self.paired_plain_text(pair)? {
-            return Ok(text);
-        }
-        if kind(b) == "link" {
-            return self.paired_link(pair);
-        }
-        let after = self.inline_fragment(Source::Next, b)?;
-        Ok(with_inside(
-            &after,
-            &self.inlines(children(a), children(b))?,
-        ))
-    }
-}
-
-fn token_class(ch: char) -> u8 {
-    if matches!(
-        ch.get_major_category(),
-        MajorCategory::L | MajorCategory::N | MajorCategory::M
-    ) {
-        0
-    } else if ch.is_whitespace() {
-        1
-    } else if ch.get_major_category() == MajorCategory::P {
-        2
-    } else {
-        3
-    }
-}
-
-fn tokens(input: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut last = None;
-    for ch in input.chars() {
-        let class = token_class(ch);
-        if last == Some(class) {
-            out.last_mut().expect("last exists").push(ch);
-        } else {
-            out.push(ch.to_string());
-        }
-        last = Some(class);
-    }
-    out
 }

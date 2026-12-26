@@ -504,25 +504,6 @@ fn resolved<'a>(
     }
 }
 
-/// The text of each cross-reference target of `tree` under render options.
-pub(crate) fn xref_texts(
-    tree: &Tree,
-    opts: &crate::options::RenderOptions,
-    quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
-) -> HashMap<String, String> {
-    let arena = crate::Arena::new();
-    // The render's symbols and labels name the caption targets (C2-H-096).
-    let base = opts.clone();
-    resolved(
-        tree,
-        &arena,
-        &ExportOptions::from_render(opts),
-        quotes,
-        base,
-    )
-    .xref_text
-}
-
 /// C2-H-205: keeps the first `max` losses and returns how many it dropped.
 fn cap_losses(diagnostics: &mut Vec<crate::api::Entry>, max: usize) -> usize {
     let mut kept = 0usize;
