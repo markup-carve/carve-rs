@@ -26,6 +26,7 @@ pub(super) fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
         node: Some(n),
         step: None,
         at: None,
+        holds_fallback: false,
     };
     let alt_losses: Vec<state::Loss> = unknown
         .map(|&n| image_loss("image-alt-unknown", UNKNOWN_ALT, n))
@@ -65,7 +66,10 @@ pub(super) fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
                     start_offset,
                     end_offset,
                 });
-            loss_entry(l.code, l.message.clone(), path, range)
+            Entry {
+                holds_fallback: l.holds_fallback,
+                ..loss_entry(l.code, l.message.clone(), path, range)
+            }
         })
         .collect();
     root_metadata_losses(doc, &mut entries);
@@ -151,6 +155,7 @@ pub(super) fn loss_entry(
         foreign_type: None,
         assessment: None,
         included_by: Vec::new(),
+        holds_fallback: false,
     }
 }
 

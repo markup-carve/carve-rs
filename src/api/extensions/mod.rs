@@ -1238,6 +1238,7 @@ fn entry(code: &str, message: &str) -> Entry {
         foreign_type: None,
         assessment: None,
         included_by: Vec::new(),
+        holds_fallback: false,
     }
 }
 
