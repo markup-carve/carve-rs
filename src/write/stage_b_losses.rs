@@ -61,7 +61,7 @@ fn is_above_lost(w: &mut Writer<'_>, doc: N<'_>, node: V<'_>) -> bool {
         return false;
     }
     if id(node) == id(doc) {
-        let below = w.document_ids.get_or_insert_with(|| {
+        let below = w.below.document.get_or_insert_with(|| {
             let mut nodes = Vec::new();
             descendants(doc, &mut nodes);
             let ids = nodes.into_iter().map(id);
