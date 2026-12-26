@@ -129,6 +129,7 @@ mod canonical_speller;
 mod entry_order;
 mod fast_plain;
 mod fence_line_options;
+mod gfm_anchors;
 mod heading_shift;
 mod import;
 #[rustfmt::skip]
