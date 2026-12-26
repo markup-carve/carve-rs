@@ -291,7 +291,15 @@ impl Writer for CarveWriter {
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
         let first = Self::write_base(tree, opts)?;
         let repaired = Self::repair_code(tree, opts, first);
-        Ok(Self::name_independent_losses(tree, opts, repaired))
+        let mut written = Self::name_independent_losses(tree, opts, repaired);
+        if !written.diagnostics.is_empty() {
+            let arena = crate::Arena::new();
+            let doc = tree.document().in_arena(&arena);
+            let doc = crate::view::V::Doc(&doc);
+            written.output =
+                crate::write::without_live_text(doc, written.output, &written.diagnostics);
+        }
+        Ok(written)
     }
 }
 
