@@ -1,7 +1,6 @@
 //! The caption of a claimed list table. Resolution reads the fallback of an extension (C2-X-032), which holds the rows
 //! of the table and not its caption, so the caption stands in front of the fallback while the export resolves.
 
-use super::note_labels::{NAME, is_claimed, slot};
 use crate::Arena;
 use crate::ast::{BlockExtension, Document, ExtensionSlot, Node, Paragraph};
 use crate::hash::AddrSet;
@@ -9,6 +8,7 @@ use crate::include::{has_expanded, take};
 use crate::resolve::WALK_CAP;
 use crate::resolve::files::Files;
 use crate::resolve::order::{Order, addr, slots};
+use crate::resolve::view::{LIST_TABLE, list_table_caption};
 use crate::resolve::walk::visit_mut;
 use std::collections::HashMap;
 
@@ -45,7 +45,7 @@ pub(super) fn refers_to_note(doc: &Document<'_>) -> bool {
     declares_list_table(doc)
         && any(doc.children, 1, &|node| {
             matches!(node, Node::BlockExtension(x)
-                if is_claimed(x) && any(slot(x, "caption"), 1, &is_note))
+                if any(list_table_caption(x), 1, &is_note))
         })
 }
 
@@ -71,12 +71,12 @@ fn any(nodes: &[Node<'_>], depth: usize, test: &dyn Fn(&Node<'_>) -> bool) -> bo
 /// C2-A-017: the root names each extension that a node of the tree uses.
 fn declares_list_table(doc: &Document<'_>) -> bool {
     let declared = doc.extensions.and_then(|value| value.as_array());
-    declared.is_some_and(|all| all.iter().any(|one| one["name"] == NAME))
+    declared.is_some_and(|all| all.iter().any(|one| one["name"] == LIST_TABLE))
 }
 
 /// Moves the caption into a paragraph in front of the fallback, and returns the address of the paragraph.
 fn lend<'a>(x: &mut BlockExtension<'a>, arena: &'a Arena) -> Option<usize> {
-    if !is_claimed(x) || slot(x, "caption").is_empty() || x.fallback.is_empty() {
+    if list_table_caption(x).is_empty() || x.fallback.is_empty() {
         return None;
     }
     let caption = caption_mut(x)?;

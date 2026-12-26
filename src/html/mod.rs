@@ -529,6 +529,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         speller: &'r dyn CanonicalSpeller,
     ) -> Self {
         let (profile, hides_headings) = profile::active(opts);
+        let _profile = crate::resolve::view::profile_scope(opts.profile);
         let _view = (ordered || hides_headings).then(crate::resolve::view::scope);
         let order = if ordered || hides_headings {
             Order::build_with(doc, files)
