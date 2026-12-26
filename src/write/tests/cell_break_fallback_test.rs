@@ -80,3 +80,24 @@ fn a_break_behind_a_line_comment_is_no_unreadable_break() {
     assert!(!is_unreadable(json!([text("a"), space, soft, text("b")])));
     assert!(!is_unreadable(json!([text("a b")])));
 }
+
+/// C2-W-117: the comment in the second part of the split mark takes both texts behind it. Which part the report read
+/// hung on the addresses of the parts, so it named one or both.
+#[test]
+fn the_parts_of_a_split_mark_are_read_in_order() {
+    let mark = json!({ "type": "strong", "children": [
+        text("`c"), { "type": "hard_break" }, { "type": "comment", "form": "line", "value": "c" }
+    ] });
+    let tree = table(&[json!([mark, text("- i"), text("a")])], 1);
+    let cell = "/children/0/children/0/children/0/children/0/children/0/children";
+    let mut held = Vec::new();
+    for size in 0..40 {
+        held.push(vec![0_u8; size * 24]);
+        let (source, losses) = write_value(&tree, &Settings::default());
+        assert_eq!(source, "| *`c*\\ |\n+ {* %% c*}- ia |\n");
+        let paths: Vec<_> = losses.iter().filter_map(|loss| loss.path.clone()).collect();
+        for text in [1, 2] {
+            assert!(paths.contains(&format!("{cell}/{text}/value")), "{paths:?}");
+        }
+    }
+}
