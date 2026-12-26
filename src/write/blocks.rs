@@ -10,8 +10,8 @@ use super::backtick_kind::escape_backtick_kind;
 use super::hard_break_div::uses_hard_break_opener;
 use super::inline::{
     BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, empty_wrapper, is_blank_content, label_text,
-    line_comment_text, line_nodes, space_before_closer, write_content, write_inlines, write_title,
-    writes_nothing,
+    line_comment_text, line_nodes, lose_left_out, space_before_closer, write_content,
+    write_inlines, write_title, writes_nothing,
 };
 use super::node::{
     N, caption, children, classes, has, id, int, list, marker, marker_start, s, task, task_mark,
@@ -299,7 +299,7 @@ fn text_leaf<'t>(
     // C2-W-117: a marker without content reads back as text.
     let blank = kind(node) != NodeKind::Paragraph && is_blank_content(children(node));
     if children(node).is_empty() || blank {
-        lose(w, node, None);
+        lose_left_out(w, node);
         return;
     }
     leaf_attribute_line(w, node, prefix);

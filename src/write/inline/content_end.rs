@@ -2,9 +2,10 @@
 
 use super::{
     Arr, BARE_BREAKS, CLASS_BREAKS, N, NodeKind, V, Writer, children, empty_wrapper,
-    ends_with_fold, id, invisible_text, is_behind_comment, kind, loses_last_cr, trim_end,
+    ends_with_fold, fallback, id, invisible_text, is_behind_comment, kind, loses_last_cr, trim_end,
     write_inlines,
 };
+use crate::write::note_pairs::writes_fallback;
 
 /// The source of the content of a text leaf: no space or tab of text stands at its end (C2-W-022).
 pub(in crate::write) fn write_content<'t>(
@@ -111,7 +112,7 @@ pub(in crate::write) fn without_breaks_around<'a, 'v>(nodes: &'a [V<'v>]) -> &'a
 
 /// The `nodes` of a line of a line block that are written: behind the hard break that ends it, nothing starts a line.
 pub(in crate::write) fn line_nodes<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V<'v>] {
-    let last = nodes.iter().rposition(|node| !is_blank(*node));
+    let last = nodes.iter().rposition(|node| !writes_no_content(*node));
     match last.and_then(|at| nodes.get(at)) {
         Some(node) if kind(*node) == NodeKind::HardBreak => {
             nodes.get(..=last.unwrap_or(0)).unwrap_or(nodes)
@@ -122,14 +123,15 @@ pub(in crate::write) fn line_nodes<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V<'v>] {
 
 /// Whether `nodes` write nothing but line ends, so a marker before them would stand alone and read as text.
 pub(in crate::write) fn is_blank_content(nodes: Arr<'_>) -> bool {
-    nodes.iter().all(is_blank)
+    nodes.iter().all(writes_no_content)
 }
 
-fn is_blank(node: V<'_>) -> bool {
+pub(in crate::write) fn writes_no_content(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Text => invisible_text(node),
         NodeKind::SoftBreak => true,
         NodeKind::SmallCaps => is_blank_content(children(node)),
+        NodeKind::InlineExtension => writes_fallback(node) && is_blank_content(fallback(node)),
         _ => empty_wrapper(node),
     }
 }

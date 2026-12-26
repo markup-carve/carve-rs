@@ -278,13 +278,14 @@ fn holds_nothing<J: JsonTree>(node: &J) -> bool {
 }
 
 fn content_writes_nothing<J: JsonTree>(node: &J) -> bool {
-    let content = node.field("children").and_then(J::items);
+    let slot = unwritten_wrapper(node).unwrap_or("children");
+    let content = node.field(slot).and_then(J::items);
     content
         .unwrap_or_default()
         .iter()
         .all(|child| match kind(child) {
             "text" => (child.field("value").and_then(J::string)).is_none_or(str::is_empty),
-            "small_caps" => content_writes_nothing(child),
+            _ if unwritten_wrapper(child).is_some() => content_writes_nothing(child),
             _ => holds_nothing(child),
         })
 }

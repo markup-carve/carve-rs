@@ -1,6 +1,7 @@
 //! Delimiter flanking depends on the children that reach the source.
 
-use super::{Arr, NodeKind, V, Writer, attrs, children, id, kind, plain_block, s, text};
+use super::{Arr, NodeKind, V, Writer, attrs, children, id, kind, lose, plain_block, s, text};
+use crate::write::note_pairs::writes_fallback;
 
 #[derive(Clone, Copy)]
 enum Side {
@@ -47,7 +48,38 @@ pub(in crate::write) fn writes_nothing(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Text => text(node).is_empty(),
         NodeKind::SmallCaps => children(node).iter().all(writes_nothing),
+        NodeKind::InlineExtension => {
+            writes_fallback(node) && fallback(node).iter().all(writes_nothing)
+        }
         _ => holds_nothing(node),
+    }
+}
+
+/// The content that the writer writes for an extension without a readable source.
+pub(in crate::write) fn fallback(node: V<'_>) -> Arr<'_> {
+    crate::write::node::list(node, "fallback").unwrap_or_else(|| children(node))
+}
+
+/// C2-W-117: loses the pair `node`, which is left out, and the extensions it holds.
+pub(in crate::write) fn lose_left_out(w: &mut Writer<'_>, node: V<'_>) {
+    lose(w, node, None);
+    lose_extensions_below(w, node, false);
+}
+
+/// Loses the extensions below `node`, and in a fallback each node but the texts.
+pub(in crate::write) fn lose_extensions_below(w: &mut Writer<'_>, node: V<'_>, in_fallback: bool) {
+    let content = if kind(node) == NodeKind::InlineExtension {
+        fallback(node)
+    } else {
+        children(node)
+    };
+    for child in content {
+        let is_extension = kind(child) == NodeKind::InlineExtension;
+        if is_extension || (in_fallback && kind(child) != NodeKind::Text) {
+            lose(w, child, None);
+        }
+        let in_fallback = is_extension || (in_fallback && kind(child) == NodeKind::SmallCaps);
+        lose_extensions_below(w, child, in_fallback);
     }
 }
 
@@ -134,7 +166,7 @@ pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
 /// C2-X-023: the content of an extension that no source form spells.
 pub(super) fn written_fallback<'a>(w: &mut Writer<'_>, node: V<'a>) -> Option<Arr<'a>> {
     (s(node, "name").is_some_and(|name| name.contains('.')) && inline_source(w, node).is_none())
-        .then(|| crate::write::node::list(node, "fallback").unwrap_or_else(|| children(node)))
+        .then(|| fallback(node))
 }
 
 /// The raw spelling of a citation group that forms no bracket pair of its own.
@@ -144,6 +176,8 @@ pub(super) fn raw_text(node: V<'_>) -> Option<&str> {
 
 struct InlineEdges<'a, 't> {
     writer: &'a mut Writer<'t>,
+    /// C2-I-026: whether a braced comment counts as nothing.
+    past_comments: bool,
 }
 
 impl InlineEdges<'_, '_> {
@@ -184,7 +218,8 @@ impl InlineEdges<'_, '_> {
                 Side::End => nodes.len() - 1 - index,
             };
             let node = nodes.get(at)?;
-            if invisible_at(node, nodes.get(at + 1)) {
+            if invisible_at(node, nodes.get(at + 1)) || (self.past_comments && braced_comment(node))
+            {
                 continue;
             }
             let Some(items) = self.content(node) else {
@@ -213,7 +248,10 @@ pub(super) fn flank_wrapper(
     (before, seen): (Option<char>, Option<char>),
     rest: &[V<'_>],
 ) {
-    let mut edges = InlineEdges { writer: w };
+    let mut edges = InlineEdges {
+        writer: w,
+        past_comments: false,
+    };
     let Some(content) = edges.content(node) else {
         return;
     };
@@ -250,7 +288,10 @@ pub(super) fn flank_wrapper(
 /// The first visible character after the closer, including a bare atom
 /// exposed by a transparent wrapper. A suffix ends the search.
 pub(super) fn following(w: &mut Writer<'_>, nodes: &[V<'_>]) -> Option<char> {
-    let mut edges = InlineEdges { writer: w };
+    let mut edges = InlineEdges {
+        writer: w,
+        past_comments: false,
+    };
     for (i, &node) in nodes.iter().enumerate() {
         if invisible_at(node, nodes.get(i + 1).copied()) {
             continue;
@@ -331,7 +372,10 @@ pub(super) fn plain_pair(node: V<'_>, mark: char) -> Option<bool> {
 /// C2-W-069 (carve#6469): a matching mark can join either delimiter.
 /// The same visible edges determine flanking under C2-I-047 and C2-I-048.
 pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool {
-    let mut edges = InlineEdges { writer: w };
+    let mut edges = InlineEdges {
+        writer: w,
+        past_comments: true,
+    };
     let nodes = children(node);
     edges.first_content(nodes).is_some_and(|n| {
         matches!(kind(n), NodeKind::SoftBreak | NodeKind::NonBreakingSpace)

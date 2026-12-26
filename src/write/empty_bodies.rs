@@ -4,13 +4,14 @@
 //! place behind the marker (C2-W-117).
 
 use super::flatten::may_hold_break;
+use super::grammar::delimiter;
 use super::lead_cuts::LeadCuts;
 use super::line_block_comments::written_lists;
 use super::located::{in_document_order, loss_entry};
 use super::node::{caption, children, kind, list, pointer, s, span, text, ty};
 use super::trim::moved_layout;
 use super::unhosted_fields::{field_losses, losses_below};
-use super::{Settings, Value, facts, for_each_owned_node_mut, inline};
+use super::{Settings, Value, facts, for_each_owned_node_mut};
 use crate::api::{ByteRange, Entry};
 use crate::ast::owned::{Children, Comment, Document, Node};
 use crate::ast::{CommentForm, NodeKind};
@@ -23,6 +24,8 @@ use std::collections::HashSet;
 pub(crate) struct EmptyBodies {
     hosts: HashSet<String>,
     cuts: LeadCuts,
+    /// The footnotes without content, whose marker alone reads back as text.
+    notes: HashSet<String>,
     /// The texts behind a marker that lose the line breaks they start with.
     opened: HashSet<String>,
     /// The losses of the bodies, of the blocks that are taken out, and of what they held.
@@ -33,10 +36,10 @@ pub(crate) struct EmptyBodies {
     refused: HashSet<String>,
 }
 
-/// Whether `node` is an item, a description or a term that is left with no content, or that blank blocks open.
+/// Whether `node` is a footnote, an item, a description or a term that is left with no content, or that blank blocks open.
 pub(super) fn is_blank_body(node: V<'_>) -> bool {
     let bodies = EmptyBodies::default();
-    if bodies.is_empty(node, "") {
+    if bodies.is_empty(node, "") || bodies.is_empty_note(node, "") {
         return true;
     }
     let (blocks, breaks) = bodies.leads(node, "");
@@ -126,6 +129,14 @@ fn for_each_held_at(node: V<'_>, path: &str, which: Held, lost: &mut dyn FnMut(V
             which
         };
         for_each_held(children(node), &format!("{path}/children"), which, lost);
+    } else {
+        // The loss of a pair names no extension in it.
+        for_each_held(
+            children(node),
+            &format!("{path}/children"),
+            Held::Extensions,
+            lost,
+        );
     }
 }
 
@@ -163,6 +174,11 @@ impl EmptyBodies {
         }
     }
 
+    fn is_empty_note(&self, node: V<'_>, path: &str) -> bool {
+        kind(node) == NodeKind::Footnote
+            && self.are_bare(children(node), &|| format!("{path}/children"))
+    }
+
     /// Whether each of the blocks at `slot` writes nothing.
     fn are_bare(&self, blocks: Arr<'_>, slot: &dyn Fn() -> String) -> bool {
         (blocks.iter().enumerate())
@@ -184,13 +200,13 @@ impl EmptyBodies {
         }
     }
 
-    /// What stands before the first content of the item or description `node`: the bare blocks, also those in a section
+    /// What stands before the first content of the item, description or footnote `node`: the bare blocks, also those in a section
     /// or an extension that gives that content, and the line breaks that open it. None where the body is empty.
     fn leads<'t>(&self, node: V<'t>, path: &str) -> (Vec<Lead<'t>>, Vec<BreakLead<'t>>) {
         let (mut leads, mut breaks) = (Vec::new(), Vec::new());
         if !matches!(
             kind(node),
-            NodeKind::ListItem | NodeKind::DefinitionDescription
+            NodeKind::ListItem | NodeKind::DefinitionDescription | NodeKind::Footnote
         ) {
             return (leads, breaks);
         }
@@ -302,7 +318,31 @@ impl EmptyBodies {
                 self.are_blank(children(node), &|| format!("{}/children", path()))
             }
             NodeKind::InlineExtension => self.is_blank_extension(node, &path()),
-            _ => inline::holds_nothing(node),
+            _ => self.holds_nothing(node, path),
+        }
+    }
+
+    /// Whether the node at `path` is a pair whose content writes nothing (C2-W-117).
+    fn holds_nothing(&self, node: V<'_>, path: &dyn Fn() -> String) -> bool {
+        delimiter(kind(node)).is_some()
+            && (children(node).iter().enumerate()).all(|(at, child)| {
+                self.writes_nothing(child, &|| format!("{}/children/{at}", path()))
+            })
+    }
+
+    fn writes_nothing(&self, node: V<'_>, path: &dyn Fn() -> String) -> bool {
+        let own = |(nodes, step): (Arr<'_>, &str)| {
+            (nodes.iter().enumerate()).all(|(at, child)| {
+                self.writes_nothing(child, &|| format!("{}/{step}/{at}", path()))
+            })
+        };
+        match kind(node) {
+            NodeKind::Text => text(node).is_empty(),
+            NodeKind::SmallCaps => own((children(node), "children")),
+            NodeKind::InlineExtension => {
+                is_qualified(node) && self.drops_source(node, &path()) && own(fallback(node))
+            }
+            _ => self.holds_nothing(node, path),
         }
     }
 
@@ -334,6 +374,10 @@ impl EmptyBodies {
                 self.lose_blocks(children(node).iter(), &slot, true);
             }
             return;
+        }
+        if self.is_empty_note(node, path) {
+            self.notes.insert(path.to_string());
+            self.lose(node, path.to_string());
         }
         let (blocks, breaks) = self.leads(node, path);
         for Lead { nodes, slot, count } in blocks {
@@ -493,6 +537,7 @@ impl EmptyBodies {
         let (own, step) = match node {
             Node::ListItem(n) => (&mut n.children, "children"),
             Node::DefinitionDescription(n) => (&mut n.children, "children"),
+            Node::Footnote(n) => (&mut n.children, "children"),
             Node::Section(n) => (&mut n.children, "children"),
             Node::Paragraph(n) => (&mut n.children, "children"),
             Node::Heading(n) => (&mut n.children, "children"),
@@ -512,9 +557,14 @@ impl EmptyBodies {
 
     /// The path in the copy of a path in the supplied tree, or `None` for a node that is not in the copy.
     pub(crate) fn forward(&self, path: &str) -> Option<String> {
+        (!self.is_below_host(path))
+            .then(|| self.cuts.written_path(path))
+            .flatten()
+    }
+
+    fn is_below_host(&self, path: &str) -> bool {
         let mut above = (path.match_indices('/')).filter_map(|(at, _)| path.get(..at));
-        let is_gone = above.any(|above| self.hosts.contains(above));
-        (!is_gone).then(|| self.cuts.written_path(path)).flatten()
+        above.any(|above| self.hosts.contains(above))
     }
 
     /// `settings` with the layout of the nodes that the copy holds.
@@ -529,7 +579,7 @@ impl EmptyBodies {
     /// The losses `entries` of the copy, at the paths of the tree `doc`, with those of the blank content in place of any
     /// at it or at a comment, which `doc` does not have.
     fn with_losses(&self, doc: V<'_>, mut entries: Vec<Entry>) -> Vec<Entry> {
-        if !self.fills() {
+        if !self.fills() && self.notes.is_empty() {
             return entries;
         }
         let place = |entry: &Entry| (entry.code.as_str().to_string(), entry.path.clone());
@@ -537,13 +587,17 @@ impl EmptyBodies {
         let lost: HashSet<_> = own().map(place).collect();
         entries.retain(|entry| {
             let path = entry.path.as_deref().unwrap_or("");
-            let node = path.strip_suffix("/value").unwrap_or(path);
-            let host = node.strip_suffix("/children/0");
-            let is_comment = host.is_some_and(|host| self.hosts.contains(host));
-            !(is_comment || lost.contains(&place(entry)))
+            // The copy holds the comment alone there, so what stands below a host is that or a source that gave way.
+            !(self.is_below_host(path) || lost.contains(&place(entry)))
         });
         entries.extend(own().cloned());
         in_document_order(doc, entries)
+    }
+
+    /// Whether the marks around the extension at `path`, which gives way to its fallback, may be left without content.
+    fn may_empty_mark(&self, doc: V<'_>, path: &str) -> bool {
+        let is_blank = |node| self.is_blank(node, &|| path.to_string());
+        pointer(doc, path).is_some_and(is_blank) && stands_in_marks(doc, path)
     }
 
     fn changes(&self) -> bool {
@@ -558,9 +612,21 @@ impl EmptyBodies {
     /// Whether each blank body is one of `other`.
     fn is_within(&self, other: &Self) -> bool {
         self.hosts.is_subset(&other.hosts)
+            && self.notes.is_subset(&other.notes)
             && self.opened.is_subset(&other.opened)
             && self.cuts.removed().is_subset(&other.cuts.removed())
     }
+}
+
+/// Whether the node at `path` stands in a pair, a heading or a caption, whose marks need content (C2-W-117).
+fn stands_in_marks(doc: V<'_>, path: &str) -> bool {
+    let mut above = path.match_indices('/').filter_map(|(at, _)| path.get(..at));
+    above.any(|path| {
+        pointer(doc, path).is_some_and(|node| {
+            let kind = kind(node);
+            delimiter(kind).is_some() || matches!(kind, NodeKind::Heading | NodeKind::Caption)
+        })
+    })
 }
 
 /// Whether an extension with a source stands at `path`.
@@ -606,7 +672,9 @@ pub(crate) fn with_filled_bodies<S>(
                     .filter_map(|path| pointer(doc, path))
                     .any(|node| may_hold_break(fallback(node).0));
             let next = EmptyBodies::of(doc, refused);
-            if breaks || !next.is_within(&bodies) {
+            let mut new = next.refused.difference(&bodies.refused);
+            let empties = new.any(|path| next.may_empty_mark(doc, path));
+            if breaks || empties || !next.is_within(&bodies) {
                 bodies = next;
                 continue;
             }
