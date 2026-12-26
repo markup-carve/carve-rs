@@ -2,6 +2,7 @@
 mod attribute_losses_once_6328;
 mod claim_chain_8852;
 mod claimed_and_included_trees;
+mod duplicate_id_claimed_caption_6375;
 mod extension_attributes_8631;
 mod extension_fallback_6075;
 mod extension_fields_5632;
