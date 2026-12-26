@@ -269,6 +269,192 @@ fn directory_import_rejects_source_containment_and_reports_missing_links() {
     assert_eq!(report["review"], serde_json::json!(["a.md"]));
 }
 
+/// Raw HTML, and the status of a link to `#x`.
+fn deep_tag_cases() -> Vec<(String, &'static str)> {
+    let deep = "<div>".repeat(700);
+    let blocks = "<div>".repeat(20);
+    let bold = (0..610).fold(String::new(), |bold, at| {
+        bold + &format!("<b id=\"b{at}\">")
+    });
+    let templates = |closed| {
+        format!(
+            "<div>{}{deep}{}",
+            "<template>".repeat(700),
+            "</template>".repeat(closed)
+        )
+    };
+    vec![
+        (format!("{deep}<svg><template/></svg><i id=\"x\">"), "valid"),
+        (
+            format!("{deep}<svg><template><a id=\"x\"></a></template></svg>"),
+            "valid",
+        ),
+        (
+            format!("{deep}<svg><title/><style/></svg><i id=\"x\">"),
+            "valid",
+        ),
+        (
+            format!("{deep}<svg><p><template><i id=\"x\"></i></template>"),
+            "unresolved",
+        ),
+        (
+            format!(
+                "{deep}<svg><foreignObject><template><i id=\"x\"></i></template></foreignObject></svg>"
+            ),
+            "unresolved",
+        ),
+        (format!("{deep}<template/><i id=\"x\"></i>"), "unresolved"),
+        (
+            format!("{deep}<script/>\"<i id='x'>\"</script>"),
+            "unresolved",
+        ),
+        (
+            format!("{deep}<div><svg></div><style>/*<!--*/</style><i id=\"x\">"),
+            "valid",
+        ),
+        (
+            format!("{deep}<svg><style><![CDATA[ a > b <!-- ]]></style></svg><i id=\"x\">"),
+            "valid",
+        ),
+        (
+            format!("{deep}<svg><desc><template><i id=\"x\"></i></template></desc></svg>"),
+            "unresolved",
+        ),
+        (
+            format!("{deep}<math><mtext><script>\"<i id='x'>\"</script></mtext></math>"),
+            "unresolved",
+        ),
+        (
+            format!("{deep}<template><svg><template></template></svg><i id=\"x\"></i></template>"),
+            "unresolved",
+        ),
+        (format!("{}<i id=\"x\"></i>", templates(699)), "unresolved"),
+        (format!("{}<i id=\"x\"></i>", templates(700)), "valid"),
+        (format!("{}<i id=\"x\"></i>", templates(200)), "unresolved"),
+        (format!("<form>{deep}<form id=\"x\">"), "unresolved"),
+        (
+            format!("<div><template>{deep}</template><form id=\"x\">"),
+            "valid",
+        ),
+        (format!("{deep}<tr id=\"x\">"), "unresolved"),
+        (
+            format!(
+                "<div>{}<svg></p><style>/*<!--*/</style><i id=\"x\">",
+                "<b><div></b>".repeat(320)
+            ),
+            "valid",
+        ),
+        // The tag of the template, or the text, opens the elements that pass the limit.
+        (
+            format!(
+                "<div><p>{bold}</p>{blocks}<span><template><i id=\"x\"></i></template></span></div>"
+            ),
+            "unresolved",
+        ),
+        (
+            format!("<div><template><p>{bold}</p>{blocks}x<i id=\"x\"></i></template></div>"),
+            "unresolved",
+        ),
+    ]
+}
+
+/// carve#8840: past the depth limit, template, SVG and text content stay apart.
+#[test]
+fn directory_import_keeps_the_context_of_deep_tags() {
+    let root = std::env::temp_dir().join(format!(
+        "carve-import-directory-flat-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let (source, output) = (root.join("source"), root.join("output"));
+    std::fs::create_dir_all(&source).unwrap();
+    let cases = deep_tag_cases();
+    for (at, (html, _)) in cases.iter().enumerate() {
+        std::fs::write(
+            source.join(format!("{at:02}.md")),
+            format!("[x](#x)\n\n{html}\n"),
+        )
+        .unwrap();
+    }
+    let args = [
+        "import",
+        "--from",
+        "gfm",
+        "--directory",
+        source.to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+    ];
+    assert_eq!(run(&args, "").0, 0);
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.join("migration-report.json")).unwrap())
+            .unwrap();
+    for (at, (_, status)) in cases.iter().enumerate() {
+        assert_eq!(
+            report["files"][at]["links"][0]["status"], *status,
+            "case {at}"
+        );
+    }
+}
+
+/// carve#8840: raw HTML nested far past the depth limit.
+#[test]
+fn directory_import_checks_raw_html_past_the_depth_limit() {
+    let root = std::env::temp_dir().join(format!(
+        "carve-import-directory-deep-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let (source, output) = (root.join("source"), root.join("output"));
+    std::fs::create_dir_all(&source).unwrap();
+    let deep = "<div>".repeat(100_000);
+    std::fs::write(
+        source.join("image.md"),
+        format!("{deep}<img src=\"g.png\">\n"),
+    )
+    .unwrap();
+    let mixed = format!(
+        "[a](#deep) [b](#hidden)\n\n{deep}<p id=\"deep\"><script>\"<img src='no.png'>\"</script>\
+         <template><i id=\"hidden\"></i></template><svg><title/><use xlink:href=\"u.svg\"/></svg>\
+         <a href=\"image.md\">x</a>\n"
+    );
+    std::fs::write(source.join("mixed.md"), mixed).unwrap();
+    let args = [
+        "import",
+        "--from",
+        "gfm",
+        "--directory",
+        source.to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+    ];
+    assert_eq!(run(&args, "").0, 0);
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.join("migration-report.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        report["files"][0]["links"],
+        serde_json::json!([
+            {"target": "g.png", "status": "unresolved", "reason": "target missing from output"},
+        ])
+    );
+    assert_eq!(
+        report["files"][1]["links"],
+        serde_json::json!([
+            {"target": "#deep", "status": "valid"},
+            {"target": "#hidden", "status": "unresolved", "reason": "fragment missing from target"},
+            {"target": "image.md", "status": "unresolved", "reason": "raw HTML link needs manual rewrite"},
+            {"target": "u.svg", "status": "unresolved", "reason": "target missing from output"},
+        ])
+    );
+}
+
 #[test]
 fn directory_import_checks_urls_in_raw_html() {
     let root = std::env::temp_dir().join(format!(

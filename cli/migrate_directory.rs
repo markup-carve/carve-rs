@@ -8,7 +8,7 @@ use crate::ast::owned::{ExtensionSlots, Node, Str};
 use crate::ast::{ImageTargetKind, LinkTargetKind};
 
 mod directory_html;
-use directory_html::{html_ids, html_urls};
+use directory_html::html_urls;
 
 type LinkIds = HashMap<String, HashSet<String>>;
 type LinkAliases = HashMap<String, HashMap<String, Option<String>>>;
@@ -306,7 +306,7 @@ fn collect_html_ids(
         let output = file["output"].as_str().ok_or("invalid output name")?;
         let tree = trees.get(output).ok_or("missing imported tree")?;
         let html = crate::api::render_tree(tree, &options).map_err(|e| e.to_string())?;
-        let file_ids = html_ids(&html);
+        let file_ids = crate::api::rendered_ids(&html);
         ids.insert(output.to_owned(), file_ids);
         aliases.insert(output.to_owned(), crate::api::heading_aliases(tree));
     }

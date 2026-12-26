@@ -149,13 +149,13 @@ pub use hub::ImportFormat;
 pub use import::ImportOptions;
 #[cfg(not(carve_internal))]
 pub(crate) use import::ImportOptions;
-#[cfg(feature = "fs")]
-pub(crate) use import::heading_aliases;
 pub use import::{
     Abbreviations, BbcodeImportOptions, CommonImportOptions, DjotImportOptions, GfmImportOptions,
     HtmlImportOptions, ImportAdapter, ImportTargetOptions, Imported, MarkdownDialect,
     MarkdownImportOptions, import_document,
 };
+#[cfg(feature = "fs")]
+pub(crate) use import::{heading_aliases, rendered_ids};
 // The directory migration of the command line; the engine's tests reach it.
 #[cfg(all(not(carve_internal), feature = "fs"))]
 pub(crate) use import::try_migrate_markdown_for_directory;
