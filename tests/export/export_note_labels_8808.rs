@@ -6,7 +6,7 @@ use carve::include::{Cause, Includes, Request};
 use carve::options::{Profile, RenderOptions};
 use std::sync::Arc;
 
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 9] = [
     ("b", "b[^1]\n\n[^1]: note B\n"),
     ("up", "c[^1]\n"),
     ("deep", "d[^1]\n\n{{ b }}\n"),
@@ -17,6 +17,8 @@ const FILES: [(&str, &str); 7] = [
     ("define", "{$s}: x[^1]\n\n[^1]: note B\n"),
     ("heads", "x[^1]\n\n[^1]: = N\n"),
     ("two", "b[^1-2]\n\n[^1-2]: note B\n"),
+    ("repeated", "[^x]: one\n\n[^x]: two\n"),
+    ("other", "z\n\n[^2]: two\n"),
 ];
 
 fn tree(source: &str) -> api::Tree {
@@ -136,6 +138,16 @@ fn each_note_of_the_document_has_a_label_of_its_own() {
             "an include in a duplicate",
             "a[^1]\n\n{$s}: s\n\n[^1]: note A\n\n[^1]: lost\n\n    {{ b }}\n\n{{ $s }}\n",
             "a[^1]\n\ns\n\n[^1]: note A\n",
+        ),
+        (
+            "a repeated definition in a duplicate",
+            "a[^1]\n\n[^1]: note A\n\n[^1]: lost\n\n    {{ repeated }}\n",
+            "a[^1]\n\n[^1]: note A\n",
+        ),
+        (
+            "an inline note beside the key of a lost definition",
+            "a[^1] i^[inl]\n\n[^1]: note A\n\n[^1]: lost\n\n    {{ other }}\n",
+            "a[^1] i[^3]\n\n[^3]: inl\n[^1]: note A\n",
         ),
         (
             "a second 1-2",

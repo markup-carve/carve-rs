@@ -10,13 +10,14 @@ use crate::resolve::walk::visit_mut;
 use std::collections::{HashMap, HashSet};
 
 /// Labels the notes of a document that holds an expanded include, and numbers the captions in the rows of its list tables
-/// for the Markdown export. `notes` tells whether the profile admits a footnote. Returns whether it labeled; then a reference is one of a note only with a number.
+/// for the Markdown export. `notes` tells whether the profile admits a footnote. Returns the authored keys of the
+/// definitions it left without a label; then a reference is one of a note only with a number.
 pub(super) fn apply<'a>(
     doc: &mut Document<'a>,
     markdown: bool,
     notes: bool,
     arena: &'a crate::Arena,
-) -> bool {
+) -> Option<HashSet<String>> {
     let mut holds = Holds::default();
     holds.scan(doc.children);
     if markdown && holds.extension {
@@ -28,29 +29,34 @@ pub(super) fn apply<'a>(
             _ => true,
         });
     }
-    let labeled = notes && holds.include;
-    if labeled {
-        let labels = Collector::new(markdown).labels(doc);
-        visit_mut(doc.children, true, |node| {
-            let at = inner(node);
-            match node {
-                Node::Footnote(x) => {
-                    // The copy in the view of an extension that is not written is no note of its own.
-                    x.key = labels.get(&at).map_or("", |label| arena.str(label));
-                }
-                Node::FootnoteRef(x) => match labels.get(&at) {
-                    Some(label) => {
-                        x.key = arena.str(label);
-                        x.number = x.number.or(Some(0));
-                    }
-                    None => x.number = None,
-                },
-                _ => {}
-            }
-            true
-        });
+    if !(notes && holds.include) {
+        return None;
     }
-    labeled
+    let mut unwritten = HashSet::new();
+    let labels = Collector::new(markdown).labels(doc);
+    visit_mut(doc.children, true, |node| {
+        let at = inner(node);
+        match node {
+            Node::Footnote(x) => {
+                if let Some(label) = labels.get(&at) {
+                    x.key = arena.str(label);
+                } else {
+                    unwritten.insert(x.key.to_string());
+                    x.key = "";
+                }
+            }
+            Node::FootnoteRef(x) => match labels.get(&at) {
+                Some(label) => {
+                    x.key = arena.str(label);
+                    x.number = x.number.or(Some(0));
+                }
+                None => x.number = None,
+            },
+            _ => {}
+        }
+        true
+    });
+    Some(unwritten)
 }
 
 #[derive(Default)]
@@ -190,9 +196,9 @@ struct Collector<'r, 'a> {
     files: Vec<File<'r, 'a>>,
     /// The file of each expanded include, by its address.
     included: AddrMap<usize, usize>,
-    /// The definitions in document order. One in an include below a duplicate definition has the address of the note
-    /// that the duplicate repeats; it is written only where a reference reaches it.
-    definitions: Vec<(&'r Node<'a>, Option<usize>)>,
+    /// The definitions in document order. One in an include below a duplicate definition is marked; it is
+    /// written only where a reference reaches it.
+    definitions: Vec<(&'r Node<'a>, bool)>,
     /// The file of each definition, by its address.
     file_of: AddrMap<usize, usize>,
     /// Each later definition of a key within one file, with the first one.
@@ -231,19 +237,16 @@ impl<'r, 'a> Collector<'r, 'a> {
         // The references in a note that nothing uses reach their notes too, but use none.
         let definitions = std::mem::take(&mut self.definitions);
         for &(note, lost) in &definitions {
-            if lost.is_none() {
+            if !lost {
                 let file = self.file_of.get(&inner(note)).copied().unwrap_or(0);
                 self.enqueue(note, file);
             }
         }
         self.walk_queue();
         for (note, lost) in definitions {
-            match lost {
-                Some(first) if !self.queued.contains(&note.payload_addr()) => {
-                    self.duplicates.push((inner(note), first));
-                }
-                _ if !referenced.contains(&inner(note)) => order.push(note),
-                _ => {}
+            let written = !lost || self.queued.contains(&note.payload_addr());
+            if written && !referenced.contains(&inner(note)) {
+                order.push(note);
             }
         }
         order.retain(|note| matches!(note, Node::Footnote(_)));
@@ -259,16 +262,16 @@ impl<'r, 'a> Collector<'r, 'a> {
     /// Reads every file first, since a snippet copy may stand before the include of its definition (C2-N-092).
     fn read(&mut self, top: &'r [Node<'a>]) {
         self.file(top, None);
-        let mut pending: Vec<_> = top.iter().rev().map(|n| (n, (0, None))).collect();
+        let mut pending: Vec<_> = top.iter().rev().map(|n| (n, (0, false))).collect();
         while let Some((node, (mut file, mut lost))) = pending.pop() {
             match node {
                 Node::Text(_) => continue,
                 Node::Footnote(x) => {
                     if self.file_of.contains_key(&inner(node)) {
                         self.definitions.push((node, lost));
-                    } else if lost.is_none() {
-                        let first = self.files.get(file).and_then(|file| file.notes.get(x.key));
-                        lost = first.map(|note| inner(note));
+                    } else {
+                        let file = self.files.get(file);
+                        lost |= file.is_some_and(|file| file.notes.contains_key(x.key));
                     }
                 }
                 Node::Include(x) => {

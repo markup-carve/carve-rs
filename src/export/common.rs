@@ -143,7 +143,7 @@ pub struct Exporter<'v> {
     /// Under a profile, the keys of the notes that are still written (C2-H-094).
     pub live_notes: Option<HashSet<String>>,
     /// C2-N-098: the notes have the labels of an export with included files, and a reference of a note has a number.
-    pub labeled: bool,
+    pub labeled: Option<HashSet<String>>,
     /// Under a profile, the source index of each item of a list it changed.
     pub origins: super::profile::Origins,
     pub social: Option<crate::options::Social>,
@@ -216,7 +216,7 @@ impl<'v> Exporter<'v> {
             link_depth: 0,
             profile: options.profile,
             live_notes: None,
-            labeled: false,
+            labeled: None,
             origins: super::profile::Origins::new(),
             social: options.social.clone(),
             social_resolvers: options.social_resolvers.clone(),
@@ -578,11 +578,12 @@ pub fn footnote_definitions<'v>(x: &Exporter<'v>) -> Vec<&'v Value> {
     let mut found = Vec::new();
     let mut add = |child| {
         let key = sv(child, "key").unwrap_or("");
-        if live.is_none_or(|live| live.contains(key)) && keys.insert(key) {
+        let written = x.labeled.is_none() || !key.is_empty();
+        if written && live.is_none_or(|live| live.contains(key)) && keys.insert(key) {
             found.push(child);
         }
     };
-    if !x.labeled {
+    if x.labeled.is_none() {
         let top = children(x.document).iter();
         top.filter(|child| ty(child) == "footnote").for_each(add);
         return found;
@@ -621,7 +622,7 @@ fn written_blocks<'v>(x: &Exporter<'v>, node: &'v Value) -> [&'v [Value]; 2] {
 /// Whether the export writes a footnote reference as one; `footnotes` holds the keys of the definitions.
 pub fn finds_note(x: &Exporter<'_>, node: &Value, footnotes: &HashSet<&str>) -> bool {
     node.get("number").is_some()
-        || (!x.labeled && footnotes.contains(sv(node, "key").unwrap_or("")))
+        || (x.labeled.is_none() && footnotes.contains(sv(node, "key").unwrap_or("")))
 }
 
 /// Bidirectional controls the exports never write (U+202A to U+202E, U+2066 to U+2069).

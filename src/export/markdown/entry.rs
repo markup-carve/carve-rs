@@ -16,7 +16,7 @@ struct Initial<'v> {
 fn collect<'v>(x: &Exporter<'v>) -> Initial<'v> {
     let document = x.document;
     let mut footnotes = HashSet::new();
-    let mut reserved_footnote_keys = HashSet::new();
+    let mut reserved_footnote_keys = x.labeled.clone().unwrap_or_default();
     let mut referenced = HashSet::new();
     let mut notes_hold_headings = false;
     let mut note_refs = Vec::new();
@@ -30,7 +30,7 @@ fn collect<'v>(x: &Exporter<'v>) -> Initial<'v> {
         }
         "footnote_ref" => {
             let key = sv(node, "key").unwrap_or("");
-            if !x.labeled || node.get("number").is_some() {
+            if x.labeled.is_none() || node.get("number").is_some() {
                 note_refs.push((owner, key));
             }
             reserved_footnote_keys.insert(key.to_string());
