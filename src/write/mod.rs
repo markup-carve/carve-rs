@@ -41,6 +41,7 @@ mod note_pairs;
 mod pairs;
 mod reference_href;
 mod scope;
+mod selected_edges;
 mod smart;
 mod snippet_lines;
 mod spans;
@@ -385,6 +386,9 @@ mod closer_chain_work_test;
 #[cfg(test)]
 #[path = "tests/closer_cycles_test.rs"]
 mod closer_cycles_test;
+#[cfg(test)]
+#[path = "tests/comment_behind_break_test.rs"]
+mod comment_behind_break_test;
 
 #[cfg(test)]
 #[path = "tests/json_facts_tests.rs"]

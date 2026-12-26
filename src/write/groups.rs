@@ -160,6 +160,7 @@ pub(super) fn write_group_rounds<'t>(
     report_terminal_cr(w, group, reported);
     report_line_ends(w, group, reported);
     w.settlement.terminal_cr = None;
+    super::selected_edges::record(w, group);
     at
 }
 
