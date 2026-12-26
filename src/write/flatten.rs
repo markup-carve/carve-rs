@@ -3,8 +3,7 @@
 //! content (carve-js `write-flatten.ts`), and maps the losses of the copy back.
 
 use super::captions::Part;
-use super::inline::holds_nothing;
-use super::inline::is_inline_node;
+use super::inline::{holds_nothing, is_inline_node, is_line_comment};
 use super::node::{
     N, attrs, caption, children, for_each_slot, has, id, is_break, is_inline_parent, list, s, text,
     title,
@@ -216,10 +215,6 @@ fn ends_line(node: &Out<'_>) -> bool {
         Out::Kept(n) => is_break(Some(*n)) || is_line_comment(*n),
         _ => false,
     }
-}
-
-fn is_line_comment(node: V<'_>) -> bool {
-    kind(node) == NodeKind::Comment && s(node, "form") != Some("braced")
 }
 
 fn is_empty_text(node: &Out<'_>) -> bool {

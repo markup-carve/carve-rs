@@ -12,6 +12,7 @@ mod layout;
 mod lcs;
 mod link;
 mod old_identity;
+mod plain;
 mod profile;
 mod resolution;
 
@@ -70,6 +71,8 @@ struct Diff<'a> {
     next_admonition_ranks: HashMap<usize, usize>,
     /// Set while the text of a changed link renders.
     link_notes: std::cell::RefCell<Option<link::LinkNotes>>,
+    /// The node around the ones that render, where the profile writes it as plain text.
+    plain: std::cell::RefCell<Option<plain::PlainNode>>,
 }
 /// Renders the change from `before` to `after` as a safe HTML fragment.
 /// The trees are left unchanged and ordinary render options apply.
@@ -160,6 +163,7 @@ impl Carve {
             next_internal_positions,
             nested: std::cell::Cell::new(0),
             link_notes: std::cell::RefCell::default(),
+            plain: std::cell::RefCell::default(),
         };
         let a = children(&old);
         let b = children(&next);
@@ -746,6 +750,9 @@ impl Diff<'_> {
         }
         if a.get("children").is_none() || b.get("children").is_none() {
             return self.replaced_inline(pair);
+        }
+        if let Some(text) = self.paired_plain_text(pair)? {
+            return Ok(text);
         }
         if kind(b) == "link" {
             return self.paired_link(pair);

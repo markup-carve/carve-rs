@@ -10,6 +10,14 @@ use crate::resolve::fragment::suspended;
 use crate::snippet::expand::Kept;
 
 impl crate::html::ExtensionHook for Host<'_> {
+    fn takes(&self, node: &Node<'_>) -> bool {
+        match node {
+            Node::BlockExtension(e) => self.selected(e.name, Some(e.version)).is_some(),
+            Node::InlineExtension(e) => self.selected(e.name, e.version).is_some(),
+            _ => false,
+        }
+    }
+
     fn enclosing(&self) -> Enclosing {
         self.enclosing.borrow().clone()
     }

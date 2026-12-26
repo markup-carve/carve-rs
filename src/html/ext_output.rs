@@ -23,6 +23,9 @@ pub(crate) struct Hooked<'n, 'a> {
 /// A host's extension renderers (C2-X-033, C2-X-052), asked before the
 /// fallback of a qualified extension node is written.
 pub(crate) trait ExtensionHook {
+    /// Whether the host has a renderer for the node, so the core writes its fallback only when that fails.
+    fn takes(&self, node: &Node<'_>) -> bool;
+
     /// The checked output of a node that stands in no tree of the render;
     /// `None` when no renderer of the selected channel takes it, `Some(Err)`
     /// when the renderer or the check failed (C2-X-050, C2-X-084).
