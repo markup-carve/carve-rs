@@ -96,7 +96,7 @@ impl<'r> Run<'r> {
 
     fn node<T: JsonTree>(&mut self, node: &T) {
         let kind = ty(node);
-        if self.block && self.omitted(node, kind) {
+        if self.parts.is_none() && self.omitted(node, kind) {
             return;
         }
         if kind == "footnote_ref" {
@@ -114,14 +114,16 @@ impl<'r> Run<'r> {
         }
     }
 
-    /// C2-H-165: inside a block degraded as a whole a note reference takes its C2-H-143 text, which is empty. The
-    /// render leaves out citations and index entries too.
+    /// C2-H-165: inside a block degraded as a whole a note reference takes its C2-H-143 text, which is empty, and the
+    /// render leaves out index entries too. It writes no citation and no missing number there or in a refused link.
     fn omitted<T: JsonTree>(&self, node: &T, kind: &str) -> bool {
         match kind {
-            "footnote_ref" | "inline_footnote" => true,
+            "footnote_ref" | "inline_footnote" => self.block,
             "citation_group" => self.label.is_some(),
             "caption_number" => self.label.is_some() && node.field("n").is_none(),
-            "inline_extension" => self.label.is_some() && sv(node, "name") == Some("index"),
+            "inline_extension" => {
+                self.block && self.label.is_some() && sv(node, "name") == Some("index")
+            }
             _ => false,
         }
     }

@@ -18,7 +18,7 @@ use super::places::Around;
 mod leaf;
 mod text;
 mod walk;
-pub(crate) use leaf::View;
+pub(crate) use leaf::{TargetSource, Targets, View};
 pub use text::Xref;
 
 enum Step {
@@ -76,8 +76,9 @@ struct Filter<'a> {
     owner: Option<usize>,
     /// Set for the tree that `render_diff` compares.
     view: Option<View<'a>>,
-    /// Inside a link that writes its anchor.
+    /// Inside a link that writes its anchor, set only where that link holds one that can be refused.
     in_link: bool,
+    targets: TargetSource<'a>,
     /// The inline nodes that text stands for in the view.
     lost: Vec<Value>,
 }
@@ -127,6 +128,7 @@ pub fn apply(
     text: Text<'_>,
     url_policy: &UrlPolicy,
     scope: Scope<'_>,
+    targets: TargetSource<'_>,
 ) -> Applied {
     let none = || Applied {
         losses: Vec::new(),
@@ -161,6 +163,7 @@ pub fn apply(
             Scope::Export(_) => None,
         },
         in_link: false,
+        targets,
         lost: Vec::new(),
     };
     filter.node(document, 0);
@@ -229,10 +232,7 @@ impl Filter<'_> {
             match step {
                 Step::Keep => {}
                 Step::Drop => replaced.push((index, Vec::new())),
-                Step::Walk => match self.view {
-                    Some(view) => self.walk_view(node, parent, depth, view),
-                    None => self.walk(node, parent, depth),
-                },
+                Step::Walk => self.walk_admitted(node, parent, depth),
                 Step::Note => self.note_body(node, depth),
                 Step::Flag => self.report(node, block, depth),
                 Step::Report => {
@@ -303,16 +303,8 @@ impl Filter<'_> {
                 self.reference(node);
                 Step::Keep
             }
-            // A denied link under `comment` is written as text, so nothing inside it degrades. In a view it is text by now,
-            // but for one in link text, which writes its children.
-            "link"
-                if self.view.is_none()
-                    && self
-                        .denied
-                        .is_some_and(|policy| comment_denied_link(node, policy)) =>
-            {
-                Step::Keep
-            }
+            // A refused link is written as text, so nothing inside it degrades. In a view it is text by now.
+            "link" if self.is_text_link(node) => Step::Keep,
             _ => Step::Walk,
         }
     }
@@ -544,9 +536,16 @@ fn paragraph(text: &str) -> Vec<Value> {
 struct Parent {
     children: Axis,
     kind: Kind,
-    block_extension: bool,
+    special: Option<Special>,
     container: bool,
-    include: bool,
+}
+
+/// A node whose lists the filter treats in a way of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Special {
+    BlockExtension,
+    Include,
+    Link,
 }
 
 impl Parent {
@@ -567,9 +566,13 @@ impl Parent {
                 _ => Axis::Block,
             },
             kind: Kind::of(kind),
-            block_extension: kind == "block_extension",
+            special: match kind {
+                "block_extension" => Some(Special::BlockExtension),
+                "include" => Some(Special::Include),
+                "link" => Some(Special::Link),
+                _ => None,
+            },
             container,
-            include: kind == "include",
         }
     }
 
@@ -580,7 +583,9 @@ impl Parent {
         if matches!(key, "pairs" | "columns") {
             return Axis::Member;
         }
-        if matches!(key, "fallback" | "longDescription") && self.block_extension {
+        if matches!(key, "fallback" | "longDescription")
+            && self.special == Some(Special::BlockExtension)
+        {
             return Axis::Block;
         }
         if items.first().is_some_and(|node| is_block_type(ty(node))) {
@@ -623,11 +628,11 @@ fn profile_kind<'k>(node: &Value, kind: &'k str, block: bool) -> &'k str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Scope, Target, Text, apply};
+    use super::{Scope, Target, Targets, Text, apply};
     use crate::api::ByteRange;
     use crate::options::Profile;
     use serde_json::json;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     #[test]
     fn profile_loss_keeps_the_include_file_and_site() {
@@ -659,6 +664,10 @@ mod tests {
             },
             &crate::options::UrlPolicy::default(),
             Scope::Export(Target::Markdown),
+            &&Targets {
+                hidden: HashSet::new(),
+                defined: HashSet::new(),
+            },
         )
         .losses;
         let diagnostics: Vec<_> = losses.into_iter().map(|loss| loss.entry).collect();

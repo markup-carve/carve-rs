@@ -39,7 +39,8 @@ use crate::api::{Error, Tree, WriteOptions, WriteTargetOptions, Writer, WriterRe
 use crate::hash::AddrSet;
 use crate::option_names::option_names;
 use crate::options::{HeadingIds, Profile, Social, SocialResolvers, UrlPolicy};
-use std::collections::HashMap;
+use std::cell::LazyCell;
+use std::collections::{HashMap, HashSet};
 
 mod target_options;
 pub use target_options::{
@@ -439,6 +440,7 @@ pub(crate) fn export_to_flat(
         message: e.to_string(),
         diagnostics: Vec::new(),
     })?;
+    let targets = LazyCell::new(|| reference_targets(&doc));
     let applied = profile::apply(
         &mut value,
         options.profile,
@@ -450,6 +452,7 @@ pub(crate) fn export_to_flat(
         },
         &options.url_policy,
         profile::Scope::Export(target),
+        &targets,
     );
     let made = typed_arena::Arena::new();
     let mut x = common::Exporter::new(target, &value, &made, xref_text, options);
@@ -488,6 +491,24 @@ pub(crate) fn export_to_flat(
         diagnostics,
         suppressed_diagnostics,
     })
+}
+
+/// The headings, which only the profiles that refuse one ask for, and the link definitions of `doc`.
+fn reference_targets(doc: &crate::ast::Document<'_>) -> profile::Targets {
+    use crate::ast::Node;
+    let wanted = |n: &Node<'_>| matches!(n, Node::Heading(_) | Node::LinkReferenceDefinition(_));
+    let mut targets = profile::Targets {
+        hidden: HashSet::new(),
+        defined: HashSet::new(),
+    };
+    for node in crate::resolve::nodes_where(doc.children, wanted) {
+        if let Node::LinkReferenceDefinition(definition) = node {
+            targets.defined.insert(definition.key.to_string());
+        } else if let Some(id) = crate::html::heading_id(node) {
+            targets.hidden.insert(id.to_string());
+        }
+    }
+    targets
 }
 
 /// A resolved copy of `tree` in `arena` with the text of each

@@ -74,7 +74,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if self.opts.profile == Profile::Comment && !url::allowed(href, &self.opts.url_policy) {
             self.record_denied(href, n);
             esc::text(
-                &crate::resolve::plain::text_of_degraded_block(
+                &crate::resolve::plain::text_of_degraded_link(
                     &*l.children,
                     true,
                     &self.charged_xref_labels(),

@@ -809,7 +809,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
 }
 
 /// The id a heading carries: authored, else generated.
-fn heading_id<'a>(n: &Node<'a>) -> Option<&'a str> {
+pub(crate) fn heading_id<'a>(n: &Node<'a>) -> Option<&'a str> {
     let Node::Heading(h) = n else { return None };
     h.attrs.as_ref().and_then(|a| a.id).or(h.generated_id)
 }
