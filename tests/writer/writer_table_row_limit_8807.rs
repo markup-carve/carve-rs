@@ -335,24 +335,21 @@ fn a_line_comment_before_joined_breaks_reports_the_texts_it_takes() {
 
 #[test]
 fn breaks_without_a_record_beside_recorded_ones_count() {
-    let row = |mark: &str, end: &str| format!("{mark}{}\n", format!(" a{end} |").repeat(102));
+    // Two cells with 101 breaks beside 99 without one: 9,999 empty cells, and 10,100 where a record holds one of the two.
+    let row = |mark: &str, end: &str| format!("{mark} a{end} | a{end} |{}\n", " |".repeat(99));
     let source = [row("|", "\\"), row("+", "\\").repeat(100), row("+", "")].concat();
-    let carve = Carve::new();
     let parsed = parse_with_layout(&source, &ParseOptions::default()).unwrap();
     let losses = |layout: Value| {
         let mut options = WriteOptions::default();
         options.layout = Some(SourceLayout::from(layout));
-        let result = carve
-            .write_with_diagnostics(&parsed.tree, &options)
-            .unwrap();
-        result.diagnostics.len()
+        let written = Carve::new().write_with_diagnostics(&parsed.tree, &options);
+        written.unwrap().diagnostics.len()
     };
     let mut layout = parsed.layout.as_value().clone();
     assert_eq!(losses(layout.clone()), 0);
     let mut nodes = layout["nodes"].as_array_mut().unwrap().iter_mut();
     let first = nodes.find(|node| node.get("wraps").is_some()).unwrap();
     first.as_object_mut().unwrap().remove("wraps");
-    // The first cell has 101 breaks that start rows with 101 empty cells each.
     assert_eq!(losses(layout), 101);
 }
 
