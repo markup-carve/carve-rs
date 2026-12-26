@@ -753,8 +753,8 @@ fn compare_aligned<'t>(
         at += 1;
         if c.losses.len() > losses && splits(e) {
             // The parse holds an unknown count of parts, so the blocks behind the last split one align at its end.
-            let splitting = es.iter().enumerate().filter(|(_, e)| splits(*e));
-            aligned = splitting.last().map_or(aligned, |(last, _)| last + 1);
+            let mut splitting = es.iter().enumerate().filter(|(_, e)| splits(*e));
+            aligned = splitting.next_back().map_or(aligned, |(last, _)| last + 1);
             at = at.max(as_.len().saturating_sub(es.len() - aligned));
         }
     }
