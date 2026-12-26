@@ -544,7 +544,7 @@ The 0.1.14 test suite pins outputs that 0.2 changes on purpose. Each entry gives
   - `> a\n> %% b\n>\n> %% c\n` (0.1.14 added a blank quoted line after `a`).
 
   `- a\n  %% n\n\n  %% t\n- b\n` became `- a\n\n  %% n\n  %% t\n\n- b\n`; 0.2 keeps the blank between the comments and writes `- a\n  %% n\n\n  %% t\n\n- b\n`. `- - s\n  %% note\n  ```\n  y\n  ```\n- next\n` stayed as written; 0.2 writes the comment at the inner item's column and a blank before the fence, `- - s\n    %% note\n\n  ```\n  y\n  ```\n- next\n`.
-- An empty delimited comment, `a {%  %} b`, is written `a {%%} b` (C2-W-059).
+- A delimited comment: `a {%\nA b\n%} c\n` became `a {%\nA b\n %} c\n`, and 0.2 writes the same. An empty comment, `a {%  %} b`, is written `a {%%} b` (C2-W-059).
 - Supplied trees (`fmt --from-ast`, `Carve::format` on a decoded tree):
   - A code value that starts with a line break, `` {"type":"code","value":"\n`"} `` between the texts `before` and `after`, was refused as unspellable; 0.2 writes ``` before ``\n` `` after ``` (C2-W-077).
   - A line comment value that ends in a space, such as text `"x "` before a comment `"y "`, was written `x %% y`; 0.2 reports `field-unspellable` and returns no source (C2-W-117, C2-W-134).
