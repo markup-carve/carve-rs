@@ -3,9 +3,10 @@
 use super::order::Order;
 use super::places::{SpelledKeys, spelled_keys};
 use super::{CONTEXT, Construct, Part, spelling_of};
+use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::inline::is_inline_node;
-use crate::write::node::{list, s, ty};
+use crate::write::node::{kind, list, s, ty};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -36,7 +37,7 @@ pub(super) struct Letters {
     run: Option<String>,
     added: usize,
     /// The keys of the constructs that the run spells, the next one last.
-    spelled: Vec<Vec<Vec<String>>>,
+    spelled: Vec<Vec<String>>,
 }
 
 /// What `node` shows by itself.
@@ -64,7 +65,7 @@ impl Letters {
         if let Some(slot) = slot {
             self.order.enter_slot(slot);
         }
-        let is_inline = is_inline_node(crate::ast::NodeKind::from_name(ty(node)));
+        let is_inline = is_inline_node(kind(node));
         if !is_inline {
             self.mark(constructs.get(found.clone()).unwrap_or_default());
         }
@@ -77,10 +78,13 @@ impl Letters {
         });
         let shown = shown_of(node);
         let run = if ty(node) == "text" { run } else { Some(shown) };
-        if let Some(run) = run {
+        // A run of texts goes on behind a node that shows nothing.
+        if let Some(run) = run.filter(|run| !run.is_empty()) {
             self.read(run);
         }
-        self.add(shown);
+        // The writer copies the source of a citation, so what it spells is no text.
+        let is_copied = ty(node) == "citation_group";
+        self.add(shown, is_copied.then_some((place, kind(node))));
     }
 
     /// Leaves each open node below `above`. Attributes stand behind an inline node and before a block.
@@ -112,7 +116,8 @@ impl Letters {
         for construct in found {
             if !matches!(construct.part, Part::Code | Part::Node) {
                 let key = spelling_of(construct).to_string();
-                self.order.mark(vec![key], Some(construct.place));
+                let kind = NodeKind::from_name(&construct.ty);
+                self.order.mark(key, Some((construct.place, kind)));
             }
         }
     }
@@ -147,8 +152,8 @@ impl Letters {
         self.spelled.reverse();
     }
 
-    /// Adds `value`, the next part of the run.
-    fn add(&mut self, value: &str) {
+    /// Adds `value`, the next part of the run. What it spells belongs to `owner`, or to the text.
+    fn add(&mut self, value: &str, owner: Option<(usize, NodeKind)>) {
         let Some(run) = self.run.take() else {
             self.add_letters(value);
             return;
@@ -157,8 +162,8 @@ impl Letters {
         let part = run.get(self.added..end).unwrap_or_default();
         for (index, part) in part.split(SPELLED).enumerate() {
             let spelled = (index > 0).then(|| self.spelled.pop()).flatten();
-            for keys in spelled.unwrap_or_default() {
-                self.order.mark(keys, None);
+            for key in spelled.unwrap_or_default() {
+                self.order.mark(key, owner);
             }
             self.add_letters(part);
         }
@@ -176,8 +181,7 @@ impl Letters {
     }
 
     pub(super) fn behind(&self, start: usize) -> String {
-        let letters = self.order.letters_in((start, self.order.len()));
-        letters.take(CONTEXT).collect()
+        self.order.letters_behind(start, CONTEXT).iter().collect()
     }
 }
 

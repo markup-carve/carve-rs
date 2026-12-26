@@ -42,9 +42,9 @@ fn attribute_blocks(source: &str, (from, to): Range) -> Vec<AttributeBlock> {
     blocks
 }
 
-/// What a text can read as: the keys of each construct, and where they stand.
+/// What a text can read as: the keys of a construct, and where they stand.
 pub(super) struct SpelledKeys {
-    pub(super) keys: Vec<Vec<String>>,
+    pub(super) keys: Vec<String>,
     pub(super) at: usize,
     pub(super) end: usize,
 }
@@ -53,14 +53,14 @@ pub(super) struct SpelledKeys {
 pub(super) fn spelled_keys(text: &str) -> Vec<SpelledKeys> {
     let blocks = attribute_blocks(text, (0, text.len()));
     let blocks = blocks.into_iter().map(|block| SpelledKeys {
-        keys: block.keys.into_iter().map(|key| vec![key]).collect(),
+        keys: block.keys,
         at: block.at,
         end: block.end,
     });
     let formats = names_behind(text, &["`=", "{="], &['}']).into_iter();
     let formats = formats.filter(|(_, format)| !format.is_empty());
     let formats = formats.map(|(at, format)| SpelledKeys {
-        keys: vec![vec![format!("raw {format}")]],
+        keys: vec![format!("raw {format}")],
         at,
         end: at + 2 + format.len(),
     });
@@ -68,7 +68,7 @@ pub(super) fn spelled_keys(text: &str) -> Vec<SpelledKeys> {
     let targets = targets.map(|(at, target)| {
         let is_link = text.as_bytes().get(at) == Some(&b']');
         SpelledKeys {
-            keys: vec![vec![format!("target {target}"), format!("image {target}")]],
+            keys: vec![format!("target {target}"), format!("image {target}")],
             at,
             end: at + 1 + usize::from(is_link) + target.len(),
         }

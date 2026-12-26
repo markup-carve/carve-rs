@@ -264,9 +264,12 @@ impl Constructs {
             let own = from..constructs.found.len();
             letters.enter(node, (index, place.slot), run, (own, &constructs.found));
             let first = pending.len();
+            // The writer can spell a slot of an extension as its children.
+            let is_extension = ty(node).ends_with("_extension");
             for_each_slot(node, false, &mut |nodes, name, _| {
                 watch.list(nodes);
-                let slot = (name != "children").then(|| letters.order.add_slot());
+                let is_apart = name != "children" && !is_extension;
+                let slot = is_apart.then(|| letters.order.add_slot());
                 let first_runs = runs_of(nodes, &mut runs);
                 pending.extend(nodes.iter().zip(first_runs).map(|(node, run)| Place {
                     node,
@@ -283,7 +286,6 @@ impl Constructs {
             }
         }
         letters.leave(None, &mut constructs.found);
-        letters.order.settle();
         for (construct, start) in constructs.found.iter_mut().zip(starts) {
             construct.context = letters.behind(start);
         }

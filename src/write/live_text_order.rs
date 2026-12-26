@@ -1,57 +1,51 @@
 //! The order of a tree: its letters, and between them the attributes, raw formats and targets of nodes and those that
 //! texts only spell. Two orders side by side tell what became of each one.
 
-use super::{Construct, Part, Range, spelling_of};
+use super::{Construct, Part, spelling_of};
+use crate::ast::NodeKind;
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ops::Range;
 
 /// The lengths of the groups that two texts are matched by: the shorter ones fill the gaps of the longer ones.
 const GROUPS: [usize; 5] = [32, 16, 8, 4, 2];
 
-/// The first and the number of the characters that stand for constructs between the letters.
-const FIRST_SIGN: u32 = 0xE000;
-const SIGNS: u32 = 0x1900;
+/// How many letters behind a slot tell it from another one.
+const REST: usize = 16;
 
-/// An attribute, raw format or target, whose sign stands at `at`.
+/// An attribute, raw format or target behind the first `at` letters of a tree.
 #[derive(Debug, Clone, Copy)]
 struct Mark {
     at: usize,
-    /// The node, or `None` where a text spells the construct.
-    owner: Option<usize>,
+    /// The number of marks before this one.
+    index: usize,
+    /// The index and the type of the node, or `None` where a text spells the construct.
+    owner: Option<(usize, NodeKind)>,
 }
 
-/// A construct since the last letter.
-#[derive(Debug, Clone)]
-struct Waiting {
-    sign: char,
-    keys: Vec<String>,
-    owner: Option<usize>,
+impl Mark {
+    fn kind(&self) -> Option<NodeKind> {
+        self.owner.map(|(_, kind)| kind)
+    }
 }
 
-/// The letters of a tree with a sign for each construct, and the marks of the constructs by their keys.
+/// The letters of a slot, as of a title, and the marks in it. A write can lose it with its text.
+#[derive(Debug, Default, Clone)]
+struct Slot {
+    letters: Range<usize>,
+    marks: Range<usize>,
+    is_entered: bool,
+}
+
+/// The letters of a tree, and the marks between them by the keys of the constructs.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Order {
     letters: Vec<char>,
     marks: HashMap<String, Vec<Mark>>,
-    /// The start and the end of each slot beside the children of a node. A write can lose one with its text.
-    slots: Vec<Option<Range>>,
-    waiting: Vec<Waiting>,
-}
-
-/// The sign of a construct: the same for a node and a text, and mostly another one for another construct.
-fn sign_of(key: &str) -> char {
-    // A target and the source of an image have one sign.
-    let name = key.strip_prefix("target ").or(key.strip_prefix("image "));
-    let sum = name
-        .unwrap_or(key)
-        .bytes()
-        .fold(0, |sum, byte| (sum * 31 + u32::from(byte)) % SIGNS);
-    char::from_u32(FIRST_SIGN + sum).unwrap_or('\u{E000}')
-}
-
-fn is_sign(c: char) -> bool {
-    (FIRST_SIGN..FIRST_SIGN + SIGNS).contains(&u32::from(c))
+    mark_count: usize,
+    /// The slots beside the children of a node.
+    slots: Vec<Slot>,
 }
 
 impl Order {
@@ -59,59 +53,48 @@ impl Order {
         self.letters.len()
     }
 
-    /// Adds a construct with one sign for its `keys`.
-    pub(super) fn mark(&mut self, keys: Vec<String>, owner: Option<usize>) {
-        let sign = keys.first().map_or('\u{E000}', |key| sign_of(key));
-        self.waiting.push(Waiting { sign, keys, owner });
+    /// Marks a construct of a node, or of a text without an `owner`.
+    pub(super) fn mark(&mut self, key: String, owner: Option<(usize, NodeKind)>) {
+        let (at, index) = (self.len(), self.mark_count);
+        let marks = self.marks.entry(key).or_default();
+        marks.push(Mark { at, index, owner });
+        self.mark_count += 1;
     }
 
     pub(super) fn add(&mut self, letters: impl Iterator<Item = char>) {
-        let mut letters = letters.peekable();
-        if letters.peek().is_some() {
-            self.settle();
-            self.letters.extend(letters);
-        }
-    }
-
-    /// Writes the signs since the last letter in one order: the parse joins the attributes of a node and those behind it.
-    pub(super) fn settle(&mut self) {
-        let mut waiting = std::mem::take(&mut self.waiting);
-        waiting.sort_by_key(|construct| construct.sign);
-        for Waiting { sign, keys, owner } in waiting {
-            let at = self.letters.len();
-            for key in keys {
-                self.marks.entry(key).or_default().push(Mark { at, owner });
-            }
-            self.letters.push(sign);
-        }
+        self.letters.extend(letters);
     }
 
     pub(super) fn add_slot(&mut self) -> usize {
-        self.slots.push(None);
+        self.slots.push(Slot::default());
         self.slots.len() - 1
     }
 
     pub(super) fn enter_slot(&mut self, slot: usize) {
-        self.settle();
-        let at = self.letters.len();
-        if let Some(slot) = self.slots.get_mut(slot) {
-            slot.get_or_insert((at, at));
+        let (at, index) = (self.len(), self.mark_count);
+        if let Some(slot) = self.slots.get_mut(slot)
+            && !slot.is_entered
+        {
+            *slot = Slot {
+                letters: at..at,
+                marks: index..index,
+                is_entered: true,
+            };
         }
     }
 
     pub(super) fn leave_slot(&mut self, slot: usize) {
-        self.settle();
-        let at = self.letters.len();
-        if let Some(Some((_, end))) = self.slots.get_mut(slot) {
-            *end = at;
+        let (at, index) = (self.len(), self.mark_count);
+        if let Some(slot) = self.slots.get_mut(slot) {
+            slot.letters.end = at;
+            slot.marks.end = index;
         }
     }
 
-    /// The letters of `range` without the signs.
-    pub(super) fn letters_in(&self, (start, end): Range) -> impl DoubleEndedIterator<Item = char> {
-        let part = self.letters.get(start..end.min(self.letters.len()));
-        let letters = part.unwrap_or_default().iter().copied();
-        letters.filter(|c| !is_sign(*c))
+    /// Up to `count` letters from `start`.
+    pub(super) fn letters_behind(&self, start: usize, count: usize) -> &[char] {
+        let rest = self.letters.get(start..).unwrap_or_default();
+        rest.get(..count).unwrap_or(rest)
     }
 
     fn of(&self, key: &str) -> &[Mark] {
@@ -125,60 +108,67 @@ impl Order {
             return Cow::Borrowed(self);
         }
         let mut kept = Self::default();
+        let mut is_lost = vec![false; self.mark_count];
+        let mut places = Vec::with_capacity(self.len() + 1);
         let mut from = 0;
-        for &(start, end) in &lost {
-            let part = self.letters.get(from..start).unwrap_or_default();
-            kept.letters.extend(part);
-            from = end;
+        for slot in &lost {
+            if let Some(marks) = is_lost.get_mut(slot.marks.clone()) {
+                marks.fill(true);
+            }
+            kept.keep(self, from..slot.letters.start, &mut places);
+            from = from.max(slot.letters.end);
+            places.resize(from, kept.len());
         }
-        let rest = self.letters.get(from..).unwrap_or_default();
-        kept.letters.extend(rest);
+        kept.keep(self, from..self.len(), &mut places);
+        places.push(kept.len());
+        let is_kept = |mark: &&Mark| is_lost.get(mark.index) == Some(&false);
+        let moved = |mark: &Mark| Mark {
+            at: places.get(mark.at).copied().unwrap_or_default(),
+            ..*mark
+        };
         for (key, marks) in &self.marks {
-            kept.marks.insert(key.clone(), marks_without(marks, &lost));
+            let marks = marks.iter().filter(is_kept).map(moved).collect();
+            kept.marks.insert(key.clone(), marks);
         }
         Cow::Owned(kept)
     }
 
-    /// The slots that `source` lacks, in order and apart.
-    fn lost_in(&self, source: &Self) -> Vec<Range> {
-        if self.slots.is_empty() {
-            return Vec::new();
-        }
-        let slots_of = |order: &Self| -> Vec<(Range, String)> {
-            let slots = order.slots.iter().copied().flatten();
-            slots
-                .map(|slot| (slot, order.letters_in(slot).collect()))
-                .collect()
-        };
-        let kept: HashSet<String> = slots_of(source).into_iter().map(|(_, text)| text).collect();
-        let mut slots = slots_of(self);
-        slots.sort_by_key(|((start, _), _)| *start);
-        let mut lost: Vec<Range> = Vec::new();
-        for ((start, end), text) in slots {
-            let start = start.max(lost.last().map_or(0, |(_, end)| *end));
-            if end > start && !kept.contains(&text) {
-                lost.push((start, end));
-            }
-        }
-        lost
+    /// Adds the letters of `range` in `order`, and to `places` where each one stands now.
+    fn keep(&mut self, order: &Self, range: Range<usize>, places: &mut Vec<usize>) {
+        let letters = order.letters.get(range).unwrap_or_default();
+        places.extend(self.len()..self.len() + letters.len());
+        self.letters.extend(letters);
     }
-}
 
-/// `marks` where the ranges `lost` are taken out of the letters.
-fn marks_without(marks: &[Mark], lost: &[Range]) -> Vec<Mark> {
-    let mut lost = lost.iter().peekable();
-    let mut passed = 0;
-    let mut kept = Vec::new();
-    for mark in marks {
-        while let Some((start, end)) = lost.next_if(|(_, end)| *end <= mark.at) {
-            passed += end - start;
+    /// The slots that `source` lacks, in order.
+    fn lost_in(&self, source: &Self) -> Vec<&Slot> {
+        let mut left: Vec<&Slot> = self.slots.iter().collect();
+        if left.is_empty() {
+            return left;
         }
-        if lost.peek().is_none_or(|(start, _)| mark.at < *start) {
-            let at = mark.at - passed;
-            kept.push(Mark { at, ..*mark });
+        let mut found: Vec<&Slot> = source.slots.iter().collect();
+        // Two slots can have the same letters, so those behind them are compared too.
+        for rest in [REST, 0] {
+            let mut texts: HashMap<_, VecDeque<&Slot>> = HashMap::new();
+            for slot in found {
+                let slots = texts.entry(source.text_of(slot, rest)).or_default();
+                slots.push_back(slot);
+            }
+            left.retain(|slot| {
+                let slots = texts.get_mut(&self.text_of(slot, rest));
+                slots.and_then(VecDeque::pop_front).is_none()
+            });
+            found = texts.into_values().flatten().collect();
         }
+        left.sort_by_key(|slot| slot.letters.start);
+        left
     }
-    kept
+
+    /// The letters of `slot`, and up to `rest` ones behind it.
+    fn text_of(&self, slot: &Slot, rest: usize) -> (&[char], &[char]) {
+        let letters = self.letters.get(slot.letters.clone()).unwrap_or_default();
+        (letters, self.letters_behind(slot.letters.end, rest))
+    }
 }
 
 /// Part of two texts: `from` up to `to` in the left one, `start` up to `end` in the right one.
@@ -374,20 +364,43 @@ fn text_count(marks: &[Mark]) -> usize {
     marks.iter().filter(|mark| mark.owner.is_none()).count()
 }
 
+/// Takes the marks that `found` lacks from `wanted`.
+fn drop_lost(wanted: &mut Vec<Mark>, found: &[Mark], part: Part) {
+    let mut surplus = wanted.len().saturating_sub(found.len());
+    if surplus == 0 {
+        return;
+    }
+    let mut stays = |is_gone: bool| {
+        let is_lost = is_gone && surplus > 0;
+        surplus -= usize::from(is_lost);
+        !is_lost
+    };
+    let kinds: HashSet<_> = found.iter().map(Mark::kind).collect();
+    wanted.retain(|mark| stays(mark.owner.is_some() && !kinds.contains(&mark.kind())));
+    // The parse joins an attribute with the same one behind it.
+    let mut before: Option<Mark> = None;
+    wanted.retain(|mark| {
+        let host = before.replace(*mark).filter(|host| host.owner.is_some());
+        let is_joined = mark.owner.is_none() && host.is_some_and(|host| host.at == mark.at);
+        stays(part == Part::Attribute && is_joined)
+    });
+    drop_nodes(wanted, surplus);
+}
+
 /// The owners in `found` that stand where `wanted` has a text. Only a lost raw node leaves its format in a text.
-fn owners_at_texts(mut wanted: Vec<Mark>, mut found: Vec<Mark>, is_raw: bool) -> Vec<usize> {
-    if !is_raw && text_count(&found) >= text_count(&wanted) {
+fn owners_at_texts(mut wanted: Vec<Mark>, mut found: Vec<Mark>, part: Part) -> Vec<usize> {
+    if part != Part::Raw && text_count(&found) >= text_count(&wanted) {
         return Vec::new();
     }
     let extra = found.len().saturating_sub(wanted.len());
-    let lost = wanted.len().saturating_sub(found.len());
-    drop_nodes(&mut wanted, lost);
+    drop_lost(&mut wanted, &found, part);
     found.reverse();
     drop_nodes(&mut found, extra);
     let pairs = wanted.iter().zip(found.iter().rev());
     pairs
         .filter(|(text, _)| text.owner.is_none())
         .filter_map(|(_, mark)| mark.owner)
+        .map(|(place, _)| place)
         .collect()
 }
 
@@ -413,18 +426,19 @@ impl<'t> OrderPair<'t> {
     /// Whether `construct` of the source stands in the place of a text of the tree.
     pub(super) fn is_at_text(&self, construct: &Construct) -> bool {
         let key = spelling_of(construct);
-        if text_count(self.tree.of(key)) == 0 {
-            return false;
-        }
         let mut known = self.known.borrow_mut();
-        let owners = known
-            .entry(key.to_string())
-            .or_insert_with(|| self.compare(key, construct.part == Part::Raw));
-        owners.contains(&construct.place)
+        if !known.contains_key(key) {
+            known.insert(key.to_string(), self.compare(key, construct.part));
+        }
+        let owners = known.get(key);
+        owners.is_some_and(|owners| owners.contains(&construct.place))
     }
 
-    fn compare(&self, key: &str, is_raw: bool) -> HashSet<usize> {
+    fn compare(&self, key: &str, part: Part) -> HashSet<usize> {
         let (tree, source) = (&self.tree, self.source);
+        if text_count(tree.of(key)) == 0 {
+            return HashSet::new();
+        }
         let shared = self
             .shared
             .get_or_init(|| SharedLetters::of(&tree.letters, &source.letters));
@@ -433,7 +447,7 @@ impl<'t> OrderPair<'t> {
         found
             .into_iter()
             .flat_map(|(place, marks)| {
-                owners_at_texts(wanted.remove(&place).unwrap_or_default(), marks, is_raw)
+                owners_at_texts(wanted.remove(&place).unwrap_or_default(), marks, part)
             })
             .collect()
     }

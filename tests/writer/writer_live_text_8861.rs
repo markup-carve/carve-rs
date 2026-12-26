@@ -19,7 +19,8 @@ fn with_onclick(mut node: Value, value: &str) -> Value {
 
 /// The source of the document `blocks`.
 fn write(blocks: &[Value]) -> String {
-    let tree = json!({"type": "document", "astVersion": "3.0", "children": blocks});
+    let extensions = json!([{"name": "x.y", "version": "1", "required": false, "slots": []}]);
+    let tree = json!({"type": "document", "astVersion": "3.0", "extensions": extensions, "children": blocks});
     let tree =
         decode_tree(&tree.to_string(), &TreeReadOptions::default()).expect("the tree is read");
     let written = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default());
@@ -65,10 +66,10 @@ fn a_raw_node_beside_its_twin_stays_in_either_order() {
     let losses = [(FIELD, "/0/0/attrs"), (NODE, "/1/3")];
     check(&[lost.clone(), paragraph(&first)], source, &losses).expect("the tree is written");
 
-    let last = [&spelled[..], &[text(" "), raw("ab")]].concat();
+    let raw_behind = [&spelled[..], &[text(" "), raw("ab")]].concat();
     let source = "x\n\n`ab`\\{=html} `ab`{=html}\n";
     let losses = [(FIELD, "/0/0/attrs"), (NODE, "/1/1")];
-    check(&[lost, paragraph(&last)], source, &losses).expect("the tree is written");
+    check(&[lost, paragraph(&raw_behind)], source, &losses).expect("the tree is written");
 }
 
 #[test]
@@ -125,4 +126,92 @@ fn a_lost_title_moves_no_text_or_node_behind_it() {
     let div = json!({"type": "div", "title": title, "children": children});
     let written = write(&[div, paragraph(&[raw("abcdefgh")])]);
     assert_eq!(written, ":::\nintro\n:::\n\n`abcdefgh`{=html}\n");
+}
+
+fn classed(mut node: Value) -> Value {
+    node["attrs"] = json!({"classes": ["x"]});
+    node
+}
+
+/// A paragraph whose class is lost.
+fn lost() -> Value {
+    paragraph(&[classed(text("xyz"))])
+}
+
+fn div(title: &str, inlines: &[Value]) -> Value {
+    json!({"type": "div", "title": [text(title)], "children": [paragraph(inlines)]})
+}
+
+#[test]
+fn a_lost_title_is_told_from_another_one_with_the_same_letters() {
+    let intro = [text("intro")];
+    let blocks = [
+        div("abcdefgh{=html}\n", &intro),
+        paragraph(&[raw("abcdefgh")]),
+        div("abcdefgh", &intro),
+    ];
+    let source = ":::\nintro\n:::\n\n`abcdefgh`{=html}\n\n::: \"abcdefgh\"\nintro\n:::\n";
+    assert_eq!(write(&blocks), source);
+
+    let image = json!({"type": "image", "src": "u", "alt": "b"});
+    let blocks = [
+        paragraph(&[text("![a](u)")]),
+        div("t\nt", &[image, text("![c](u)")]),
+    ];
+    let source = "!\\[a](u)\n\n:::\n![b](u)!\\[c](u)\n:::\n";
+    assert_eq!(write(&blocks), source);
+}
+
+#[test]
+fn a_run_of_texts_goes_on_behind_a_node_that_shows_nothing() {
+    let empty = block("emphasis", &json!([]));
+    let split = paragraph(&[text("hey\n\n"), empty.clone(), text("{.x}\nyo")]);
+    assert!(write(&[lost(), split]).contains("\\{.x}"));
+    let split = paragraph(&[text("<b>\n\n{.x}\nyo")]);
+    assert!(write(&[lost(), split]).contains("\\{.x}"));
+
+    let first = paragraph(&[code("q"), raw("ab")]);
+    let split = paragraph(&[code("a"), code("b"), text(""), empty, text("{=html}")]);
+    assert!(write(&[first, split]).ends_with("`ab`\\{=html}\n"));
+}
+
+#[test]
+fn an_attribute_stays_on_a_node_without_letters() {
+    let twins = [classed(text("a")), text(" {.x} "), classed(code("!"))];
+    assert!(write(&[paragraph(&twins)]).contains("`!`{.x}"));
+    let spelled = [code("!"), code("?"), text("{.x}{.x}")];
+    assert!(write(&[lost(), paragraph(&spelled)]).starts_with("xyz\n\n`!?`\\{.x}"));
+
+    let node = json!({"type": "emphasis", "attrs": {"id": "i"}, "children": [text("b")]});
+    let source = write(&[paragraph(&[text("\nabc"), node, text("{#i}")])]);
+    assert!(source.contains("{/b/}{#i}"), "{source}");
+}
+
+#[test]
+fn copied_and_flattened_slots_keep_their_meaning() {
+    let fallback = json!([code("a"), code("b"), text("{.x}")]);
+    let extension = json!({"type": "inline_extension", "name": "x.y", "version": "1",
+        "props": {"k": "v"}, "children": [], "fallback": fallback});
+    let source = write(&[lost(), paragraph(&[extension])]);
+    assert_eq!(source, "xyz\n\n`ab`\\{.x}\n");
+
+    let children = json!([{"type": "citation", "key": "a", "namespace": "citation"}]);
+    let citation = json!({"type": "citation_group", "raw": "[link](u)", "children": children});
+    let source = write(&[lost(), paragraph(&[citation])]);
+    assert_eq!(source, "xyz\n\n[link](u)\n");
+}
+
+#[test]
+fn equal_paragraphs_are_matched() {
+    let twins = [
+        with_onclick(text("click here now"), "y"),
+        text(" click here "),
+        code("no"),
+        code("w"),
+        text("{onclick=y}"),
+    ];
+    let mut blocks = vec![paragraph(&[with_onclick(text("gone"), "y")])];
+    blocks.resize(10, paragraph(&twins));
+    let twin = "\nclick here now click here `now`\\{onclick=y}\n";
+    assert_eq!(write(&blocks), format!("gone\n{}", twin.repeat(9)));
 }
