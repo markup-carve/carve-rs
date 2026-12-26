@@ -655,7 +655,7 @@ fn lose_blank_cr_lines<'t>(
             break;
         }
         w.sources.line_ends.insert(id(*cr));
-        c.inline_context.lost_line_end = true;
+        c.inline_context.lost_blanks = true;
         lines += 1;
     }
     2 * lines

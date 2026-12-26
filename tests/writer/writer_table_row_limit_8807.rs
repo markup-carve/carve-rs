@@ -382,3 +382,28 @@ fn a_leading_break_past_the_limit_keeps_the_escapes_behind_it() {
         assert!(encode_tree(&read).contains(&expected), "{value}: {source}");
     }
 }
+
+#[test]
+fn a_backtick_pair_behind_a_lost_blank_stays_text() {
+    let mark = || json!({ "type": "emphasis", "children": [text("E")] });
+    for leading in [vec![text(" ")], vec![soft()], vec![]] {
+        for (first, second) in [("`c21`", "`c5`"), ("*x* `c21`", "/e/ `c5`")] {
+            let mut nodes = vec![text("Bob"), hard()];
+            nodes.extend(leading.iter().cloned());
+            nodes.extend([
+                mark(),
+                text(&format!(" {first} ")),
+                mark(),
+                text(&format!(" {second} y")),
+            ]);
+            let source = write(&table(&[nodes, vec![text("y")]])).source;
+            let read = Carve::new()
+                .parse(&source, &ParseOptions::default())
+                .unwrap();
+            let tree = encode_tree(&read);
+            for value in [format!("\" {first} \""), format!("\" {second} y\"")] {
+                assert!(tree.contains(&value), "{value}: {source}");
+            }
+        }
+    }
+}

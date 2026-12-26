@@ -48,7 +48,7 @@ fn is_space(w: &Writer<'_>, c: &Check<'_>, es: &[N<'_>], at: usize) -> bool {
 /// parse holds. Only the blanks that [`super::super::cell_rows::lose_leading_blanks`] reported are passed.
 pub(super) fn skip_row_start<'t>(
     w: &Writer<'t>,
-    c: &Check<'t>,
+    c: &mut Check<'t>,
     es: &[N<'t>],
     as_: Arr<'_>,
     at: &mut Cursor,
@@ -83,6 +83,7 @@ pub(super) fn skip_row_start<'t>(
         i += 1;
     }
     if i < es.len() {
+        c.inline_context.lost_blanks |= (i, vi) != (at.i, 0);
         (at.i, at.vi) = (i, vi);
     }
 }
