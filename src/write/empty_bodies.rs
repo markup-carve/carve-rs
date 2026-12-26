@@ -1,6 +1,9 @@
 //! C2-W-057: an item, a description or a term without content is written as its marker and an empty line comment. The
-//! comment stands in for the content before the write, so the read-back compares the list around it as it is written.
+//! comment stands in for the content before the write, so the read-back compares the list around it as it is written. The
+//! blank blocks that open any other body are taken out before the write, so its first content takes the place behind the
+//! marker (C2-W-117).
 
+use super::lead_cuts::LeadCuts;
 use super::line_block_comments::written_lists;
 use super::located::{in_document_order, loss_entry};
 use super::node::{caption, children, kind, list, pointer, s, span, text, ty};
@@ -11,21 +14,31 @@ use crate::api::{ByteRange, Entry};
 use crate::ast::owned::{Children, Comment, Document, Node};
 use crate::ast::{CommentForm, NodeKind};
 use crate::view::{Arr, V};
+use std::borrow::Cow;
 use std::collections::HashSet;
 
-/// The bodies of a tree without content, by path.
+/// The bodies of a tree without content, by path, and the blank blocks that open the others.
 #[derive(Default)]
 pub(crate) struct EmptyBodies {
     hosts: HashSet<String>,
-    /// The losses of the bodies and of what they held.
+    cuts: LeadCuts,
+    /// The losses of the bodies, of the blocks that are taken out, and of what they held.
     losses: Vec<Entry>,
     /// The extensions that are written as their fallback, although they have a source.
     refused: HashSet<String>,
 }
 
-/// Whether `node` is an item, a description or a term that is left with no content.
-pub(super) fn is_empty_body(node: V<'_>) -> bool {
-    EmptyBodies::default().is_empty(node, "")
+/// Whether `node` is an item, a description or a term that is left with no content, or that blank blocks open.
+pub(super) fn is_blank_body(node: V<'_>) -> bool {
+    let bodies = EmptyBodies::default();
+    bodies.is_empty(node, "") || !bodies.leads(node, "").is_empty()
+}
+
+/// The first `count` blocks of `nodes`, which stand at the path `slot`.
+struct Lead<'t> {
+    nodes: Arr<'t>,
+    slot: String,
+    count: usize,
 }
 
 fn is_qualified(node: V<'_>) -> bool {
@@ -97,9 +110,11 @@ impl EmptyBodies {
         };
         let mut held = HashSet::new();
         found.visit(doc, "", &mut held);
-        if !found.hosts.is_empty() {
+        if found.fills() {
             held.extend(found.losses.iter().filter_map(|loss| loss.path.clone()));
-            let fields = losses_below(doc, &found.hosts, &held);
+            let mut unwritten = found.cuts.removed();
+            unwritten.extend(found.hosts.iter().cloned());
+            let fields = losses_below(doc, &unwritten, &held);
             found.losses.extend(fields);
         }
         found
@@ -122,19 +137,54 @@ impl EmptyBodies {
 
     /// Whether each of the blocks at `slot` writes nothing.
     fn are_bare(&self, blocks: Arr<'_>, slot: &dyn Fn() -> String) -> bool {
-        blocks.iter().enumerate().all(|(at, block)| {
-            let path = || format!("{}/{at}", slot());
-            let inner = || format!("{}/children", path());
-            match kind(block) {
-                NodeKind::Paragraph => {
-                    caption(block).is_none() && self.are_blank(children(block), &inner)
-                }
-                NodeKind::Heading => self.are_blank(children(block), &inner),
-                NodeKind::List | NodeKind::DefinitionList => children(block).is_empty(),
-                NodeKind::BlockExtension => self.is_blank_extension(block, &path()),
-                _ => false,
+        (blocks.iter().enumerate())
+            .all(|(at, block)| self.is_bare(block, &|| format!("{}/{at}", slot())))
+    }
+
+    /// Whether the block at `path` writes nothing.
+    fn is_bare(&self, block: V<'_>, path: &dyn Fn() -> String) -> bool {
+        let inner = || format!("{}/children", path());
+        match kind(block) {
+            NodeKind::Paragraph => {
+                caption(block).is_none() && self.are_blank(children(block), &inner)
             }
-        })
+            NodeKind::Heading => self.are_blank(children(block), &inner),
+            NodeKind::List | NodeKind::DefinitionList => children(block).is_empty(),
+            NodeKind::Section => self.are_bare(children(block), &inner),
+            NodeKind::BlockExtension => self.is_blank_extension(block, &path()),
+            _ => false,
+        }
+    }
+
+    /// The bare blocks before the first content of the item or description `node`, also those in a section or an
+    /// extension that gives that content. None where the body is empty.
+    fn leads<'t>(&self, node: V<'t>, path: &str) -> Vec<Lead<'t>> {
+        let mut leads = Vec::new();
+        if !matches!(
+            kind(node),
+            NodeKind::ListItem | NodeKind::DefinitionDescription
+        ) {
+            return leads;
+        }
+        let (mut nodes, mut slot) = (children(node), format!("{path}/children"));
+        loop {
+            let first = (nodes.iter().enumerate())
+                .find(|(at, block)| !self.is_bare(*block, &|| format!("{slot}/{at}")));
+            let Some((count, first)) = first else {
+                return Vec::new();
+            };
+            let path = format!("{slot}/{count}");
+            if count > 0 {
+                leads.push(Lead { nodes, slot, count });
+            }
+            let (own, step) = match kind(first) {
+                NodeKind::Section => (children(first), "children"),
+                NodeKind::BlockExtension if self.drops_source(first, &path) => fallback(first),
+                _ => break,
+            };
+            (nodes, slot) = (own, format!("{path}/{step}"));
+        }
+        leads
     }
 
     /// Whether each of the inline nodes at `slot` leaves its line empty.
@@ -166,7 +216,7 @@ impl EmptyBodies {
         }
     }
 
-    /// Finds the empty bodies below `node`, and in `held` the paths of the extensions that the loss of a term covers.
+    /// Finds the blank bodies below `node`, and in `held` the paths of the extensions that the loss of a term covers.
     fn visit(&mut self, node: V<'_>, path: &str, held: &mut HashSet<String>) {
         if self.is_empty(node, path) {
             self.hosts.insert(path.to_string());
@@ -178,9 +228,13 @@ impl EmptyBodies {
                 };
                 for_each_held(children(node), &slot, Held::All, &mut lost);
             } else {
-                self.lose_blocks(children(node), &slot);
+                self.lose_blocks(children(node).iter(), &slot, true);
             }
             return;
+        }
+        for Lead { nodes, slot, count } in self.leads(node, path) {
+            self.lose_blocks(nodes.iter().take(count), &slot, false);
+            self.cuts.add(slot, count);
         }
         for (nodes, step) in written_lists(node, || self.refused.contains(path)) {
             for (at, child) in nodes.iter().enumerate() {
@@ -189,16 +243,22 @@ impl EmptyBodies {
         }
     }
 
-    fn lose_blocks(&mut self, blocks: Arr<'_>, slot: &str) {
-        for (at, block) in blocks.iter().enumerate() {
+    /// Loses the bare `blocks` at `slot`. In an empty body the loss of the body covers that of a paragraph.
+    fn lose_blocks<'t>(
+        &mut self,
+        blocks: impl Iterator<Item = V<'t>>,
+        slot: &str,
+        in_empty_body: bool,
+    ) {
+        for (at, block) in blocks.enumerate() {
             let path = format!("{slot}/{at}");
-            let named_by_content = kind(block) == NodeKind::Paragraph && loses_content(block);
-            if !named_by_content {
+            let loses_inline = kind(block) == NodeKind::Paragraph && loses_content(block);
+            if !loses_inline || !in_empty_body {
                 self.lose(block, path.clone());
             }
             match kind(block) {
                 NodeKind::Paragraph | NodeKind::Heading => {
-                    let which = if named_by_content {
+                    let which = if loses_inline {
                         Held::All
                     } else {
                         Held::Extensions
@@ -207,9 +267,9 @@ impl EmptyBodies {
                     let mut lost = |node: V<'_>, path: String| self.lose(node, path);
                     for_each_held(children(block), &slot, which, &mut lost);
                 }
-                NodeKind::BlockExtension => {
+                NodeKind::BlockExtension | NodeKind::Section => {
                     let (own, step) = fallback(block);
-                    self.lose_blocks(own, &format!("{path}/{step}"));
+                    self.lose_blocks(own.iter(), &format!("{path}/{step}"), in_empty_body);
                 }
                 _ => {}
             }
@@ -239,6 +299,11 @@ impl EmptyBodies {
                 *slot = serde_json::json!([{"type": "comment", "form": "line", "value": ""}]);
             }
         }
+        for (slot, count) in self.cuts.innermost_first() {
+            if let Some(nodes) = doc.pointer_mut(slot).and_then(|nodes| nodes.as_array_mut()) {
+                nodes.drain(..count.min(nodes.len()));
+            }
+        }
     }
 
     /// [`EmptyBodies::fill_json`] of the owned tree.
@@ -252,6 +317,10 @@ impl EmptyBodies {
             own
         };
         for_each_owned_node_mut(doc, &mut |node, path| {
+            // The lists above are cut already.
+            let path = self.cuts.supplied_path(path).into_owned();
+            let path = path.as_str();
+            self.cut_owned(node, path);
             match node {
                 Node::BlockExtension(n) if self.refused.contains(path) => n.source = None,
                 Node::InlineExtension(n) if self.refused.contains(path) => n.source = None,
@@ -266,11 +335,26 @@ impl EmptyBodies {
         });
     }
 
-    /// The path in the copy of a path in the supplied tree, or `None` in a body that was empty.
+    /// Takes the blank blocks that open the slot of `node`, which stands at `path` in the supplied tree, out of it.
+    fn cut_owned(&self, node: &mut Node, path: &str) {
+        let (own, step) = match node {
+            Node::ListItem(n) => (&mut n.children, "children"),
+            Node::DefinitionDescription(n) => (&mut n.children, "children"),
+            Node::Section(n) => (&mut n.children, "children"),
+            Node::BlockExtension(n) => (&mut n.fallback, "fallback"),
+            _ => return,
+        };
+        let count = self.cuts.count(&format!("{path}/{step}"));
+        if count > 0 {
+            *own = std::mem::take(own).into_iter().skip(count).collect();
+        }
+    }
+
+    /// The path in the copy of a path in the supplied tree, or `None` for a node that is not in the copy.
     pub(crate) fn forward(&self, path: &str) -> Option<String> {
         let mut above = (path.match_indices('/')).filter_map(|(at, _)| path.get(..at));
         let is_gone = above.any(|above| self.hosts.contains(above));
-        (!is_gone).then(|| path.to_string())
+        (!is_gone).then(|| self.cuts.written_path(path)).flatten()
     }
 
     /// `settings` with the layout of the nodes that the copy holds.
@@ -282,10 +366,10 @@ impl EmptyBodies {
         }
     }
 
-    /// The losses `entries` of the write of the copy, with those of the empty bodies in place of any at them or at
-    /// their comments, which the tree `doc` does not have.
+    /// The losses `entries` of the copy, at the paths of the tree `doc`, with those of the blank content in place of any
+    /// at it or at a comment, which `doc` does not have.
     fn with_losses(&self, doc: V<'_>, mut entries: Vec<Entry>) -> Vec<Entry> {
-        if self.hosts.is_empty() {
+        if !self.fills() {
             return entries;
         }
         let lost: HashSet<_> = self.losses.iter().filter_map(|e| e.path.clone()).collect();
@@ -301,7 +385,17 @@ impl EmptyBodies {
     }
 
     fn changes(&self) -> bool {
-        !self.hosts.is_empty() || !self.refused.is_empty()
+        self.fills() || !self.refused.is_empty()
+    }
+
+    /// Whether the copy has a comment more or a block less.
+    fn fills(&self) -> bool {
+        !self.hosts.is_empty() || !self.cuts.is_empty()
+    }
+
+    /// Whether each blank body is one of `other`.
+    fn is_within(&self, other: &Self) -> bool {
+        self.hosts.is_subset(&other.hosts) && self.cuts.removed().is_subset(&other.cuts.removed())
     }
 }
 
@@ -316,27 +410,40 @@ fn has_source(doc: V<'_>, path: &str) -> bool {
 }
 
 /// Writes the tree `doc` with `write`, which gets the bodies that take a comment. The fallback of a source that does not
-/// read back (C2-X-023) may leave a body empty or hold one, so the tree is then written again.
+/// read back (C2-X-023) may leave a body empty or with a blank start or hold such a body, so the tree is then written again.
 pub(crate) fn with_filled_bodies<S>(
     doc: V<'_>,
     mut write: impl FnMut(Option<&EmptyBodies>) -> (S, Vec<Entry>),
 ) -> (S, Vec<Entry>) {
     let mut bodies = EmptyBodies::of(doc, HashSet::new());
+    // The copy has no source at a refused path, so the write of it need not report the extension.
+    let mut given_way = Vec::new();
     loop {
         let (source, mut entries) = write(bodies.changes().then_some(&bodies));
+        for path in entries.iter_mut().filter_map(|entry| entry.path.as_mut()) {
+            if let Cow::Owned(supplied) = bodies.cuts.supplied_path(path) {
+                *path = supplied;
+            }
+        }
         let mut refused = bodies.refused.clone();
         // A lost item shifts the comparison, so the loss of an extension behind it is no proof without the mark.
         for entry in entries.iter_mut().filter(|entry| entry.holds_fallback) {
             entry.holds_fallback = false;
-            refused.extend(entry.path.clone().filter(|path| has_source(doc, path)));
+            if let Some(path) = entry.path.clone().filter(|path| has_source(doc, path)) {
+                refused.insert(path);
+                given_way.push(entry.clone());
+            }
         }
         if refused.len() > bodies.refused.len() {
             let next = EmptyBodies::of(doc, refused);
-            if !next.hosts.is_subset(&bodies.hosts) {
+            if !next.is_within(&bodies) {
                 bodies = next;
                 continue;
             }
         }
+        let known: HashSet<_> = entries.iter().map(|entry| entry.path.clone()).collect();
+        given_way.retain(|entry| !known.contains(&entry.path));
+        entries.append(&mut given_way);
         return (source, bodies.with_losses(doc, entries));
     }
 }
