@@ -7,10 +7,9 @@ use crate::hash::{AddrMap, AddrSet};
 use crate::include::holds_blocks;
 use crate::resolve::files::inner;
 use crate::resolve::order::slot_lists;
+use crate::resolve::view::{LIST_TABLE, is_claimed_list_table, slot};
 use crate::resolve::walk::visit_mut;
 use std::collections::{HashMap, HashSet};
-
-pub(super) const NAME: &str = "carve.listTable";
 
 /// Labels the notes of a document that holds an expanded include, and resolves the rows of its list tables for the
 /// Markdown export. `notes` tells whether the profile admits a footnote. Returns the authored keys of the
@@ -93,25 +92,12 @@ impl Holds {
     }
 }
 
-pub(super) fn slot<'r, 'a>(x: &'r BlockExtension<'a>, name: &str) -> &'r [Node<'a>] {
-    let slots = x.slots.as_deref().unwrap_or_default();
-    slots
-        .iter()
-        .find(|slot| slot.name == name)
-        .map_or(&[][..], |slot| &*slot.nodes)
-}
-
-/// Whether the export knows `x` as a claimed list table, as `list_table::list_table_title` tells for the exported value.
-pub(super) fn is_claimed(x: &BlockExtension<'_>) -> bool {
-    x.name == NAME && x.version == "1"
-}
-
 /// Whether the Markdown export writes the rows, as `list_table::list_table_rows` tells for the exported value.
 fn is_list_table(x: &BlockExtension<'_>) -> bool {
     let Some(Node::List(outer)) = slot(x, "rows").first() else {
         return false;
     };
-    is_claimed(x)
+    is_claimed_list_table(x)
         && !outer.children.is_empty()
         && outer.children.iter().all(|row| {
             let mut blocks = row.children().unwrap_or_default().iter();
@@ -132,7 +118,7 @@ pub(super) fn written<'r, 'a>(node: &'r Node<'a>, rows: bool) -> [&'r [Node<'a>]
             [slot(x, "caption"), slot(x, "rows"), &[], &[], &[]]
         }
         Node::BlockExtension(x) if x.fallback.is_empty() => one(&*x.children),
-        Node::BlockExtension(x) if !rows && x.name == NAME => {
+        Node::BlockExtension(x) if !rows && x.name == LIST_TABLE => {
             [slot(x, "caption"), &*x.fallback, &[], &[], &[]]
         }
         Node::BlockExtension(x) => one(&*x.fallback),

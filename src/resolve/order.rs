@@ -475,6 +475,7 @@ pub fn slot_lists<'r, 'a>(n: &'r Node<'a>) -> [&'r [Node<'a>]; 5] {
         Node::Directive(x) => x.title.as_deref(),
         Node::Div(x) => x.title.as_deref(),
         Node::CodeBlock(x) => x.title.as_deref(),
+        Node::BlockExtension(x) => Some(super::view::degraded_caption(x)),
         _ => None,
     }
     .unwrap_or_default();

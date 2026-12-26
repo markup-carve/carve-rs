@@ -183,6 +183,7 @@ pub(crate) fn resolve_files<'a>(
     dups: &mut Vec<Duplicate>,
 ) -> bool {
     let _view = view::scope();
+    let _profile = view::profile_scope(opts.profile);
     // A result-free tree has neither results to apply nor abbreviations to charge.
     if files.is_none() && result_free(doc.children, 1) {
         doc.stages = Some(&STAGES);

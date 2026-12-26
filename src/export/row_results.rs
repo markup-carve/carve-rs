@@ -1,9 +1,10 @@
 //! The rows of a claimed list table, which the Markdown export writes. Resolution reads the fallback, so the caption
 //! numbers, the heading ids and the references of the rows take their results from there.
 
-use super::note_labels::{slot, written};
+use super::note_labels::written;
 use crate::ast::{BlockExtension, Node};
 use crate::hash::AddrMap;
+use crate::resolve::view::slot;
 use crate::resolve::walk::visit_mut;
 use std::collections::BTreeMap;
 
