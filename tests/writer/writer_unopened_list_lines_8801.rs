@@ -143,19 +143,16 @@ fn a_line_comment_behind_a_blank_line_of_a_term_keeps_the_list_open() -> Result<
     let items = bullets(&[paragraph(&[soft(), text("b")]), paragraph(&[text("*z*")])]);
     let entries = [commented_term(&[]), described(&[items])];
     let more = [lost[0], lost[1], (NODE, "/0/1/0/0/0/0")];
-    check(
-        &[list(&entries)],
-        ":: a\n\n%% c\n: -\n    b\n  - \\*z*\n",
-        &more,
-    )
+    check(&[list(&entries)], ":: a\n\n%% c\n: - b\n  - \\*z*\n", &more)
 }
 
 #[test]
-fn a_bare_marker_behind_the_comment_of_a_term_ends_the_list() -> Result<(), Error> {
+fn a_break_that_opens_the_description_behind_the_comment_keeps_the_list_open() -> Result<(), Error>
+{
     let blank = described(&[paragraph(&[soft(), text("*z*")])]);
-    let lost = [(NODE, "/0/0/2"), (NODE, "/0/0/3"), (NODE, "/0/1")];
+    let lost = [(NODE, "/0/0/2"), (NODE, "/0/0/3"), (NODE, "/0/1/0/0")];
     let entries = [commented_term(&[]), blank];
-    check(&[list(&entries)], ":: a\n\n%% c\n:\n  \\*z*\n", &lost)
+    check(&[list(&entries)], ":: a\n\n%% c\n: \\*z*\n", &lost)
 }
 
 #[test]

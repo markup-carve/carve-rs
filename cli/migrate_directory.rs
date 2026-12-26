@@ -2,9 +2,13 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use html5ever::tendril::TendrilSink;
-use markup5ever_rcdom::{NodeData, RcDom};
 use serde_json::{Value, json};
+
+use crate::ast::owned::{ExtensionSlots, Node, Str};
+use crate::ast::{ImageTargetKind, LinkTargetKind};
+
+mod directory_html;
+use directory_html::{html_ids, html_urls};
 
 type LinkIds = HashMap<String, HashSet<String>>;
 type LinkAliases = HashMap<String, HashMap<String, Option<String>>>;
@@ -42,29 +46,11 @@ fn mapped_path(source: &str, path: &str) -> Option<String> {
             _ => parts.push(part),
         }
     }
-    Some(parts.join("/"))
-}
-
-fn html_ids(html: String) -> HashSet<String> {
-    let dom =
-        html5ever::parse_document(RcDom::default(), html5ever::ParseOpts::default()).one(html);
-    let mut ids = HashSet::new();
-    let mut pending = vec![dom.document.clone()];
-    while let Some(node) = pending.pop() {
-        for child in node.children.borrow().iter() {
-            if let NodeData::Element { name, attrs, .. } = &child.data {
-                for attr in attrs.borrow().iter() {
-                    if &*attr.name.local == "id"
-                        || (&*attr.name.local == "name" && &*name.local == "a")
-                    {
-                        ids.insert(attr.value.to_string());
-                    }
-                }
-            }
-            pending.push(child.clone());
-        }
+    let mut mapped = parts.join("/");
+    if path.ends_with('/') {
+        mapped.push('/');
     }
-    ids
+    Some(mapped)
 }
 
 fn encode_fragment(value: &str) -> String {
@@ -86,100 +72,29 @@ fn encode_fragment(value: &str) -> String {
     result
 }
 
-fn normalize_html_url(value: &str) -> String {
-    value
-        .trim_matches(|ch| ch <= '\u{20}')
-        .chars()
-        .filter(|ch| !matches!(ch, '\t' | '\n' | '\r'))
-        .collect()
-}
-
-fn srcset_urls(value: &str) -> Vec<String> {
-    let bytes = value.as_bytes();
-    let mut urls = Vec::new();
-    let mut index = 0;
-    let space = |byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c');
-    while index < bytes.len() {
-        while index < bytes.len() && (space(bytes[index]) || bytes[index] == b',') {
-            index += 1;
-        }
-        let start = index;
-        while index < bytes.len() && !space(bytes[index]) {
-            index += 1;
-        }
-        let raw = &value[start..index];
-        let url = raw.trim_end_matches(',');
-        if !url.is_empty() {
-            urls.push(normalize_html_url(url));
-        }
-        if raw.ends_with(',') {
-            continue;
-        }
-        let mut in_parentheses = false;
-        while index < bytes.len() {
-            let byte = bytes[index];
-            index += 1;
-            if byte == b'(' {
-                in_parentheses = true;
-            } else if byte == b')' {
-                in_parentheses = false;
-            } else if byte == b',' && !in_parentheses {
-                break;
-            }
-        }
-    }
-    urls
-}
-
-fn html_urls(html: &str) -> Vec<(String, bool)> {
-    let dom =
-        html5ever::parse_document(RcDom::default(), html5ever::ParseOpts::default()).one(html);
-    let mut urls = Vec::new();
-    let mut pending = vec![dom.document.clone()];
-    while let Some(node) = pending.pop() {
-        for child in node.children.borrow().iter() {
-            if let NodeData::Element { name, attrs, .. } = &child.data {
-                for attr in attrs.borrow().iter() {
-                    record_html_url(&mut urls, &attr.name.local, &name.local, &attr.value);
-                }
-            }
-            pending.push(child.clone());
-        }
-    }
-    urls
-}
-
-fn record_html_url(urls: &mut Vec<(String, bool)>, key: &str, tag: &str, value: &str) {
-    if key == "srcset" || key == "imagesrcset" {
-        let value = value.to_string();
-        if value.to_ascii_lowercase().contains("data:") {
-            urls.push((value, true));
-        } else {
-            for target in srcset_urls(&value) {
-                urls.push((target, false));
-            }
-        }
-    } else if key == "href"
-        || key == "src"
-        || key == "poster"
-        || (key == "data" && tag == "object")
-        || (key == "action" && tag == "form")
-        || (key == "formaction" && (tag == "button" || tag == "input"))
-    {
-        urls.push((normalize_html_url(value), false));
-    }
-}
-
 /// A fragment rewritten to its heading id's case: the fragment as written, and as rewritten.
 type Recased = Option<(String, String)>;
+
+/// What a link of an imported file may name.
+struct Targets {
+    sources: HashSet<String>,
+    outputs: HashSet<String>,
+    ids: LinkIds,
+    aliases: LinkAliases,
+}
+
+impl Targets {
+    /// Whether the output has the file `mapped`, and a renamed one comes from `target`.
+    fn has_output(&self, mapped: &str, target: &str) -> bool {
+        self.outputs.contains(mapped) && (mapped == target || self.sources.contains(target))
+    }
+}
 
 #[allow(clippy::too_many_lines)]
 fn inspect_link(
     destination: &str,
     source: &str,
-    outputs: &HashSet<String>,
-    ids: &std::collections::HashMap<String, HashSet<String>>,
-    aliases: &HashMap<String, HashMap<String, Option<String>>>,
+    targets: &Targets,
 ) -> Option<(String, Value, Recased)> {
     if external_destination(destination) {
         return None;
@@ -222,13 +137,13 @@ fn inspect_link(
         return Some(failure("outside source directory"));
     };
     let mapped = mapped_output(&target);
-    if !outputs.contains(&mapped) {
+    if !targets.has_output(&mapped, &target) {
         return Some(failure("target missing from output"));
     }
-    if !fragment.is_empty() && !ids.contains_key(&mapped) {
+    if !fragment.is_empty() && !targets.ids.contains_key(&mapped) {
         return Some(failure("asset fragment needs site check"));
     }
-    let resolved = resolved_fragment(&mapped, &fragment, ids, aliases);
+    let resolved = resolved_fragment(&mapped, &fragment, &targets.ids, &targets.aliases);
     if !fragment.is_empty() && resolved.is_none() {
         return Some(failure("fragment missing from target"));
     }
@@ -328,6 +243,15 @@ fn check_links(
         .chain(assets.iter().cloned())
         .collect();
     let (ids, aliases) = collect_html_ids(files, trees)?;
+    let targets = Targets {
+        sources: files
+            .iter()
+            .filter_map(|f| f["source"].as_str().map(str::to_owned))
+            .collect(),
+        outputs,
+        ids,
+        aliases,
+    };
     let host = crate::api::Carve::new();
     let mut broken = HashSet::new();
     for file in files.iter_mut() {
@@ -341,32 +265,23 @@ fn check_links(
             .to_owned();
         let path = temporary.join(&output);
         let tree = trees.get(&output).ok_or("missing imported tree")?;
-        let mut document: Value =
-            serde_json::from_str(&crate::api::encode_tree(tree)).map_err(|e| e.to_string())?;
-        let mut links = Vec::new();
-        let mut changed = false;
-        check_value(
-            &mut document,
-            &source,
-            &outputs,
-            &ids,
-            &aliases,
-            &mut links,
-            &mut changed,
-        );
-        if links
-            .iter()
-            .any(|link: &Value| link["status"] == "unresolved")
-        {
+        let mut document = tree.document().clone();
+        let mut pass = LinkPass {
+            source: &source,
+            targets: &targets,
+            links: Vec::new(),
+            changed: false,
+        };
+        for node in &mut document.children {
+            pass.visit(node);
+        }
+        let LinkPass { links, changed, .. } = pass;
+        if links.iter().any(|link| link["status"] == "unresolved") {
             broken.insert(source);
         }
         file["links"] = json!(links);
         if changed {
-            let tree = crate::api::decode_tree(
-                &document.to_string(),
-                &crate::api::TreeReadOptions::default(),
-            )
-            .map_err(|e| e.to_string())?;
+            let tree = crate::api::Tree::from_owned(document, None).map_err(|e| e.to_string())?;
             let written = host
                 .write(&tree, &crate::api::WriteOptions::default())
                 .map_err(|e| e.to_string())?;
@@ -382,94 +297,96 @@ fn collect_html_ids(
 ) -> Result<(LinkIds, LinkAliases), String> {
     let mut ids = HashMap::new();
     let mut aliases = HashMap::new();
+    // A fragment may name an id that raw HTML defines.
+    let options = crate::api::RenderOptions {
+        raw_html: true,
+        ..Default::default()
+    };
     for file in files {
         let output = file["output"].as_str().ok_or("invalid output name")?;
         let tree = trees.get(output).ok_or("missing imported tree")?;
-        let html = crate::api::render_tree(tree, &crate::api::RenderOptions::default())
-            .map_err(|e| e.to_string())?;
-        let file_ids = html_ids(html);
+        let html = crate::api::render_tree(tree, &options).map_err(|e| e.to_string())?;
+        let file_ids = html_ids(&html);
         ids.insert(output.to_owned(), file_ids);
         aliases.insert(output.to_owned(), crate::api::heading_aliases(tree));
     }
     Ok((ids, aliases))
 }
 
-fn check_value(
-    value: &mut Value,
-    source: &str,
-    outputs: &HashSet<String>,
-    ids: &HashMap<String, HashSet<String>>,
-    aliases: &HashMap<String, HashMap<String, Option<String>>>,
-    links: &mut Vec<Value>,
-    changed: &mut bool,
-) {
-    match value {
-        Value::Object(object) => {
-            check_raw_html(object, source, outputs, ids, aliases, links);
-            let kind = object.get("type").and_then(Value::as_str);
-            let key = match kind {
-                Some("link" | "link_reference_definition") => Some("href"),
-                Some("image") => Some("src"),
-                _ => None,
-            };
-            // A reference use writes its definition's destination, so only the definition reports it.
-            let reference_use =
-                kind != Some("link_reference_definition") && object.get("key").is_some();
-            if let Some(key) = key
-                && let Some(destination) = object
-                    .get(key)
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                && let Some((href, check, _)) =
-                    inspect_link(destination, source, outputs, ids, aliases)
-            {
-                if href != destination {
-                    object.insert(key.to_owned(), Value::String(href));
-                    *changed = true;
-                }
-                if !reference_use {
-                    links.push(check);
-                }
-            }
-            for (key, child) in object.iter_mut() {
-                if key != "attrs" && key != "pos" {
-                    check_value(child, source, outputs, ids, aliases, links, changed);
-                }
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                check_value(item, source, outputs, ids, aliases, links, changed);
-            }
-        }
-        _ => {}
-    }
+/// The local links of one imported tree, checked and, where the check allows, rewritten in place.
+struct LinkPass<'a> {
+    source: &'a str,
+    targets: &'a Targets,
+    links: Vec<Value>,
+    changed: bool,
 }
 
-fn check_raw_html(
-    object: &serde_json::Map<String, Value>,
-    source: &str,
-    outputs: &HashSet<String>,
-    ids: &HashMap<String, HashSet<String>>,
-    aliases: &HashMap<String, HashMap<String, Option<String>>>,
-    links: &mut Vec<Value>,
-) {
-    if matches!(
-        object.get("type").and_then(Value::as_str),
-        Some("raw_inline" | "raw_block")
-    ) && object.get("format").and_then(Value::as_str) == Some("html")
-        && let Some(content) = object.get("content").and_then(Value::as_str)
-    {
-        for (destination, manual) in html_urls(content) {
+impl LinkPass<'_> {
+    fn visit(&mut self, node: &mut Node) {
+        self.check_node(node);
+        node.for_each_child_mut(&mut |child| self.visit(child));
+        let slots = match node {
+            Node::BlockExtension(extension) => extension.slots.as_mut(),
+            Node::InlineExtension(extension) => extension.slots.as_mut(),
+            _ => None,
+        };
+        for slot in slots.into_iter().flat_map(ExtensionSlots::iter_mut) {
+            for child in &mut slot.nodes {
+                self.visit(child);
+            }
+        }
+    }
+
+    /// A reference use writes its definition's destination, so only the definition reports it.
+    fn check_node(&mut self, node: &mut Node) {
+        match node {
+            Node::RawInline(raw) if raw.format == *"html" => self.raw_html(&raw.value),
+            Node::RawBlock(raw) if raw.format == *"html" => self.raw_html(&raw.value),
+            Node::LinkReferenceDefinition(definition) => {
+                self.destination(&mut definition.href, true);
+            }
+            Node::Link(link) if link.target_kind.unwrap_or_default() == LinkTargetKind::Url => {
+                if let Some(href) = &mut link.href {
+                    self.destination(href, link.key.is_none());
+                }
+            }
+            Node::Image(image) if image.target_kind.unwrap_or_default() == ImageTargetKind::Url => {
+                if let Some(src) = &mut image.src {
+                    self.destination(src, image.key.is_none());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn destination(&mut self, destination: &mut Str, reported: bool) {
+        if destination.is_empty() {
+            return;
+        }
+        let Some((href, check, _)) = inspect_link(destination, self.source, self.targets) else {
+            return;
+        };
+        if href != **destination {
+            *destination = href.into();
+            self.changed = true;
+        }
+        if reported {
+            self.links.push(check);
+        }
+    }
+
+    /// A URL in raw HTML is checked, never rewritten.
+    fn raw_html(&mut self, html: &str) {
+        for (destination, manual) in html_urls(html) {
             if manual {
-                links.push(json!({"target":destination,"status":"unresolved","reason":"raw HTML srcset needs manual review"}));
+                self.links.push(json!({"target":destination,"status":"unresolved","reason":"raw HTML srcset needs manual review"}));
             } else if let Some((_, mut check, _)) =
-                inspect_link(&destination, source, outputs, ids, aliases)
+                inspect_link(&destination, self.source, self.targets)
             {
                 if check["status"] == "rewritten" {
                     check = json!({"target":destination,"status":"unresolved","reason":"raw HTML link needs manual rewrite"});
                 }
-                links.push(check);
+                self.links.push(check);
             }
         }
     }

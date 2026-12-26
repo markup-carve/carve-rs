@@ -1,5 +1,5 @@
-//! C2-W-117 (carve#8831): the first block that is written takes the place behind the marker of an item or a description,
-//! and only the blank blocks before it are lost.
+//! C2-W-117 (carve#8831, carve#8838): the first block that is written takes the place behind the marker of an item or a description,
+//! and only the blank blocks and line breaks before it are lost.
 use crate::tree_losses::{FIELD, NODE, block, check, soft, text};
 use carve::api::{Carve, Error, FormatOptions};
 use serde_json::{Value, json};
@@ -50,7 +50,7 @@ fn check_stable(tree: Value, source: &str, body: &str, lost: &[&str]) -> Result<
     let losses: Vec<_> = paths
         .iter()
         .map(|path| {
-            let code = if path.ends_with("/attrs") {
+            let code = if path.ends_with("/attrs") || path.ends_with("/value") {
                 FIELD
             } else {
                 NODE
@@ -189,4 +189,120 @@ fn an_extension_whose_source_gives_way_stays_reported() -> Result<(), Error> {
     own["source"] = json!({"form": "leaf", "name": "demo", "body": "x\n"});
     let lost = ["/0", "/0/fallback/0", "/0/fallback/1/0/0"];
     check_stable(own, "- b\n", "", &lost)
+}
+
+/// Inline content that starts with line breaks, what is written of it, and the paths below its block that are lost.
+fn breaks() -> Vec<(Value, &'static str, Vec<&'static str>)> {
+    let a = || text("a");
+    let strong = || block("strong", &json!([]));
+    let caps = |content: &Value| block("small_caps", content);
+    let mut given_way = inline(&json!([soft(), a()]));
+    given_way["source"] = json!({"form": "inline", "name": "kbd", "body": "a]"});
+    vec![
+        (json!([soft(), a()]), "a", vec!["/0"]),
+        (json!([soft(), soft(), a()]), "a", vec!["/0", "/1"]),
+        (json!([text("\na")]), "a", vec!["/0/value"]),
+        (json!([text(" \n\na")]), "a", vec!["/0/value"]),
+        (json!([text("\n"), a()]), "a", vec!["/0/value"]),
+        (json!([soft(), text("\na")]), "a", vec!["/0", "/1/value"]),
+        (json!([text(" "), soft(), a()]), "a", vec!["/1"]),
+        (json!([strong(), soft(), a()]), "a", vec!["/0", "/1"]),
+        (json!([soft(), strong(), a()]), "a", vec!["/0", "/1"]),
+        (
+            json!([soft(), block("strong", &json!([a()]))]),
+            "*a*",
+            vec!["/0"],
+        ),
+        (json!([text("\n*b*")]), "\\*b*", vec!["/0/value"]),
+        (json!([caps(&json!([soft(), a()]))]), "a", vec!["/0"]),
+        (json!([caps(&json!([soft()])), a()]), "a", vec!["/0"]),
+        (
+            json!([caps(&json!([text("\na")]))]),
+            "a",
+            vec!["/0", "/0/0/value"],
+        ),
+        (
+            json!([inline(&json!([text("\n")])), a()]),
+            "a",
+            vec!["/0", "/0/fallback/0/value"],
+        ),
+        (
+            json!([inline(&json!([soft(), a()]))]),
+            "a",
+            vec!["/0", "/0/fallback/0"],
+        ),
+        (json!([given_way]), "a", vec!["/0", "/0/fallback/0"]),
+    ]
+}
+
+fn inline(fallback: &Value) -> Value {
+    json!({"type": "inline_extension", "name": "x.y", "version": "1", "children": [], "fallback": fallback})
+}
+
+#[test]
+fn the_breaks_that_open_the_first_content_are_left_out() -> Result<(), Error> {
+    for (content, written, lost) in breaks() {
+        let body = paragraph(&content);
+        let full = item(&[z()]);
+        let own = item(std::slice::from_ref(&body));
+        let tree = list(&[own.clone(), full.clone()], "tight");
+        check_stable(
+            tree.clone(),
+            &format!("- {written}\n- z\n"),
+            "/0/0/0",
+            &lost,
+        )?;
+        let mut ordered = tree;
+        ordered["marker"] = json!({"kind": "ordered", "style": "1", "delimiter": ")", "start": 2});
+        check_stable(ordered, &format!("2) {written}\n3) z\n"), "/0/0/0", &lost)?;
+        let nested = item(&[list(&[own], "tight")]);
+        let tree = list(&[nested, full.clone()], "tight");
+        check_stable(tree, &format!("- - {written}\n- z\n"), "/0/0/0/0/0", &lost)?;
+        let tree = list(&[item(&[heading(&content)]), full], "tight");
+        check_stable(tree, &format!("- == {written}\n- z\n"), "/0/0/0", &lost)?;
+        let entries = json!([
+            term("t"),
+            description(&[body]),
+            term("u"),
+            description(&[z()])
+        ]);
+        let tree = block("definition_list", &entries);
+        let source = format!(":: t\n: {written}\n:: u\n: z\n");
+        check_stable(tree, &source, "/0/1/0", &lost)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn any_other_break_stays() -> Result<(), Error> {
+    let of = |content: &Value| list(&[item(&[paragraph(content)])], "tight");
+    let further = json!([soft(), text("a"), soft(), text("b")]);
+    check_stable(of(&further), "- a\n  b\n", "/0/0/0", &["/0"])?;
+    let mark = json!([block("strong", &json!([soft(), text("a")]))]);
+    check_stable(of(&mark), "- {*\n  a*}\n", "", &[])?;
+    let hard = json!([{"type": "hard_break"}, text("a")]);
+    check_stable(of(&hard), "- \\\n  a\n", "", &[])
+}
+
+#[test]
+fn the_fields_of_a_text_that_is_left_out_are_lost() -> Result<(), Error> {
+    let marked = json!({"type": "text", "value": "\n", "attrs": {"id": "k"}});
+    let lead = paragraph(&json!([
+        marked,
+        soft(),
+        text("a"),
+        block("strong", &json!([]))
+    ]));
+    let tree = list(&[item(&[lead, list(&[item(&[])], "tight")])], "tight");
+    let lost = ["/0/0/attrs", "/0/0/value", "/0/1", "/0/3", "/1/0"];
+    check_stable(tree, "- a\n  - %%\n", "/0/0", &lost)
+}
+
+#[test]
+fn a_body_that_is_empty_once_a_source_gives_way_takes_a_comment() -> Result<(), Error> {
+    let mut own = inline(&json!([]));
+    own["source"] = json!({"form": "inline", "name": "kbd", "body": "a]"});
+    let body = item(&[paragraph(&json!([])), paragraph(&json!([own]))]);
+    let tree = list(&[body, item(&[z()])], "tight");
+    check_stable(tree, "- %%\n- z\n", "/0/0", &["", "/0", "/1/0"])
 }
