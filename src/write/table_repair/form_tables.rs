@@ -83,8 +83,8 @@ impl<'t> FormTable<'t> {
         (0..self.rows.len()).filter(differs).collect()
     }
 
-    /// The indexes of the rows that `other` loses something of. Where cells cross rows, a mark of a span that is no cell
-    /// adds nothing.
+    /// The indexes of the rows that `other` loses something of, or that are written again without the blanks of their lost
+    /// breaks. Where cells cross rows, a mark of a span that is no cell adds nothing.
     pub(super) fn lossy_rows(&self, other: &FormTable<'_>) -> Vec<usize> {
         let mut rows = self.differing_rows(other);
         if !rows.is_empty() && self.crosses_rows() {
@@ -93,6 +93,10 @@ impl<'t> FormTable<'t> {
                 pair.is_none_or(|(row, other)| !row.is_held_by(other))
             });
         }
+        let has_padding = |at: &usize| self.rows.get(*at).is_some_and(FormRow::has_lost_padding);
+        let padded = (0..self.rows.len()).filter(has_padding);
+        let padded: Vec<_> = padded.filter(|at| !rows.contains(at)).collect();
+        rows.extend(padded);
         rows
     }
 
@@ -182,7 +186,37 @@ impl<'t> FormTable<'t> {
     }
 }
 
+/// The backticks in the texts of `node`, and whether it holds a code span.
+fn backticks_of(node: V<'_>) -> (usize, bool) {
+    match kind(node) {
+        NodeKind::Text => (value_of(node).matches('`').count(), false),
+        NodeKind::Code => (0, true),
+        _ => list_of(node, "children")
+            .iter()
+            .map(backticks_of)
+            .fold((0, false), |a, b| (a.0 + b.0, a.1 || b.1)),
+    }
+}
+
 impl FormRow<'_> {
+    /// CC-9347, CC-9348: whether a soft break at the edge of a cell would leave a blank in a row where a backtick of one
+    /// cell pairs with one of a later cell without its escape.
+    fn has_lost_padding(&self) -> bool {
+        let is_soft = |node: Option<V<'_>>| node.map(kind) == Some(NodeKind::SoftBreak);
+        let has_edge = cells_of(self.row)
+            .map(content_of)
+            .any(|nodes| is_soft(nodes.first()) || is_soft(nodes.last()));
+        let mut has_pair = false;
+        has_edge
+            && self.cells.iter().any(|items| {
+                let ticks = items.iter().map(|item| backticks_of(item.node));
+                let (texts, code) = ticks.fold((0, false), |a, b| (a.0 + b.0, a.1 || b.1));
+                let is_paired = has_pair && (texts > 0 || code);
+                has_pair |= texts > 1;
+                is_paired
+            })
+    }
+
     /// The row with the cells of `read`, the ones that the row takes in left empty; `None` where it has more cells.
     pub(super) fn as_read(&self, read: &Self) -> Option<Self> {
         let count = read.cells.len();
