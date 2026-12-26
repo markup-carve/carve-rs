@@ -314,11 +314,35 @@ pub(super) fn braced_comment(node: V<'_>) -> bool {
     kind(node) == NodeKind::Comment && crate::write::node::s(node, "form") == Some("braced")
 }
 
-/// `nodes` behind the braced comments they start with.
+/// What the source of a braced comment gives as text: all behind the first closer in its value, without the comments
+/// there (C2-W-059). `None` for another node.
+pub(super) fn behind_comment(node: V<'_>) -> Option<String> {
+    const OPEN: &str = "{%";
+    const CLOSE: &str = "%}";
+    if !braced_comment(node) {
+        return None;
+    }
+    let value = crate::write::node::s(node, "value").unwrap_or_default();
+    let Some((_, behind)) = value.split_once(CLOSE) else {
+        return Some(String::new());
+    };
+    let behind = format!("{behind} {CLOSE}");
+    let (mut text, mut rest) = (String::new(), behind.as_str());
+    while let Some((before, comment)) = rest.split_once(OPEN)
+        && let Some((_, after)) = comment.split_once(CLOSE)
+    {
+        text.push_str(before);
+        rest = after;
+    }
+    text.push_str(rest);
+    Some(text)
+}
+
+/// `nodes` behind the braced comments they start with. A comment that leaves text stays.
 pub(super) fn past_comments<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V<'v>] {
     let comments = nodes
         .iter()
-        .take_while(|node| braced_comment(**node))
+        .take_while(|node| behind_comment(**node).is_some_and(|text| text.is_empty()))
         .count();
     nodes.get(comments..).unwrap_or_default()
 }

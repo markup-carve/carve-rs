@@ -1530,8 +1530,16 @@ fn glued_part_into<'t>(
         mark_form(w, node, m, after, before);
         // C2-I-026: a braced comment counts as nothing, so the word character past it keeps the mark from pairing.
         let past = edges::past_comments(rest);
-        if seen != before || past.len() != rest.len() {
-            let after = edges::following(w, past).filter(|c| *c != m);
+        let is_beside_comment = rest
+            .first()
+            .is_some_and(|node| edges::braced_comment(*node));
+        if seen != before || is_beside_comment {
+            let behind = past.first().and_then(|node| edges::behind_comment(*node));
+            let after = match behind {
+                Some(text) => text.chars().next(),
+                None => edges::following(w, past),
+            }
+            .filter(|c| *c != m);
             mark_form(w, node, m, after, seen);
         }
     } else if matches!(
@@ -1912,8 +1920,10 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         place = place.behind(w, node, part);
         if let Some(c) = part.chars().last() {
             last = Some(c);
-            if !edges::braced_comment(node) {
-                seen = last;
+            match edges::behind_comment(node) {
+                None => seen = last,
+                // A comment inside the value can stand last.
+                Some(text) => seen = text.chars().next_back().or(seen),
             }
         }
         line_start = last == Some('\n') || (line_start && part.is_empty());

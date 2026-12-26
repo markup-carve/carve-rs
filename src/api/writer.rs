@@ -289,6 +289,20 @@ impl Writer for CarveWriter {
     }
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
+        if let Some(layout) = &opts.layout {
+            check_extensions(&opts.extensions)?;
+            let arena = crate::Arena::new();
+            let document = tree.document().in_arena(&arena);
+            read_layout(crate::view::V::Doc(&document), layout)?;
+        }
+        let first = Self::write_once(tree, opts)?;
+        Ok(Self::without_stray_code(tree, opts, first))
+    }
+}
+
+impl CarveWriter {
+    /// The write of `tree` where no text reads back as a construct.
+    fn write_once(tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
         let first = Self::write_base(tree, opts)?;
         let repaired = Self::repair_code(tree, opts, first);
         let mut written = Self::name_independent_losses(tree, opts, repaired);
@@ -301,9 +315,43 @@ impl Writer for CarveWriter {
         }
         Ok(written)
     }
-}
 
-impl CarveWriter {
+    /// `written`, a write of `tree`, without the code spans that two backticks of its texts form.
+    pub(super) fn without_stray_code(
+        tree: &Tree,
+        opts: &WriteOptions,
+        written: WriterResult,
+    ) -> WriterResult {
+        if written.diagnostics.is_empty() {
+            return written;
+        }
+        let arena = crate::Arena::new();
+        let doc = tree.document().in_arena(&arena);
+        let first = (written.output, written.diagnostics);
+        let (output, diagnostics) =
+            crate::write::without_stray_code(crate::view::V::Doc(&doc), first, |escaped| {
+                let mut copy = tree.clone_for_write_repair();
+                copy.document.with_mut(|doc| escaped.put_in_document(doc));
+                let record = opts.layout.as_ref().and_then(super::SourceLayout::record);
+                let layout = record.and_then(|record| {
+                    let mut record = record.clone();
+                    escaped.put_in_layout(&mut record);
+                    super::SourceLayout::from_record(record).ok()
+                });
+                let options = WriteOptions {
+                    layout,
+                    ..opts.clone()
+                };
+                let second = Self::write_once(&copy, &options).ok()?;
+                Some((second.output, second.diagnostics))
+            });
+        WriterResult {
+            output,
+            diagnostics,
+            ..written
+        }
+    }
+
     /// C2-W-124: `written` with the losses beside a verbatim span that no source holds at their own places.
     fn name_independent_losses(
         tree: &Tree,
@@ -411,9 +459,6 @@ impl CarveWriter {
         let (arena, pool) = (crate::Arena::new(), crate::write::Pool::new());
         let document = tree.document().in_arena(&arena);
         let view = crate::view::V::Doc(&document);
-        if let Some(layout) = &opts.layout {
-            read_layout(view, layout)?;
-        }
         let facts = crate::write::JsonFacts::of_view(view);
         if !facts.may_fill() {
             return Ok(Self::write_hosted(tree, (view, &pool), &settings, facts));

@@ -191,6 +191,7 @@ mod writer_span_closer_4741;
 mod writer_span_marks;
 mod writer_stage_b_forest;
 mod writer_stage_b_opened_lines_7973;
+mod writer_stray_code_8862;
 mod writer_strong_abbreviation_6143;
 mod writer_supplied_finds_8713;
 mod writer_supplied_shapes_8760;

@@ -729,7 +729,7 @@ impl Reading {
 }
 
 /// `value` without the backslashes and blanks that its spelling can add.
-fn unescaped(value: &str) -> String {
+pub(super) fn unescaped(value: &str) -> String {
     value
         .chars()
         .filter(|c| *c != '\\' && !c.is_whitespace())
