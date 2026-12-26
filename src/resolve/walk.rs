@@ -89,7 +89,8 @@ impl<'r, 'a> SlotsMut<'r, 'a> {
         // Applying computed results still uses the selected view.
         let rendered = self.clear
             || (matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_))
-                && !view::rendered_slots(n).is_empty());
+                && !view::rendered_slots(n).is_empty())
+            || matches!(n, Node::BlockExtension(x) if !view::degraded_caption(x).is_empty());
         let slots = match n {
             Node::BlockExtension(e) => {
                 self.pending.push(&mut *e.children);

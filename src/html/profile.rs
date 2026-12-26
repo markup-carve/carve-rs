@@ -505,6 +505,11 @@ fn degraded_body(n: &Node, out: &mut Vec<Para>, depth: usize, cx: Degrade<'_>) {
 
 fn degraded_extension(n: &Node, out: &mut Vec<Para>, depth: usize, cx: Degrade<'_>) {
     let Node::BlockExtension(ext) = n else { return };
+    let caption = crate::resolve::view::list_table_caption(ext);
+    if !caption.is_empty() {
+        out.push(vec![titled_text(caption, &*ext.fallback, cx)]);
+        return;
+    }
     // C2-H-165: the fallback owns the visible blocks. The outer extension
     // emits a claimed fence's caption once, after its body.
     if crate::resolve::order::captioned_fence(n).is_some() {
@@ -569,13 +574,7 @@ fn degraded_simple_text(n: &Node, cx: Degrade<'_>) -> Option<String> {
         Node::RawBlock(r) => r.value.strip_suffix('\n').unwrap_or(r.value).to_string(),
         Node::Div(_) | Node::Admonition(_) | Node::Directive(_) => {
             let (_, _, children, title, _) = super::block::div_parts(n);
-            let mut parts: Vec<String> = Vec::new();
-            if let Some(t) = title {
-                parts.push(cx.inlines(t));
-            }
-            parts.push(block_text(children, cx));
-            parts.retain(|p| !p.is_empty());
-            parts.join(" ")
+            titled_text(title.unwrap_or_default(), children, cx)
         }
         Node::Include(i) => super::block::include_text(i),
         Node::Paragraph(p) => cx.inlines(&*p.children),
@@ -587,6 +586,13 @@ fn degraded_simple_text(n: &Node, cx: Degrade<'_>) -> Option<String> {
         Node::Line(l) => cx.inlines(&*l.children),
         _ => return None,
     })
+}
+
+/// The text of a title and of the blocks below it, a space between them.
+fn titled_text(title: &[Node], blocks: &[Node], cx: Degrade<'_>) -> String {
+    let mut parts = vec![cx.inlines(title), block_text(blocks, cx)];
+    parts.retain(|part| !part.is_empty());
+    parts.join(" ")
 }
 
 fn is_block(n: &Node) -> bool {

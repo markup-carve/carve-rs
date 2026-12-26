@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use super::Target;
 use super::common::{children, list, sv, ty};
 use super::kinds::{is_block_type, is_container_kind, is_structural, is_unwritten};
+use super::list_table::list_table_title;
 use super::notes::{live_notes, written_losses};
 use super::order::{Kind, Order, Reached};
 use super::places::Around;
@@ -447,14 +448,10 @@ impl Filter<'_> {
             "paragraph" | "cell_paragraph" | "line" | "definition_term" | "leaf_extension" => {
                 self.block_inlines(children(node))
             }
-            "div" | "admonition" | "directive" => {
-                let title = self.block_inlines(list(node, "title"));
-                [title, self.block_text(children(node))]
-                    .into_iter()
-                    .filter(|text| !text.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            }
+            "div" | "admonition" | "directive" => titled_text(
+                self.block_inlines(list(node, "title")),
+                self.block_text(children(node)),
+            ),
             "include" => crate::write::include_spelling(node),
             "line_block" => self.block_text(children(node)),
             "table" => return self.degraded_table(node),
@@ -506,6 +503,12 @@ impl Filter<'_> {
         } else {
             fallback
         };
+        if let Some((caption @ [_, ..], _)) = list_table_title(node) {
+            return paragraph(&titled_text(
+                self.block_inlines(caption),
+                self.block_text(blocks),
+            ));
+        }
         blocks
             .iter()
             .flat_map(|child| self.degraded_blocks(child))
@@ -521,6 +524,13 @@ impl Filter<'_> {
             .collect::<Vec<_>>()
             .join(" ")
     }
+}
+
+/// The text of a title and of the blocks below it, a space between them.
+fn titled_text(title: String, blocks: String) -> String {
+    let mut parts = vec![title, blocks];
+    parts.retain(|part| !part.is_empty());
+    parts.join(" ")
 }
 
 fn paragraph(text: &str) -> Vec<Value> {

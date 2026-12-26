@@ -2,12 +2,16 @@
 
 use super::super::wide_tags::{WideTag, next_tag};
 use super::{Located, Tracker};
+use html5ever::TokenizerResult;
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{Token, TokenSink, Tokenizer};
 
+const BOM: char = '\u{feff}';
+
 fn feed(tok: &Tokenizer<Located>, t: &Tracker, chunk: StrTendril) {
     t.queue.push_back(chunk);
-    while let html5ever::TokenizerResult::Script(_) = tok.feed(&t.queue) {}
+    // It also stops behind a script and behind a `<meta>` that names an encoding.
+    while !matches!(tok.feed(&t.queue), TokenizerResult::Done) {}
 }
 
 /// The tag that starts at `at`, if it has many attributes.
@@ -73,7 +77,11 @@ pub(super) fn run(input: &str, tok: &Tokenizer<Located>, t: &Tracker) {
     // One shared buffer: each chunk is a view of it, not a copy.
     let whole = StrTendril::from_slice(input);
     let mut check = tok.sink.limit;
-    let mut at = 0;
+    let mut at = if input.starts_with(BOM) {
+        BOM.len_utf8()
+    } else {
+        0
+    };
     while at < input.len() {
         let mut next = next_tag(input, at + 1);
         let lt = input.as_bytes().get(at) == Some(&b'<');
