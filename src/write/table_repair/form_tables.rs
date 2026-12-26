@@ -58,7 +58,7 @@ impl<'t> FormTable<'t> {
     pub(super) fn of(
         forms: &mut CellForms<'t>,
         table: V<'t>,
-        back: Option<&FormTable<'_>>,
+        back: Option<&FormTable<'t>>,
     ) -> Self {
         let mut rows = Vec::new();
         for (at, row) in groups_of(table).flat_map(rows_of).enumerate() {
@@ -135,7 +135,7 @@ impl<'t> FormTable<'t> {
         pool: &'t Pool,
         forms: &BTreeMap<usize, &FormRow<'t>>,
         among_all: bool,
-        named: &Named,
+        named: &Named<'_>,
         recorded: &Recorded,
     ) -> Vec<Part<'t>> {
         let whole = among_all || self.crosses_rows();
@@ -229,7 +229,7 @@ impl FormRow<'_> {
 
     /// Whether the cells of `read` have the fields of these cells that their source writes beside the content, without
     /// those that a report names.
-    pub(super) fn has_fields_of(&self, read: &FormRow<'_>, named: &Named) -> bool {
+    pub(super) fn has_fields_of(&self, read: &FormRow<'_>, named: &Named<'_>) -> bool {
         cells_of(self.row)
             .zip(cells_of(read.row))
             .all(|(cell, other)| {
@@ -255,7 +255,7 @@ fn paragraph_of<'t>(pool: &'t Pool, items: &[Item<'t>]) -> V<'t> {
     frame(pool, V::Json(pool.json(paragraph)), &nodes)
 }
 
-fn row_with<'t>(pool: &'t Pool, named: &Named, row: V<'t>, cells: &[Vec<Item<'t>>]) -> V<'t> {
+fn row_with<'t>(pool: &'t Pool, named: &Named<'_>, row: V<'t>, cells: &[Vec<Item<'t>>]) -> V<'t> {
     let mut contents = cells.iter();
     let cells = list_of(row, "children").iter().map(|cell| {
         if is_mark(cell) {
@@ -303,7 +303,7 @@ pub(super) fn missing_content<'t>(
     forms: &mut CellForms<'t>,
     items: &[Item<'t>],
     back: &[Item<'t>],
-    named: &Named,
+    named: &Named<'_>,
 ) -> Vec<NodeLoss<'t>> {
     let texts: Vec<_> = back
         .iter()
@@ -357,7 +357,7 @@ pub(super) fn missing_content<'t>(
 }
 
 /// Whether a report names a field of `node`, or of a node inside it, beside its content.
-pub(super) fn loses_field(node: V<'_>, named: &Named) -> bool {
+pub(super) fn loses_field(node: V<'_>, named: &Named<'_>) -> bool {
     let fields = named.fields.get(&id(node)).into_iter().flatten();
     fields
         .into_iter()
@@ -377,7 +377,7 @@ fn missing_inside<'t>(
     node: V<'t>,
     form: V<'t>,
     other: Option<V<'t>>,
-    named: &Named,
+    named: &Named<'_>,
 ) -> Vec<NodeLoss<'t>> {
     let whole = vec![NodeLoss { node, field: None }];
     let Some(other) = other else {
@@ -418,7 +418,7 @@ fn missing_inside<'t>(
 }
 
 /// The fields of `form`, the form of `node`, that `other` has otherwise, without its content and those that a report names.
-fn lost_fields(node: V<'_>, form: V<'_>, other: V<'_>, named: &Named) -> BTreeSet<String> {
+fn lost_fields(node: V<'_>, form: V<'_>, other: V<'_>, named: &Named<'_>) -> BTreeSet<String> {
     let mut lost = BTreeSet::new();
     let mut compare = |name: &str| {
         if !matches!(name, "children" | "pos")

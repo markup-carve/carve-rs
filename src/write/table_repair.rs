@@ -95,7 +95,7 @@ struct TableRepair<'t> {
     trees: Trees<'t>,
     settings: Settings,
     readback: CodeReadback,
-    named: Named,
+    named: Named<'t>,
     recorded: Recorded,
     forms: CellForms<'t>,
     /// The forms of a source, whose losses are none of the tree.

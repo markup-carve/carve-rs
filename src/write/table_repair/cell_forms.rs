@@ -9,7 +9,7 @@ use crate::view::{Arr, V};
 use crate::write::Pool;
 use crate::write::inline::is_line_comment;
 use crate::write::node::{id, is_inline_parent, key_values, kind, s, trees_equal};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::borrow::Cow;
 
 /// The fields that no source holds at a text or a hard break. Behind a code span they end it.
@@ -86,7 +86,7 @@ pub(super) struct CellForms<'t> {
     /// The lost fields of the supplied tree by their node.
     fields: AddrMap<usize, Vec<String>>,
     /// The nodes with a lost field as a source of their own reads.
-    pub(super) kept: Kept,
+    pub(super) kept: Kept<'t>,
     pub(super) losses: Vec<NodeLoss<'t>>,
     /// The texts whose blanks at the end of a line the form leaves out. A report of them stays.
     pub(super) trimmed: AddrSet<usize>,
@@ -94,7 +94,7 @@ pub(super) struct CellForms<'t> {
 
 impl<'t> CellForms<'t> {
     /// The forms of the tree whose losses `named` holds, or of a tree that a source reads as.
-    pub(super) fn new(pool: &'t Pool, named: Option<&Named>) -> Self {
+    pub(super) fn new(pool: &'t Pool, named: Option<&Named<'_>>) -> Self {
         Self {
             pool,
             lost: named.map(|named| named.whole.clone()),
@@ -106,7 +106,7 @@ impl<'t> CellForms<'t> {
     }
 
     /// The form of a cell with the content `nodes`, which its source reads as `back`.
-    pub(super) fn cell(&mut self, nodes: Arr<'t>, back: Option<&[Item<'_>]>) -> Vec<Item<'t>> {
+    pub(super) fn cell(&mut self, nodes: Arr<'t>, back: Option<&[Item<'t>]>) -> Vec<Item<'t>> {
         if nodes.is_empty() {
             return Vec::new();
         }
@@ -130,7 +130,7 @@ impl<'t> CellForms<'t> {
             .map_or(read, |taken| self.trimmed(&taken))
     }
 
-    fn with_reported(&self, mut items: Vec<Item<'t>>, back: Option<&[Item<'_>]>) -> Vec<Item<'t>> {
+    fn with_reported(&self, mut items: Vec<Item<'t>>, back: Option<&[Item<'t>]>) -> Vec<Item<'t>> {
         if self.lost.is_none() {
             return items;
         }
@@ -319,7 +319,7 @@ impl<'t> CellForms<'t> {
 
     /// The form `form` of `own` with what the reports of its fields leave in the source, which reads as `back`: such a
     /// field is no second loss of the node. A live text can take a link or an image, so their targets stay wanted.
-    fn reported(&self, own: V<'t>, form: V<'t>, back: Option<V<'_>>) -> Option<V<'t>> {
+    fn reported(&self, own: V<'t>, form: V<'t>, back: Option<V<'t>>) -> Option<V<'t>> {
         let back = back.filter(|back| kind(*back) == kind(own));
         if is_qualified(own) {
             // Its source is copied as it is, and its attributes stand behind it.
@@ -330,7 +330,7 @@ impl<'t> CellForms<'t> {
         let lost =
             lost.filter(|field| *field != "children" && !CONTENT_FIELDS.contains(&field.as_str()));
         let mut changed: Vec<_> = lost
-            .map(|field| (field.clone(), self.held(own, field, back)))
+            .map(|field| (field.clone(), self.held(own, field, back).map(V::to_value)))
             .collect();
         if let Some(children) = self.reported_inside(own, form, back) {
             let children: Vec<_> = children.iter().map(|node| node.to_value()).collect();
@@ -353,9 +353,9 @@ impl<'t> CellForms<'t> {
 
     /// What a source holds of the lost `field` of `own`, whose own source reads as `back`. Text behind a tag can belong to
     /// its name there.
-    fn held(&self, own: V<'t>, field: &str, back: Option<V<'_>>) -> Option<Value> {
-        let read = || back.and_then(|back| back.get(field)).map(V::to_value);
-        let kept = || self.kept.field(own, field).cloned();
+    fn held(&self, own: V<'_>, field: &str, back: Option<V<'t>>) -> Option<V<'t>> {
+        let read = || back.and_then(|back| back.get(field));
+        let kept = || self.kept.field(own, field);
         if REQUIRED.contains(&field) {
             read().or_else(kept)
         } else if self.kept.holds(own) {
@@ -374,12 +374,12 @@ impl<'t> CellForms<'t> {
         if let Some(fields) = copy.as_object_mut() {
             for name in HOSTED {
                 let value = if is_lost(name) {
-                    self.kept.field(own, name).cloned()
+                    self.kept.field(own, name)
                 } else {
-                    own.get(name).map(V::to_value)
+                    own.get(name)
                 };
                 match value {
-                    Some(value) => fields.insert(name.into(), value),
+                    Some(value) => fields.insert(name.into(), value.to_value()),
                     None => fields.remove(name),
                 };
             }
@@ -388,7 +388,7 @@ impl<'t> CellForms<'t> {
     }
 
     /// The children of `form` with [`Self::reported`]; `None` where that changes none of them.
-    fn reported_inside(&self, own: V<'t>, form: V<'t>, back: Option<V<'_>>) -> Option<Vec<V<'t>>> {
+    fn reported_inside(&self, own: V<'t>, form: V<'t>, back: Option<V<'t>>) -> Option<Vec<V<'t>>> {
         if self.fields.is_empty() || !is_inline_parent(own) {
             return None;
         }
