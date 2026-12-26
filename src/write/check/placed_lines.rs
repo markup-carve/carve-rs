@@ -8,10 +8,11 @@ use super::super::node::{N, children, id, is_break, is_inline_parent, outer_text
 use super::super::read_form::has_unknown_form;
 use super::super::state::Writer;
 use super::compare::compare_leaf_content;
+use super::match_chars::Cursor;
 use super::read_blocks::{Asked, drop_stand_ins};
-use super::{Check, Meeting, escape_line_start, refs};
+use super::{Check, escape_line_start, refs};
 use crate::ast::NodeKind;
-use crate::hash::AddrSet;
+use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use crate::write::Pool;
 use crate::write::node::kind;
@@ -64,6 +65,8 @@ struct PlacedLine<'t> {
     nodes: Vec<N<'t>>,
     start: usize,
     end: usize,
+    /// The first byte of its nodes, as far as known.
+    places: Vec<(N<'t>, usize)>,
 }
 
 /// Compares the lines of `es`, among them a lost list, with the blocks `as_` of the parse that hold them. It only asks
@@ -94,13 +97,13 @@ pub(super) fn compare<'t>(
     let losses = std::mem::take(&mut c.losses);
     let value_at = std::mem::take(&mut c.value_at);
     let misaligned = c.misaligned;
-    c.meeting = Meeting::ByPlace;
     let mut asked = Asked::of(c);
     let mut comparison = Comparison {
         pool: w.pool,
         source: &source,
         lines: &lines,
         stand_ins: AddrSet::default(),
+        places: AddrMap::default(),
     };
     for leaf in parsed_leaves(w.pool, as_) {
         match leaf {
@@ -108,7 +111,6 @@ pub(super) fn compare<'t>(
             ParsedLeaf::Made(_, paragraph) => comparison.leaf(w, c, paragraph),
         }
     }
-    c.meeting = Meeting::InOrder;
     c.losses = losses;
     c.value_at = value_at;
     c.misaligned = misaligned;
@@ -228,16 +230,48 @@ fn placed_lines<'t>(
             continue;
         };
         from = end;
-        placed.extend(nodes.map(|nodes| PlacedLine {
-            nodes: match slot {
-                Slot::Cell => without_breaks_around(&nodes).to_vec(),
-                Slot::Line | Slot::Title => nodes,
-            },
+        let Some(nodes) = nodes else { continue };
+        let places = node_places(w, &nodes, slot, (source, start, end));
+        let nodes = match slot {
+            Slot::Cell => without_breaks_around(&nodes).to_vec(),
+            Slot::Line | Slot::Title => nodes,
+        };
+        placed.push(PlacedLine {
+            nodes,
             start,
             end,
-        }));
+            places,
+        });
     }
     placed
+}
+
+/// The places of `nodes`, a line that stands in `source` from `start` to `end`: all of a cell, or the first.
+fn node_places<'t>(
+    w: &mut Writer<'t>,
+    nodes: &[N<'t>],
+    slot: Slot,
+    (source, start, end): (&str, usize, usize),
+) -> Vec<(N<'t>, usize)> {
+    if slot != Slot::Cell || nodes.len() < 2 {
+        return nodes
+            .first()
+            .map(|node| (*node, start))
+            .into_iter()
+            .collect();
+    }
+    let mut places = Vec::new();
+    let mut from = start;
+    for &node in nodes {
+        let spelled = spelled_line(w, &[node], slot);
+        let spelled = without_blank_ends(&spelled);
+        let text = source.get(from..end).unwrap_or_default();
+        if let Some(at) = text.find(spelled).filter(|_| !spelled.is_empty()) {
+            places.push((node, from + at));
+            from += at + spelled.len();
+        }
+    }
+    places
 }
 
 fn spelled_line<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], slot: Slot) -> String {
@@ -349,6 +383,8 @@ struct Comparison<'t, 'c> {
     lines: &'c [PlacedLine<'t>],
     /// The nodes that only the parse has.
     stand_ins: AddrSet<usize>,
+    /// The first byte of the nodes that start a line or stand between two.
+    places: AddrMap<usize, usize>,
 }
 
 impl<'t, 'c> Comparison<'t, 'c> {
@@ -368,7 +404,9 @@ impl<'t, 'c> Comparison<'t, 'c> {
         }
         let nodes = self.expected(content, held);
         let owner = self.stand_in(N::Json(self.pool.alloc(json!({"type": "paragraph"}))));
+        c.places = Some(std::mem::take(&mut self.places));
         compare_leaf_content(w, c, owner, (&nodes, Some(&nodes)), leaf);
+        c.places = None;
     }
 
     fn take_lines(&mut self, held: impl Fn(&PlacedLine<'t>) -> bool) -> &'c [PlacedLine<'t>] {
@@ -412,11 +450,16 @@ impl<'t, 'c> Comparison<'t, 'c> {
             at = at.max(start);
             while let Some(line) = lines.next_if(|line| line.start < end) {
                 self.source_text(&mut nodes, at, line.start);
+                for &(node, start) in &line.places {
+                    self.places.entry(id(node)).or_insert(start);
+                }
                 nodes.extend(&line.nodes);
                 at = line.end;
             }
             if at == start {
-                nodes.push(self.stand_in(N::Json(self.pool.alloc(child.to_value()))));
+                let node = self.stand_in(N::Json(self.pool.alloc(child.to_value())));
+                self.places.insert(id(node), start);
+                nodes.push(node);
             } else {
                 self.source_text(&mut nodes, at, end);
             }
@@ -430,6 +473,7 @@ impl<'t, 'c> Comparison<'t, 'c> {
             && let Some(value) = self.source.get(from..to)
         {
             let text = N::Json(self.pool.alloc(json!({"type": "text", "value": value})));
+            self.places.insert(id(text), from);
             nodes.push(self.stand_in(text));
         }
     }
@@ -438,4 +482,29 @@ impl<'t, 'c> Comparison<'t, 'c> {
         self.stand_ins.insert(id(node));
         node
     }
+}
+
+/// Moves the cursor behind a difference to the next node of a known place where a node of the parse starts too. False
+/// where there is none, and then there is none for a later difference of this run either.
+pub(super) fn resume_by_place(c: &Check<'_>, es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) -> bool {
+    let failed = as_.get(at.j).and_then(span);
+    let (true, Some(places), Some((_, end))) = (at.seeks_places, &c.places, failed) else {
+        return false;
+    };
+    let starts = |j: usize| as_.get(j).map(|node| span(node).map_or(0, |at| at.0));
+    let mut j = at.j;
+    for (i, node) in es.iter().enumerate().skip(at.i + 1) {
+        let Some(&place) = places.get(&id(*node)).filter(|place| **place >= end) else {
+            continue;
+        };
+        while starts(j).is_some_and(|start| start < place) {
+            j += 1;
+        }
+        if starts(j) == Some(place) {
+            (at.i, at.j, at.vi, at.aj) = (i, j, 0, 0);
+            return true;
+        }
+    }
+    at.seeks_places = false;
+    false
 }

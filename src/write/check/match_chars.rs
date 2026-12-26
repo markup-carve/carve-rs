@@ -25,6 +25,8 @@ pub(super) struct Cursor {
     pub(super) anchor_byte: usize,
     pub(super) expected_lines: LineCount,
     pub(super) actual_lines: LineCount,
+    /// Whether a node behind the cursor may still have a known place (`resume_by_place`).
+    pub(super) seeks_places: bool,
 }
 
 /// The line endings spelled before child `upto` of a run, counted forward so a paragraph is walked once.

@@ -1,6 +1,6 @@
 //! C2-B-067, C2-L-035, C2-W-088 (carve#8801): the lines of a description list that no term opens are found where a cell
 //! writes a soft break as a space, behind a code block with the same line, and behind a line comment that a term gives up.
-use crate::tree_losses::{NODE, block, check, comment, soft, text};
+use crate::tree_losses::{FIELD, NODE, block, check, comment, soft, text};
 use carve::api::Error;
 use serde_json::{Value, json};
 
@@ -12,6 +12,10 @@ fn paragraph(children: &[Value]) -> Value {
 
 fn described(blocks: &[Value]) -> Value {
     block("definition_description", &json!(blocks))
+}
+
+fn quoted(blocks: &[Value]) -> Value {
+    described(&[json!({"type": "block_quote", "children": blocks})])
 }
 
 fn list(entries: &[Value]) -> Value {
@@ -187,4 +191,57 @@ fn a_comment_mark_behind_a_node_over_a_blank_line_keeps_its_escape() -> Result<(
     ];
     let source = ": - q\n\n  `x\n\n  y` a \\%% c\n";
     check(&[list(&[described(&blocks)])], source, &[LIST])
+}
+
+/// A node that is spelled with a line end stands in its cell with a space, and its comparison cannot go on by lines.
+#[test]
+fn a_line_end_in_a_node_of_a_cell_does_not_hide_the_texts_behind_it() -> Result<(), Error> {
+    let strong = |children: Value| json!({"type": "strong", "children": children});
+    let strong_text = "/0/0/0/0/0/0/1/0/0/0/value";
+    let nodes = [
+        (
+            strong(json!([text("x"), soft(), text("y")])),
+            "*x y*",
+            Some((NODE, "/0/0/0/0/0/0/1/0/0/1")),
+        ),
+        (
+            strong(json!([text("x\ny")])),
+            "*x y*",
+            Some((FIELD, strong_text)),
+        ),
+        (
+            json!({"type": "image", "src": "u", "alt": "x\ny"}),
+            "![x y](u)",
+            None,
+        ),
+    ];
+    for (node, spelled, loss) in nodes {
+        let row = table(&[vec![cell(&[text("`c")]), cell(&[node])]]);
+        let texts = ["`c", "*b*", "`c"].map(|value| paragraph(&[text(value)]));
+        let source = format!(": > | \\`c | {spelled} |\n: > \\`c\n  >\n  > \\*b*\n  >\n  > `c\n");
+        let lost: Vec<_> = std::iter::once(LIST).chain(loss).collect();
+        check(&[list(&[quoted(&[row]), quoted(&texts)])], &source, &lost)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_lost_break_in_a_cell_does_not_hide_the_texts_behind_it() -> Result<(), Error> {
+    let caps =
+        json!({"type": "small_caps", "children": [soft(), text("q"), {"type": "hard_break"}]});
+    let row = table(&[vec![cell(&[caps, text("a *c* d")])]]);
+    let caps = "/0/0/0/0/0/0/0/0";
+    let lost = [LIST, (NODE, caps), (NODE, "/0/0/0/0/0/0/0/0/0")];
+    let source = ": |  q\\ |\n  + a \\*c* d |\n";
+    check(&[list(&[described(&[row])])], source, &lost)?;
+    let row = table(&[vec![cell(&[comment("line", "c"), soft(), text("k")])]]);
+    let blocks = [row, paragraph(&[text("[a](u)")])];
+    let lost = [
+        LIST,
+        (FIELD, "/0/0/0/0/0/0/0/0/0/value"),
+        (NODE, "/0/0/0/0/0/0/0/0/1"),
+        (FIELD, "/0/0/0/0/0/0/0/0/2/value"),
+    ];
+    let source = ": > | %% c k |\n  >\n  > \\[a](u)\n";
+    check(&[list(&[quoted(&blocks)])], source, &lost)
 }

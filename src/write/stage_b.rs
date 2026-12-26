@@ -260,6 +260,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if self.round.equal {
             return;
         }
+        let spelled = bare.asks_nothing().then(|| self.w.lines.clone());
         self.keep_restart(&bare);
         if self.try_leading_blank() {
             return;
@@ -277,7 +278,6 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if case_eight_row {
             notes::keep_label_carets(self.group, &mut bare);
         }
-        let spelled = bare.asks_nothing().then(|| self.w.lines.clone());
         let choices = self.prepare(&mut bare, case_eight_row);
         self.write();
         if spelled.is_some_and(|lines| lines == self.w.lines)

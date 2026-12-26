@@ -3,7 +3,7 @@
 use super::super::inline::{IN_CELL, is_line_comment, without_breaks_around};
 use super::super::node::{N, id};
 use super::super::state::Writer;
-use super::{Check, Meeting};
+use super::Check;
 use crate::ast::NodeKind;
 use crate::write::node::kind;
 use std::borrow::Cow;
@@ -40,5 +40,5 @@ fn is_space(w: &Writer<'_>, c: &Check<'_>, es: &[N<'_>], at: usize) -> bool {
     };
     let before = at.checked_sub(1).and_then(|before| es.get(before));
     !before.is_some_and(|before| is_line_comment(*before))
-        && (c.flags & IN_CELL != 0 || c.meeting == Meeting::ByPlace && w.is_lost(*node))
+        && (c.flags & IN_CELL != 0 || c.places.is_some() && w.is_lost(*node))
 }
