@@ -11,19 +11,19 @@ type Files = &'static [(&'static str, &'static str)];
 const BACK: &str =
     "<a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a>";
 
-fn includes(files: Files) -> Option<Includes> {
-    Some(Includes::new(Arc::new(move |request: &Request<'_>| {
+fn includes(files: Files) -> Includes {
+    Includes::new(Arc::new(move |request: &Request<'_>| {
         files
             .iter()
             .find(|(name, _)| *name == request.path)
             .map(|(name, text)| api::IncludeAnswer::new(*text, *name))
             .ok_or(Cause::NotFound)
-    })))
+    }))
 }
 
 fn rendered(source: &str, files: Files) -> RenderResult {
     let mut options = RenderOptions::default();
-    options.includes = includes(files);
+    options.includes = Some(includes(files));
     api::render_with_diagnostics(source, &options).expect("render")
 }
 
@@ -38,7 +38,7 @@ fn note(source: &str, files: Files) -> String {
 /// The offsets of the repeated definitions that lint reports in the included file.
 fn linted(source: &str, files: Files) -> Vec<u64> {
     let mut options = LintOptions::default();
-    options.includes = includes(files);
+    options.includes = Some(includes(files));
     let found = api::lint(source, &options).expect("lint").diagnostics;
     let mut offsets: Vec<_> = found
         .iter()
@@ -194,7 +194,7 @@ fn a_prepared_lint_keeps_the_parse_findings_behind_a_selection() {
     let files: Files = &[("a", "x\n\n[^f]: 1\n\n[^f]: 2\n")];
     let source = "{{ a @lines:1-1 }}\n";
     let mut options = LintOptions::default();
-    options.includes = includes(files);
+    options.includes = Some(includes(files));
     let prepared = api::prepare_lint(source, &options).expect("prepare lint");
     let codes: Vec<_> = prepared
         .diagnostics()
