@@ -59,6 +59,8 @@ pub struct Loss {
     pub step: Option<String>,
     /// For the value of a text: the offset of its first character that does not read back.
     pub at: Option<usize>,
+    /// Whether the node is an extension whose fallback is written in place of its source.
+    pub holds_fallback: bool,
 }
 
 impl Loss {
@@ -686,6 +688,7 @@ pub fn lose_key<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>, index: usize, ke
         node: Some(id(node)),
         step: Some(format!("/attrs/keyValues/{index}")),
         at: None,
+        holds_fallback: false,
     });
 }
 
@@ -700,6 +703,16 @@ pub fn lose_compared<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>) {
     let node: V<'v> = node.into();
     if !w.is_lost(node) {
         lose(w, node, None);
+    }
+}
+
+/// C2-A-175: loses the extension `node`, whose fallback is written in its place, and marks the loss if it has a source.
+pub fn lose_to_fallback<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>) {
+    let before = w.sp.losses.len();
+    let node: V<'v> = node.into();
+    lose(w, node, None);
+    if let Some(loss) = w.sp.losses.get_mut(before) {
+        loss.holds_fallback = node.get("source").is_some();
     }
 }
 
@@ -768,5 +781,6 @@ pub fn lose_at<'v>(
         node: Some(id(node)),
         step,
         at,
+        holds_fallback: false,
     });
 }

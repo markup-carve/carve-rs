@@ -106,6 +106,7 @@ impl Loss<'_> {
             foreign_type: None,
             assessment: None,
             included_by: place.map(|p| p.chain.clone()).unwrap_or_default(),
+            holds_fallback: false,
         }
     }
 }

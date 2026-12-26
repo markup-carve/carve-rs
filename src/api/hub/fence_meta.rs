@@ -88,6 +88,7 @@ fn entry(span: Option<(usize, usize)>) -> Entry {
         file: None,
         foreign_type: Some("codeFencedFenceMeta".into()),
         included_by: Vec::new(),
+        holds_fallback: false,
         assessment: None,
     }
 }

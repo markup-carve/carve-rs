@@ -85,6 +85,7 @@ fn lose_field(w: &mut Writer<'_>, node: V<'_>, field: &str) {
             node: Some(id(node)),
             step: Some(step),
             at: None,
+            holds_fallback: false,
         });
     }
 }

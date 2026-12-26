@@ -290,6 +290,7 @@ impl Cx {
             foreign_type: Some(foreign),
             assessment: None,
             included_by: Vec::new(),
+            holds_fallback: false,
         });
     }
 

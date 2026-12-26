@@ -483,6 +483,7 @@ fn rewrite_link(
         foreign_type: None,
         assessment: None,
         included_by: Vec::new(),
+        holds_fallback: false,
     })
 }
 
