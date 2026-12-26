@@ -152,11 +152,12 @@ pub(crate) fn snippet_diagnostics(
 ///
 /// [`RenderError::Losses`] under `strictLosses`.
 pub fn render_tree(tree: &ast::owned::Document, opts: &RenderOptions) -> Result<String, RenderError> {
+    let sources = std::collections::HashMap::new();
     let arena = Arena::new();
     let mut doc = tree.in_arena(&arena);
     heading_shift::apply(doc.children, opts.heading_shift);
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut Vec::new());
-    let files = resolve::fragment::resolve_for_render(&mut doc, opts, &arena);
+    let files = resolve::fragment::resolve_for_render(&mut doc, opts, &arena, &sources);
     let parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
     let html = parts.html;
     let losses = unallowed(parts.losses, opts);
@@ -173,14 +174,15 @@ pub fn render_tree_with_diagnostics(
     tree: &ast::owned::Document,
     opts: &RenderOptions,
 ) -> Result<Rendered, RenderError> {
+    let sources = std::collections::HashMap::new();
     let arena = Arena::new();
     let mut doc = tree.in_arena(&arena);
     heading_shift::apply(doc.children, opts.heading_shift);
     let mut expanded = Vec::new();
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut expanded);
-    let files = resolve::fragment::resolve_for_render(&mut doc, opts, &arena);
+    let files = resolve::fragment::resolve_for_render(&mut doc, opts, &arena, &sources);
     let mut parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
-    let losses = tree_losses::collect(&doc, &mut parts, files.as_ref(), opts, None, None);
+    let losses = tree_losses::collect(&doc, &mut parts, files.as_ref(), opts, None);
     let lost = !losses.is_empty();
     let mut diagnostics = expanded;
     diagnostics.extend(losses);
@@ -248,6 +250,17 @@ pub(crate) fn resolve_tree<'a>(
     resolve_kept(doc, opts, arena)
 }
 
+/// [`resolve_tree`] of a tree whose included files have the texts `sources`, by id.
+pub(crate) fn resolve_tree_of<'a>(
+    doc: &mut ast::Document<'a>,
+    opts: &RenderOptions,
+    arena: &'a Arena,
+    sources: &'a std::collections::HashMap<String, String>,
+) -> Option<resolve::files::Files<'a>> {
+    resolve::clear_results(doc);
+    resolve_kept_of(doc, opts, arena, sources.iter().map(|(id, text)| (&**id, &**text)).collect())
+}
+
 /// [`resolve_tree`] that keeps the results the tree already holds: the
 /// content of an extension slot, taken from the resolved view (C2-X-053).
 pub(crate) fn resolve_kept<'a>(
@@ -255,11 +268,23 @@ pub(crate) fn resolve_kept<'a>(
     opts: &RenderOptions,
     arena: &'a Arena,
 ) -> Option<resolve::files::Files<'a>> {
+    resolve_kept_of(doc, opts, arena, std::collections::HashMap::new())
+}
+
+fn resolve_kept_of<'a>(
+    doc: &mut ast::Document<'a>,
+    opts: &RenderOptions,
+    arena: &'a Arena,
+    sources: std::collections::HashMap<&'a str, &'a str>,
+) -> Option<resolve::files::Files<'a>> {
     // C2-H-024: the ids were made unique across the whole document, not this part of it.
     let ids = resolve::generated_ids(doc);
-    let files = resolve_unflattened_kept(doc, opts, arena);
+    let files = resolve_unflattened_kept(doc, opts, arena, sources);
     resolve::restore_generated_ids(doc, &ids);
     let mut files = files?;
+    if opts.roundtrip {
+        files.expanded = include::expanded(doc.children);
+    }
     if matches!(
         opts.profile,
         options::Profile::Full | options::Profile::Article
@@ -276,19 +301,20 @@ pub(crate) fn resolve_tree_unflattened<'a>(
     arena: &'a Arena,
 ) -> Option<resolve::files::Files<'a>> {
     resolve::clear_results(doc);
-    resolve_unflattened_kept(doc, opts, arena)
+    resolve_unflattened_kept(doc, opts, arena, std::collections::HashMap::new())
 }
 
 fn resolve_unflattened_kept<'a>(
     doc: &mut ast::Document<'a>,
     opts: &RenderOptions,
     arena: &'a Arena,
+    sources: std::collections::HashMap<&'a str, &'a str>,
 ) -> Option<resolve::files::Files<'a>> {
     if !include::has_expanded(doc.children) {
         resolve::resolve(doc, opts, arena);
         return None;
     }
-    let files = resolve::files::Files::build(doc, std::collections::HashMap::new());
+    let files = resolve::files::Files::build(doc, sources);
     resolve::resolve_files(doc, opts, arena, Some(&files), &mut Vec::new());
     Some(files)
 }
@@ -303,7 +329,7 @@ pub(crate) fn render_arena_hooked<'a>(
     files: Option<&resolve::files::Files<'a>>,
     hook: &dyn html::ExtensionHook,
     shift_override: Option<&heading_shift::Found>,
-    source: Option<&str>,
+    source: Option<&[u8]>,
 ) -> Rendered {
     let mut parts = html::render_tree_parts(
         doc,
@@ -312,9 +338,9 @@ pub(crate) fn render_arena_hooked<'a>(
         files,
         Some(hook),
         shift_override.cloned(),
-        source,
+        source.and_then(|bytes| std::str::from_utf8(bytes).ok()),
     );
-    let mut diagnostics = tree_losses::collect(doc, &mut parts, files, opts, shift_override, source);
+    let mut diagnostics = tree_losses::collect(doc, &mut parts, files, opts, source);
     let html = parts.html;
     if opts.strict_losses {
         for diagnostic in &mut diagnostics {
@@ -357,12 +383,11 @@ fn tree_loss_diagnostics(
     records: &html::TreeParts,
     files: Option<&resolve::files::Files<'_>>,
     opts: &RenderOptions,
-    shift_override: Option<&heading_shift::Found>,
 ) -> Vec<diagnostic::Diagnostic> {
     let derived = records.derived;
     let destination_losses = &records.destinations;
     let shift = opts.heading_shift.to_string();
-    let budget = records.derived_budget.map(|b| b.to_string());
+    let budget = records.derived_loss.as_ref().map(|loss| loss.budget.to_string());
     let paths = crate::tree_paths::render_paths(doc.children, records, files);
     let node_path = |target: usize| paths.get(&target).cloned();
     let mut extensions = records.extensions.iter();
@@ -370,6 +395,7 @@ fn tree_loss_diagnostics(
     let mut profiles = records.profiles.iter();
     let mut raws = records.raws.iter();
     let mut carriers = records.carriers.iter();
+    let mut includes = IncludeLosses::new(&records.includes, &records.expanded);
     let profile_name = opts.profile.as_str();
     losses
         .into_iter()
@@ -393,7 +419,7 @@ fn tree_loss_diagnostics(
                 .then(|| carriers.next())
                 .flatten();
             let (raw_variant, raw_values) =
-                loss_message(code, raw, destination, carrier, None, opts, None);
+                loss_message(code, raw, destination, carrier, None, opts, includes.next(code));
             let values = match (extension, profile, code) {
                 (Some(loss), _, _) => vec![("name", loss.name.as_str())],
                 (None, Some(p), _) => vec![("profile", profile_name), ("construct", p.construct)],
@@ -406,20 +432,16 @@ fn tree_loss_diagnostics(
                     .map(|(key, value)| (*key, value.as_str()))
                     .collect(),
             };
-            let pos = (code == heading_shift::ABOVE_6)
-                .then(|| {
-                    shift_override
-                        .cloned()
-                        .unwrap_or_else(|| heading_shift::first_above_6(doc.children, &|_| None))
-                })
-                .flatten()
-                .and_then(|(pos, _)| pos)
+            let shifted = records.shift.as_ref().filter(|_| code == heading_shift::ABOVE_6);
+            let pos = shifted
+                .and_then(|(pos, _)| *pos)
                 .or_else(|| profile.and_then(|p| p.pos))
                 .or(place);
             let variant = usize::from(profile.is_some_and(|p| p.nesting)).max(raw_variant);
             let file = profile
                 .and_then(|p| p.file.as_deref())
-                .or(place_file);
+                .or(place_file)
+                .or_else(|| shifted.and_then(|(_, file)| file.as_deref()));
             let mut finding = diagnostic::Diagnostic::nth(code, variant, &values, file, pos);
             if code == heading_shift::ABOVE_6 {
                 finding.message = heading_shift::message(opts.heading_shift);
@@ -831,12 +853,8 @@ fn authored_id_token(body: &str) -> Option<(usize, usize)> {
     found
 }
 
-/// `places` gets the file and the path of each unexpanded include.
 #[derive(Default)]
 pub(crate) struct RenderDetails {
-    places: Vec<include::Place>,
-    /// The outermost expanded includes under `roundtrip` (C2-N-079).
-    expanded: Vec<include::Place>,
     losses: html::LossDetails,
     included_sources: std::collections::HashMap<String, String>,
     /// C2-N-087: the include chain of each loss position, by file and range.
@@ -873,7 +891,7 @@ impl RenderDetails {
                 .map(|(id, text)| (id.to_string(), text.to_string())),
         );
         if opts.roundtrip {
-            self.expanded = include::expanded(doc.children);
+            files.expanded = include::expanded(doc.children);
         }
         let flattened = matches!(
             opts.profile,
@@ -882,7 +900,7 @@ impl RenderDetails {
         if flattened {
             files.flat = include::flatten(doc, arena);
         }
-        let (out, mut losses) = html::render_files(
+        let rendered = html::render_files(
             doc,
             arena,
             opts,
@@ -892,8 +910,7 @@ impl RenderDetails {
         );
         self.locate_losses(doc.children, Some(&files));
         self.record_chains(&files);
-        losses.extend(self.expanded.iter().map(|_| "include-expanded-roundtrip"));
-        (out, losses)
+        rendered
     }
 
     fn record_chains(&mut self, files: &resolve::files::Files<'_>) {
@@ -907,7 +924,7 @@ impl RenderDetails {
             .chain(l.profiles.iter().map(|p| (&p.file, p.pos)))
             .chain(l.shift.iter().map(|s| (&s.1, s.0)))
             .chain(l.derived.iter().map(|d| (&d.file, d.pos)))
-            .chain(self.places.iter().map(|p| (&p.0, p.2)))
+            .chain(l.includes.iter().map(|i| (&i.file, i.pos)))
             .filter_map(|(file, pos)| Some((file.as_deref()?, pos?.start(), pos?.end())));
         self.chains = files
             .included_by(places)
@@ -1040,7 +1057,6 @@ fn render_parts_source(
     if !details.unread {
         diags.extend(snippet_diagnostics(&doc, &found));
     }
-    include::unexpanded(doc.children, None, &mut details.places);
     if let Some(files) = files {
         return Ok(details.render_files(&mut doc, arena, opts, src, files));
     }
@@ -1127,7 +1143,7 @@ fn loss_diagnostics(
     details: &RenderDetails,
     losses: &[&'static str],
 ) -> Vec<diagnostic::Diagnostic> {
-    let (mut places, mut expanded) = (details.places.iter(), details.expanded.iter());
+    let mut includes = IncludeLosses::new(&details.losses.includes, &details.losses.expanded);
     let source = source::Source::new(input);
     let mut raw_losses = details.losses.raws.iter();
     let mut destination_losses = details.losses.destinations.iter();
@@ -1140,14 +1156,7 @@ fn loss_diagnostics(
         .iter()
         .filter_map(|c| {
             // C2-N-063: the loss of an include names its file.
-            let include = match *c {
-                "include-unresolved" => places.next(),
-                "include-expanded-roundtrip" => expanded.next(),
-                _ => None,
-            };
-            let (include_file, include_path, include_pos) = include
-                .cloned()
-                .map_or((None, None, None), |(f, p, pos)| (f, Some(p), pos));
+            let include = includes.next(c);
             let profile = if *c == "profile-construct-degraded" {
                 profile_losses.next()
             } else {
@@ -1174,7 +1183,7 @@ fn loss_diagnostics(
             let derived = (*c == "derived-text-budget")
                 .then_some(details.losses.derived.as_ref())
                 .flatten();
-            let file = include_file.or_else(|| {
+            let file = include.and_then(|i| i.file.clone()).or_else(|| {
                 derived
                     .and_then(|d| d.file.clone())
                     .or_else(|| raw.and_then(|r| r.file.clone()))
@@ -1193,7 +1202,7 @@ fn loss_diagnostics(
             let record = LossPosition {
                 raw,
                 derived,
-                include_pos,
+                include_pos: include.and_then(|i| i.pos),
                 profile,
                 destination,
                 carrier,
@@ -1210,7 +1219,7 @@ fn loss_diagnostics(
             );
             let pos = shift.map_or(pos, |s| s.0);
             let (variant, mut values) =
-                loss_message(c, raw, destination, carrier, profile, opts, include_path);
+                loss_message(c, raw, destination, carrier, profile, opts, include);
             values.extend(derived.map(|d| ("budget", d.budget.to_string())));
             let values: Vec<_> = values
                 .iter()
@@ -1319,6 +1328,30 @@ impl LossLocations {
     }
 }
 
+/// The includes that the losses of a render are about, in the order of the losses.
+struct IncludeLosses<'l> {
+    unresolved: std::slice::Iter<'l, include::Place>,
+    expanded: std::slice::Iter<'l, include::Place>,
+}
+
+impl<'l> IncludeLosses<'l> {
+    fn new(unresolved: &'l [include::Place], expanded: &'l [include::Place]) -> Self {
+        Self {
+            unresolved: unresolved.iter(),
+            expanded: expanded.iter(),
+        }
+    }
+
+    /// The include of the next loss, `None` where `code` is no include loss.
+    fn next(&mut self, code: &str) -> Option<&'l include::Place> {
+        match code {
+            "include-unresolved" => self.unresolved.next(),
+            "include-expanded-roundtrip" => self.expanded.next(),
+            _ => None,
+        }
+    }
+}
+
 fn loss_message(
     code: &str,
     raw: Option<&html::RawLoss>,
@@ -1326,10 +1359,10 @@ fn loss_message(
     carrier: Option<&html::CarrierLoss>,
     profile: Option<&html::ProfileLoss>,
     opts: &RenderOptions,
-    include_path: Option<String>,
+    include: Option<&include::Place>,
 ) -> (usize, Vec<(&'static str, String)>) {
     match code {
-        "include-unresolved" | "include-expanded-roundtrip" => (0, vec![("path", include_path.unwrap_or_default())]),
+        "include-unresolved" | "include-expanded-roundtrip" => (0, vec![("path", include.map_or_else(String::new, |i| i.path.clone()))]),
         heading_shift::ABOVE_6 => (0, vec![("shift", opts.heading_shift.to_string())]),
         "profile-construct-degraded" => (
             usize::from(profile.is_some_and(|p| p.nesting)),

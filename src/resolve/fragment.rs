@@ -365,12 +365,14 @@ pub(crate) fn clear_internal_positions(doc: &mut crate::ast::Document<'_>) {
 }
 
 /// Resolves a render view, then removes copied positions before HTML and host callbacks.
+/// `sources` holds the text of the included files by id, where the caller read them.
 pub(crate) fn resolve_for_render<'a>(
     doc: &mut Document<'a>,
     opts: &RenderOptions,
     arena: &'a Arena,
+    sources: &'a HashMap<String, String>,
 ) -> Option<super::files::Files<'a>> {
-    let files = crate::resolve_tree(doc, opts, arena);
+    let files = crate::resolve_tree_of(doc, opts, arena, sources);
     clear_internal_positions(doc);
     files
 }

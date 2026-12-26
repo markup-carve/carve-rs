@@ -374,6 +374,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             loss.site = place(loss.site).unwrap_or(usize::MAX);
         }
         self.losses.append(&mut parts.losses);
+        self.include_losses.append(&mut parts.includes);
         self.extension_losses.append(&mut parts.extensions);
         self.destination_losses.append(&mut parts.destinations);
         self.profile_losses.append(&mut parts.profiles);

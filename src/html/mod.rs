@@ -35,6 +35,7 @@ pub(crate) use inline::{bare_or_quoted, block_text};
 
 use crate::ast::{Document, LinkReferenceDefinition, Node, XrefDisplay};
 use crate::hash::{AddrMap, AddrSet};
+use crate::include::Place;
 use crate::options::RenderOptions;
 use crate::render_service::{CanonicalSpeller, SpellingLoss};
 use crate::resolve::order::Order;
@@ -77,8 +78,14 @@ pub(crate) struct TreeParts {
     pub html: String,
     pub losses: Vec<&'static str>,
     pub derived: Option<usize>,
-    /// The budget the render had when `derived` did not fit (C2-H-201).
-    pub derived_budget: Option<usize>,
+    /// The range, the file and the budget of the node `derived` names (C2-H-201).
+    pub derived_loss: Option<DerivedLoss>,
+    /// C2-H-208: the first heading a shift raised above 6, as a position and a file.
+    pub shift: crate::heading_shift::Found,
+    /// The includes the render wrote as text.
+    pub includes: Vec<Place>,
+    /// The expanded includes under `roundtrip` (C2-N-079).
+    pub expanded: Vec<Place>,
     pub extensions: Vec<ExtensionLoss>,
     pub destinations: Vec<DestinationLoss>,
     pub profiles: Vec<ProfileLoss>,
@@ -103,7 +110,16 @@ pub(crate) fn render_tree_parts<'a>(
     shift_override: Option<crate::heading_shift::Found>,
     source: Option<&str>,
 ) -> TreeParts {
-    render_body_parts(doc, arena, opts, files, hook, shift_override, None, source)
+    let mut parts = render_body_parts(doc, arena, opts, files, hook, shift_override, None, source);
+    parts.expanded = report_expanded(files, &mut parts.losses);
+    parts
+}
+
+/// C2-N-079: reports the expanded includes `files` lists under `roundtrip`.
+fn report_expanded(files: Option<&crate::resolve::files::Files<'_>>, losses: &mut Vec<&'static str>) -> Vec<Place> {
+    let expanded = files.map_or_else(Vec::new, |files| files.expanded.clone());
+    losses.extend(expanded.iter().map(|_| "include-expanded-roundtrip"));
+    expanded
 }
 
 /// [`render_tree_parts`] of a block body nested at `body_depth`, as the
@@ -138,7 +154,10 @@ pub(crate) fn render_body_parts<'a>(
         html: r.out,
         losses: r.losses,
         derived: r.derived.failure(),
-        derived_budget: r.derived_loss.map(|d| d.budget),
+        derived_loss: r.derived_loss,
+        shift: r.shift_loss,
+        includes: r.include_losses,
+        expanded: Vec::new(),
         extensions: r.extension_losses,
         destinations: r.destination_losses,
         profiles: r.profile_losses,
@@ -219,8 +238,10 @@ pub(crate) fn render_files<'a>(
     r.src = Some(src);
     r.arena = Some(arena);
     r.document();
+    let expanded = report_expanded(Some(files), &mut r.losses);
     if let Some(details) = details {
         details.extend(&mut r);
+        details.expanded = expanded;
     }
     (r.out, r.losses)
 }
@@ -272,6 +293,10 @@ pub(crate) struct LossDetails {
     pub raws: Vec<RawLoss>,
     pub carriers: Vec<CarrierLoss>,
     pub profiles: Vec<ProfileLoss>,
+    /// The includes the render wrote as text.
+    pub includes: Vec<Place>,
+    /// The expanded includes under `roundtrip` (C2-N-079).
+    pub expanded: Vec<Place>,
     /// The extension nodes a tree render wrote through their fallback.
     pub extensions: Vec<ExtensionLoss>,
     /// C2-H-208: the first heading a shift raised above 6, as a position and a file.
@@ -294,6 +319,7 @@ impl LossDetails {
         self.raws.append(&mut renderer.raw_losses);
         self.carriers.append(&mut renderer.carrier_losses);
         self.profiles.append(&mut renderer.profile_losses);
+        self.includes.append(&mut renderer.include_losses);
         if self.shift.is_none() {
             self.shift = renderer.shift_loss.take();
         }
@@ -381,6 +407,7 @@ pub(crate) struct Renderer<'r, 'a> {
     extension_losses: Vec<ExtensionLoss>,
     destination_losses: Vec<DestinationLoss>,
     raw_losses: Vec<RawLoss>,
+    include_losses: Vec<Place>,
     carrier_losses: Vec<CarrierLoss>,
     spelling_losses: Vec<(usize, SpellingLoss)>,
     returned_losses: Vec<(usize, String)>,
@@ -584,6 +611,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             extension_losses: Vec::new(),
             destination_losses: Vec::new(),
             raw_losses: Vec::new(),
+            include_losses: Vec::new(),
             carrier_losses: Vec::new(),
             spelling_losses: Vec::new(),
             returned_losses: Vec::new(),
@@ -682,6 +710,16 @@ impl<'r, 'a> Renderer<'r, 'a> {
         {
             self.fallback_file = Some(file);
         }
+    }
+
+    /// C2-N-063, C2-N-070: an include written as text, with its place.
+    fn report_include(&mut self, include: &crate::ast::Include<'_>) {
+        self.losses.push("include-unresolved");
+        self.include_losses.push(Place {
+            file: self.file_of(include.pos.as_ref()),
+            path: include.path.to_string(),
+            pos: include.pos,
+        });
     }
 
     fn file_of(&self, pos: Option<&crate::ast::Pos>) -> Option<String> {
