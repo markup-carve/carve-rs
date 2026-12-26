@@ -624,7 +624,14 @@ fn includes(v: &Value) -> Result<Option<crate::include::Includes>, Error> {
         return Ok(None);
     }
     let map = object("includes", v)?;
-    let mut inc = crate::include::Includes::new(include_resolver(map)?);
+    let Some(root) = map.get("root").and_then(Value::as_str) else {
+        return Err(Error::option("includes", "root is missing or not a string"));
+    };
+    let allow_absolute = map.get("allowAbsolute").map_or(Ok(true), |v| {
+        v.as_bool()
+            .ok_or_else(|| Error::option("includes", "allowAbsolute is not a boolean"))
+    })?;
+    let mut inc = crate::include::Includes::new(include_resolver(root, allow_absolute)?);
     for (k, item) in map {
         match (k.as_str(), item) {
             ("root" | "allowAbsolute", _) => {}
@@ -643,18 +650,9 @@ fn includes(v: &Value) -> Result<Option<crate::include::Includes>, Error> {
     Ok(Some(inc))
 }
 
-/// The resolver of `includes` in JSON: `root`, without absolute paths when
-/// `allowAbsolute` is false.
-fn include_resolver(
-    map: &serde_json::Map<String, Value>,
-) -> Result<crate::include::Resolver, Error> {
-    let Some(root) = map.get("root").and_then(Value::as_str) else {
-        return Err(Error::option("includes", "root is missing or not a string"));
-    };
-    let allow_absolute = map.get("allowAbsolute").map_or(Ok(true), |v| {
-        v.as_bool()
-            .ok_or_else(|| Error::option("includes", "allowAbsolute is not a boolean"))
-    })?;
+/// The resolver of `includes` in JSON for `root`; it refuses an absolute path
+/// unless `allow_absolute` is set.
+fn include_resolver(root: &str, allow_absolute: bool) -> Result<crate::include::Resolver, Error> {
     let resolver = root_resolver(root)?;
     if allow_absolute {
         return Ok(resolver);
