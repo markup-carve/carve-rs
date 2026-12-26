@@ -373,9 +373,7 @@ impl CarveWriter {
             tree,
             first,
             &readback,
-            tree.resolved_heading_ids().is_none()
-                || opts.layout.is_some()
-                || !opts.extensions.is_empty(),
+            !tree.is_core_parse() || opts.layout.is_some() || !opts.extensions.is_empty(),
             |candidate| Self::write_base(candidate, opts),
         )
     }
@@ -398,10 +396,7 @@ impl CarveWriter {
         .with_layout(opts.layout.as_ref().map(super::SourceLayout::as_value));
         // A tree from this engine's parse is already normalized. Its typed
         // view needs no JSON wire copy or scan of normalization facts.
-        if tree.resolved_heading_ids().is_some()
-            && settings.layout.is_none()
-            && opts.extensions.is_empty()
-        {
+        if tree.is_core_parse() && settings.layout.is_none() && opts.extensions.is_empty() {
             let arena = crate::Arena::new();
             let document = tree.document().in_arena(&arena);
             let pool = crate::write::Pool::new();

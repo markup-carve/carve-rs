@@ -209,6 +209,15 @@ impl Tree {
         }
     }
 
+    /// Whether this is the tree of the engine's own parse without a claimed extension.
+    pub(crate) fn is_core_parse(&self) -> bool {
+        self.heading_ids.is_some() && self.document().extensions.is_none()
+    }
+
+    pub(super) const fn resolved_with(&mut self, heading_ids: crate::options::HeadingIds) {
+        self.heading_ids = Some(heading_ids);
+    }
+
     /// The `headingIds` value the engine's own parse resolved this tree with.
     pub(crate) const fn resolved_heading_ids(&self) -> Option<crate::options::HeadingIds> {
         self.heading_ids
