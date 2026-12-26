@@ -1,7 +1,10 @@
 //! C2-W-088, C2-W-117: a loss in one cell of a pipe table hides neither a missing escape nor a lost cell in another one
 //! (carve#8843, carve#8844).
 use crate::tree_losses::{FIELD, NODE, block, check, comment, hard, row, soft, text};
-use carve::api::{Carve, Error, FormatOptions};
+use carve::api::{
+    Carve, Error, FormatOptions, ParseOptions, TreeReadOptions, WriteOptions, decode_tree,
+    parse_with_layout,
+};
 use serde_json::{Value, json};
 
 /// The source of `note()` between two pipes.
@@ -435,7 +438,9 @@ fn a_wrapper_around_a_lost_field_reports_its_own_loss() -> Result<(), Error> {
         "| *a*@me*{.c}[x](a`b) | `v` |\n",
         &[
             (FIELD, "/0/columns"),
-            (NODE, "/0/0/0/0/0/0"),
+            (FIELD, "/0/0/0/0/0/0/attrs"),
+            (FIELD, "/0/0/0/0/0/0/0/value"),
+            (NODE, "/0/0/0/0/0/0/1"),
             (FIELD, "/0/0/0/0/0/0/1/attrs"),
             (NODE, "/0/0/0/1"),
         ],
@@ -466,6 +471,107 @@ fn a_copied_extension_reports_its_lost_class() -> Result<(), Error> {
             json!([text("`x`"), soft()]),
         ],
         "| \\`:custom[x]{class=\"c d\"}\\{.k} | \\`x`  |\n",
-        &[(NODE, "0/0/1"), (NODE, "1/0/1")],
+        &[(FIELD, "0/0/1/attrs"), (NODE, "1/0/1")],
     )
+}
+
+fn with_attrs(mut node: Value, attrs: Value) -> Value {
+    node["attrs"] = attrs;
+    node
+}
+
+/// A repaired cell gives back what the first write already held.
+#[test]
+fn a_cell_beside_a_repaired_one_keeps_its_content() -> Result<(), Error> {
+    let here = with_attrs(
+        block("strong", &json!([text("here")])),
+        json!({"id": "good", "classes": ["k", "a b"]}),
+    );
+    let named = with_attrs(code("b"), json!({"id": "attr"}));
+    for (cell, source, losses) in [
+        (
+            json!([code("a"), named, code("c")]),
+            "`ab`{#attr}`c`",
+            vec![(NODE, "2/0/1")],
+        ),
+        (
+            json!([here]),
+            "*here*{#good .k .a .b}",
+            vec![(FIELD, "2/0/0/attrs")],
+        ),
+        (json!([text("foo "), hard()]), "foo \\ ", vec![]),
+        (
+            json!([text("a "), soft(), text("b")]),
+            "a b",
+            vec![(NODE, "2/0/1")],
+        ),
+    ] {
+        written(
+            &[json!([note(), soft()]), json!([code("v")]), cell],
+            &format!("| {NOTE} | `v` | {source} |\n"),
+            &[vec![(NODE, "0/0/1")], losses].concat(),
+        )?;
+    }
+    Ok(())
+}
+
+/// Of the attributes that lose a class with a blank, the rest stays, and an alignment that no source holds stops no repair.
+#[test]
+fn a_lost_field_of_a_row_or_a_cell_keeps_the_repair() -> Result<(), Error> {
+    let attrs = || json!({"id": "keep", "classes": ["a b"]});
+    let cells = [json!([text("`x`")]), json!([text("`")]), json!([text("z")])];
+    let (at_row, at_cell) = (
+        "/children/0/children/0",
+        "/children/0/children/0/children/2",
+    );
+    for (place, field, value, source, loss) in [
+        (at_row, "attrs", attrs(), "z |{#keep .a .b}", "/0/0/0/attrs"),
+        (
+            at_cell,
+            "attrs",
+            attrs(),
+            "{#keep .a .b} z |",
+            "/0/0/0/2/attrs",
+        ),
+        (
+            at_cell,
+            "valign",
+            json!("baseline"),
+            "z |",
+            "/0/0/0/2/valign",
+        ),
+    ] {
+        let mut table = row(&cells);
+        if let Some(node) = table.pointer_mut(place) {
+            node[field] = value;
+        }
+        let gap = if source.starts_with('{') { "" } else { " " };
+        check(
+            &[table],
+            &format!("| \\`x\\` | ` |{gap}{source}\n"),
+            &[(FIELD, loss)],
+        )?;
+    }
+    Ok(())
+}
+
+/// The recorded line of an untouched cell stays where its row is written again.
+#[test]
+fn a_repaired_row_keeps_its_recorded_lines() -> Result<(), Error> {
+    let table = row(&[
+        json!([text("a b")]),
+        json!([note(), soft()]),
+        json!([code("v")]),
+    ]);
+    let tree = json!({"type": "document", "astVersion": "3.0", "children": [table]});
+    let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
+    let recorded = "| a | x | y |\n+ b | | |\n";
+    for (align_tables, below) in [(false, "| |"), (true, "            |     |")] {
+        let mut options = WriteOptions::default();
+        options.align_tables = align_tables;
+        options.layout = Some(parse_with_layout(recorded, &ParseOptions::default())?.layout);
+        let source = Carve::new().write_with_diagnostics(&tree, &options)?.source;
+        assert_eq!(source, format!("| a | {NOTE} | `v` |\n+ b | {below}\n"));
+    }
+    Ok(())
 }

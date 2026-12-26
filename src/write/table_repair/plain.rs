@@ -1,12 +1,37 @@
-//! Tables that need no repair: beside their lost soft breaks they hold only content that no source needs an escape for.
+//! Whether a document needs the repair. Tables that do not: beside their lost soft breaks they hold only content that no source needs an escape for.
 
 use super::cell_forms::{is_blank, list_of, value_of};
 use super::reports::STRUCTURE;
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
-use crate::write::node::{id, kind, pointer, s};
+use crate::write::node::{for_each_slot, has, id, is_inline_parent, kind, pointer, s};
+
 use crate::write::{Entry, children};
+use std::collections::HashSet;
+
+/// Whether a block of `doc` holds both a table and a loss.
+pub(super) fn loses_beside_table(doc: V<'_>, entries: &[Entry]) -> bool {
+    let block_of = |entry: &Entry| {
+        let mut steps = entry.path.as_deref()?.split('/').skip(1);
+        (steps.next()? == "children").then_some(())?;
+        steps.next()?.parse::<usize>().ok()
+    };
+    let lossy: HashSet<_> = entries.iter().filter_map(block_of).collect();
+    let mut pending: Vec<_> = lossy
+        .iter()
+        .filter_map(|at| children(doc).get(*at))
+        .collect();
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Table {
+            return true;
+        }
+        if !is_inline_parent(node) || has(node, "caption") {
+            for_each_slot(node, false, &mut |nodes, _, _| pending.extend(nodes.iter()));
+        }
+    }
+    false
+}
 
 /// Whether each of `entries`, the losses of `doc`, is a soft break in a table that needs no repair.
 pub(super) fn need_no_repair(doc: V<'_>, entries: &[Entry]) -> bool {
