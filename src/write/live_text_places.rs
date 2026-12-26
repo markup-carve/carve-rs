@@ -108,6 +108,23 @@ fn attribute_places(source: &str, range: Range) -> Places {
     places
 }
 
+/// The part of a target that tells it from another one, so that a run of openers stays linear.
+fn key_start(target: &str) -> &str {
+    target
+        .char_indices()
+        .nth(128)
+        .and_then(|(end, _)| target.get(..end))
+        .unwrap_or(target)
+}
+
+/// The key that `places_by_key` gives a construct with `key`.
+fn row_key(key: &str) -> String {
+    match key.split_once(' ') {
+        Some((kind @ ("target" | "image"), target)) => format!("{kind} {}", key_start(target)),
+        _ => key.to_owned(),
+    }
+}
+
 /// Where the constructs of a range take a backslash, by their keys. A node of a joined row has no range of its own
 /// (C2-A-158).
 fn places_by_key(source: &str, range: Range) -> Places {
@@ -128,7 +145,7 @@ fn places_by_key(source: &str, range: Range) -> Places {
             }
         }
         for (at, _) in open.match_indices("](") {
-            let target = open.get(at + 2..).unwrap_or_default();
+            let target = key_start(open.get(at + 2..).unwrap_or_default());
             let target = target.split([')', ' ', '\n']).next().unwrap_or_default();
             add(format!("target {target}"), from + at);
             add(format!("image {target}"), from + at);
@@ -190,7 +207,7 @@ impl<'s> Finder<'s> {
                 .entry(range)
                 .or_insert_with(|| places_by_key(source, range));
             // One backslash each: many equal constructs of one row share their places.
-            let places = places.remove(&construct.key).unwrap_or_default();
+            let places = places.remove(&row_key(&construct.key)).unwrap_or_default();
             return places.get(wanted..).unwrap_or_default().to_vec();
         }
         let place = match construct.part {

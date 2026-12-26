@@ -204,3 +204,26 @@ fn a_raw_name_that_the_closer_of_a_mark_ends_stays_text() {
     assert_eq!(imported.source, "{-`<b>`\\{=html-}\n");
     assert!(imported.diagnostics.is_empty());
 }
+
+/// A target ends at the first `)`, but a link can stand in what looks like the target of an earlier `](`.
+#[test]
+fn a_link_in_the_target_of_an_earlier_opener_stays_text() {
+    let cell = |inner: &str| {
+        format!(
+            "<p><code>c</code><code>d</code>{{.x}}</p><p><code class=x>z</code></p><table><tr><td class=x>a<br>b {inner}</td></tr></table>"
+        )
+    };
+    let import = |html: &str| {
+        api::import_document(html, &ImportOptions::default())
+            .expect("import succeeds")
+            .source
+    };
+    let source = import(&cell("](x[b](javascript:c)"));
+    let read = Carve::new()
+        .parse(&source, &api::ParseOptions::default())
+        .expect("the source is read");
+    let read = api::encode_tree(&read);
+    assert!(!read.contains("\"href\""), "{source}\n{read}");
+    let source = import(&cell(&"](".repeat(20_000)));
+    assert!(source.contains("]("), "{}", source.len());
+}
