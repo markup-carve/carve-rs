@@ -2,7 +2,6 @@
 
 use super::Renderer;
 use super::attrs::El;
-use super::block::visible;
 use super::esc;
 use super::ext_output::{Enclosing, EnclosingGuard, ExtensionHook, SharedNotes};
 use crate::ast::Node;
@@ -172,15 +171,22 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// C2-H-090, C2-H-091: every paragraph gets `<p>`; the backlinks join the
     /// last paragraph or stand in one of their own.
     fn note_body(&mut self, children: &'r [Node<'a>], back: &str, depth: usize) {
+        // C2-H-165: a block outside the profile leaves paragraphs or nothing.
         // C2-H-054: a raw block in another format renders nothing.
-        let renders =
-            |c: &Node| visible(c) && !matches!(c, Node::RawBlock(r) if r.format != "html");
+        let renders = |c: &Node| match self.paragraphs(c) {
+            Some(count) => count > 0,
+            None => !matches!(c, Node::RawBlock(r) if r.format != "html"),
+        };
         let last = children.iter().rposition(renders);
         let ends_in_paragraph = last.and_then(|i| children.get(i)).is_some_and(|c| {
             matches!(c, Node::Paragraph(p) if !self.bare_image(p))
                 && crate::resolve::order::caption_of(c).is_none()
         });
+        let mut last_from = self.out.len();
         for (i, c) in children.iter().enumerate() {
+            if Some(i) == last {
+                last_from = self.out.len();
+            }
             if ends_in_paragraph && Some(i) == last {
                 self.line_with(depth, |r, out| {
                     if !r.paragraph_into(c, false, out) {
@@ -198,6 +204,22 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
         }
         if !ends_in_paragraph {
+            let last = last.and_then(|i| children.get(i));
+            self.backlinks_behind(last, last_from, back, depth);
+        }
+    }
+
+    /// The backlinks behind the block `last`, which `out` holds from `from`: in its last
+    /// paragraph where it is written as paragraphs, an include that was not expanded
+    /// (C2-H-133) or a block the profile degrades (C2-H-165), else in one of their own.
+    fn backlinks_behind(&mut self, last: Option<&Node>, from: usize, back: &str, depth: usize) {
+        let degraded = last.is_some_and(|c| matches!(c, Node::Include(_)) || self.degrades(c));
+        let written = self.out.get(from..).unwrap_or_default();
+        if degraded && written.ends_with("</p>") {
+            self.out.truncate(self.out.len() - "</p>".len());
+            self.out.push_str(back);
+            self.out.push_str("</p>");
+        } else {
             self.line(depth, &format!("<p>{back}</p>"));
         }
     }

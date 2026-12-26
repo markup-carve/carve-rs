@@ -724,13 +724,14 @@ fn cross_file_snippet_duplicates(
 ) {
     // The include each name's winner stands in, 0 for the top: a file included twice repeats its definitions.
     let mut first: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    snippet::expand::registry_walk(doc.children, 0, None, &mut |d, include, file| match first
-        .get(d.name)
-    {
+    let mut in_file = std::collections::HashSet::new();
+    snippet::expand::registry_walk(doc.children, 0, None, &mut |d, include, file| {
+        let repeated = !in_file.insert((include, d.name));
+        match first.get(d.name) {
         None => {
             first.insert(d.name, include);
         }
-        Some(winner) if *winner != include => {
+        Some(winner) if *winner != include && !repeated => {
             let text = file.and_then(|f| sources.get(f).copied());
             let own = text.map(source::Source::new);
             let at = own.as_ref().unwrap_or(src);
@@ -747,6 +748,7 @@ fn cross_file_snippet_duplicates(
             ));
         }
         Some(_) => {}
+        }
     });
 }
 

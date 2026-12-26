@@ -113,12 +113,12 @@ fn a_parse_finding_two_levels_down_carries_both_sites() {
 fn a_position_only_the_second_reach_selects_carries_that_reach() {
     let got = chains(
         "{{ s.crv @lines:1-1 }}\n\n{{ s.crv @lines:3-4 }}\n",
-        &[("s.crv", "x\n\n[a]: /x\n[a]: /y\n")],
+        &[("s.crv", "x\n\nSee [x][missing].\n[y][gone]\n")],
         None,
     );
     assert_eq!(
         got.iter()
-            .find(|(code, _)| code == "duplicate-link-reference-definition")
+            .find(|(code, _)| code == "unresolved-reference-link")
             .map(|(_, chain)| chain.clone()),
         Some(json!([{"range": {"startOffset": 24, "endOffset": 46}}]))
     );

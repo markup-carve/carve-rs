@@ -68,8 +68,10 @@ impl<'r, 'a> Defs<'r, 'a, '_> {
 fn all_defs<'r, 'a>(nodes: &'r [Node<'a>], out: &mut AddrMap<usize, &'r Node<'a>>) {
     for n in nodes {
         match n {
-            Node::Footnote(_) => {
+            Node::Footnote(f) => {
                 out.insert(super::files::inner(n), n);
+                // C2-N-053: an include in a note brings the notes of its file.
+                all_defs(&*f.children, out);
             }
             Node::Include(i) => all_defs(i.children.as_deref().unwrap_or_default(), out),
             Node::List(l) => l
