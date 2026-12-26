@@ -1,6 +1,7 @@
 //! Probes: trial writes of one escape candidate at a time, and the shapes they
 //! try.
 
+use super::super::lost::losses_below;
 use super::super::node::{N, children, id, text, ty, written_inlines};
 use super::super::state::{ProbeResult, Spelling, Writer};
 use super::{
@@ -301,7 +302,7 @@ pub(super) fn shape_into<'t>(
     Some(())
 }
 
-pub(super) fn probe_spelling<'t>(w: &Writer<'t>, expected: &[N<'t>]) -> Spelling<'t> {
+pub(super) fn probe_spelling<'t>(w: &Writer<'t>, expected: &[N<'t>], e: N<'t>) -> Spelling<'t> {
     let mut escapes = AddrMap::default();
     for n in expected {
         let texts = if kind(n) == NodeKind::Text {
@@ -315,12 +316,13 @@ pub(super) fn probe_spelling<'t>(w: &Writer<'t>, expected: &[N<'t>]) -> Spelling
             }
         }
     }
+    let (lost, lost_keys) = losses_below(w, expected, Some(e));
     Spelling {
         escapes,
         attempts: AddrMap::default(),
         losses: Vec::new(),
-        lost: w.sp.lost.clone(),
-        lost_keys: w.sp.lost_keys.clone(),
+        lost,
+        lost_keys,
     }
 }
 
@@ -332,7 +334,7 @@ pub(super) fn run_probe<'t>(
     flags: u32,
     takes: &Takes<'t>,
 ) -> Option<bool> {
-    let mut probe = probe_spelling(w, expected);
+    let mut probe = probe_spelling(w, expected, e);
     let mut found = false;
     let mut chains = ProbeChains::default();
     let mut chain_eligible = None;

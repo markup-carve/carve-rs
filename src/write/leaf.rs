@@ -2,6 +2,7 @@
 
 use super::attrs::{BlockParts, brace_block};
 use super::inline::{escape_offsets, space_before_closer, write_inlines};
+use super::lost::losses_below;
 use super::node::{N, children, is_inline_parent, s, text};
 use super::state::{Writer, emit, lose};
 use crate::ast::NodeKind;
@@ -121,8 +122,9 @@ fn escape_unpaired_brackets<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32)
         unpaired: Vec::new(),
     };
     let losses = w.sp.losses.len();
-    let lost = w.sp.lost.clone();
-    let lost_keys = w.sp.lost_keys.clone();
+    let (lost, lost_keys) = losses_below(w, nodes, None);
+    let lost = std::mem::replace(&mut w.sp.lost, lost);
+    let lost_keys = std::mem::replace(&mut w.sp.lost_keys, lost_keys);
     visit(w, nodes, flags, &mut brackets);
     w.sp.losses.truncate(losses);
     w.sp.lost = lost;

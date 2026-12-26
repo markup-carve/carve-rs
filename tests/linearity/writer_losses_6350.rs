@@ -57,20 +57,34 @@ fn raw() -> Value {
     json!({"type": "raw_inline", "format": "html", "value": "a\n\nb"})
 }
 
+/// Twice the blocks may allocate at most 2.1 times the bytes.
+fn assert_linear(block: &Value) -> Result<(), Error> {
+    let bytes = |count: usize| write(&vec![block.clone(); count]).map(|written| written.0);
+    let (short, long) = (bytes(300)?, bytes(600)?);
+    assert!(
+        long * 10 <= short * 21,
+        "{block}: {short} and {long} bytes for twice the blocks"
+    );
+    Ok(())
+}
+
 #[test]
 fn paragraphs_that_read_back_as_two_blocks() -> Result<(), Error> {
     let math = json!({"type": "math", "display": false, "value": "a\n\nb"});
     let text = json!({"type": "text", "value": "a\n\nb"});
     for first in [raw(), math, text] {
-        let block = paragraph(&first);
-        let bytes = |count: usize| write(&vec![block.clone(); count]).map(|written| written.0);
-        let (short, long) = (bytes(300)?, bytes(600)?);
-        assert!(
-            long * 10 <= short * 21,
-            "{first}: {short} and {long} bytes for twice the paragraphs"
-        );
+        assert_linear(&paragraph(&first))?;
     }
     Ok(())
+}
+
+/// A trial write of one block copies no losses of the blocks before it.
+#[test]
+fn trials_after_other_losses() -> Result<(), Error> {
+    let text = json!({"type": "text", "value": "p"});
+    let link = json!({"type": "link", "href": "u\nv", "children": [text]});
+    assert_linear(&paragraph(&link))?;
+    assert_linear(&json!({"type": "leaf_extension", "name": "toc", "children": [link]}))
 }
 
 #[test]
