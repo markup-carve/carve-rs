@@ -128,8 +128,12 @@ fn the_attributes_above_a_blank_line_are_read_as_a_paragraph() -> Result<(), Err
     check(&[list(&entries)], source, &lost)?;
     let term = block("definition_term", &json!([text("t")]));
     let bare = description(&[block("paragraph", &json!([soft(), text("b")]))]);
-    let lost = [(NODE, "/0/1/1/0"), (NODE, "/0/2")];
-    let source = ":: t\n: a\n\n  {#a}\n\n  a\n:\n  b\n";
+    let lost = [
+        (FIELD, "/0/1/1/attrs"),
+        (NODE, "/0/1/1/0"),
+        (NODE, "/0/2/0/0"),
+    ];
+    let source = ":: t\n: a\n\n  {#a}\n\n  a\n: b\n";
     check(&[list(&[term, description(&blocks), bare])], source, &lost)
 }
 
