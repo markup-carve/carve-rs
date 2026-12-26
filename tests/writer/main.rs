@@ -137,6 +137,7 @@ mod writer_lint_controls;
 mod writer_list_comment_opener_6673;
 mod writer_live_text_8839;
 mod writer_live_text_8851;
+mod writer_live_text_8861;
 mod writer_loss_followers;
 mod writer_lost_break_text_8742;
 mod writer_marker_openers_6450_6451;
