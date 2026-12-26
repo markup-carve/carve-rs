@@ -116,14 +116,14 @@ fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> 
 }
 
 /// A node as a key of the alignment, which compares it with many others: from its second difference on, by fingerprint.
-pub(super) struct Authored<'a> {
-    node: &'a Value,
+pub(super) struct Authored<'a, T> {
+    node: &'a T,
     differed: Cell<bool>,
     fingerprint: OnceCell<u64>,
 }
 
-impl<'a> Authored<'a> {
-    pub(super) fn new(node: &'a Value) -> Self {
+impl<'a, T: JsonTree> Authored<'a, T> {
+    pub(super) fn new(node: &'a T) -> Self {
         Self {
             node,
             differed: Cell::new(false),
@@ -187,7 +187,7 @@ fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher) {
     }
 }
 
-impl PartialEq for Authored<'_> {
+impl<T: JsonTree + PartialEq> PartialEq for Authored<'_, T> {
     fn eq(&self, other: &Self) -> bool {
         if (self.differed.get() || other.differed.get())
             && self.fingerprint() != other.fingerprint()
