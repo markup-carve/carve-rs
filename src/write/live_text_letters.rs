@@ -1,14 +1,26 @@
 //! The letters of a tree in document order. The last ones before a code span tell where it stands in the tree.
 
+use super::losses::shows_nothing;
 use super::order::Order;
 use super::places::{SpelledKeys, spelled_keys};
 use super::{CONTEXT, Construct, Part, spelling_of};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::inline::is_inline_node;
-use crate::write::node::{kind, list, s, ty};
+use crate::write::node::{kind, s, ty};
 use std::ops::Range;
 use std::rc::Rc;
+
+/// How a node reads in the source.
+#[derive(Clone, Copy)]
+pub(super) enum Reads {
+    /// As itself.
+    Node,
+    /// As text up to the end of the run with this index, which it starts.
+    Run(usize),
+    /// An empty code or math span that no other one joins: what stands behind it is text.
+    Blank,
+}
 
 /// A node on the way to the last one.
 #[derive(Debug)]
@@ -20,6 +32,8 @@ struct Open {
     /// The last letters before the node.
     before: Rc<str>,
     is_inline: bool,
+    /// Whether an attribute behind the node reads as text.
+    is_blank: bool,
     /// The constructs of the node.
     found: Range<usize>,
 }
@@ -54,12 +68,12 @@ fn shown_of(node: V<'_>) -> &str {
 }
 
 impl Letters {
-    /// Enters `node`, whose constructs are `found`. `run` is the run of texts that it starts.
+    /// Enters `node`, whose constructs are `found`. It can start one of the `runs` of texts.
     pub(super) fn enter(
         &mut self,
         node: V<'_>,
         (place, slot): (usize, Option<usize>),
-        run: Option<&str>,
+        (reads, runs): (Reads, &[String]),
         (found, constructs): (Range<usize>, &[Construct]),
     ) {
         if let Some(slot) = slot {
@@ -67,24 +81,32 @@ impl Letters {
         }
         let is_inline = is_inline_node(kind(node));
         if !is_inline {
-            self.mark(constructs.get(found.clone()).unwrap_or_default());
+            self.mark(constructs.get(found.clone()).unwrap_or_default(), false);
         }
         self.open.push(Open {
             place,
             slot,
             before: self.trail(),
             is_inline,
+            is_blank: matches!(reads, Reads::Blank),
             found,
         });
         let shown = shown_of(node);
-        let run = if ty(node) == "text" { run } else { Some(shown) };
-        // A run of texts goes on behind a node that shows nothing.
-        if let Some(run) = run.filter(|run| !run.is_empty()) {
-            self.read(run);
+        match ty(node) {
+            "text" => {
+                if let Reads::Run(run) = reads {
+                    self.read(runs.get(run).map(String::as_str).unwrap_or_default());
+                }
+                self.add(shown, None);
+            }
+            // The writer copies the source of a citation, so what it spells is no text.
+            "citation_group" => {
+                self.read(shown);
+                self.add(shown, Some((place, kind(node))));
+            }
+            _ => self.add_value(shown),
         }
-        // The writer copies the source of a citation, so what it spells is no text.
-        let is_copied = ty(node) == "citation_group";
-        self.add(shown, is_copied.then_some((place, kind(node))));
+        self.move_tail(shown);
     }
 
     /// Leaves each open node below `above`. Attributes stand behind an inline node and before a block.
@@ -100,7 +122,7 @@ impl Letters {
                 construct.trail = Rc::clone(&trail);
             }
             if node.is_inline {
-                self.mark(found);
+                self.mark(found, node.is_blank);
             }
             if let Some(slot) = node.slot {
                 self.order.leave_slot(slot);
@@ -112,14 +134,30 @@ impl Letters {
         Rc::from(self.tail.iter().collect::<String>())
     }
 
-    fn mark(&mut self, found: &[Construct]) {
+    fn mark(&mut self, found: &[Construct], is_blank: bool) {
         for construct in found {
             if !matches!(construct.part, Part::Code | Part::Node) {
                 let key = spelling_of(construct).to_string();
                 let kind = NodeKind::from_name(&construct.ty);
-                self.order.mark(key, Some((construct.place, kind)));
+                let is_text = is_blank && construct.part == Part::Attribute;
+                let owner = (!is_text).then_some((construct.place, kind));
+                self.order.mark(key, owner);
             }
         }
+    }
+
+    /// Adds the value of a node. It keeps all its letters: the writer joins values, and then they spell something else.
+    fn add_value(&mut self, value: &str) {
+        let spelled = may_spell(value).then(|| spelled_keys(value));
+        let mut from = 0;
+        for SpelledKeys { keys, at, .. } in spelled.unwrap_or_default() {
+            self.add_letters(value.get(from..at).unwrap_or_default());
+            for key in keys {
+                self.order.mark(key, None);
+            }
+            from = from.max(at);
+        }
+        self.add_letters(value.get(from..).unwrap_or_default());
     }
 
     /// Reads what `value`, which starts here, spells.
@@ -172,9 +210,13 @@ impl Letters {
     }
 
     fn add_letters(&mut self, value: &str) {
-        let letters = || value.chars().filter(|c| c.is_alphanumeric());
-        self.order.add(letters());
-        let last: Vec<char> = letters().rev().take(CONTEXT).collect();
+        self.order
+            .add(value.chars().filter(|c| c.is_alphanumeric()));
+    }
+
+    fn move_tail(&mut self, value: &str) {
+        let letters = value.chars().rev().filter(|c| c.is_alphanumeric());
+        let last: Vec<char> = letters.take(CONTEXT).collect();
         self.tail.extend(last.iter().rev());
         let extra = self.tail.len().saturating_sub(CONTEXT);
         self.tail.drain(..extra);
@@ -194,12 +236,12 @@ const fn without_spelled(c: char) -> char {
     if c == SPELLED { ' ' } else { c }
 }
 
-/// Joins the texts of `nodes` and adds each run to `runs`. Gives the index of the run that each node starts. What reads as
-/// nothing stands in a run too.
-pub(super) fn runs_of(nodes: Arr<'_>, runs: &mut Vec<String>) -> Vec<Option<usize>> {
+/// Joins the texts of `nodes`, adds each run to `runs`, and tells how each node reads. What reads as nothing stands in a
+/// run too.
+pub(super) fn add_runs(nodes: Arr<'_>, runs: &mut Vec<String>) -> Vec<Reads> {
     let mut is_open = false;
-    let mut starts = Vec::new();
-    for node in nodes {
+    let mut reads = Vec::new();
+    for (at, node) in nodes.iter().enumerate() {
         let is_text = ty(node) == "text";
         let is_first = is_text && !is_open;
         if is_first {
@@ -208,9 +250,26 @@ pub(super) fn runs_of(nodes: Arr<'_>, runs: &mut Vec<String>) -> Vec<Option<usiz
         if is_text && let Some(run) = runs.last_mut() {
             run.push_str(s(node, "value").unwrap_or_default());
         }
-        let is_nothing = ty(node) == "comment" || list(node, "children").is_some_and(Arr::is_empty);
-        is_open = is_text || (is_open && is_nothing);
-        starts.push(is_first.then(|| runs.len() - 1));
+        is_open = is_text || (is_open && shows_nothing(node));
+        reads.push(if is_first {
+            Reads::Run(runs.len() - 1)
+        } else if is_blank_span(nodes, at) {
+            Reads::Blank
+        } else {
+            Reads::Node
+        });
     }
-    starts
+    reads
+}
+
+/// Whether the code or math span at `at` is empty, and no other one stands beside it: the writer joins those.
+fn is_blank_span(nodes: Arr<'_>, at: usize) -> bool {
+    let ty_at = |at: usize| nodes.get(at).map(ty);
+    let Some(node) = nodes.get(at) else {
+        return false;
+    };
+    matches!(ty(node), "code" | "math")
+        && s(node, "value") == Some("")
+        && at.checked_sub(1).and_then(ty_at) != Some(ty(node))
+        && ty_at(at + 1) != Some(ty(node))
 }

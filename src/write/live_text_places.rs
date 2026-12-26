@@ -159,7 +159,10 @@ fn attribute_places(source: &str, range: Range) -> Places {
     }
     for block in blocks.iter().take_while(|block| block.at < from) {
         for key in &block.keys {
-            places.entry(key.clone()).or_insert_with(|| vec![block.at]);
+            // What starts a block is its own; the block at its end belongs to its last inline node.
+            if block.at == range.0 || !places.contains_key(key) {
+                places.insert(key.clone(), vec![block.at]);
+            }
         }
     }
     places

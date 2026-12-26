@@ -13,11 +13,14 @@ use std::rc::Rc;
 
 #[path = "live_text_letters.rs"]
 mod letters;
+#[path = "live_text_losses.rs"]
+mod losses;
 #[path = "live_text_order.rs"]
 mod order;
 #[path = "live_text_places.rs"]
 mod places;
-use letters::{Letters, runs_of};
+use letters::{Letters, Reads, add_runs};
+use losses::{Host, Losses, is_flattened};
 use order::{Order, OrderPair};
 use places::{Finder, LinkMark};
 
@@ -221,64 +224,78 @@ struct Place<'t> {
     above: usize,
     /// Whether the writer copies the source of a node above.
     is_copied: bool,
-    in_cell: bool,
-    /// The index of the run of texts that the node starts.
-    run: Option<usize>,
+    host: Host,
+    reads: Reads,
     /// The slot that the node stands in, unless it is one of the children.
     slot: Option<usize>,
+    /// Whether the write names a loss of the node or of one above it.
+    is_reported: bool,
+}
+
+impl<'t> Place<'t> {
+    const fn root(node: V<'t>) -> Self {
+        Self {
+            node,
+            range: None,
+            above: 0,
+            is_copied: false,
+            host: Host::Block,
+            reads: Reads::Node,
+            slot: None,
+            is_reported: false,
+        }
+    }
 }
 
 impl Constructs {
-    /// The constructs below `root`.
-    fn of(root: V<'_>, watch: &mut dyn Watch) -> Self {
+    /// The constructs below `root`, whose write reports `losses`.
+    fn of(root: V<'_>, losses: &Losses, watch: &mut dyn Watch) -> Self {
         let mut constructs = Self::default();
         let mut above: Vec<Option<usize>> = Vec::new();
         let (mut letters, mut starts) = (Letters::default(), Vec::new());
         let mut runs: Vec<String> = Vec::new();
-        let mut pending = vec![Place {
-            node: root,
-            range: None,
-            above: 0,
-            is_copied: false,
-            in_cell: false,
-            run: None,
-            slot: None,
-        }];
+        let mut pending = vec![Place::root(root)];
         while let Some(place) = pending.pop() {
             let node = place.node;
             let index = above.len();
-            above.push(place.in_cell.then_some(place.above));
+            let in_cell = place.host == Host::Cell;
+            above.push(in_cell.then_some(place.above));
             constructs.split.push(false);
             if matches!(ty(node), "hard_break" | "soft_break") {
                 constructs.split_above(index, &above);
             }
             let range = node.offsets().or(place.range);
             let is_copied = place.is_copied || constructs.add_source(node, place.above);
-            let in_cell = place.in_cell || ty(node) == "table_cell";
             letters.leave(Some(place.above), &mut constructs.found);
             let from = constructs.found.len();
-            constructs.add(node, range, index, place.in_cell);
+            constructs.add(node, range, index, in_cell);
             let start = letters.order.len();
             starts.resize(constructs.found.len(), start);
-            let run = place.run.and_then(|run| runs.get(run)).map(String::as_str);
-            let own = from..constructs.found.len();
-            letters.enter(node, (index, place.slot), run, (own, &constructs.found));
+            let own = (from..constructs.found.len(), constructs.found.as_slice());
+            letters.enter(node, (index, place.slot), (place.reads, &runs), own);
             let first = pending.len();
-            // The writer can spell a slot of an extension as its children.
-            let is_extension = ty(node).ends_with("_extension");
-            for_each_slot(node, false, &mut |nodes, name, _| {
+            let is_reported = place.is_reported || losses.has(node);
+            let is_inline = place.host != Host::Block;
+            let host = place.host.below(ty(node));
+            let only = losses.only_slot(node);
+            for_each_slot(node, is_inline, &mut |nodes, name, _| {
+                if nodes.is_empty() || only.is_some_and(|only| only != name) {
+                    return;
+                }
                 watch.list(nodes);
-                let is_apart = name != "children" && !is_extension;
-                let slot = is_apart.then(|| letters.order.add_slot());
-                let first_runs = runs_of(nodes, &mut runs);
-                pending.extend(nodes.iter().zip(first_runs).map(|(node, run)| Place {
+                let is_apart = name != "children" && !is_inline && !is_flattened(ty(node));
+                let is_losable = is_reported || losses.has_field(node, name);
+                let slot = is_apart.then(|| letters.order.add_slot(is_losable));
+                let reads = add_runs(nodes, &mut runs);
+                pending.extend(nodes.iter().zip(reads).map(|(node, reads)| Place {
                     node,
                     range,
                     above: index,
                     is_copied,
-                    in_cell,
-                    run,
+                    host,
+                    reads,
                     slot,
+                    is_reported,
                 }));
             });
             if let Some(below) = pending.get_mut(first..) {
@@ -379,7 +396,11 @@ fn read(source: &str, watch: &mut dyn Watch) -> Option<Constructs> {
     let arena = crate::Arena::for_input(source);
     let options = crate::RenderOptions::default();
     let (doc, _, _) = crate::prepare(source, &options, &arena, &mut Vec::new()).ok()?;
-    Some(Constructs::of(V::Doc(arena.alloc(doc)), watch))
+    Some(Constructs::of(
+        V::Doc(arena.alloc(doc)),
+        &Losses::default(),
+        watch,
+    ))
 }
 
 /// A mark that the texts and values of the tree hold.
@@ -434,7 +455,7 @@ impl Expected {
             lost: lost.collect::<Vec<_>>().join("\n"),
             ..Self::default()
         };
-        let mut found = Constructs::of(doc, &mut expected);
+        let mut found = Constructs::of(doc, &Losses::of(doc, entries), &mut expected);
         let copied = std::mem::take(&mut found.sources);
         expected.order = std::mem::take(&mut found.order);
         expected.add(found);
