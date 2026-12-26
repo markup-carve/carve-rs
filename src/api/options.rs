@@ -617,8 +617,8 @@ fn check_template(template: &str) -> Result<(), String> {
 }
 
 /// `includes` in JSON: `null`, or `{"root": DIR}` with optional `file` (the
-/// id of the top-level document), `depth` and `bytes` (C2-N-003). The root
-/// reads the file system.
+/// id of the top-level document), `depth`, `bytes` and `count` (C2-N-003). The
+/// root reads the file system.
 fn includes(v: &Value) -> Result<Option<crate::include::Includes>, Error> {
     if v.is_null() {
         return Ok(None);
@@ -631,25 +631,14 @@ fn includes(v: &Value) -> Result<Option<crate::include::Includes>, Error> {
         v.as_bool()
             .ok_or_else(|| Error::option("includes", "allowAbsolute is not a boolean"))
     })?;
-    let resolver = root_resolver(root)?;
-    let resolver = if allow_absolute {
-        resolver
-    } else {
-        std::sync::Arc::new(move |request: &crate::include::Request<'_>| {
-            if std::path::Path::new(request.path).is_absolute() {
-                Err(crate::include::Cause::OutsideRoot)
-            } else {
-                resolver(request)
-            }
-        })
-    };
-    let mut inc = crate::include::Includes::new(resolver);
+    let mut inc = crate::include::Includes::new(include_resolver(root, allow_absolute)?);
     for (k, item) in map {
         match (k.as_str(), item) {
             ("root" | "allowAbsolute", _) => {}
             ("file", Value::String(s)) => inc.file = Some(s.clone()),
             ("depth", n) => inc.depth = limit(n)?,
             ("bytes", n) => inc.bytes = limit(n)?,
+            ("count", n) => inc.count = limit(n)?,
             _ => {
                 return Err(Error::option(
                     "includes",
@@ -659,6 +648,24 @@ fn includes(v: &Value) -> Result<Option<crate::include::Includes>, Error> {
         }
     }
     Ok(Some(inc))
+}
+
+/// The resolver of `includes` in JSON for `root`; it refuses an absolute path
+/// unless `allow_absolute` is set.
+fn include_resolver(root: &str, allow_absolute: bool) -> Result<crate::include::Resolver, Error> {
+    let resolver = root_resolver(root)?;
+    if allow_absolute {
+        return Ok(resolver);
+    }
+    Ok(std::sync::Arc::new(
+        move |request: &crate::include::Request<'_>| {
+            if std::path::Path::new(request.path).is_absolute() {
+                Err(crate::include::Cause::OutsideRoot)
+            } else {
+                resolver(request)
+            }
+        },
+    ))
 }
 
 #[cfg(feature = "fs")]

@@ -11,7 +11,15 @@ use holds::Gate;
 use serde_json::{Value, json};
 
 /// `(entry id, checked field)` of the import clause cases held, each with the clause or cause.
-const HELD: &[(&str, &str)] = &[];
+const HELD: &[(&str, &str)] = &[
+    // carve#8806: a blank line in a code span is written as spaces.
+    ("CC-8309", "carve"),
+    ("CC-8309", "diagnostic:field-unspellable"),
+    ("CC-8328", "carve"),
+    ("CC-8328", "diagnostic:field-unspellable"),
+    ("CC-9216", "carve"),
+    ("CC-9216", "diagnostic:field-unspellable"),
+];
 
 /// `(entry id, checked field)` of the import examples held.
 const EXAMPLES_HELD: &[(&str, &str)] = &[];
@@ -70,7 +78,7 @@ const WITH_CARVE_CLAUSE: &[&str] = &[
     "CC-8837", "CC-8838", "CC-8839", "CC-8840", "CC-8841", "CC-8917", "CC-8918", "CC-8919",
     "CC-8920", "CC-8921", "CC-8922", "CC-8923", "CC-8924", "CC-8925", "CC-8926", "CC-8979",
     "CC-9005", "CC-9006", "CC-9007", "CC-9008", "CC-9010", "CC-9032", "CC-9033", "CC-9046",
-    "CC-9057", "CC-9058", "CC-9059", "CC-9102", "CC-9144",
+    "CC-9057", "CC-9058", "CC-9059", "CC-9102", "CC-9144", "CC-9216",
 ];
 
 fn load(name: &str) -> Value {
