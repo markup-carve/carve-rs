@@ -5,7 +5,7 @@ use super::{Flat, Out, is_table_cell};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::inline::holds_nothing;
-use crate::write::node::{N, attrs, children, kind, list, text};
+use crate::write::node::{N, attrs, children, id, kind, list, text};
 
 /// Whether a node of `kind` can close before a break and open again behind it. A note or an extension would become two.
 pub(in crate::write) const fn is_mark(kind: NodeKind) -> bool {
@@ -63,10 +63,6 @@ pub(super) fn slot<'v>(node: V<'v>, field: &str) -> Arr<'v> {
     list(node, field).unwrap_or_else(Arr::empty)
 }
 
-fn is_hard_break(node: &Out<'_>) -> bool {
-    matches!(node, Out::Kept(node) if kind(*node) == NodeKind::HardBreak)
-}
-
 /// Whether `nodes` write nothing but spaces, which the edge of a fragment drops.
 fn is_blank(nodes: &[Out<'_>]) -> bool {
     nodes.iter().all(|node| {
@@ -79,6 +75,11 @@ fn is_blank(nodes: &[Out<'_>]) -> bool {
 }
 
 impl<'t> Flat<'t> {
+    /// Whether `node` is a hard break that starts a row or ends the cell.
+    fn is_row_break(&self, node: &Out<'_>) -> bool {
+        matches!(node, Out::Kept(node) if kind(*node) == NodeKind::HardBreak && !self.past.contains(&id(*node)))
+    }
+
     /// The content of the cell `slot` with the marks around each hard break split.
     pub(super) fn split_cell(&mut self, slot: N<'t>) -> Vec<Out<'t>> {
         let mut out = Vec::new();
@@ -121,11 +122,12 @@ impl<'t> Flat<'t> {
         for child in children(node) {
             self.split_mark(child, &mut content);
         }
-        if !content.iter().any(is_hard_break) {
+        if !content.iter().any(|node| self.is_row_break(node)) {
             out.push(Out::Kept(node));
             return;
         }
         self.lost.push((node, None));
+        let breaks: Vec<_> = content.iter().map(|node| self.is_row_break(node)).collect();
         let mut first = true;
         let mut part = Vec::new();
         let lost = &mut self.lost;
@@ -145,8 +147,8 @@ impl<'t> Flat<'t> {
                 first = false;
             }
         };
-        for child in content {
-            if is_hard_break(&child) {
+        for (child, is_break) in content.into_iter().zip(breaks) {
+            if is_break {
                 close(&mut part, out);
                 out.push(child);
             } else {

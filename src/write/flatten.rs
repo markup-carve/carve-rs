@@ -22,6 +22,8 @@ use cell_marks::{has_split_mark, ruby_pairs, slot};
 pub(super) use cell_marks::{holds_break, is_mark};
 mod line_feeds;
 use line_feeds::{LineFeeds, line_feed_node, lose_line_feeds};
+mod row_limit;
+pub(super) use row_limit::{EMPTY_CELLS, may_pass_row_limit};
 mod spelled;
 use spelled::{spelled, with_field};
 
@@ -83,6 +85,8 @@ pub struct Flat<'t> {
     line_feeds: LineFeeds<'t>,
     /// Those of the slot that is read.
     slot_line_feeds: Vec<N<'t>>,
+    /// C2-L-035: the hard breaks of the rows past the limit, which the copy holds as soft breaks.
+    past: AddrSet<usize>,
 }
 
 fn is_table_cell(node: V<'_>) -> bool {
@@ -151,9 +155,11 @@ pub(super) fn is_block_slot(node: V<'_>, k: NodeKind) -> bool {
     matches!(k, NodeKind::TableCell | NodeKind::Caption) && is_rewritten(node)
 }
 
-/// Every caption and cell below `doc` that holds content of the document itself, with the table around it.
-fn slots(doc: N<'_>) -> Vec<(N<'_>, Option<N<'_>>)> {
+/// Every caption and cell below `doc` that holds content of the document itself, with the table around it, and every
+/// row of a table.
+fn slots(doc: N<'_>) -> (Vec<(N<'_>, Option<N<'_>>)>, Vec<N<'_>>) {
     let mut found = Vec::new();
+    let mut rows = Vec::new();
     let mut pending = vec![(doc, None)];
     while let Some((node, table)) = pending.pop() {
         let table = if kind(node) == NodeKind::Table {
@@ -161,6 +167,9 @@ fn slots(doc: N<'_>) -> Vec<(N<'_>, Option<N<'_>>)> {
         } else {
             table
         };
+        if kind(node) == NodeKind::TableRow {
+            rows.push(node);
+        }
         let mut push = |child| match kind(child) {
             // A slot that source can hold has one leaf of inline content, so nothing below it is a slot.
             NodeKind::Caption | NodeKind::TableCell => {
@@ -181,7 +190,7 @@ fn slots(doc: N<'_>) -> Vec<(N<'_>, Option<N<'_>>)> {
             });
         }
     }
-    found
+    (found, rows)
 }
 
 /// The text of a verbatim block on one line.
@@ -474,7 +483,7 @@ impl<'t> Flat<'t> {
     fn copy(&self, value: V<'t>) -> Value {
         if let Some(slot) = self.slot(value) {
             if let Some(block) = children(value).single().filter(|_| slot.split) {
-                let block = with_field(block, "children", spelled(&slot.content));
+                let block = with_field(block, "children", spelled(&slot.content, &self.past));
                 return with_field(value, "children", json!([block]));
             }
             let paragraph = if is_table_cell(value) {
@@ -485,7 +494,7 @@ impl<'t> Flat<'t> {
             let nodes = if slot.content.is_empty() {
                 json!([])
             } else {
-                json!([{ "type": paragraph, "children": spelled(&slot.content) }])
+                json!([{ "type": paragraph, "children": spelled(&slot.content, &self.past) }])
             };
             return with_field(value, "children", nodes);
         }
@@ -742,15 +751,26 @@ impl<'t> Slot<'t> {
 }
 
 /// The text of the blocks of every caption and cell of `doc` that source cannot hold, with the copy of the tree that
-/// holds it in their place, or `None` where there is none.
-pub fn flatten<'t>(doc: N<'t>, pool: &'t Pool) -> Option<(Flat<'t>, N<'t>)> {
-    let found = slots(doc);
-    if found.is_empty() {
-        return None;
-    }
+/// holds it in their place, or `None` where there is none. `layout` tells which breaks a recorded row follows.
+pub fn flatten<'t>(
+    doc: N<'t>,
+    pool: &'t Pool,
+    layout: Option<&[facts::Entry]>,
+) -> Option<(Flat<'t>, N<'t>)> {
+    let (found, rows) = slots(doc);
     let mut flat = Flat::default();
-    for (slot, table) in found {
+    let (marks, blocks): (Vec<_>, Vec<_>) =
+        found.into_iter().partition(|(slot, _)| is_spelled(*slot));
+    for (slot, table) in blocks {
         flat.add(slot, table);
+    }
+    flat.limit_rows((doc, pool), &rows, layout);
+    for (slot, table) in marks {
+        flat.add(slot, table);
+    }
+    flat.add_limited(&rows);
+    if flat.slots.is_empty() {
+        return None;
     }
     let copy = V::Json(pool.json(flat.copy(doc)));
     Some((flat, copy))

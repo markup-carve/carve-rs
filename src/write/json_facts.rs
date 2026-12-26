@@ -42,6 +42,8 @@ pub(crate) struct JsonFacts {
     line_blocks: bool,
     /// The tree holds a line comment.
     comments: bool,
+    /// The number of table cells.
+    cells: usize,
     /// The count of each [`COUNTED`] node type, for the GFM import assessments (carve#7059).
     nodes: [u32; COUNTED.len()],
 }
@@ -158,6 +160,7 @@ impl JsonFacts {
             line_blocks: false,
             comments: false,
             estimate: 0,
+            cells: 0,
             nodes: [0; COUNTED.len()],
         }
     }
@@ -170,6 +173,7 @@ impl JsonFacts {
     /// The facts of the copy of the tree with the marks of [`spans::add`]: empty cells, each with a `span`.
     pub(super) const fn with_marks(mut self) -> Self {
         self.span_marks = true;
+        self.cells = usize::MAX;
         self
     }
 
@@ -188,6 +192,13 @@ impl JsonFacts {
     pub(crate) const fn without_line_comments(mut self) -> Self {
         self.comments = false;
         self
+    }
+
+    /// Whether a row can hold more generated empty cells than C2-L-035 allows: no more rows than breaks, and no more
+    /// columns than cells.
+    pub(super) fn may_pass_row_limit(&self) -> bool {
+        let breaks = counted_at(NodeKind::HardBreak).and_then(|at| self.nodes.get(at));
+        breaks.is_some_and(|&n| self.cells.saturating_mul(n as usize) > flatten::EMPTY_CELLS)
     }
 
     pub(crate) fn has_code(&self) -> bool {
@@ -238,6 +249,7 @@ impl JsonFacts {
             NodeKind::LineBlock => self.line_blocks = true,
             NodeKind::Comment => self.comments = true,
             NodeKind::TableCell => {
+                self.cells += 1;
                 let counted = |v: Option<V<'_>>| v.and_then(V::as_i64).unwrap_or(1) > 1;
                 self.counts |= counted(field("colspan")) || counted(field("rowspan"));
                 self.span_marks |= field("span").is_some();
