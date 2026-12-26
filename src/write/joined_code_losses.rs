@@ -36,19 +36,20 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
             }
         }
     }
-    let mut pending = vec![root];
-    while let Some(parent) = pending.pop() {
+    let mut pending = vec![(root, false)];
+    while let Some((parent, above)) = pending.pop() {
+        let in_line = above || kind(parent) == NodeKind::Line;
         for_each_slot(parent, false, &mut |slot, _, _| {
             // A pair that is left out stands between no two spans.
             let nodes: Vec<_> = slot.iter().filter(|node| !holds_nothing(*node)).collect();
             report_empty_value_losses(w, &nodes, &mut attrs_lost, &mut values_lost);
             for (at, pair) in nodes.windows(2).enumerate() {
-                let [first, second] = pair else { continue };
-                if carrier_survives(w, &nodes, at, *second) {
+                let [first, _] = pair else { continue };
+                if carrier_survives(w, &nodes, at, in_line) {
                     carriers.insert(id(*first));
                 }
             }
-            pending.extend(nodes);
+            pending.extend(nodes.into_iter().map(|node| (node, in_line)));
         });
     }
     if carriers.is_empty() {
@@ -113,10 +114,11 @@ fn report_empty_value_losses(
     }
 }
 
-fn carrier_survives(w: &Writer<'_>, nodes: &[V<'_>], at: usize, second: V<'_>) -> bool {
+/// Whether the run that starts at `at` reads back as one span. `in_line` tells of a line block, where a line feed ends it.
+fn carrier_survives(w: &Writer<'_>, nodes: &[V<'_>], at: usize, in_line: bool) -> bool {
     if (at > 0 && joins_next_code(nodes, at - 1))
         || !joins_next_code(nodes, at)
-        || !w.sp.lost.contains(id(second))
+        || !(nodes.get(at + 1)).is_some_and(|second| w.sp.lost.contains(id(*second)))
     {
         return false;
     }
@@ -126,7 +128,8 @@ fn carrier_survives(w: &Writer<'_>, nodes: &[V<'_>], at: usize, second: V<'_>) -
         .take_while(|node| kind(**node) == NodeKind::Code)
         .map(|node| text(*node))
         .collect::<String>();
-    !joined.is_empty() && !has_blank_line(&join_blank_lines(&joined))
+    let written = join_blank_lines(&joined);
+    !written.is_empty() && !has_blank_line(&written) && !(in_line && written.contains('\n'))
 }
 
 fn has_blank_line(value: &str) -> bool {

@@ -5,6 +5,7 @@ use super::super::cell_rows::ends_in_backslash;
 use super::super::inline::{IN_CELL, first_from, invisible_text, is_line_comment, write_inlines};
 use super::super::node::{N, children, has, id, is_break, s, text};
 use super::super::state::{Attempt, Writer};
+use super::placed_lines::holds_blank_line;
 use super::{
     Check, RepairProcedure, change_form, escape_across_closer, escape_closer,
     escape_content_construct, escape_content_line, escape_content_opener, escape_key_caret,
@@ -220,7 +221,8 @@ pub(super) fn has_other_form(w: &Writer<'_>, c: &Check<'_>, node: V<'_>) -> bool
     }
     // C2-W-069: a pair braced for its content or place has no bare form; asking for one would only restart the rounds.
     if matches!(kind(node), NodeKind::Emphasis | NodeKind::Strong) {
-        return !w.braced_anyway.contains(&id(node));
+        // Braces do not close a pair over a blank line either.
+        return !w.braced_anyway.contains(&id(node)) && !holds_blank_line(node);
     }
     if kind(node) == NodeKind::Comment {
         return true;

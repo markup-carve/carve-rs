@@ -17,6 +17,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::code_value::join_blank_lines;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use std::borrow::Cow;
@@ -682,13 +683,21 @@ fn interrupted_spans<'t>(parent: N<'t>, spans: &mut Vec<N<'t>>) {
         if matches!(
             kind(child),
             NodeKind::Math | NodeKind::Code | NodeKind::RawInline | NodeKind::LiteralInline
-        ) && text(child).contains('\n')
+        ) && holds_line_feed(child)
         {
             spans.push(child);
         } else if kind(child) == NodeKind::Ruby || !children(child).is_empty() {
             interrupted_spans(child, spans);
         }
     }
+}
+
+/// Whether `span` is written over more than one line. A code span is written without its blank lines (C2-W-016).
+fn holds_line_feed(span: N<'_>) -> bool {
+    if kind(span) == NodeKind::Code {
+        return join_blank_lines(text(span)).contains('\n');
+    }
+    text(span).contains('\n')
 }
 
 fn code_spans(n: V<'_>) -> usize {

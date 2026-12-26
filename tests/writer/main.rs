@@ -26,6 +26,7 @@ mod writer_backtick_4744;
 mod writer_backtick_runs_5638;
 mod writer_bare_delimiter_runs_4762;
 mod writer_bare_dot_text_6666;
+mod writer_behind_blank_line_8812;
 mod writer_blank_before_cr_8741;
 mod writer_boundary_6012;
 mod writer_brace_4747;

@@ -5,6 +5,7 @@ use super::super::state::{PLACE_COLUMNS, Writer};
 use super::across::interrupts_paragraph;
 use super::opened_line::repair_opened_line;
 use super::opener_shape::{has_opener_shape, is_pending, nested_opener};
+use super::placed_lines::holds_blank_line;
 use super::resume::{resume_ended_leaf, resume_leaf_line};
 use super::{
     Check, Chunk, closing_mark, compare_block, escape_at, escape_line_start, exhausted,
@@ -702,10 +703,18 @@ pub fn compare_blocks<'t>(
     owner: N<'t>,
 ) {
     let forms = c.forms.len();
+    let losses = c.losses.len();
     if !compare_unlike(w, c, es, as_, owner) {
         compare_aligned(w, c, es, as_, owner);
     }
-    super::placed_lines::compare(w, c, es, as_, forms);
+    let is_split = c.losses.len() > losses
+        && es
+            .iter()
+            .any(|e| is_inline_parent(e) && holds_blank_line(e));
+    if is_split {
+        c.settles_by_text = true;
+    }
+    super::placed_lines::compare(w, c, es, as_, (forms, is_split));
 }
 
 fn compare_aligned<'t>(

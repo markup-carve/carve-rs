@@ -1,6 +1,7 @@
 //! C2-B-067, C2-W-088: a description list that no term opens is read as the lines of other blocks. Where these blocks
 //! depend on more than its paragraphs, each line of the tree is found in the written source and compared with what the
-//! parse holds there. What stands between these lines, as the marker of a list or a quote, is taken as the parse has it.
+//! parse holds there. The text beside a node over a blank line, which ends the block, is found in the same way. What
+//! stands between these lines, as the marker of a list or a quote, is taken as the parse has it.
 
 use super::super::blocks::title_quotes;
 use super::super::inline::{IN_CELL, write_inlines};
@@ -52,15 +53,16 @@ struct PlacedLine<'t> {
 
 /// Compares the lines of `es`, among them a lost list, with the blocks `as_` of the parse that hold them. It only asks
 /// for escapes and forms: a node that does not read back is part of the loss of its list. The forms of `c` from `forms`
-/// on are those already asked for `es`.
+/// on are those already asked for `es`. In place of the list, `is_split` tells of a lost node over a blank line.
 pub(super) fn compare<'t>(
     w: &mut Writer<'t>,
     c: &mut Check<'t>,
     es: Arr<'t>,
     as_: Arr<'_>,
-    forms: usize,
+    (forms, is_split): (usize, bool),
 ) {
-    if w.sp.lost.is_empty() || !es.iter().any(|e| has_unknown_form(w, e)) {
+    let is_unread = is_split || !w.sp.lost.is_empty() && es.iter().any(|e| has_unknown_form(w, e));
+    if !is_unread {
         return;
     }
     let ends = as_.first().and_then(span).zip(as_.last().and_then(span));
@@ -98,8 +100,60 @@ pub(super) fn compare<'t>(
     drop_stand_ins(c, &comparison.stand_ins, &asked);
 }
 
+/// What the source holds in one line, or a part of it beside a node over a blank line.
+struct TreeLine<'t> {
+    nodes: Vec<N<'t>>,
+    slot: Slot,
+    /// Whether it goes on behind another part of its line, and whether another part follows it there.
+    behind_part: bool,
+    before_part: bool,
+}
+
+/// Whether the source of `node` holds a blank line, which ends the block there. A code span is written without one.
+pub(super) fn holds_blank_line(node: V<'_>) -> bool {
+    let is_leaf = !matches!(kind(node), NodeKind::Text | NodeKind::Code);
+    if is_leaf && let Some(value) = node.get("value").and_then(V::as_str) {
+        return super::super::code_value::holds_blank_line(value);
+    }
+    is_inline_parent(node) && children(node).iter().any(holds_blank_line)
+}
+
+/// The parts of a line: a node over a blank line stands alone, since the parse has what follows it in another block. So
+/// the marks of a node around it read as text, and its content is part of the line.
+fn line_parts<'t>(line: &[N<'t>], slot: Slot) -> Vec<TreeLine<'t>> {
+    let mut parts = vec![Vec::new()];
+    add_parts(line, &mut parts);
+    parts.retain(|nodes| !nodes.is_empty());
+    let last = parts.len().saturating_sub(1);
+    let parts = parts.into_iter().enumerate();
+    let part = |(at, nodes)| TreeLine {
+        nodes,
+        slot,
+        behind_part: at > 0,
+        before_part: at < last,
+    };
+    parts.map(part).collect()
+}
+
+fn add_parts<'t>(nodes: &[N<'t>], parts: &mut Vec<Vec<N<'t>>>) {
+    for &node in nodes {
+        if !holds_blank_line(node) {
+            match parts.last_mut() {
+                Some(part) => part.push(node),
+                None => parts.push(vec![node]),
+            }
+        } else if is_inline_parent(node) {
+            parts.push(Vec::new());
+            add_parts(&refs(children(node)), parts);
+            parts.push(Vec::new());
+        } else {
+            parts.extend([vec![node], Vec::new()]);
+        }
+    }
+}
+
 /// The lines of `blocks` in the order of the source, each with its slot.
-fn tree_lines(blocks: Arr<'_>) -> Vec<(Vec<N<'_>>, Slot)> {
+fn tree_lines(blocks: Arr<'_>) -> Vec<TreeLine<'_>> {
     let mut lines = Vec::new();
     let mut pending: Vec<_> = blocks.iter().rev().map(|node| (node, Slot::Line)).collect();
     while let Some((node, slot)) = pending.pop() {
@@ -108,12 +162,17 @@ fn tree_lines(blocks: Arr<'_>) -> Vec<(Vec<N<'_>>, Slot)> {
             continue;
         }
         let (title, caption) = outer_text(node);
-        lines.extend(title.map(|title| (refs(title), Slot::Title)));
+        lines.extend(title.map(|title| TreeLine {
+            nodes: refs(title),
+            slot: Slot::Title,
+            behind_part: false,
+            before_part: false,
+        }));
         pending.extend(caption.map(|caption| (caption, Slot::Line)));
         if is_inline_parent(node) {
             let nodes = refs(children(node));
             let broken = nodes.split(|node| is_break(Some(*node)));
-            lines.extend(broken.map(|line| (line.to_vec(), slot)));
+            lines.extend(broken.flat_map(|line| line_parts(line, slot)));
         } else {
             let slot = if kind(node) == NodeKind::TableCell {
                 Slot::Cell
@@ -135,16 +194,16 @@ fn placed_lines<'t>(
 ) -> Vec<PlacedLine<'t>> {
     let mut placed = Vec::new();
     let mut misses = 0;
-    for (nodes, slot) in tree_lines(blocks) {
-        let flags = if slot == Slot::Cell { IN_CELL } else { 0 };
-        let mut spelled = write_inlines(w, &nodes, flags);
-        if slot == Slot::Title {
+    for line in tree_lines(blocks) {
+        let is_cell = line.slot == Slot::Cell;
+        let mut spelled = write_inlines(w, &line.nodes, if is_cell { IN_CELL } else { 0 });
+        if line.slot == Slot::Title {
             spelled = title_quotes(&spelled);
         }
-        if without_blank_ends(&spelled).is_empty() {
+        if without_blank_ends(&spelled, &line).is_empty() {
             continue;
         }
-        let Some((start, end)) = find_spelled(source, &spelled, from, slot) else {
+        let Some((start, end)) = find_spelled(source, &spelled, from, &line) else {
             misses += 1;
             if misses == MAX_MISSES {
                 break;
@@ -152,42 +211,74 @@ fn placed_lines<'t>(
             continue;
         };
         from = end;
+        let nodes = line.nodes;
         placed.push(PlacedLine { nodes, start, end });
     }
     placed
 }
 
-/// `line` without the blanks around it, which the source or its parse may not hold (C2-B-027).
-fn without_blank_ends(line: &str) -> &str {
-    line.trim_matches([' ', '\t'])
+/// `spelled` without the blanks around it, which the source or its parse may not hold (C2-B-027), beside no other part of
+/// `line`.
+fn without_blank_ends<'s>(spelled: &'s str, line: &TreeLine<'_>) -> &'s str {
+    let blanks = [' ', '\t'];
+    let start = if line.behind_part {
+        spelled
+    } else {
+        spelled.trim_start_matches(blanks)
+    };
+    if line.before_part {
+        start
+    } else {
+        start.trim_end_matches(blanks)
+    }
 }
 
 /// Where `spelled` stands from `from` on. A break in one of its nodes puts the prefix of the block before each further
 /// line.
-fn find_spelled(source: &str, spelled: &str, from: usize, slot: Slot) -> Option<(usize, usize)> {
+fn find_spelled(
+    source: &str,
+    spelled: &str,
+    from: usize,
+    line: &TreeLine<'_>,
+) -> Option<(usize, usize)> {
     let mut start = None;
     let mut end = from;
-    let mut lines = (spelled.split('\n').map(without_blank_ends))
-        .filter(|line| !line.is_empty())
+    let blanks = [' ', '\t'];
+    let mut lines = (without_blank_ends(spelled, line).split('\n').enumerate())
+        .map(|(at, text)| {
+            if at == 0 {
+                text
+            } else {
+                text.trim_start_matches(blanks)
+            }
+        })
+        .filter(|text| !text.is_empty())
         .peekable();
-    while let Some(line) = lines.next() {
-        let slot = if lines.peek().is_none() {
-            slot
+    while let Some(text) = lines.next() {
+        let is_last = lines.peek().is_none();
+        let text = if is_last {
+            text
         } else {
-            Slot::Line
+            text.trim_end_matches(blanks)
         };
-        let found = find_line(source, line, end, slot)?;
+        let behind = match line.slot {
+            _ if !is_last => Some(Slot::Line),
+            _ if line.before_part => None,
+            slot => Some(slot),
+        };
+        let found = find_line(source, text, end, behind)?;
         start = start.or(Some(found));
-        end = found + line.len();
+        end = found + text.len();
     }
     start.map(|start| (start, end))
 }
 
-fn find_line(source: &str, spelled: &str, from: usize, slot: Slot) -> Option<usize> {
+/// Where `spelled` stands from `from` on, with the end that `slot` asks for behind it.
+fn find_line(source: &str, spelled: &str, from: usize, slot: Option<Slot>) -> Option<usize> {
     let behind = |at: usize| source.as_bytes().get(at + spelled.len()..);
     (source.get(from..)?.match_indices(spelled))
         .map(|(at, _)| from + at)
-        .find(|at| behind(*at).is_some_and(|rest| slot.ends_before(rest)))
+        .find(|at| slot.is_none_or(|slot| behind(*at).is_some_and(|rest| slot.ends_before(rest))))
 }
 
 /// Whether this round already asked for an escape or a form at or below `node`: a second repair of one opener takes

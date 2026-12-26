@@ -249,7 +249,7 @@ pub(super) fn at_line_start(e: V<'_>, es: &[N<'_>], i: usize, at: usize, owner: 
     if i > 0 {
         return is_break(es.get(i - 1).copied());
     }
-    kind(owner) == NodeKind::Paragraph
+    matches!(kind(owner), NodeKind::Paragraph | NodeKind::CellParagraph)
 }
 
 /// Where the construct `a` starts in `e`: past the blanks that start a line, which the parse drops (a lost value,

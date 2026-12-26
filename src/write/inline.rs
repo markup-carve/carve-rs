@@ -3,7 +3,7 @@
 //! content places the lines.
 
 use super::attrs::{BlockParts, brace_block, plain_block, quoted_ticks};
-use super::code_value::{code_value, join_blank_lines};
+use super::code_value::{code_value, run_value};
 use super::node::{N, attrs, children, has, id, s, text, written_inlines};
 use super::state::{Writer, lose, trim_end};
 use crate::ast::NodeKind;
