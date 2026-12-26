@@ -192,8 +192,11 @@ fn text_in_a_snippet_template_stays_text() {
     let mut options = api::RenderOptions::default();
     options.roundtrip = true;
     let html = api::render_tree(&tree, &options).expect("the tree renders");
-    assert!(html.contains("[`ab`"), "{}", html);
-    assert!(!html.contains("[a](b"), "{}", html);
+    assert!(
+        html.contains(r"\[`ab`\[a](b&nbsp;c)</template>"),
+        "{}",
+        html
+    );
 }
 
 /// The closer of a deleted span would end the name of a raw format: `{=html-}`.
