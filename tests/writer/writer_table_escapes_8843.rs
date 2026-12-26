@@ -499,6 +499,19 @@ fn a_cell_beside_a_repaired_one_keeps_its_content() -> Result<(), Error> {
             "*here*{#good .k .a .b}",
             vec![(FIELD, "2/0/0/attrs")],
         ),
+        (
+            json!([
+                code("a"),
+                with_attrs(code("b"), json!({"id": "g", "classes": ["a b"]}))
+            ]),
+            "`ab`{#g .a .b}",
+            vec![(NODE, "2/0/1")],
+        ),
+        (
+            json!([text("a "), block("small_caps", &json!([soft(), text("b")]))]),
+            "a b",
+            vec![(NODE, "2/0/1"), (NODE, "2/0/1/0")],
+        ),
         (json!([text("foo "), hard()]), "foo \\ ", vec![]),
         (
             json!([text("a "), soft(), text("b")]),
