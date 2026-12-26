@@ -5,6 +5,7 @@
 
 use super::{Entry, Error, RenderOptions, Tree};
 use crate::options::HeadingIds;
+use crate::write::empty_bodies::{EmptyBodies, with_filled_bodies};
 use crate::write::line_block_comments::{LineBlockComments, without_line_comments};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -411,21 +412,60 @@ impl CarveWriter {
             read_layout(view, layout)?;
         }
         let facts = crate::write::JsonFacts::of_view(view);
-        if facts.unhosted_fields {
-            let unhosted = crate::write::unhosted_fields::Unhosted::of(view, &settings.extensions);
-            let original = view;
-            let mut spelled = tree.clone_for_write_repair();
-            spelled
-                .document
-                .with_mut(|document| unhosted.strip(document));
-            let document = spelled.document().in_arena(&arena);
-            let view = crate::view::V::Doc(&document);
-            let facts = crate::write::JsonFacts::of_view(view);
-            let mut result = Self::write_lines(&spelled, (view, &pool), &settings, facts);
-            result.diagnostics = unhosted.with_losses(original, result.diagnostics);
-            return Ok(result);
+        if !facts.may_fill() {
+            return Ok(Self::write_hosted(tree, (view, &pool), &settings, facts));
         }
-        Ok(Self::write_lines(tree, (view, &pool), &settings, facts))
+        let (output, diagnostics) = with_filled_bodies(view, |bodies| {
+            let result = match bodies {
+                Some(bodies) => Self::write_filled(tree, bodies, &settings),
+                None => Self::write_hosted(tree, (view, &pool), &settings, facts),
+            };
+            (result.output, result.diagnostics)
+        });
+        Ok(WriterResult {
+            suppressed_diagnostics: 0,
+            output,
+            diagnostics,
+        })
+    }
+
+    fn write_filled(
+        tree: &Tree,
+        bodies: &EmptyBodies,
+        settings: &crate::write::Settings,
+    ) -> WriterResult {
+        let mut filled = tree.clone_for_write_repair();
+        filled.document.with_mut(|document| bodies.fill(document));
+        let (arena, pool) = (crate::Arena::new(), crate::write::Pool::new());
+        let document = filled.document().in_arena(&arena);
+        let view = crate::view::V::Doc(&document);
+        let facts = crate::write::JsonFacts::of_view(view);
+        let settings = bodies.moved_settings(settings);
+        Self::write_hosted(&filled, (view, &pool), &settings, facts)
+    }
+
+    /// The write of `tree` without the fields that have no spelling.
+    fn write_hosted<'t>(
+        tree: &Tree,
+        (view, pool): (crate::view::V<'t>, &'t crate::write::Pool),
+        settings: &crate::write::Settings,
+        facts: crate::write::JsonFacts,
+    ) -> WriterResult {
+        if !facts.unhosted_fields {
+            return Self::write_lines(tree, (view, pool), settings, facts);
+        }
+        let unhosted = crate::write::unhosted_fields::Unhosted::of(view, &settings.extensions);
+        let mut spelled = tree.clone_for_write_repair();
+        spelled
+            .document
+            .with_mut(|document| unhosted.strip(document));
+        let (arena, pool) = (crate::Arena::new(), crate::write::Pool::new());
+        let document = spelled.document().in_arena(&arena);
+        let stripped = crate::view::V::Doc(&document);
+        let facts = crate::write::JsonFacts::of_view(stripped);
+        let mut result = Self::write_lines(&spelled, (stripped, &pool), settings, facts);
+        result.diagnostics = unhosted.with_losses(view, result.diagnostics);
+        result
     }
 
     /// [`CarveWriter::write_spelled`] of `tree` without the line comments that its line blocks cannot hold.

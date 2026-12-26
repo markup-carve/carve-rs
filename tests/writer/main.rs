@@ -77,6 +77,7 @@ mod writer_depth_cap_8029;
 mod writer_diagnostics_order_6619;
 mod writer_edge_space_6482;
 mod writer_edges_6122;
+mod writer_empty_bodies_8802;
 mod writer_empty_caption_7345;
 mod writer_empty_text_4609;
 mod writer_empty_texts_8667;

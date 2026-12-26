@@ -582,6 +582,15 @@ pub(super) fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) ->
     texts
 }
 
+/// The extensions among the losses from `before` on whose fallback is written in place of their source.
+fn written_fallbacks(w: &Writer<'_>, before: usize) -> HashSet<usize> {
+    let losses = w.sp.losses.iter().skip(before);
+    losses
+        .filter(|loss| loss.holds_fallback)
+        .filter_map(|loss| loss.node)
+        .collect()
+}
+
 fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
     if w.sp.losses.len() == before {
         return;
@@ -593,6 +602,7 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
             .iter()
             .filter_map(|loss| loss.node)
             .collect();
+    let fallbacks = written_fallbacks(w, before);
     let mut drop = HashSet::new();
     let mut within = HashMap::new();
     let mut nodes: Vec<_> = group.iter().map(|node| (node, false)).collect();
@@ -614,6 +624,7 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
         // children.
         if lost.contains(&id(node))
             && below
+            && !fallbacks.contains(&id(node))
             && !super::check::has_no_spelling(w, node)
             && !super::snippet_lines::is_unwritten(node)
             && !w.read_forms.unread.contains(&id(node))

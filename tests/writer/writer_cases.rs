@@ -16,6 +16,18 @@ use serde_json::Value;
 /// `(entry id, reason)` of the `write` and `format` clause cases.
 const HELD: Holds = &[
     (
+        "CC-8948",
+        "carve#8802: carve 6d46acbb replaced the expected source, ahead of the pin",
+    ),
+    (
+        "CC-9017",
+        "carve#8802: carve 6d46acbb replaced the expected source, ahead of the pin",
+    ),
+    (
+        "CC-9130",
+        "carve#8802: carve 6d46acbb replaced the expected source, ahead of the pin",
+    ),
+    (
         "CC-9080",
         "carve#8736: comment lines above a lazy line move right",
     ),

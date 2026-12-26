@@ -179,10 +179,7 @@ impl Carve {
         {
             return rendered;
         }
-        let source = match input {
-            Input::Text(text) => Some(text),
-            Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
-        };
+        let source = Some(input.bytes());
         if refuse_loss {
             let tree = self.parse_tree_claiming(input, opts)?;
             return self.render_deep(tree, opts, true, source);
@@ -327,7 +324,7 @@ impl Carve {
                 RenderInput {
                     arena: &arena,
                     shift_override: shift_override.as_ref(),
-                    source: Some(text),
+                    source: Some(text.as_bytes()),
                 },
             )
             .map(|mut rendered| {
@@ -407,7 +404,7 @@ impl Carve {
         tree: Tree,
         opts: &RenderOptions,
         refuse_loss: bool,
-        source: Option<&str>,
+        source: Option<&[u8]>,
     ) -> Result<RenderResult, Error> {
         options::validate_render_options(opts)?;
         crate::resolve::view::with_renderers(
@@ -480,9 +477,10 @@ impl Carve {
         tree: Tree,
         opts: &RenderOptions,
         refuse_loss: bool,
-        source: Option<&str>,
+        source: Option<&[u8]>,
     ) -> Result<RenderResult, Error> {
         let mut tree = tree;
+        let sources = std::mem::take(&mut tree.sources);
         let mut shifted = None;
         if opts.heading_shift != 0 {
             // C2-H-208: the shift comes before the first document transform.
@@ -554,7 +552,7 @@ impl Carve {
             entries.append(&mut transform_entries);
             transform_entries = entries;
         }
-        let files = crate::resolve::fragment::resolve_for_render(&mut doc, opts, &arena);
+        let files = crate::resolve::fragment::resolve_for_render(&mut doc, opts, &arena, &sources);
         self.render_arena(
             &doc,
             files.as_ref(),

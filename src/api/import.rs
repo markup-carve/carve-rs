@@ -594,6 +594,7 @@ fn trimmed_raw_spans(input: &str, lines: &[usize]) -> Vec<Entry> {
                 file: None,
                 foreign_type: Some("htmlText".into()),
                 included_by: Vec::new(),
+                holds_fallback: false,
                 assessment: None,
             }
         })
