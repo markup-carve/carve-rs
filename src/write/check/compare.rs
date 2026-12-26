@@ -8,16 +8,17 @@ use super::super::node::{
 use super::super::read_form::blank_lines_with;
 use super::super::state::Writer;
 use super::cell_spaces::{skip_line_start, step_over_commented_break};
+use super::line_ends::lose_end_breaks;
 use super::match_chars::ends_in_blanks;
 use super::placed_lines::resume_by_place;
 use super::read_blocks::is_lost_without_trace;
 use super::unheld::written_children;
 use super::{
     Check, Cursor, RepairProcedure, RoundKind, change_form, compare_blocks, compare_inlines,
-    content_flags, differing_field, ends_line_with_cr, escape_at, escape_line_start, field_differs,
-    has_other_form, is_blank, is_compared, lone_brackets, lose_value, match_node, match_text,
-    past_blanks, refs, report_unheld, resync, resync_next_line, resync_repeated_line,
-    scan_lone_brackets, set_anchor, stage_b_table, step_over_lost_text,
+    content_flags, differing_field, drop_lost_content, ends_line_with_cr, escape_at,
+    escape_line_start, field_differs, has_other_form, is_blank, is_compared, lone_brackets,
+    lose_value, match_node, match_text, past_blanks, refs, report_unheld, resync, resync_next_line,
+    resync_repeated_line, scan_lone_brackets, set_anchor, stage_b_table, step_over_lost_text,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -569,6 +570,16 @@ pub(super) fn compare_children<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'
 }
 
 pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
+    compare_block_lines(w, c, (e, None), a)
+}
+
+/// [`compare_block`] of a block whose parse holds only the inlines `lines` of its content, where they are given.
+pub(super) fn compare_block_lines<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    (e, lines): (N<'t>, Option<&[N<'t>]>),
+    a: V<'_>,
+) -> bool {
     if w.is_lost(e) {
         compare_other_fields(w, c, e, a);
         return true;
@@ -595,12 +606,14 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     // A content that ended early in another block keeps nothing of this one from being compared.
     c.cut = false;
     if is_inline_parent(e) {
-        let expected = refs(children(e));
+        let expected = lines.map_or_else(|| written_leaf(w, e).into(), Cow::Borrowed);
         let written = expected.get(consumed..).unwrap_or_default();
         let blank = lose_blank_cr_lines(w, c, e, written);
         let written = written.get(blank..).unwrap_or_default();
         let blank = lose_blank_lines(w, c, e, written);
-        compare_leaf_content(w, c, e, (written.get(blank..).unwrap_or_default(), None), a);
+        let written = written.get(blank..).unwrap_or_default();
+        let written = lose_end_breaks(c, e, written);
+        compare_leaf_content(w, c, e, (written, lines.map(|_| written)), a);
     } else {
         compare_children(w, c, e, a);
     }
@@ -624,9 +637,10 @@ pub(super) fn compare_leaf_content<'t>(
     let outer_code = c.inline_context.unheld_code;
     let is_leaf = is_leaf_block(e);
     let stage_b = c.procedure == RepairProcedure::StageB && is_leaf;
-    c.inline_context.unheld_code = stage_b && code_spans(a) > code_spans(e);
+    c.inline_context.unheld_code = stage_b && code_spans(a) > code_spans_of(e, line);
     let outer_leaf = c.inline_context.leaf.replace(kind(e));
     compare_inlines(w, c, written, children(a), e);
+    drop_lost_content(w, c, prior_losses);
     // C2-W-088: Stage B reports every construct the parse holds and the tree does not; the rounds of the
     // reported escapes only keep to the comparison's own reports.
     if stage_b || w.report_behind && w.kind_escapes && is_leaf {
@@ -648,8 +662,25 @@ fn lose_blank_lines<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, nodes: &[N<
     }
     let breaks = nodes.iter().take(blank).copied();
     let lost = breaks.filter(|node| kind(*node) == NodeKind::SoftBreak && !w.is_lost(*node));
-    c.losses.extend(lost.map(|node| (node, None)));
+    if c.procedure == RepairProcedure::StageB {
+        // The blank lines are absent from the parse, so no parse equals the group.
+        c.inline_context.lost_blanks = true;
+        c.unread.extend(lost.map(|node| (node, None)));
+    } else {
+        c.losses.extend(lost.map(|node| (node, None)));
+    }
     blank
+}
+
+/// The inlines of the block `e` as they are written: a node without a mark of its own gives its content. The comparison
+/// of a line of a line block and of a cell takes such nodes apart itself.
+pub(super) fn written_leaf<'t>(w: &mut Writer<'t>, e: N<'t>) -> Vec<N<'t>> {
+    let nodes = refs(children(e));
+    let keeps_wrappers = matches!(kind(e), NodeKind::Line | NodeKind::CellParagraph);
+    if !keeps_wrappers && nodes.iter().any(|node| has_no_spelling(w, *node)) {
+        return with_lost_content(w, &nodes);
+    }
+    nodes
 }
 
 /// C2-W-016: a line of one CR at the start of the paragraph `e` is written as a blank line, so the CR is the one loss of
@@ -727,6 +758,12 @@ fn code_spans(n: V<'_>) -> usize {
     let mut nodes = Vec::new();
     descendants(n, &mut nodes);
     nodes.iter().filter(|&&n| kind(n) == NodeKind::Code).count()
+}
+
+/// The code spans of the leaf `e`, or of its inlines `line` where the parse holds only those.
+fn code_spans_of<'t>(e: N<'t>, line: Option<&[N<'t>]>) -> usize {
+    let own = |node: &N<'t>| usize::from(kind(*node) == NodeKind::Code) + code_spans(*node);
+    line.map_or_else(|| code_spans(e), |line| line.iter().map(own).sum())
 }
 
 /// C2-W-088: a block that directly holds inline content, the unit of a kind round.

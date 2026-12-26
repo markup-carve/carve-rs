@@ -258,7 +258,8 @@ impl JsonFacts {
             NodeKind::Footnote
             | NodeKind::ListItem
             | NodeKind::DefinitionDescription
-            | NodeKind::DefinitionTerm => {
+            | NodeKind::DefinitionTerm
+            | NodeKind::Heading => {
                 self.empty_bodies = self.empty_bodies || empty_bodies::is_blank_body(node);
             }
             NodeKind::BlockExtension | NodeKind::InlineExtension => {

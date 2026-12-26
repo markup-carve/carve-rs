@@ -25,6 +25,7 @@ mod cell_spaces;
 mod closer_chain;
 mod compare;
 mod escape;
+mod line_ends;
 mod list_key;
 mod literal;
 mod match_chars;
@@ -87,8 +88,8 @@ use respell::{
     respell, scan_lone_brackets, texts_below, written_texts_below,
 };
 use resync::{
-    compare_inlines, repair_comment_closer, resync, resync_next_line, resync_repeated_line,
-    set_anchor, step_over_lost_text, written_newlines,
+    compare_inlines, drop_lost_content, repair_comment_closer, resync, resync_next_line,
+    resync_repeated_line, set_anchor, step_over_lost_text, written_newlines,
 };
 pub use unheld::{compare_blocks, escape_openers};
 use unheld::{

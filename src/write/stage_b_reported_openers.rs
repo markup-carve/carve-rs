@@ -42,7 +42,7 @@ impl<'t> StageB<'_, 't, '_> {
 
     /// C2-W-088: whether the group reads back once the closers that the escaped openers left open are escaped too.
     fn escapes_exposed_backticks(&mut self, check: &Check<'t>) -> bool {
-        if check.escapes.is_empty() || !check.escapes.iter().all(is_backtick) {
+        if !check.asks_only_backticks() {
             return false;
         }
         for &(node, at) in &check.escapes {
@@ -53,6 +53,13 @@ impl<'t> StageB<'_, 't, '_> {
             self.compare();
             self.round.equal
         }
+    }
+}
+
+impl Check<'_> {
+    /// Whether the escapes that are missing all stand before backticks.
+    pub(super) fn asks_only_backticks(&self) -> bool {
+        !self.escapes.is_empty() && self.escapes.iter().all(is_backtick)
     }
 }
 

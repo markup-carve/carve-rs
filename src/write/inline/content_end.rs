@@ -2,7 +2,8 @@
 
 use super::{
     Arr, BARE_BREAKS, CLASS_BREAKS, N, NodeKind, V, Writer, children, empty_wrapper,
-    ends_with_fold, fallback, invisible_text, is_behind_comment, kind, trim_end, write_inlines,
+    ends_with_fold, fallback, invisible_text, is_behind_comment, kind, text, text_suffix, trim_end,
+    write_inlines,
 };
 use crate::write::note_pairs::writes_fallback;
 
@@ -87,6 +88,13 @@ pub(in crate::write) fn without_end_breaks<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V
     nodes.get(..kept.map_or(0, |at| at + 1)).unwrap_or(nodes)
 }
 
+/// Whether `node` is a text of blanks alone, which reads back at no edge of a line.
+pub(in crate::write) fn is_blank_text(node: V<'_>) -> bool {
+    kind(node) == NodeKind::Text
+        && !text_suffix(node)
+        && text(node).trim_matches([' ', '\t']).is_empty()
+}
+
 /// `nodes` without the soft breaks and the empty texts at both ends.
 pub(in crate::write) fn without_breaks_around<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V<'v>] {
     let nodes = without_end_breaks(nodes);
@@ -116,9 +124,19 @@ pub(in crate::write) fn writes_no_content(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Text => invisible_text(node),
         NodeKind::SoftBreak => true,
-        NodeKind::SmallCaps => is_blank_content(children(node)),
-        NodeKind::InlineExtension => writes_fallback(node) && is_blank_content(fallback(node)),
+        NodeKind::SmallCaps | NodeKind::InlineExtension => {
+            bare_content(node).is_some_and(is_blank_content)
+        }
         _ => empty_wrapper(node),
+    }
+}
+
+/// The nodes that `node` writes without a mark of its own.
+pub(in crate::write) fn bare_content(node: V<'_>) -> Option<Arr<'_>> {
+    match kind(node) {
+        NodeKind::SmallCaps => Some(children(node)),
+        NodeKind::InlineExtension if writes_fallback(node) => Some(fallback(node)),
+        _ => None,
     }
 }
 
