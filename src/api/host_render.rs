@@ -20,7 +20,11 @@ pub(super) fn re_resolve_claimed(tree: &mut Tree, opts: &RenderOptions) -> Resul
     let _ = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
     doc.stages = stages;
     let top = tree.top.take();
+    let claimed = doc.extensions.is_some();
     *tree = Tree::from_owned(doc.owned_in(&arena), top)?;
+    if claimed {
+        tree.resolved_with(opts.heading_ids);
+    }
     Ok(())
 }
 

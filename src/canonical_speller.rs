@@ -15,6 +15,7 @@ impl CanonicalSpeller for Standard {
         let doc =
             serde_json::json!({"type": "document", "astVersion": "3.0", "children": children});
         let (source, entries) = crate::write::write_value(&doc, &crate::write::Settings::default());
+        let source = crate::write::without_live_text(crate::view::V::Json(&doc), source, &entries);
         let losses = entries
             .into_iter()
             .filter_map(|entry| {

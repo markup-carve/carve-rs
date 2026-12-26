@@ -360,7 +360,7 @@ use crate::Arena;
 use crate::ast::{Document, Node};
 use crate::snippet::origin::{self, Kept, Origin};
 
-fn take<'a>(n: &mut Node<'a>, arena: &'a Arena) -> Node<'a> {
+pub(crate) fn take<'a>(n: &mut Node<'a>, arena: &'a Arena) -> Node<'a> {
     std::mem::replace(
         n,
         Node::SoftBreak(arena.alloc(crate::ast::SoftBreak::default())),

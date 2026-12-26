@@ -237,6 +237,7 @@ impl Carve {
         let text = input.text();
         let src = (valid && !opts.normalize).then_some(text.as_ref());
         let (output, mut written) = crate::write::format_tree(&doc, src, &settings);
+        let output = crate::write::without_live_text(crate::view::V::Json(&doc), output, &written);
         if !valid && let Input::Bytes(bytes) = input {
             crate::write::format_fields::locate(crate::view::V::Json(&doc), bytes, &mut written);
         }
@@ -317,6 +318,7 @@ fn format_arena(
     let doc = crate::view::V::Doc(arena.alloc(doc));
     let src = (!opts.normalize).then_some(text.as_ref());
     let (output, written) = crate::write::format_view(doc, &pool, src, settings);
+    let output = crate::write::without_live_text(doc, output, &written);
     let (mut diagnostics, _) = record::cap_includes(&found);
     diagnostics.extend(claims);
     input.remap(&mut diagnostics);

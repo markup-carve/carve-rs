@@ -59,6 +59,7 @@ mod hidden_losses;
 mod host_claims;
 pub(crate) mod independent_losses;
 mod json_facts;
+mod live_text;
 mod located;
 mod lost;
 mod read_form;
@@ -89,6 +90,7 @@ use groups::{group_end, group_source, reset_lines, write_document};
 use joined_losses::append_new_losses;
 pub(crate) use json_facts::JsonFacts;
 use json_facts::replace_attribute_lines;
+pub(crate) use live_text::without_live_text;
 pub(crate) use located::in_document_order;
 use located::{located, loss_entry};
 #[cfg(test)]
