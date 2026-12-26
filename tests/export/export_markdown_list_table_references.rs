@@ -310,12 +310,21 @@ fn a_heading_that_the_parse_reached_stays_without_an_id() {
 
 #[test]
 fn an_unknown_version_of_the_extension_keeps_its_caption_out() {
-    let source = "::: list-table \"C[^a]\"\n- - x\n:::\n\nb[^b]\n\n[^a]: one\n\n[^b]: two\n";
-    let tree = edited(source, &ParseOptions::default(), |json| {
-        json["children"][0]["version"] = "2".into();
-        json["extensions"][0]["version"] = "2".into();
+    let source = "::: list-table \"C [k][ref] n[^a]\"\n- - x\n:::\n\nb[^b]\n\n[^a]: one\n\n[^b]: two\n\n[ref]: /def\n";
+    let [with, without] = [false, true].map(|remove| {
+        let tree = edited(source, &ParseOptions::default(), |json| {
+            json["children"][0]["version"] = "2".into();
+            json["extensions"][0]["version"] = "2".into();
+            if remove {
+                json["children"][0]["slots"]["caption"] = Value::Array(Vec::new());
+            }
+        });
+        let options = ExportOptions::default();
+        [
+            export::to_markdown(&tree, &options).unwrap().output,
+            export::to_plain_text(&tree, &options).unwrap().output,
+        ]
     });
-    let written = export::to_plain_text(&tree, &ExportOptions::default()).unwrap();
-    assert!(!written.output.contains("one"), "{}", written.output);
-    assert!(written.output.contains("two"), "{}", written.output);
+    assert!(with[0].contains("[ref]: /def"), "{}", with[0]);
+    assert_eq!(with, without);
 }
