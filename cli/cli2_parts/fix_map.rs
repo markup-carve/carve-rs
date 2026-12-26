@@ -1,0 +1,84 @@
+//! Where an offset of a source stands after the edits of a fix pass.
+use std::ops::Range;
+
+/// A replaced range and the byte length of its new text.
+pub(super) type Span = (usize, usize, usize);
+
+/// The edits of one pass, none of which meets another.
+pub(super) struct EditMap {
+    spans: Vec<Span>,
+    /// The offset an edit ends at, before and after.
+    ends: Vec<(usize, usize)>,
+}
+
+impl EditMap {
+    pub(super) fn new(mut spans: Vec<Span>) -> Self {
+        spans.sort_by_key(|(start, end, _)| (*start, *end));
+        let (mut at, mut moved) = (0, 0);
+        let mut ends = Vec::with_capacity(spans.len());
+        for (start, end, length) in &spans {
+            moved += start.saturating_sub(at) + length;
+            at = *end;
+            ends.push((at, moved));
+        }
+        Self { spans, ends }
+    }
+
+    fn shifted(&self, edits: usize, offset: usize) -> usize {
+        let (end, moved) = edits
+            .checked_sub(1)
+            .and_then(|last| self.ends.get(last))
+            .copied()
+            .unwrap_or_default();
+        moved + offset.saturating_sub(end)
+    }
+
+    /// The offset before anything inserted at it.
+    pub(super) fn before(&self, offset: usize) -> usize {
+        let edits = self
+            .spans
+            .partition_point(|(start, end, _)| *start < offset && *end <= offset);
+        self.shifted(edits, offset)
+    }
+
+    /// The offset after anything inserted at it.
+    pub(super) fn after(&self, offset: usize) -> usize {
+        let edits = self.spans.partition_point(|(_, end, _)| *end <= offset);
+        self.shifted(edits, offset)
+    }
+
+    /// The offset lies within a replaced text, so it has no place of its own afterwards.
+    pub(super) fn replaces(&self, offset: usize) -> bool {
+        let edits = self.spans.partition_point(|(start, _, _)| *start < offset);
+        edits
+            .checked_sub(1)
+            .and_then(|last| self.spans.get(last))
+            .is_some_and(|(_, end, _)| *end > offset)
+    }
+
+    /// The region afterwards, or `None` where an edit replaced text around one of its ends.
+    pub(super) fn region(&self, region: &Range<usize>) -> Option<Range<usize>> {
+        (!self.replaces(region.start) && !self.replaces(region.end))
+            .then(|| self.before(region.start)..self.before(region.end))
+    }
+}
+
+/// The parts of a replacement around the text that it keeps between its delimiters.
+pub(super) fn spans_of(start: usize, old: &str, new: &str) -> Vec<Span> {
+    let end = start + old.len();
+    let content = old
+        .len()
+        .checked_sub(1)
+        .and_then(|last| old.get(1..last))
+        .filter(|content| !content.is_empty());
+    if let Some(content) = content
+        && let Some(margin) = new.len().checked_sub(content.len())
+        && new.get(margin / 2..margin / 2 + content.len()) == Some(content)
+    {
+        return vec![
+            (start, start + 1, margin / 2),
+            (end - 1, end, margin - margin / 2),
+        ];
+    }
+    vec![(start, end, new.len())]
+}

@@ -18,7 +18,7 @@ mod data_model;
 mod fix_heading_ids;
 #[cfg(any(test, carve_internal, feature = "fs"))]
 #[doc(hidden)]
-pub use fix_heading_ids::apply as fix_heading_ids;
+pub use fix_heading_ids::{apply as fix_heading_ids, decoded as decoded_fragment};
 pub(crate) mod data_rules;
 mod data_runtime;
 mod includes;
