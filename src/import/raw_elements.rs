@@ -5,10 +5,11 @@
 
 use super::MAX_FOREIGN_DEPTH;
 use super::open_stack::{Traced, is_table_part};
+use super::parse::tokenizer_opts;
 use super::wide_tags::{Joiner, WideTag, next_tag};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
-    BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
+    BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer,
 };
 use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts, create_element};
 use html5ever::{Attribute, LocalName, QualName, TokenizerResult, local_name, ns};
@@ -36,7 +37,7 @@ pub(crate) struct RawElement {
 
 /// The elements of an HTML fragment that have attributes, without the content of a template.
 pub(crate) fn raw_elements(html: &str) -> Vec<RawElement> {
-    let tokenizer = Tokenizer::new(Reader::default(), TokenizerOpts::default());
+    let tokenizer = Tokenizer::new(Reader::default(), tokenizer_opts());
     if html.len() > SMALL {
         feed_tags(html, &tokenizer);
     } else {
@@ -49,18 +50,12 @@ pub(crate) fn raw_elements(html: &str) -> Vec<RawElement> {
     found
 }
 
-/// Whether the tokenizer goes on. It ends at a `<meta>` that names an encoding.
-fn feed(tokenizer: &Tokenizer<Reader>, chunk: StrTendril) -> bool {
+fn feed(tokenizer: &Tokenizer<Reader>, chunk: StrTendril) {
     let reader = &tokenizer.sink;
     reader.all_read.set(false);
     reader.input.push_back(chunk);
-    loop {
-        match tokenizer.feed(&reader.input) {
-            TokenizerResult::Script(_) => {}
-            TokenizerResult::Done => return true,
-            TokenizerResult::EncodingIndicator(_) => return false,
-        }
-    }
+    // It also stops behind a script and behind a `<meta>` that names an encoding.
+    while !matches!(tokenizer.feed(&reader.input), TokenizerResult::Done) {}
 }
 
 /// Feeds one chunk per `<`, to find the tags with many attributes.
@@ -87,9 +82,7 @@ fn feed_tags(html: &str, tokenizer: &Tokenizer<Reader>) {
         }
         let next = next_tag(rest, end);
         let chunk = StrTendril::from_slice(rest.get(from..next).unwrap_or(""));
-        if !feed(tokenizer, chunk) {
-            return;
-        }
+        feed(tokenizer, chunk);
         at += next;
     }
 }
@@ -331,11 +324,11 @@ mod tests {
     }
 
     #[test]
-    fn a_named_encoding_ends_the_elements() {
+    fn the_elements_behind_a_named_encoding_count() {
         for text in ["", &"text ".repeat(50)] {
             let html = format!("<i id=a>{text}<meta charset=utf-8><b id=b>");
-            assert_eq!(names(&html).first(), Some(&("i".to_owned(), 1)));
-            assert!(names(&html).iter().all(|(name, _)| name != "b"), "{html}");
+            let expected = ["i", "meta", "b"].map(|name| (name.to_owned(), 1));
+            assert_eq!(names(&html), expected, "{html}");
         }
     }
 

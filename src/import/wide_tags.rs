@@ -51,7 +51,7 @@ impl WideTag {
                 None => at,
                 Some(b'>') => at + 1,
                 Some(_) => {
-                    // The tokenizer drops a U+FEFF at the start of a chunk.
+                    // With `discard_bom`, the tokenizer drops a U+FEFF at the start of a chunk.
                     if attributes >= PART && !source.get(at..).unwrap_or("").starts_with('\u{feff}')
                     {
                         wide.has_error |= bytes

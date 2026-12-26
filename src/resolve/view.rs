@@ -4,9 +4,10 @@
 //! fallback otherwise. Outside a host render no renderer is known, so every
 //! extension node takes its fallback, as `parse` does.
 
-use crate::ast::{ExtensionSlot, Node};
+use crate::ast::{BlockExtension, ExtensionSlot, Node};
 use crate::hash::AddrSet;
-use std::cell::RefCell;
+use crate::options::Profile;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The `(name, version)` pairs with a renderer in the channel of a render,
@@ -48,6 +49,46 @@ pub(crate) struct Scope {
 thread_local! {
     static RENDERERS: RefCell<Option<Rc<Renderers>>> = const { RefCell::new(None) };
     static SCOPE: RefCell<Option<Rc<Scope>>> = const { RefCell::new(None) };
+    static REFUSES_BLOCKS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Resolution visits the view that `profile` writes, until the guard drops: the profile may write every block
+/// extension in its degraded form (C2-H-165).
+pub(crate) fn profile_scope(profile: Profile) -> crate::scoped::RestoreCell<bool> {
+    let refuses = !crate::html::profile::admits(profile, "block_extension", true);
+    crate::scoped::set(&REFUSES_BLOCKS, refuses)
+}
+
+pub(crate) const LIST_TABLE: &str = "carve.listTable";
+
+pub(crate) fn is_claimed_list_table(x: &BlockExtension<'_>) -> bool {
+    x.name == LIST_TABLE && x.version == "1"
+}
+
+pub(crate) fn slot<'r, 'a>(x: &'r BlockExtension<'a>, name: &str) -> &'r [Node<'a>] {
+    let slots = x.slots.as_deref().unwrap_or_default();
+    slots
+        .iter()
+        .find(|slot| slot.name == name)
+        .map_or(&[], |slot| &*slot.nodes)
+}
+
+/// The caption of a list table that the extension claimed, which its fallback does not hold.
+pub(crate) fn list_table_caption<'r, 'a>(x: &'r BlockExtension<'a>) -> &'r [Node<'a>] {
+    if is_claimed_list_table(x) {
+        slot(x, "caption")
+    } else {
+        &[]
+    }
+}
+
+/// The caption that the degraded form of `x` writes in front of its fallback, so resolution visits both.
+pub(super) fn degraded_caption<'r, 'a>(x: &'r BlockExtension<'a>) -> &'r [Node<'a>] {
+    if REFUSES_BLOCKS.get() {
+        list_table_caption(x)
+    } else {
+        &[]
+    }
 }
 
 /// Runs `f` with `renderers` as the renderers of the render.
