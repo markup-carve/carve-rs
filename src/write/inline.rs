@@ -700,8 +700,8 @@ pub(super) mod collapsed;
 mod content_end;
 mod edges;
 pub(super) use edges::{
-    empty_wrapper, holds_nothing, invisible_text, placed_form, source_form, text_suffix,
-    writes_nothing,
+    empty_wrapper, fallback, holds_nothing, invisible_text, lose_extensions_below, lose_left_out,
+    placed_form, source_form, text_suffix, writes_nothing,
 };
 mod image;
 mod line_comment;
@@ -712,7 +712,7 @@ pub(super) use collapsed::{CollapsedCandidates, CollapsedForms};
 use collapsed::{collapsed_alt, collapsed_content, is_label_space};
 pub(super) use content_end::{
     is_blank_content, line_nodes, without_breaks_around, without_end_breaks, write_content,
-    write_title,
+    write_title, writes_no_content,
 };
 use line_comment::{
     cell_comment, ends_with_fold, is_behind_comment, open_line_comment, placed_break,
@@ -1390,7 +1390,7 @@ fn own_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) -
     };
     let c = children(node);
     if holds_nothing(node) {
-        lose(w, node, None);
+        lose_left_out(w, node);
         return true;
     }
     out.push(ch::LBRACE);
@@ -1419,7 +1419,7 @@ fn paired_into<'t>(
 ) -> bool {
     let c = children(node);
     if holds_nothing(node) {
-        lose(w, node, None);
+        lose_left_out(w, node);
         return true;
     }
     let start = out.len();
@@ -1856,7 +1856,7 @@ fn without_empty_pairs<'n, 't>(
     let mut written = Vec::with_capacity(nodes.len());
     for &node in nodes {
         if holds_nothing(node) && !wraps_at(w, node, flags) {
-            lose(w, node, None);
+            lose_left_out(w, node);
             if let Some(edges) = &mut w.boundaries {
                 edges.record_left_out(node);
             }

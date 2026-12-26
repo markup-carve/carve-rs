@@ -3,6 +3,7 @@
 
 use super::cell_rows::{CellRows, ends_in_backslash};
 use super::claim_lines::class_breaks;
+use super::code_value::join_blank_lines;
 use super::flatten::holds_break;
 use super::hard_break_div::uses_hard_break_opener;
 use super::independent_losses::node_key;
@@ -502,10 +503,12 @@ impl<'t> Scan<'t> {
                 continue;
             };
             let is_break = super::node::is_break(Some(node));
-            if is_break || (kind(node) == NodeKind::Text && text(node).contains('\n')) {
-                for pair in around.iter_mut().rev().map_while(Option::take) {
-                    lose(w, pair, None);
-                    self.lost_nodes.insert(id(pair));
+            let is_span = is_broken_span(node);
+            if is_break || is_span || (kind(node) == NodeKind::Text && text(node).contains('\n')) {
+                let pairs = around.iter_mut().rev().map_while(Option::take);
+                for lost in pairs.chain(is_span.then_some(node)) {
+                    lose(w, lost, None);
+                    self.lost_nodes.insert(id(lost));
                 }
             }
             if is_break {
@@ -745,8 +748,20 @@ pub(super) fn keeps_backslash_behind(before: Option<V<'_>>) -> bool {
     })
 }
 
+/// Whether `node` is written as one span with a line feed in it. CC-8310: math is reported alone.
+fn is_broken_span(node: V<'_>) -> bool {
+    match kind(node) {
+        NodeKind::Code => join_blank_lines(text(node)).contains('\n'),
+        NodeKind::Comment => s(node, "form") == Some("braced") && text(node).contains('\n'),
+        NodeKind::LiteralInline | NodeKind::RawInline | NodeKind::CriticComment => {
+            text(node).contains('\n')
+        }
+        _ => false,
+    }
+}
+
 /// Whether the source of the inline `node` has marks of its own around its content.
-fn is_marked(node: V<'_>) -> bool {
+pub(super) fn is_marked(node: V<'_>) -> bool {
     !matches!(
         kind(node),
         NodeKind::Text

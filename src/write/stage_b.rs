@@ -8,8 +8,9 @@ use super::{
     group_end, group_source, reads_as, refuse_repair, reset_lines,
 };
 use crate::ast::NodeKind;
-use crate::view::Arr;
+use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
+use crate::write::inline;
 use crate::write::node::kind;
 use plain::Outcome;
 use std::collections::{HashMap, HashSet};
@@ -593,6 +594,24 @@ fn written_fallbacks(w: &Writer<'_>, before: usize) -> HashSet<usize> {
         .collect()
 }
 
+/// C2-W-117: whether the marks of `node` are left out because nothing in them is written, which no loss below it names.
+fn has_empty_marks(node: V<'_>) -> bool {
+    match kind(node) {
+        NodeKind::Heading | NodeKind::DefinitionTerm => inline::is_blank_content(children(node)),
+        _ => inline::holds_nothing(node),
+    }
+}
+
+/// Whether the loss of `node` is no loss of what it holds: C2-A-175 wrappers, a snippet without a value (C2-B-236), an
+/// extension that is written as its fallback, and what is left out or not read.
+fn loses_own_structure(w: &Writer<'_>, node: V<'_>) -> bool {
+    super::check::has_no_spelling(w, node)
+        || super::snippet_lines::is_unwritten(node)
+        || has_empty_marks(node)
+        || super::note_pairs::writes_fallback(node)
+        || w.read_forms.unread.contains(&id(node))
+}
+
 fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
     if w.sp.losses.len() == before {
         return;
@@ -622,14 +641,10 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
                 .iter()
                 .any(|child| within.get(&id(child)) == Some(&true));
         });
-        // C2-A-175 wrappers and a snippet without a value (C2-B-236) lose their own structure independently of their
-        // children.
         if lost.contains(&id(node))
             && below
             && !fallbacks.contains(&id(node))
-            && !super::check::has_no_spelling(w, node)
-            && !super::snippet_lines::is_unwritten(node)
-            && !w.read_forms.unread.contains(&id(node))
+            && !loses_own_structure(w, node)
         {
             drop.insert(id(node));
         }

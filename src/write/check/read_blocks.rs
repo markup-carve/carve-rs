@@ -2,8 +2,8 @@
 //! behind them are still compared.
 
 use super::super::attrs::plain_block;
-use super::super::inline::is_blank_content;
-use super::super::node::{N, children, id};
+use super::super::inline::{is_blank_content, writes_no_content};
+use super::super::node::{N, children, id, list};
 use super::super::read_form::{ReadBlock, form};
 use super::super::state::Writer;
 use super::compare::{compare_block, compare_leaf_content, missing_block};
@@ -54,14 +54,29 @@ pub(super) fn compare<'t>(
     true
 }
 
-/// Whether the writer left `node` out: a paragraph without children, or a heading or term whose marker alone is text.
+/// Whether the writer left `node` out: a paragraph without children, or that holds only nodes that are left out, or a
+/// heading or term whose marker alone is text.
 fn is_left_out(w: &Writer<'_>, node: V<'_>) -> bool {
+    if kind(node) == NodeKind::Paragraph && holds_only_left_out(w, children(node)) {
+        return plain_block(node).is_empty();
+    }
     let is_blank = match kind(node) {
         NodeKind::Heading | NodeKind::DefinitionTerm => is_blank_content(children(node)),
         NodeKind::Paragraph => children(node).is_empty(),
         _ => false,
     };
     is_blank && w.is_lost(node)
+}
+
+/// Whether `nodes` hold a node that is left out, and nothing that is written.
+fn holds_only_left_out(w: &Writer<'_>, nodes: Arr<'_>) -> bool {
+    let is_break = |node| matches!(kind(node), NodeKind::Text | NodeKind::SoftBreak);
+    // A lost extension is written as its fallback, also one with a source.
+    let is_blank = |node| match list(node, "fallback") {
+        Some(own) if w.is_lost(node) => is_blank_content(own),
+        _ => writes_no_content(node),
+    };
+    nodes.iter().any(|node| !is_break(node)) && nodes.iter().all(is_blank)
 }
 
 /// Reports `node` where the parse holds no block for it. False where it holds one.

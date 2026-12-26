@@ -1,5 +1,6 @@
 //! Pairs of delimiters whose content writes nothing.
 
+use super::unwritten_wrapper;
 use crate::ast::owned::{Children, Node};
 
 /// `inline::edges::holds_nothing` on the owned tree.
@@ -8,9 +9,11 @@ pub(super) fn is_empty_pair(node: &Node) -> bool {
 }
 
 fn writes_nothing(node: &Node) -> bool {
+    if let Some((_, content)) = unwritten_wrapper(node) {
+        return content.iter().all(writes_nothing);
+    }
     match node {
         Node::Text(text) => text.value.is_empty(),
-        Node::SmallCaps(caps) => caps.children.iter().all(writes_nothing),
         _ => is_empty_pair(node),
     }
 }

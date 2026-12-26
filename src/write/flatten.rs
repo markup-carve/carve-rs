@@ -4,11 +4,14 @@
 
 use super::boundaries::MarkPart;
 use super::captions::Part;
-use super::inline::{holds_nothing, is_inline_node, is_line_comment};
+use super::inline::{
+    fallback, holds_nothing, is_inline_node, is_line_comment, lose_extensions_below,
+};
 use super::node::{
     N, attrs, caption, children, for_each_slot, has, id, is_break, is_inline_parent, list, s, text,
     title,
 };
+use super::note_pairs::writes_fallback;
 use super::state::{Writer, lose};
 use super::{Pool, facts};
 use crate::ast::NodeKind;
@@ -106,6 +109,7 @@ pub(super) fn is_blank(node: V<'_>) -> bool {
         NodeKind::Text => attrs(node).is_none() && is_blank_text(text(node)),
         NodeKind::SoftBreak => attrs(node).is_none(),
         NodeKind::SmallCaps => children(node).iter().all(is_blank),
+        NodeKind::InlineExtension => writes_fallback(node) && fallback(node).iter().all(is_blank),
         _ => holds_nothing(node),
     }
 }
@@ -690,6 +694,10 @@ impl<'t> Flat<'t> {
     fn report(&self, w: &mut Writer<'t>, doc: N<'t>) {
         for &(node, field) in &self.lost {
             lose(w, node, field);
+            let is_extension = kind(node) == NodeKind::InlineExtension && writes_fallback(node);
+            if field.is_none() && is_inline_node(kind(node)) && is_blank(node) {
+                lose_extensions_below(w, node, is_extension);
+            }
         }
         lose_line_feeds(w, doc, &self.line_feeds);
     }
