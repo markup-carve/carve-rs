@@ -337,7 +337,7 @@ pub(super) fn missing_content<'t>(
         });
         let other = at.map(|at| left.remove(at));
         for &source in &item.from {
-            losses.extend(missing_inside(forms, source, other, named));
+            losses.extend(missing_inside(forms, source, item.node, other, named));
         }
     }
     losses
@@ -362,11 +362,12 @@ fn key_of(item: &Item<'_>) -> String {
 fn missing_inside<'t>(
     forms: &mut CellForms<'t>,
     node: V<'t>,
+    form: V<'t>,
     other: Option<V<'t>>,
     named: &Named,
 ) -> Vec<NodeLoss<'t>> {
     let whole = vec![NodeLoss { node, field: None }];
-    let Some(other) = other else {
+    let Some(other) = other.filter(|other| has_own_fields(node, form, *other, named)) else {
         return whole;
     };
     // The report of its field says what differs.
@@ -381,6 +382,21 @@ fn missing_inside<'t>(
     let (items, back) = (forms.inside(node), forms.inside(other));
     let inside = missing_content(forms, &items, &back, named);
     if inside.is_empty() { whole } else { inside }
+}
+
+/// Whether `other` has the fields of `form`, the form of `node`, beside its content and those that a report names.
+fn has_own_fields(node: V<'_>, form: V<'_>, other: V<'_>, named: &Named) -> bool {
+    let is_own = |name: &str| {
+        !matches!(name, "children" | "pos")
+            && !CONTENT_FIELDS.contains(&name)
+            && !named.loses_part_of(node, name)
+    };
+    let mut is_same = true;
+    form.each(&mut |name, value| {
+        is_same &= !is_own(name) || trees_equal(value, other.at(name));
+    });
+    other.each(&mut |name, _| is_same &= !is_own(name) || form.get(name).is_some());
+    is_same
 }
 
 fn missing_texts<'t>(item: &Item<'t>, texts: &str) -> Vec<NodeLoss<'t>> {
