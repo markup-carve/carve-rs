@@ -324,11 +324,11 @@ mod tests {
     }
 
     #[test]
-    fn a_named_encoding_ends_the_elements() {
+    fn the_elements_behind_a_named_encoding_count() {
         for text in ["", &"text ".repeat(50)] {
             let html = format!("<i id=a>{text}<meta charset=utf-8><b id=b>");
-            assert_eq!(names(&html).first(), Some(&("i".to_owned(), 1)));
-            assert!(names(&html).iter().all(|(name, _)| name != "b"), "{html}");
+            let expected = ["i", "meta", "b"].map(|name| (name.to_owned(), 1));
+            assert_eq!(names(&html), expected, "{html}");
         }
     }
 
