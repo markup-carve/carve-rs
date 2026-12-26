@@ -487,7 +487,7 @@ fn block_abbreviation_def<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
 
 fn block_link_reference_definition<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     let key = sv(node, "key").unwrap_or("");
-    if s.referenced.contains(key) {
+    if s.referenced.contains(key) || !super::profile::admits_block(s.x.profile, ty(node)) {
         return Ok(String::new());
     }
     let authored = strip_bidi(&s.clean(sv(node, "href").unwrap_or("")));

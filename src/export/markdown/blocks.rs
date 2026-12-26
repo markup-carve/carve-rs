@@ -94,11 +94,16 @@ pub(super) fn protect_lines(text: &str, reset_on_blank: bool) -> Vec<String> {
 }
 
 pub(super) fn paragraph_text(text: &str) -> String {
-    let terminal = text.strip_suffix('\n').and_then(|line| {
-        let count = line.len() - line.trim_end_matches('\\').len();
-        (count % 2 == 1).then(|| format!("{}<br>", line.strip_suffix('\\').unwrap_or(line)))
-    });
-    let text = terminal.as_deref().unwrap_or(text);
+    // Dropped lines at the end leave their line feeds.
+    let content = text.trim_end_matches('\n');
+    let terminal = (content.len() < text.len())
+        .then(|| {
+            let count = content.len() - content.trim_end_matches('\\').len();
+            (count % 2 == 1)
+                .then(|| format!("{}<br>", content.strip_suffix('\\').unwrap_or(content)))
+        })
+        .flatten();
+    let text = terminal.as_deref().unwrap_or(content);
     let lines = protect_lines(text, false);
     let last = lines.len().saturating_sub(1);
     lines
@@ -568,7 +573,7 @@ pub(super) fn carrier_markers(m: &State<'_, '_>, node: &Value) -> Option<Markers
 
 pub(super) fn link_definition<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     let key = sv(node, "key").unwrap_or("");
-    if m.referenced.contains(key) {
+    if m.referenced.contains(key) || !super::super::profile::admits_block(m.x.profile, ty(node)) {
         return String::new();
     }
     let allowed =

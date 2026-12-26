@@ -78,7 +78,9 @@ pub(in crate::write) fn with_read_line_ends<'n, 't>(
         if !ends(w, node) {
             read.push(node);
         } else if kind(node) == NodeKind::NonBreakingSpace {
-            read.push(w.stand_in(node, "line-end", UNSPELLED_SPACE));
+            let space = w.stand_in(node, "line-end", UNSPELLED_SPACE);
+            w.sources.read_ends.insert(id(space));
+            read.push(space);
         }
     }
     read.into()
