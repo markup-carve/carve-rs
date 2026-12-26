@@ -89,7 +89,7 @@ fn a_line_behind_blank_lines_or_breaks_stays_text() -> Result<(), Error> {
 fn a_comment_between_the_entries_keeps_its_value() -> Result<(), Error> {
     let entries = [comment("line", "c"), term(""), described("*b*")];
     let lost = [LIST, (FIELD, "/0/0/value"), (NODE, "/0/1")];
-    check(&[list(&entries)], "%% c\n:: %%\n: *b*\n", &lost)?;
+    check(&[list(&entries)], "%% c\n:: %%\n: \\*b*\n", &lost)?;
     check(&[list(&entries[..2])], "%% c\n:: %%\n", &lost)
 }
 
