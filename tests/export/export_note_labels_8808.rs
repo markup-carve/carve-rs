@@ -3,7 +3,7 @@
 use carve::api::{self, Carve, extensions};
 use carve::export::{self, ExportOptions, Target};
 use carve::include::{Cause, Includes, Request};
-use carve::options::RenderOptions;
+use carve::options::{Profile, RenderOptions};
 use std::sync::Arc;
 
 const FILES: [(&str, &str); 7] = [
@@ -162,4 +162,16 @@ fn plain_text_and_the_terminal_write_the_same_labels() {
     let expected = "p[^1]\n\nb[1]\n\n[^1]: note B\n";
     let source = "p[^1]\n\n{{ b }}\n";
     assert_eq!(export(Target::Plain, source).output, expected);
+}
+
+#[test]
+fn a_profile_without_footnotes_writes_the_authored_key() {
+    for profile in [Profile::Comment, Profile::Minimal] {
+        let mut options = ExportOptions::default();
+        options.profile = profile;
+        let tree = tree("{{ b }}\n\na[^1]\n\n[^1]: note A\n");
+        let written = export::export_to(Target::Plain, &tree, &options).unwrap();
+        assert!(written.output.contains("a[^1]"), "{}", written.output);
+        assert!(!written.output.contains("1-2"), "{}", written.output);
+    }
 }

@@ -10,8 +10,13 @@ use crate::resolve::walk::visit_mut;
 use std::collections::{HashMap, HashSet};
 
 /// Labels the notes of a document that holds an expanded include, and numbers the captions in the rows of its list tables
-/// for the Markdown export. Returns whether it labeled; then a reference is one of a note only with a number.
-pub(super) fn apply<'a>(doc: &mut Document<'a>, markdown: bool, arena: &'a crate::Arena) -> bool {
+/// for the Markdown export. `notes` tells whether the profile admits a footnote. Returns whether it labeled; then a reference is one of a note only with a number.
+pub(super) fn apply<'a>(
+    doc: &mut Document<'a>,
+    markdown: bool,
+    notes: bool,
+    arena: &'a crate::Arena,
+) -> bool {
     let mut holds = Holds::default();
     holds.scan(doc.children);
     if markdown && holds.extension {
@@ -23,15 +28,15 @@ pub(super) fn apply<'a>(doc: &mut Document<'a>, markdown: bool, arena: &'a crate
             _ => true,
         });
     }
-    if holds.include {
+    let labeled = notes && holds.include;
+    if labeled {
         let labels = Collector::new(markdown).labels(doc);
         visit_mut(doc.children, true, |node| {
             let at = inner(node);
             match node {
                 Node::Footnote(x) => {
-                    if let Some(label) = labels.get(&at) {
-                        x.key = arena.str(label);
-                    }
+                    // The copy in the view of an extension that is not written is no note of its own.
+                    x.key = labels.get(&at).map_or("", |label| arena.str(label));
                 }
                 Node::FootnoteRef(x) => match labels.get(&at) {
                     Some(label) => {
@@ -45,7 +50,7 @@ pub(super) fn apply<'a>(doc: &mut Document<'a>, markdown: bool, arena: &'a crate
             true
         });
     }
-    holds.include
+    labeled
 }
 
 #[derive(Default)]

@@ -395,7 +395,8 @@ pub(crate) fn export_to_flat(
         glyphs.as_ref(),
         crate::options::RenderOptions::default(),
     );
-    let labeled = note_labels::apply(&mut doc, target == Target::Markdown, &arena);
+    let notes = profile::admits_inline(options.profile, "footnote_ref");
+    let labeled = note_labels::apply(&mut doc, target == Target::Markdown, notes, &arena);
     let mut value = crate::export_tree_value(&doc).map_err(|e| Error::Write {
         target: target.as_str().into(),
         message: e.to_string(),
