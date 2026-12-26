@@ -48,8 +48,18 @@ pub(super) fn is_blank_body(node: V<'_>) -> bool {
 
 /// The end of the line breaks that open `text`, or 0.
 fn opening_breaks(text: &str) -> usize {
-    let blank = text.len() - text.trim_start_matches([' ', '\t', '\n']).len();
-    (text.get(..blank).unwrap_or("").rfind('\n')).map_or(0, |at| at + 1)
+    let mut end = 0;
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start_matches([' ', '\t']);
+        // C2-B-010: a CR directly before a line feed is part of the line end.
+        let line = rest
+            .strip_prefix("\r\n")
+            .or_else(|| rest.strip_prefix('\n'));
+        let Some(behind) = line else { return end };
+        end = text.len() - behind.len();
+        rest = behind;
+    }
 }
 
 /// The first `count` blocks of `nodes`, which stand at the path `slot`.
@@ -200,10 +210,16 @@ impl EmptyBodies {
         }
     }
 
-    /// What stands before the first content of the item, description or footnote `node`: the bare blocks, also those in a section
-    /// or an extension that gives that content, and the line breaks that open it. None where the body is empty.
+    /// What stands before the first content of the item, description, footnote or heading `node`: the bare blocks, also
+    /// those in a section or an extension that gives that content, and the line breaks that open it. None where the body
+    /// is empty. A heading that opens a body has its own breaks.
     fn leads<'t>(&self, node: V<'t>, path: &str) -> (Vec<Lead<'t>>, Vec<BreakLead<'t>>) {
         let (mut leads, mut breaks) = (Vec::new(), Vec::new());
+        if kind(node) == NodeKind::Heading {
+            let slot = format!("{path}/children");
+            self.find_breaks(children(node), slot, false, &mut breaks);
+            return (leads, breaks);
+        }
         if !matches!(
             kind(node),
             NodeKind::ListItem | NodeKind::DefinitionDescription | NodeKind::Footnote
@@ -224,7 +240,7 @@ impl EmptyBodies {
             let (own, step) = match kind(first) {
                 NodeKind::Section => (children(first), "children"),
                 NodeKind::BlockExtension if self.drops_source(first, &path) => fallback(first),
-                NodeKind::Paragraph | NodeKind::Heading => {
+                NodeKind::Paragraph => {
                     self.find_breaks(
                         children(first),
                         format!("{path}/children"),

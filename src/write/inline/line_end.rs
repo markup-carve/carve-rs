@@ -1,6 +1,7 @@
 //! A no-break space and a CR at a line end, neither of which has a spelling there.
 
 use super::edges::{self, Ahead};
+use super::place;
 use super::{Arr, IN_CELL, N, NodeKind, V, Writer, id, kind, lose, text, writes_no_content};
 use crate::write::node::{attrs, descendants, is};
 use crate::write::state::lose_at;
@@ -55,6 +56,9 @@ pub(super) fn line_end_space(
 /// only the end of the cell ends its line.
 fn ends_line(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize, flags: u32) -> bool {
     let nodes = nodes.get(at..).unwrap_or_default();
+    if flags & IN_CELL == 0 && starts_with_line_end(w, nodes) {
+        return true;
+    }
     match edges::ahead(w, nodes) {
         Ahead::Node(node) if kind(node) != NodeKind::SoftBreak => false,
         Ahead::Node(_) if flags & IN_CELL != 0 => {
@@ -64,6 +68,46 @@ fn ends_line(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize, flags: u32) -> bool
         Ahead::Mark => false,
         Ahead::End => w.sources.line_ends_behind.list,
     }
+}
+
+/// Whether `nodes` write a line end before anything else but blanks and one CR, which belongs to that line end (C2-W-016,
+/// C2-W-022). It can stand in the value of a text.
+fn starts_with_line_end(w: &mut Writer<'_>, nodes: &[N<'_>]) -> bool {
+    let mut behind_cr = false;
+    let found = first_line_end(w, &mut nodes.iter().copied(), &mut behind_cr);
+    found.unwrap_or(behind_cr && w.sources.line_ends_behind.list)
+}
+
+/// [`starts_with_line_end`] of the nodes up to the first that tells, or None where they write only blanks and a CR.
+fn first_line_end(
+    w: &mut Writer<'_>,
+    nodes: &mut dyn Iterator<Item = V<'_>>,
+    behind_cr: &mut bool,
+) -> Option<bool> {
+    for node in nodes {
+        if let Some(content) = place::content(w, node) {
+            let found = first_line_end(w, &mut content.iter(), behind_cr);
+            if found.is_some() {
+                return found;
+            }
+            continue;
+        }
+        if edges::empty_wrapper(node) {
+            continue;
+        }
+        if kind(node) != NodeKind::Text {
+            return Some(*behind_cr && kind(node) == NodeKind::SoftBreak);
+        }
+        let mut rest = text(node).trim_start_matches([' ', '\t']);
+        if let Some(behind) = rest.strip_prefix('\r').filter(|_| !*behind_cr) {
+            *behind_cr = true;
+            rest = behind;
+        }
+        if !rest.is_empty() || attrs(node).is_some() {
+            return Some(rest.starts_with('\n'));
+        }
+    }
+    None
 }
 
 /// C2-A-175, C2-X-023: `nodes[at]` is about to be written. Where it is written as its content with no mark around it,
@@ -160,7 +204,9 @@ pub(in crate::write) fn report_line_ends(w: &mut Writer<'_>, group: Arr<'_>, rep
         if unread.is_none() && !w.sources.line_ends.contains(&id(node)) {
             continue;
         }
-        let field = (kind(node) == NodeKind::Text).then_some("value");
+        // An empty text is lost as a node.
+        let is_empty = unread == Some(None) && text(node).is_empty();
+        let field = (kind(node) == NodeKind::Text && !is_empty).then_some("value");
         if known.contains(&(id(node), None)) || known.contains(&(id(node), field.map(Into::into))) {
             continue;
         }

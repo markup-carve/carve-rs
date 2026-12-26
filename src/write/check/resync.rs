@@ -400,7 +400,7 @@ pub(super) fn compare_inlines<'t>(
 }
 
 /// C2-A-175: the lost node is reported already; what its content reads as is no loss of its own.
-fn drop_lost_content(w: &Writer<'_>, c: &mut Check<'_>, from: usize) {
+pub(super) fn drop_lost_content(w: &Writer<'_>, c: &mut Check<'_>, from: usize) {
     let mut added = c.losses.split_off(from.min(c.losses.len()));
     added.retain(|(node, _)| !w.lost_content.contains_key(&id(*node)));
     c.losses.append(&mut added);

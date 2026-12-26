@@ -1,13 +1,13 @@
 //! Matching read-back text and nodes against the written ones.
 
 use super::super::attrs::{BlockParts, brace_block};
-use super::super::inline::IN_CELL;
-use super::super::inline::{spelled_end, write_inlines};
+use super::super::inline::{IN_CELL, spelled_end, write_inlines};
 use super::super::node::{
     N, children, dash_width, for_each_slot, has, id, result_fields, s, same_type, span, text,
 };
 use super::super::stage_b::joined_head;
 use super::super::state::Writer;
+use super::line_ends::step_over_line_end;
 use super::{
     Check, Cursor, RepairProcedure, after_text_node, compare_inline, construct_start,
     differing_field, ended_early, escape_at, escape_opener, is_compared, is_escaped, mark,
@@ -55,19 +55,13 @@ pub(super) fn match_text<'t>(
     at: &mut Cursor,
     owner: N<'t>,
 ) -> bool {
+    if step_over_line_end(c, (e, es), as_, at, owner) {
+        return true;
+    }
     let Some(a) = as_.get(at.j) else {
         return parse_ends_in_text(w, c, es, at, owner);
     };
-    // A repair inside the preceding bracketed node can change the parse of
-    // this follower, including whether it appears to open a construct.
-    if at.vi == 0
-        && at.aj == 0
-        && at
-            .i
-            .checked_sub(1)
-            .and_then(|i| es.get(i))
-            .is_some_and(|prev| grammar::bracket_barrier(kind(*prev)) && repairs_inside(c, *prev))
-    {
+    if follows_repair(c, es, at) {
         return false;
     }
     if kind(a) != NodeKind::Text {
@@ -97,6 +91,15 @@ pub(super) fn match_text<'t>(
         at,
     );
     at.vi < text(e).len() || after_text_node(w, c, es, as_, at, owner, aligned)
+}
+
+/// Whether the bracketed node before `at` holds a repair, which can change the parse of this follower, including whether it
+/// appears to open a construct.
+fn follows_repair(c: &Check<'_>, es: &[N<'_>], at: &Cursor) -> bool {
+    at.vi == 0
+        && at.aj == 0
+        && (at.i.checked_sub(1).and_then(|i| es.get(i)))
+            .is_some_and(|prev| grammar::bracket_barrier(kind(*prev)) && repairs_inside(c, *prev))
 }
 
 /// A flattened wrapper can extend a text run, but it does not account

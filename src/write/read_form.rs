@@ -5,11 +5,15 @@
 use super::Pool;
 use super::attrs::plain_block;
 use super::blocks::heading_mark;
-use super::inline::{invisible_text, is_blank_content, is_line_comment, without_end_breaks};
+use super::inline::{
+    bare_content, invisible_text, is_blank_content, is_blank_text, is_line_comment,
+    without_end_breaks,
+};
 use super::node::{N, children, id, is_break};
 use super::state::{Writer, lose};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
+use crate::view::Arr;
 use crate::write::node::kind;
 use serde_json::json;
 use std::rc::Rc;
@@ -20,6 +24,8 @@ pub(super) enum ReadBlock<'t> {
     Whole(N<'t>),
     /// A paragraph or a term of these inlines. The node owns the first of them.
     Leaf(N<'t>, Vec<N<'t>>),
+    /// A paragraph or a heading of the tree that a blank line ends behind these inlines.
+    Start(N<'t>, Vec<N<'t>>),
     /// A description or a quote of these blocks.
     Container(N<'t>, Vec<Self>),
     /// The entries of the list that stay in one list.
@@ -143,17 +149,24 @@ fn keeps_entries(list: N<'_>) -> bool {
 }
 
 fn holds_blank_line(leaf: N<'_>) -> bool {
-    let visible = || (children(leaf).iter()).filter(|node| !invisible_text(*node));
+    let nodes = inlines(leaf);
+    let visible = || nodes.iter().filter(|node| !is_blank_text(**node));
     (visible().zip(visible().skip(1)))
-        .any(|(before, node)| kind(node) == NodeKind::SoftBreak && is_break(Some(before)))
+        .any(|(before, node)| kind(*node) == NodeKind::SoftBreak && is_break(Some(*before)))
 }
 
 /// Whether the first of `nodes` that writes anything is a soft break, so nothing stands before the line ending.
 fn starts_blank<'t>(nodes: impl IntoIterator<Item = N<'t>>) -> bool {
-    nodes
-        .into_iter()
-        .find(|node| !invisible_text(*node))
+    (nodes.into_iter().find_map(first_written))
         .is_some_and(|first| kind(first) == NodeKind::SoftBreak)
+}
+
+/// The first node that `node` writes anything of: itself, or a node of the content it writes without a mark of its own.
+fn first_written(node: N<'_>) -> Option<N<'_>> {
+    match bare_content(node) {
+        Some(content) => content.iter().find_map(first_written),
+        None => (!invisible_text(node)).then_some(node),
+    }
 }
 
 /// The count of the first `nodes` that write only blank lines, or 0 where nothing stands behind them.
@@ -163,9 +176,8 @@ pub(super) fn blank_lines(nodes: &[N<'_>]) -> usize {
 
 /// [`blank_lines`] where a node also writes nothing if `is_left_out` holds for it.
 pub(super) fn blank_lines_with(nodes: &[N<'_>], is_left_out: impl Fn(N<'_>) -> bool) -> usize {
-    let is_blank = |node: N<'_>| {
-        kind(node) == NodeKind::SoftBreak || invisible_text(node) || is_left_out(node)
-    };
+    let is_blank =
+        |node: N<'_>| kind(node) == NodeKind::SoftBreak || is_blank_text(node) || is_left_out(node);
     let Some(text) = nodes.iter().position(|node| !is_blank(*node)) else {
         return 0;
     };
@@ -197,12 +209,24 @@ fn is_unformed(entry: N<'_>) -> bool {
     })
 }
 
+/// The inlines of `leaf` as they are written: a node without a mark of its own gives its content.
 fn inlines(leaf: N<'_>) -> Vec<N<'_>> {
-    children(leaf).iter().collect()
+    let mut nodes = Vec::new();
+    add_written(children(leaf), &mut nodes);
+    nodes
+}
+
+fn add_written<'t>(content: Arr<'t>, nodes: &mut Vec<N<'t>>) {
+    for node in content {
+        match bare_content(node) {
+            Some(inner) => add_written(inner, nodes),
+            None => nodes.push(node),
+        }
+    }
 }
 
 /// The parts of `nodes` between its blank lines: a soft break behind a break is lost, and its line ending ends the block.
-fn blank_line_parts<'t>(nodes: &[N<'t>], lost: &mut Vec<N<'t>>) -> Vec<Vec<N<'t>>> {
+pub(super) fn blank_line_parts<'t>(nodes: &[N<'t>], lost: &mut Vec<N<'t>>) -> Vec<Vec<N<'t>>> {
     let mut parts = Vec::new();
     let mut part = Vec::new();
     let mut before = None;
@@ -215,7 +239,7 @@ fn blank_line_parts<'t>(nodes: &[N<'t>], lost: &mut Vec<N<'t>>) -> Vec<Vec<N<'t>
                 parts.push(std::mem::take(&mut part));
             }
         }
-        if !invisible_text(node) {
+        if !is_blank_text(node) {
             before = Some(node);
         }
     }
@@ -227,7 +251,7 @@ fn blank_line_parts<'t>(nodes: &[N<'t>], lost: &mut Vec<N<'t>>) -> Vec<Vec<N<'t>
 }
 
 /// The line comments at the start of `part`, which are blocks behind a blank line, and what stands behind them.
-fn leading_comments(mut part: Vec<N<'_>>) -> (Vec<ReadBlock<'_>>, Vec<N<'_>>) {
+pub(super) fn leading_comments(mut part: Vec<N<'_>>) -> (Vec<ReadBlock<'_>>, Vec<N<'_>>) {
     let mut comments = Vec::new();
     while let Some(at) = part.iter().position(|node| !invisible_text(*node)) {
         let Some(comment) = part.get(at).filter(|node| is_line_comment(**node)) else {
@@ -254,7 +278,7 @@ fn is_container(block: &ReadBlock<'_>) -> bool {
             NodeKind::List | NodeKind::BlockQuote | NodeKind::DefinitionList
         ),
         ReadBlock::List(..) | ReadBlock::Container(..) => true,
-        ReadBlock::Leaf(..) => false,
+        ReadBlock::Leaf(..) | ReadBlock::Start(..) => false,
     }
 }
 

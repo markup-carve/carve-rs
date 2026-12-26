@@ -683,8 +683,8 @@ use backslash::TrailingBackslash;
 pub(super) use collapsed::{CollapsedCandidates, CollapsedForms};
 use collapsed::{collapsed_alt, collapsed_content, is_label_space};
 pub(super) use content_end::{
-    is_blank_content, line_nodes, without_breaks_around, without_end_breaks, write_content,
-    write_title, writes_no_content,
+    bare_content, is_blank_content, is_blank_text, line_nodes, without_breaks_around,
+    without_end_breaks, write_content, write_title, writes_no_content,
 };
 use line_comment::{
     cell_comment, ends_with_fold, is_behind_comment, open_line_comment, placed_break,
@@ -1461,9 +1461,7 @@ fn write_part_into<'t>(
         return;
     }
     // C2-W-117, C2-W-124: two line endings make a blank line, so each soft break behind a break is lost.
-    if kind(node) == NodeKind::SoftBreak
-        && super::node::is_break(at.checked_sub(1).and_then(|i| nodes.get(i)).copied())
-    {
+    if kind(node) == NodeKind::SoftBreak && follows_break(nodes, at) {
         lose(w, node, None);
     }
     enter_unmarked(w, nodes, at, flags);
@@ -1480,6 +1478,25 @@ fn write_part_into<'t>(
         let kept = trim_end(out.get(start..).unwrap_or("")).len();
         out.truncate(start + kept);
     }
+}
+
+/// Whether `value` ends in a line feed, past the blanks that no line keeps.
+fn ends_line(value: &str) -> bool {
+    value.trim_end_matches([' ', '\t']).ends_with('\n')
+}
+
+/// Whether only texts of blanks, which the line does not keep (C2-W-151), stand between `nodes[at]` and a break before it.
+fn follows_break(nodes: &[N<'_>], at: usize) -> bool {
+    let before = nodes.get(..at).unwrap_or_default().iter().rev();
+    let mut before = before.skip_while(|node| content_end::is_blank_text(**node));
+    let Some(&before) = before.next() else {
+        return false;
+    };
+    let behind = nodes.get(at + 1..).unwrap_or_default();
+    super::node::is_break(Some(before))
+        || (kind(before) == NodeKind::Text
+            && ends_line(text(before))
+            && behind.iter().any(|node| !writes_no_content(*node)))
 }
 
 /// C2-W-069: a bare mark glued to the same mark before it makes one run, so the node is braced.

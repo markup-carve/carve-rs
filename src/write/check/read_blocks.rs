@@ -2,13 +2,15 @@
 //! behind them are still compared.
 
 use super::super::attrs::plain_block;
-use super::super::inline::{is_blank_content, writes_no_content};
-use super::super::node::{N, children, id, list};
-use super::super::read_form::{ReadBlock, form};
+use super::super::inline::{is_blank_content, without_end_breaks, writes_no_content};
+use super::super::node::{N, caption, children, id, list};
+use super::super::read_form::{ReadBlock, blank_line_parts, blank_lines, form, leading_comments};
 use super::super::state::Writer;
-use super::compare::{compare_block, compare_leaf_content, missing_block};
+use super::compare::{
+    compare_block, compare_block_lines, compare_leaf_content, missing_block, written_leaf,
+};
 use super::unheld::disappears_at_lf;
-use super::{Check, escape_line_start};
+use super::{Check, RepairProcedure, escape_line_start};
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
@@ -37,11 +39,18 @@ pub(super) fn compare<'t>(
             let read = form(w, e);
             c.text_only += usize::from(read.is_mixed());
             if let Some(read_blocks) = &read.blocks {
+                // C2-B-067, C2-W-124: no spelling keeps the list, so the group reads back where the texts of it do.
+                c.inline_context.lost_blanks |= c.procedure == RepairProcedure::StageB;
                 differs = true;
                 blocks.extend(read_blocks.iter().cloned());
                 stand_ins.extend(&read.stand_ins);
                 continue;
             }
+        }
+        if let Some(parts) = blank_line_blocks(w, c, e) {
+            differs = true;
+            blocks.extend(parts);
+            continue;
         }
         blocks.push(ReadBlock::Whole(e));
     }
@@ -52,6 +61,47 @@ pub(super) fn compare<'t>(
     compare_read(w, c, &blocks, as_);
     drop_stand_ins(c, &stand_ins, &asked);
     true
+}
+
+/// C2-W-088, C2-W-124: what a paragraph or a heading reads back as where blank lines split it: itself up to the first one,
+/// and a paragraph for each part behind. None where it reads back whole.
+fn blank_line_blocks<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+) -> Option<Vec<ReadBlock<'t>>> {
+    let is_leaf = matches!(kind(e), NodeKind::Paragraph | NodeKind::Heading);
+    if !is_leaf || c.procedure != RepairProcedure::StageB || caption(e).is_some() {
+        return None;
+    }
+    let nodes = written_leaf(w, e);
+    let mut lost = Vec::new();
+    // The blank lines before the first text split nothing.
+    let start = blank_lines(&nodes);
+    let mut parts = blank_line_parts(nodes.get(start..)?, &mut lost).into_iter();
+    let first: Vec<_> = nodes
+        .iter()
+        .take(start)
+        .copied()
+        .chain(parts.next()?)
+        .collect();
+    let mut blocks = vec![ReadBlock::Start(e, first)];
+    for (comments, part) in parts.map(leading_comments) {
+        blocks.extend(comments);
+        if !part.is_empty() {
+            blocks.push(ReadBlock::Leaf(e, part));
+        }
+    }
+    if blocks.len() == 1 {
+        return None;
+    }
+    c.unread.extend(lost.into_iter().map(|node| (node, None)));
+    let end = nodes.get(without_end_breaks(&nodes).len()..)?;
+    let breaks = end
+        .iter()
+        .filter(|node| kind(**node) == NodeKind::SoftBreak);
+    c.unread.extend(breaks.map(|node| (*node, None)));
+    Some(blocks)
 }
 
 /// Whether the writer left `node` out: a paragraph without children, or that holds only nodes that are left out, a
@@ -125,6 +175,7 @@ fn compare_read<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, blocks: &[ReadBlock<'
         let Some(a) = read.next() else { break };
         let is_aligned = match block {
             ReadBlock::Whole(e) => compare_block(w, c, *e, a),
+            ReadBlock::Start(e, lines) => compare_block_lines(w, c, (*e, Some(lines)), a),
             ReadBlock::Leaf(owner, nodes) => {
                 let is_leaf = matches!(kind(a), NodeKind::Paragraph | NodeKind::DefinitionTerm);
                 if is_leaf {

@@ -323,7 +323,9 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         let mut verified = self.compare();
         if self.round.equal {
             // CC-9233: a text of blanks alone leaves the lines as they would be without it.
-            if (verified.unread.iter()).any(|(node, _)| !losses::is_blank_text(*node)) {
+            if (verified.unread.iter())
+                .any(|(node, _)| kind(*node) == NodeKind::Text && !losses::is_blank_text(*node))
+            {
                 self.take_reported_openers(&verified, choices, original, losses);
             }
             return;

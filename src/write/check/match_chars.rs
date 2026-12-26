@@ -204,6 +204,12 @@ pub(super) fn match_characters<'t>(
         if value.get(at.vi + k) == other.get(at.aj + k) {
             continue;
         }
+        // C2-W-067, C2-W-088: a cell holds a space in place of the line feed of a text.
+        let is_cell = c.flags & IN_CELL != 0 && c.procedure == RepairProcedure::StageB;
+        if is_cell && (value.get(at.vi + k), other.get(at.aj + k)) == (Some(&b'\n'), Some(&b' ')) {
+            c.unread.push((e, Some(at.vi + k)));
+            continue;
+        }
         // C2-W-125: behind a content that ended early the parse holds the rest of that content as text, which opens nothing.
         if c.cut {
             return false;
