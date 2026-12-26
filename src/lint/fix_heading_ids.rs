@@ -6,8 +6,13 @@ use crate::write::node::for_each_slot;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// The start, the end and the length of the new text of each edit.
-pub type Spans = Vec<(usize, usize, usize)>;
+/// The edits of [`apply`].
+pub struct Applied {
+    /// How many headings they fix.
+    pub count: usize,
+    /// The start, the end and the length of the new text of each edit.
+    pub spans: Vec<(usize, usize, usize)>,
+}
 
 struct Edit {
     start: usize,
@@ -378,24 +383,14 @@ fn splice(source: &str, mut edits: Vec<Edit>) -> Option<String> {
     Some(output)
 }
 
-/// The source with the fix of each heading whose finding starts at an offset in `reported`, and their number. Without
+/// The source with the fix of each heading whose finding starts at an offset in `reported`, and the edits. Without
 /// `lint_settings` the mode of the ids is unknown, so a reference to an id that the default mode does not give stops them.
 #[must_use]
 pub fn apply(
     source: &str,
     lint_settings: Option<&LintOptions>,
     reported: &BTreeSet<usize>,
-) -> Option<(String, usize)> {
-    apply_with_spans(source, lint_settings, reported).map(|(output, count, _)| (output, count))
-}
-
-/// [`apply`] with the edits it made.
-#[must_use]
-pub fn apply_with_spans(
-    source: &str,
-    lint_settings: Option<&LintOptions>,
-    reported: &BTreeSet<usize>,
-) -> Option<(String, usize, Spans)> {
+) -> Option<(String, Applied)> {
     let defaults = LintOptions::default();
     let options = lint_settings.unwrap_or(&defaults);
     if options.heading_ids == HeadingIds::Off || reported.is_empty() {
@@ -457,5 +452,5 @@ pub fn apply_with_spans(
         .iter()
         .map(|edit| (edit.start, edit.end, edit.text.len()))
         .collect();
-    splice(source, edits).map(|output| (output, count, spans))
+    splice(source, edits).map(|output| (output, Applied { count, spans }))
 }

@@ -374,14 +374,13 @@ impl Fixer<'_> {
         }
         // The edits of a heading hold only together, so they wait for a pass without other edits.
         let headings = plan.headings.keys().copied().collect();
-        let (fixed, count, spans) =
-            crate::lint::fix_heading_ids_with_spans(source, Some(self.options), &headings)?;
-        add_count(&mut counts, HEADING_IDS, count);
+        let (fixed, applied) = crate::lint::fix_heading_ids(source, Some(self.options), &headings)?;
+        add_count(&mut counts, HEADING_IDS, applied.count);
         Some(Pass {
             source: fixed,
             applied: plan.headings.into_values().collect(),
             counts,
-            spans,
+            spans: applied.spans,
         })
     }
 
