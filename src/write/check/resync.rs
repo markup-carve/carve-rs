@@ -5,6 +5,7 @@ use super::super::node::{
     N, children, id, is_break, newlines, s, same_type, source_newlines, span, text,
 };
 use super::super::state::Writer;
+use super::cell_spaces::with_cell_spaces;
 use super::{
     Check, Cursor, ParsedInlines, ParsedSpan, compare_written, escape_at, has_no_spelling,
     with_lost_content,
@@ -13,6 +14,7 @@ use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
+use std::borrow::Cow;
 
 pub(super) fn brackets_before_comment(value: &str) -> Vec<usize> {
     let mut open = Vec::new();
@@ -368,11 +370,17 @@ pub(super) fn compare_inlines<'t>(
                     kind(first) == NodeKind::Text && text(first).starts_with(ch::CARET)
                 }))
     });
+    let spaced = with_cell_spaces(w, c, written, owner);
+    let written = &*spaced;
     if w.sp.lost.is_empty() || !written.iter().any(|&n| has_no_spelling(w, n)) {
+        let losses = c.losses.len();
         let before = super::literal::Before::of(c);
         compare_written(w, c, written, as_, owner);
         if c.procedure == super::RepairProcedure::StageB {
             super::literal::repair(w, c, written, as_, &before);
+        }
+        if matches!(spaced, Cow::Owned(_)) {
+            drop_lost_content(w, c, losses);
         }
         c.inline_context.parsed = outer_parsed;
         c.inline_context.text_note_in_list = outer_text_note_in_list;
@@ -382,19 +390,15 @@ pub(super) fn compare_inlines<'t>(
     let es = with_lost_content(w, written);
     let before = c.losses.len();
     compare_written(w, c, &es, as_, owner);
-    // C2-A-175: the lost node is reported already; what its content reads as is no loss of its own.
-    let mut at = before;
-    while at < c.losses.len() {
-        if c.losses
-            .get(at)
-            .is_some_and(|(n, _)| w.lost_content.contains_key(&id(*n)))
-        {
-            c.losses.remove(at);
-        } else {
-            at += 1;
-        }
-    }
+    drop_lost_content(w, c, before);
     c.inline_context.parsed = outer_parsed;
     c.inline_context.text_note_in_list = outer_text_note_in_list;
     c.parsed_lines = outer_lines;
+}
+
+/// C2-A-175: the lost node is reported already; what its content reads as is no loss of its own.
+fn drop_lost_content(w: &Writer<'_>, c: &mut Check<'_>, from: usize) {
+    let mut added = c.losses.split_off(from.min(c.losses.len()));
+    added.retain(|(node, _)| !w.lost_content.contains_key(&id(*node)));
+    c.losses.append(&mut added);
 }

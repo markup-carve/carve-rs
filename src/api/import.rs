@@ -10,6 +10,7 @@ mod bbcode;
 mod directory;
 mod djot_keys;
 mod fragments;
+mod heading_anchors;
 pub(super) mod heading_ids;
 mod options;
 mod target_options;
