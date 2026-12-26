@@ -1,6 +1,7 @@
 //! C2-W-067, C2-W-088, C2-W-117: the content of a pipe table cell as its source can read back: a space for a soft break
 //! and for a line feed in a value, the content of a form that is not written, no blanks at the ends of a line.
 
+use super::kept::Kept;
 use super::reports::{CONTENT_FIELDS, Named, is_in};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -8,11 +9,11 @@ use crate::view::{Arr, V};
 use crate::write::Pool;
 use crate::write::inline::is_line_comment;
 use crate::write::node::{id, is_inline_parent, key_values, kind, s, trees_equal};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::borrow::Cow;
 
 /// The fields that no source holds at a text or a hard break. Behind a code span they end it.
-const HOSTED: [&str; 3] = ["attrs", "lang", "dir"];
+pub(super) const HOSTED: [&str; 3] = ["attrs", "lang", "dir"];
 
 /// The fields that a node cannot be without.
 const REQUIRED: [&str; 4] = ["alt", "target", "name", "ref"];
@@ -84,6 +85,8 @@ pub(super) struct CellForms<'t> {
     lost: Option<AddrSet<usize>>,
     /// The lost fields of the supplied tree by their node.
     fields: AddrMap<usize, Vec<String>>,
+    /// The nodes with a lost field as a source of their own reads.
+    pub(super) kept: Kept,
     pub(super) losses: Vec<NodeLoss<'t>>,
     /// The texts whose blanks at the end of a line the form leaves out. A report of them stays.
     pub(super) trimmed: AddrSet<usize>,
@@ -96,6 +99,7 @@ impl<'t> CellForms<'t> {
             pool,
             lost: named.map(|named| named.whole.clone()),
             fields: named.map_or_else(AddrMap::default, |named| named.fields.clone()),
+            kept: Kept::default(),
             losses: Vec::new(),
             trimmed: AddrSet::default(),
         }
@@ -143,7 +147,7 @@ impl<'t> CellForms<'t> {
     }
 
     fn trimmed(&mut self, items: &[Item<'t>]) -> Vec<Item<'t>> {
-        let is_edge =
+        let is_line_start =
             |item: Option<&Item<'_>>| item.is_none_or(|i| kind(i.node) == NodeKind::HardBreak);
         let mut out = Vec::with_capacity(items.len());
         for (at, item) in items.iter().enumerate() {
@@ -156,13 +160,13 @@ impl<'t> CellForms<'t> {
             let next = items.get(at + 1);
             let is_comment = |item: &Item<'_>| is_line_comment(item.node);
             let mut value = Cow::Borrowed(whole);
-            if is_edge(last) {
+            if is_line_start(last) {
                 value = whole.trim_start_matches(is_blank).into();
             } else if last.is_some_and(is_comment) && whole.starts_with(is_blank) {
                 // The row behind a line comment starts with one blank.
                 value = format!(" {}", whole.trim_start_matches(is_blank)).into();
             }
-            let value = if is_edge(next) || next.is_some_and(is_comment) {
+            let value = if next.is_none_or(is_comment) {
                 value.trim_end_matches(is_blank)
             } else {
                 &value
@@ -230,6 +234,9 @@ impl<'t> CellForms<'t> {
     fn items(&mut self, nodes: Arr<'t>) -> Vec<Item<'t>> {
         let mut out = Vec::with_capacity(nodes.len());
         for node in nodes {
+            if kind(node) == NodeKind::SoftBreak {
+                self.end_line(&mut out);
+            }
             if let Some(content) = self.unwritten(node) {
                 self.lose(node, None);
                 out.append(&mut self.items(content));
@@ -241,6 +248,23 @@ impl<'t> CellForms<'t> {
             }
         }
         out
+    }
+
+    /// C2-W-151: takes the blanks off that end the line of `items`.
+    fn end_line(&self, items: &mut Vec<Item<'t>>) {
+        while let Some(last) = items.last_mut() {
+            let is_text = last.from.iter().all(|node| kind(*node) == NodeKind::Text);
+            let value = value_of(last.node);
+            let kept = value.trim_end_matches(is_blank);
+            if !is_text || kind(last.node) != NodeKind::Text || kept == value {
+                return;
+            }
+            if !kept.is_empty() {
+                last.node = self.text(kept);
+                return;
+            }
+            items.pop();
+        }
     }
 
     /// The content of a node that is written as its content alone.
@@ -299,16 +323,14 @@ impl<'t> CellForms<'t> {
         let back = back.filter(|back| kind(*back) == kind(own));
         if is_qualified(own) {
             // Its source is copied as it is, and its attributes stand behind it.
-            let name = own.lookup("/source/name").and_then(V::as_str);
-            let read = back.filter(|back| name.is_some() && s(*back, "name") == name)?;
+            let read = back.filter(|back| self.kept.is_copy(own, *back))?;
             return Some(self.with_hosted(read, own));
         }
         let lost = self.fields.get(&id(own)).into_iter().flatten();
         let lost =
             lost.filter(|field| *field != "children" && !CONTENT_FIELDS.contains(&field.as_str()));
         let mut changed: Vec<_> = lost
-            .map(|field| (field.clone(), back.and_then(|back| back.get(field))))
-            .map(|(field, value)| (field, value.map(V::to_value)))
+            .map(|field| (field.clone(), self.held(own, field, back)))
             .collect();
         if let Some(children) = self.reported_inside(own, form, back) {
             let children: Vec<_> = children.iter().map(|node| node.to_value()).collect();
@@ -329,16 +351,35 @@ impl<'t> CellForms<'t> {
         Some(V::Json(self.pool.json(copy)))
     }
 
-    /// `read` with the fields behind an inline node that `own` has and no report names.
+    /// What a source holds of the lost `field` of `own`, whose own source reads as `back`. Text behind a tag can belong to
+    /// its name there.
+    fn held(&self, own: V<'t>, field: &str, back: Option<V<'_>>) -> Option<Value> {
+        let read = || back.and_then(|back| back.get(field)).map(V::to_value);
+        let kept = || self.kept.field(own, field).cloned();
+        if REQUIRED.contains(&field) {
+            read().or_else(kept)
+        } else if self.kept.holds(own) {
+            kept()
+        } else {
+            read()
+        }
+    }
+
+    /// `read` with what a source holds of the fields of `own` behind an inline node.
     fn with_hosted(&self, read: V<'_>, own: V<'t>) -> V<'t> {
         let mut copy = read.to_value();
         let lost = self.fields.get(&id(own));
         let is_lost =
             |name: &str| lost.is_some_and(|lost| lost.iter().any(|field| is_in(field, name)));
         if let Some(fields) = copy.as_object_mut() {
-            for name in HOSTED.into_iter().filter(|name| !is_lost(name)) {
-                match own.get(name) {
-                    Some(value) => fields.insert(name.into(), value.to_value()),
+            for name in HOSTED {
+                let value = if is_lost(name) {
+                    self.kept.field(own, name).cloned()
+                } else {
+                    own.get(name).map(V::to_value)
+                };
+                match value {
+                    Some(value) => fields.insert(name.into(), value),
                     None => fields.remove(name),
                 };
             }
@@ -436,16 +477,22 @@ impl<'t> CellForms<'t> {
         V::Json(self.pool.json(copy))
     }
 
-    /// C2-A-040: each run of texts as one. C2-W-112: a code span behind another one reads as a part of it.
+    /// C2-A-040: each run of texts as one. C2-W-112: code spans with nothing between them are one, up to one
+    /// with attributes.
     fn joined(&mut self, items: Vec<Item<'t>>) -> Vec<Item<'t>> {
         let mut out: Vec<Item<'t>> = Vec::with_capacity(items.len());
         let mut items = items.into_iter().peekable();
         while let Some(mut item) = items.next() {
             let own = kind(item.node);
             let is_plain = |node: V<'_>| HOSTED.iter().all(|field| node.get(field).is_none());
-            let joins = own == NodeKind::Text || own == NodeKind::Code && is_plain(item.node);
+            let joins = matches!(own, NodeKind::Text | NodeKind::Code);
             let mut value: Option<String> = None;
-            while joins && let Some(next) = items.next_if(|next| kind(next.node) == own) {
+            let mut last = item.node;
+            while joins
+                && (own == NodeKind::Text || is_plain(last))
+                && let Some(next) = items.next_if(|next| kind(next.node) == own)
+            {
+                last = next.node;
                 value
                     .get_or_insert_with(|| value_of(item.node).to_string())
                     .push_str(value_of(next.node));
@@ -459,7 +506,7 @@ impl<'t> CellForms<'t> {
                 item.node = if own == NodeKind::Text {
                     self.text(&value)
                 } else {
-                    self.with_value(item.node, &value)
+                    self.with_value(last, &value)
                 };
             }
             out.push(item);

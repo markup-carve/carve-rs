@@ -1,14 +1,18 @@
 //! The tables of a tree or of its source by row and cell, in the form a source can hold (`cell_forms.rs`).
 
-use super::cell_forms::{CellForms, Item, NodeLoss, is_blank, list_of, same_cell, value_of};
+use super::cell_forms::{
+    CellForms, HOSTED, Item, NodeLoss, is_blank, is_qualified, list_of, same_cell, value_of,
+};
+use super::recorded::Recorded;
 use super::reports::{CONTENT_FIELDS, Named, frame};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::Pool;
+use crate::write::facts::Entry;
 use crate::write::independent_losses::node_key;
 use crate::write::node::{id, is_inline_parent, kind, trees_equal};
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 #[derive(Clone)]
 pub(super) struct FormRow<'t> {
@@ -31,7 +35,7 @@ fn groups_of(table: V<'_>) -> impl Iterator<Item = V<'_>> {
     groups.filter(|group| kind(*group) != NodeKind::Comment)
 }
 
-fn is_mark(cell: V<'_>) -> bool {
+pub(super) fn is_mark(cell: V<'_>) -> bool {
     cell.get("span").is_some() && list_of(cell, "children").is_empty()
 }
 
@@ -132,10 +136,12 @@ impl<'t> FormTable<'t> {
         forms: &BTreeMap<usize, &FormRow<'t>>,
         among_all: bool,
         named: &Named,
+        recorded: &Recorded,
     ) -> Vec<Part<'t>> {
         let whole = among_all || self.crosses_rows();
         let mut parts = Vec::new();
         let mut groups = Vec::new();
+        let mut layout = Vec::new();
         let mut at = 0;
         for group in groups_of(self.table) {
             let mut rows = Vec::new();
@@ -148,6 +154,8 @@ impl<'t> FormTable<'t> {
                 };
                 let written = row_with(pool, named, row, &form.cells);
                 if whole {
+                    let place = format!("/children/{}/children/{}", groups.len(), rows.len());
+                    layout.extend(recorded.at(row, &form.cells, &place));
                     rows.push(written);
                 } else {
                     parts.push(Part {
@@ -157,6 +165,7 @@ impl<'t> FormTable<'t> {
                             columns_of(row),
                         ),
                         indexes: vec![index],
+                        layout: recorded.at(row, &form.cells, "/children/0/children/0"),
                     });
                 }
             }
@@ -166,6 +175,7 @@ impl<'t> FormTable<'t> {
             parts.push(Part {
                 table: table_of(pool, &groups, list_of(self.table, "columns").len()),
                 indexes: (0..self.rows.len()).collect(),
+                layout,
             });
         }
         parts
@@ -217,14 +227,15 @@ impl FormRow<'_> {
                 .all(|(a, b)| same_cell(a, b))
     }
 
-    /// Whether the cells of `read` have the fields of these cells that their source writes beside the content.
-    pub(super) fn has_fields_of(&self, read: &FormRow<'_>) -> bool {
+    /// Whether the cells of `read` have the fields of these cells that their source writes beside the content, without
+    /// those that a report names.
+    pub(super) fn has_fields_of(&self, read: &FormRow<'_>, named: &Named) -> bool {
         cells_of(self.row)
             .zip(cells_of(read.row))
             .all(|(cell, other)| {
-                ["header", "align", "valign"]
-                    .iter()
-                    .all(|field| trees_equal(cell.at(field), other.at(field)))
+                ["header", "align", "valign"].iter().all(|field| {
+                    named.loses(cell, field) || trees_equal(cell.at(field), other.at(field))
+                })
             })
     }
 }
@@ -233,6 +244,8 @@ impl FormRow<'_> {
 pub(super) struct Part<'t> {
     pub(super) table: V<'t>,
     pub(super) indexes: Vec<usize>,
+    /// The recorded lines of the rows, by paths below the table.
+    pub(super) layout: Vec<Entry>,
 }
 
 /// A cell paragraph with the content `items`.
@@ -367,12 +380,28 @@ fn missing_inside<'t>(
     named: &Named,
 ) -> Vec<NodeLoss<'t>> {
     let whole = vec![NodeLoss { node, field: None }];
-    let Some(other) = other.filter(|other| has_own_fields(node, form, *other, named)) else {
+    let Some(other) = other else {
         return whole;
     };
+    let mut lost = lost_fields(node, form, other, named);
+    let hosted: Vec<_> = HOSTED
+        .into_iter()
+        .filter(|name| lost.remove(*name))
+        .collect();
+    let own = hosted.into_iter().map(|field| NodeLoss {
+        node,
+        field: Some(field),
+    });
+    let own: Vec<_> = own.collect();
+    if is_qualified(node) && named.kept.is_copy(node, other) {
+        return own;
+    }
+    if !lost.is_empty() {
+        return whole;
+    }
     // The report of its field says what differs.
-    let whole = if loses_field(node, named) {
-        Vec::new()
+    let whole = if !own.is_empty() || loses_field(node, named) {
+        own.clone()
     } else {
         whole
     };
@@ -381,22 +410,28 @@ fn missing_inside<'t>(
     }
     let (items, back) = (forms.inside(node), forms.inside(other));
     let inside = missing_content(forms, &items, &back, named);
-    if inside.is_empty() { whole } else { inside }
+    if inside.is_empty() {
+        whole
+    } else {
+        own.into_iter().chain(inside).collect()
+    }
 }
 
-/// Whether `other` has the fields of `form`, the form of `node`, beside its content and those that a report names.
-fn has_own_fields(node: V<'_>, form: V<'_>, other: V<'_>, named: &Named) -> bool {
-    let is_own = |name: &str| {
-        !matches!(name, "children" | "pos")
+/// The fields of `form`, the form of `node`, that `other` has otherwise, without its content and those that a report names.
+fn lost_fields(node: V<'_>, form: V<'_>, other: V<'_>, named: &Named) -> BTreeSet<String> {
+    let mut lost = BTreeSet::new();
+    let mut compare = |name: &str| {
+        if !matches!(name, "children" | "pos")
             && !CONTENT_FIELDS.contains(&name)
-            && !named.loses_part_of(node, name)
+            && !named.loses(node, name)
+            && !trees_equal(form.at(name), other.at(name))
+        {
+            lost.insert(name.to_string());
+        }
     };
-    let mut is_same = true;
-    form.each(&mut |name, value| {
-        is_same &= !is_own(name) || trees_equal(value, other.at(name));
-    });
-    other.each(&mut |name, _| is_same &= !is_own(name) || form.get(name).is_some());
-    is_same
+    form.each(&mut |name, _| compare(name));
+    other.each(&mut |name, _| compare(name));
+    lost
 }
 
 fn missing_texts<'t>(item: &Item<'t>, texts: &str) -> Vec<NodeLoss<'t>> {

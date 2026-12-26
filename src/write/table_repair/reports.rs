@@ -1,6 +1,7 @@
 //! What the entries of a write report, by the node that each names, and the entries of the losses that the repair adds.
 
 use super::cell_forms::NodeLoss;
+use super::kept::Kept;
 use crate::api::ByteRange;
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -98,6 +99,8 @@ pub(super) struct Named {
     content: AddrSet<usize>,
     /// The lost fields by their node.
     pub(super) fields: AddrMap<usize, Vec<String>>,
+    /// The nodes with a lost field as a source of their own reads (`kept.rs`).
+    pub(super) kept: Kept,
 }
 
 impl Named {
@@ -126,8 +129,8 @@ impl Named {
         named
     }
 
-    /// `node` with the children `children`, without its positions and the fields that a report names, since each of them
-    /// would be a loss of its own again.
+    /// `node` with the children `children`, without its positions. Of a field that a report names it has what a source
+    /// holds, since the rest would be a loss of its own again.
     pub(super) fn copy_with<'t>(&self, pool: &'t Pool, node: V<'_>, children: &[V<'t>]) -> V<'t> {
         let is_lost = |name: &str| self.loses(node, name);
         let mut copy = json!({"children": []});
@@ -137,18 +140,17 @@ impl Named {
                     fields.insert(name.into(), value.to_value());
                 }
             });
+            if is_lost("attrs")
+                && let Some(attrs) = self.kept.field(node, "attrs")
+            {
+                fields.insert("attrs".into(), attrs.clone());
+            }
         }
         frame(pool, V::Json(pool.json(copy)), children)
     }
 
-    /// Whether a report names the field `name` of `node`.
-    pub(super) fn loses(&self, node: V<'_>, name: &str) -> bool {
-        let lost = self.fields.get(&id(node));
-        lost.is_some_and(|lost| lost.iter().any(|field| field == name))
-    }
-
     /// Whether a report names the field `name` of `node` or a value inside it.
-    pub(super) fn loses_part_of(&self, node: V<'_>, name: &str) -> bool {
+    pub(super) fn loses(&self, node: V<'_>, name: &str) -> bool {
         let mut lost = self.fields.get(&id(node)).into_iter().flatten();
         lost.any(|field| is_in(field, name))
     }

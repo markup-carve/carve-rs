@@ -3,9 +3,9 @@
 //! own, and content that is still gone is reported (carve-js `write-table-repair.ts`).
 
 use super::independent_losses::node_key;
-use super::node::{for_each_slot, id, is_inline_parent, kind, places, pointer, trees_equal};
+use super::node::{id, kind, places, trees_equal};
 use super::{
-    CodeReadback, Entry, JsonFacts, Pool, Settings, has_loss, in_document_order, table,
+    CodeReadback, Entry, JsonFacts, Pool, Settings, facts, has_loss, in_document_order, table,
     without_live_text,
 };
 use crate::ast::NodeKind;
@@ -16,12 +16,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod cell_forms;
 mod form_tables;
+mod kept;
 mod plain;
+mod recorded;
 mod reports;
 mod row_lines;
 mod written;
 use cell_forms::{CellForms, Item, NodeLoss, is_blank, same_cell};
 use form_tables::{FormRow, FormTable, Part, cell_table, cells_of, loses_field, missing_content};
+use kept::Kept;
+use recorded::Recorded;
 use reports::{FIELD, Named, STRUCTURE, Trees, entry_of, node_at};
 use row_lines::RowLines;
 use written::{placed_nodes, written_blocks, written_nodes};
@@ -56,7 +60,7 @@ pub(crate) fn finish(
 ) -> (String, Vec<Entry>) {
     if !has_loss(&entries)
         || entries.iter().any(|entry| entry.code == "writer-refused")
-        || !loses_beside_table(doc, &entries)
+        || !plain::loses_beside_table(doc, &entries)
         || settings.scope.is_none() && plain::need_no_repair(doc, &entries)
     {
         return (without_live_text(doc, source, &entries), entries);
@@ -86,37 +90,13 @@ struct Repaired {
     is_escaped: bool,
 }
 
-/// Whether a block of `doc` holds both a table and a loss.
-fn loses_beside_table(doc: V<'_>, entries: &[Entry]) -> bool {
-    let block_of = |entry: &Entry| {
-        let mut steps = entry.path.as_deref()?.split('/').skip(1);
-        (steps.next()? == "children").then_some(())?;
-        steps.next()?.parse::<usize>().ok()
-    };
-    let lossy: HashSet<_> = entries.iter().filter_map(block_of).collect();
-    let mut pending: Vec<_> = lossy
-        .iter()
-        .filter_map(|at| super::children(doc).get(*at))
-        .collect();
-    while let Some(node) = pending.pop() {
-        if kind(node) == NodeKind::Table {
-            return true;
-        }
-        if !is_inline_parent(node) || super::node::has(node, "caption") {
-            for_each_slot(node, false, &mut |nodes, _, _| pending.extend(nodes.iter()));
-        }
-    }
-    false
-}
-
 struct TableRepair<'t> {
     pool: &'t Pool,
     trees: Trees<'t>,
     settings: Settings,
     readback: CodeReadback,
     named: Named,
-    /// The tables whose sidecar records a delimited form.
-    delimited: AddrSet<usize>,
+    recorded: Recorded,
     forms: CellForms<'t>,
     /// The forms of a source, whose losses are none of the tree.
     read_forms: CellForms<'t>,
@@ -134,17 +114,8 @@ impl<'t> TableRepair<'t> {
     fn new(pool: &'t Pool, trees: Trees<'t>, settings: &Settings, entries: &[Entry]) -> Self {
         let named = Named::of(&trees, entries);
         let forms = CellForms::new(pool, Some(&named));
-        let delimited =
-            settings.layout.iter().flatten().filter(|entry| {
-                matches!(entry.facts.source_format.as_deref(), Some("csv" | "tsv"))
-            });
-        let delimited = delimited
-            .filter_map(|entry| pointer(trees.supplied, &entry.path))
-            .flat_map(|table| trees.written_as(table))
-            .collect();
         Self {
             pool,
-            trees,
             settings: Settings {
                 layout: None,
                 source: None,
@@ -157,7 +128,8 @@ impl<'t> TableRepair<'t> {
                 settings.extensions.clone(),
             ),
             named,
-            delimited,
+            recorded: Recorded::of(&trees, settings.layout.as_deref()),
+            trees,
             forms,
             read_forms: CellForms::new(pool, None),
             definitions: Vec::new(),
@@ -172,6 +144,7 @@ impl<'t> TableRepair<'t> {
     /// holds what it can.
     fn source(&mut self, source: &str, entries: &[Entry]) -> Option<Repaired> {
         let read = self.tables_of(source)?;
+        self.read_kept(entries);
         self.read_wanted(&read);
         if read.len() != self.wanted.len() {
             return None;
@@ -275,13 +248,27 @@ impl<'t> TableRepair<'t> {
         }
     }
 
+    /// Reads what a source holds of the lost fields and of the copied extensions.
+    fn read_kept(&mut self, entries: &[Entry]) {
+        let samples = kept::samples(self.pool, &self.trees, entries, &self.named.whole);
+        if samples.is_empty() {
+            return;
+        }
+        let tables: Vec<_> = samples.iter().map(|sample| sample.table).collect();
+        let source = self.alone(&tables, Vec::new());
+        if let Some(doc) = self.readback.read(&source, self.pool) {
+            self.named.kept = Kept::of(&samples, doc);
+            self.forms.kept = self.named.kept.clone();
+        }
+    }
+
     /// Reads the tables of the document in their order, which its source reads as `read`, and the definitions that their
     /// cells may use.
     fn read_wanted(&mut self, read: &[FormTable<'t>]) {
         for node in written_blocks(self.trees.written, &self.named.whole) {
             match kind(node) {
                 NodeKind::Table => {
-                    let recorded = self.delimited.contains(&id(node)).then_some("csv");
+                    let recorded = self.recorded.is_delimited(node).then_some("csv");
                     let table = if table::writes_delimited(node, recorded) {
                         FormTable {
                             table: node,
@@ -305,10 +292,8 @@ impl<'t> TableRepair<'t> {
     /// The tables that `source` reads as.
     fn tables_of(&mut self, source: &str) -> Option<Vec<FormTable<'t>>> {
         let doc = self.readback.read(source, self.pool)?;
-        let nodes = written_blocks(doc, &AddrSet::default());
-        let tables = nodes
-            .into_iter()
-            .filter(|node| kind(*node) == NodeKind::Table);
+        let nodes = written_blocks(doc, &AddrSet::default()).into_iter();
+        let tables = nodes.filter(|node| kind(*node) == NodeKind::Table);
         let forms = &mut self.read_forms;
         let found = tables
             .map(|table| FormTable::of(forms, table, None))
@@ -317,9 +302,9 @@ impl<'t> TableRepair<'t> {
         Some(found)
     }
 
-    /// The source of `tables` and the definitions as a document of their own, with its losses.
-    fn alone(&self, tables: &[V<'t>]) -> (String, Vec<Entry>) {
-        let blocks = tables.iter().chain(&self.definitions);
+    /// The source of `blocks` with the recorded lines `layout` and the definitions as a document of their own.
+    fn alone(&self, blocks: &[V<'t>], layout: Vec<facts::Entry>) -> String {
+        let blocks = blocks.iter().chain(&self.definitions);
         let children: Vec<_> = blocks.map(|block| block.to_value()).collect();
         let mut doc = json!({"type": "document", "astVersion": "3.0", "children": children});
         if let Some(extensions) = self.trees.written.get("extensions")
@@ -327,16 +312,23 @@ impl<'t> TableRepair<'t> {
         {
             fields.insert("extensions".into(), extensions.to_value());
         }
-        let facts = JsonFacts::of(&doc);
-        super::entry::write_value_with(&doc, &self.settings, facts)
+        let settings = Settings {
+            layout: (!layout.is_empty()).then_some(layout),
+            ..self.settings.clone()
+        };
+        super::entry::write_value_with(&doc, &settings, JsonFacts::of(&doc)).0
     }
 
     /// The source of `tables`, written on their own, and the tables it reads as.
-    fn written_alone(&mut self, tables: &[V<'t>]) -> Option<(String, Vec<FormTable<'t>>)> {
+    fn written_alone(
+        &mut self,
+        tables: &[V<'t>],
+        layout: Vec<facts::Entry>,
+    ) -> Option<(String, Vec<FormTable<'t>>)> {
         if tables.is_empty() {
             return None;
         }
-        let (source, _) = self.alone(tables);
+        let source = self.alone(tables, layout);
         let mut read = self.tables_of(&source)?;
         read.truncate(tables.len());
         (read.len() == tables.len()).then_some((source, read))
@@ -352,7 +344,7 @@ impl<'t> TableRepair<'t> {
                 let table = self.wanted.get(place.0);
                 !self.settings.align_tables && table.is_some_and(|table| !table.crosses_rows())
             });
-            let same = if is_shared {
+            let same = if is_shared && !self.recorded.holds(form.row) {
                 let key = node_key(form.row, false);
                 *first.entry(key).or_insert(place)
             } else {
@@ -438,15 +430,26 @@ impl<'t> TableRepair<'t> {
             if let Some(table) = self.wanted.get(*at) {
                 parts.extend(
                     table
-                        .parts(self.pool, rows, self.settings.align_tables, &self.named)
+                        .parts(
+                            self.pool,
+                            rows,
+                            self.settings.align_tables,
+                            &self.named,
+                            &self.recorded,
+                        )
                         .into_iter()
                         .map(|part| (*at, part)),
                 );
             }
         }
         let tables: Vec<_> = parts.iter().map(|(_, part)| part.table).collect();
+        let layouts = parts.iter_mut().enumerate().flat_map(|(at, (_, part))| {
+            let below = std::mem::take(&mut part.layout);
+            super::trim::moved_layout(&below, |path| Some(format!("/children/{at}{path}")))
+        });
+        let layout = layouts.collect();
         let mut read = Rows::new();
-        let Some((source, tables)) = self.written_alone(&tables) else {
+        let Some((source, tables)) = self.written_alone(&tables, layout) else {
             return read;
         };
         let source = RowLines::of(&source);
@@ -463,7 +466,7 @@ impl<'t> TableRepair<'t> {
                 };
                 if let Some(lines) = written
                     && form.is_same(&back)
-                    && form.has_fields_of(&back)
+                    && form.has_fields_of(&back, &self.named)
                 {
                     let form = form.clone();
                     done.insert(place, NewRow { form, lines });
@@ -492,7 +495,7 @@ impl<'t> TableRepair<'t> {
                 tables.push(cell_table(self.pool, items));
             }
         }
-        let Some((source, read)) = self.written_alone(&tables) else {
+        let Some((source, read)) = self.written_alone(&tables, Vec::new()) else {
             return cells;
         };
         let source = RowLines::of(&source);
@@ -544,7 +547,7 @@ impl<'t> TableRepair<'t> {
             source.push_str("\n\n");
         }
         if !self.definitions.is_empty() {
-            source.push_str(&self.alone(&[]).0);
+            source.push_str(&self.alone(&[], Vec::new()));
         }
         let read = self.tables_of(&source).unwrap_or_default();
         if read.len() < lines.len() {
@@ -789,7 +792,7 @@ impl<'t> TableRepair<'t> {
                 .all(|(index, (row, next))| {
                     rows.get(&(at, index)).map_or_else(
                         || row.is_same(next) || is_wanted(index, next),
-                        |new| new.form.is_same(next) && new.form.has_fields_of(next),
+                        |new| new.form.is_same(next) && new.form.has_fields_of(next, &self.named),
                     )
                 })
     }
