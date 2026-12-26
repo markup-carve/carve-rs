@@ -294,3 +294,141 @@ fn a_refusal_does_not_reach_a_body_of_the_same_spelling() -> Result<(), Failure>
     );
     Ok(())
 }
+
+#[test]
+fn a_lost_block_that_writes_nothing_hides_no_field_behind_it() -> Result<(), Failure> {
+    let mut unspelled = extension("div", "q\n", &json!({}));
+    if let Some(node) = unspelled.as_object_mut() {
+        node.remove("source");
+    }
+    let text =
+        |value: &str| json!({"type": "paragraph", "children": [{"type": "text", "value": value}]});
+    let mut blank = unspelled.clone();
+    blank["fallback"] = json!([{"type": "paragraph", "children": []}]);
+    for lost in [unspelled, blank, extension("div", "q", &json!({}))] {
+        for (attrs, block) in [
+            (json!({"classes": ["a\nb"]}), "{class=\"a b\"}"),
+            (json!({"classes": ["a b"]}), "{class=\"a b\"}"),
+            (json!({"id": "a\r\nb"}), "{id=\"a\r b\"}"),
+            (
+                json!({"classes": ["a\nb"], "keyValues": [["k", "a\nb"]]}),
+                "{class=\"a b\" k=\"a b\"}",
+            ),
+        ] {
+            let kept = extension("div", "q\n", &json!({"attrs": attrs}));
+            let source = format!("> {block}\n> ::: foo\n> q\n> :::\n");
+            for (blocks, source, at) in [
+                (json!([lost, kept]), source.clone(), 1),
+                (json!([lost, lost, kept]), source.clone(), 2),
+                (
+                    json!([text("p"), lost, kept, text("r")]),
+                    format!("> p\n>\n{source}>\n> r\n"),
+                    2,
+                ),
+            ] {
+                let (written, losses) = write(&json!({"type": "block_quote", "children": blocks}))?;
+                assert_eq!(written, source, "{blocks}");
+                let fields: Vec<_> = losses
+                    .iter()
+                    .filter(|loss| !loss.starts_with("structure-unspellable"))
+                    .collect();
+                let field = format!("field-unspellable /children/0/children/{at}/attrs");
+                assert_eq!(fields, [&field], "{blocks}");
+                let kept = format!("structure-unspellable /children/0/children/{at}");
+                assert!(!losses.contains(&kept), "{blocks} {losses:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes a paragraph of `children`, and gives its source and the reports of its fields.
+fn write_inlines(children: &Value) -> Result<(String, Vec<String>), Failure> {
+    let (source, mut losses) = write(&json!({"type": "paragraph", "children": children}))?;
+    losses.retain(|loss| loss.starts_with("field-unspellable"));
+    Ok((source, losses))
+}
+
+fn inline(fields: &Value) -> Value {
+    extension("inline", "q", fields)["children"][1].clone()
+}
+
+#[test]
+fn a_lost_field_does_not_let_the_text_behind_a_sibling_become_its_language() -> Result<(), Failure>
+{
+    let (plain, lossy) = (
+        inline(&json!({})),
+        inline(&json!({"attrs": {"classes": ["a b"]}})),
+    );
+    let french = inline(&json!({"lang": "fr"}));
+    let text = |value: &str| json!({"type": "text", "value": value});
+    let strong = |node: &Value| json!({"type": "strong", "children": [node]});
+    let behind = text("{:de}");
+    let at = "field-unspellable /children/0/children";
+    for (children, source, lost) in [
+        (
+            json!([lossy, text(" "), plain, behind]),
+            ":foo[q]{class=\"a b\"} :foo[q]\\{:de}\n",
+            "0/attrs",
+        ),
+        (
+            json!([lossy, text(" "), french, behind]),
+            ":foo[q]{class=\"a b\"} :foo[q]{:fr}\\{:de}\n",
+            "0/attrs",
+        ),
+        (
+            json!([text(" "), plain, behind]),
+            " :foo[q]\\{:de}\n",
+            "0/value",
+        ),
+        (
+            json!([strong(&lossy), behind]),
+            "*:foo[q]{class=\"a b\"}*\\{:de}\n",
+            "0/children/0/attrs",
+        ),
+    ] {
+        assert_eq!(
+            write_inlines(&children)?,
+            (source.to_string(), vec![format!("{at}/{lost}")]),
+            "{children}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_lost_field_is_reported_beside_a_lost_inline() -> Result<(), Failure> {
+    let lossy = inline(&json!({"attrs": {"classes": ["a\nb"]}}));
+    let mut lost = inline(&json!({}));
+    if let Some(node) = lost.as_object_mut() {
+        node.remove("source");
+    }
+    let brace = json!({"type": "text", "value": "{k=v}"});
+    let strong = |children: Value| json!({"type": "strong", "children": children});
+    let spelled = ":foo[q]{class=\"a b\"}";
+    let at = "field-unspellable /children/0/children";
+    for (children, source, field) in [
+        (
+            json!([strong(json!([lossy, lost, brace])), brace]),
+            format!("*{spelled}\\{{k=v}}*\\{{k=v}}\n"),
+            "0/children/0/attrs",
+        ),
+        (
+            json!([strong(json!([lost, lossy, brace])), brace]),
+            format!("*{spelled}\\{{k=v}}*\\{{k=v}}\n"),
+            "0/children/1/attrs",
+        ),
+        (
+            json!([lost, {"type": "soft_break"}, lossy]),
+            format!("\n{spelled}\n"),
+            "2/attrs",
+        ),
+    ] {
+        assert_eq!(
+            write_inlines(&children)?,
+            (source, vec![format!("{at}/{field}")]),
+            "{children}"
+        );
+    }
+    Ok(())
+}

@@ -158,10 +158,15 @@ fn starts_blank<'t>(nodes: impl IntoIterator<Item = N<'t>>) -> bool {
 
 /// The count of the first `nodes` that write only blank lines, or 0 where nothing stands behind them.
 pub(super) fn blank_lines(nodes: &[N<'_>]) -> usize {
-    let Some(text) = nodes
-        .iter()
-        .position(|node| kind(*node) != NodeKind::SoftBreak && !invisible_text(*node))
-    else {
+    blank_lines_with(nodes, |_| false)
+}
+
+/// [`blank_lines`] where a node also writes nothing if `is_left_out` holds for it.
+pub(super) fn blank_lines_with(nodes: &[N<'_>], is_left_out: impl Fn(N<'_>) -> bool) -> usize {
+    let is_blank = |node: N<'_>| {
+        kind(node) == NodeKind::SoftBreak || invisible_text(node) || is_left_out(node)
+    };
+    let Some(text) = nodes.iter().position(|node| !is_blank(*node)) else {
         return 0;
     };
     let mut blank = nodes.iter().take(text);

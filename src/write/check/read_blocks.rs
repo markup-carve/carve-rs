@@ -54,9 +54,13 @@ pub(super) fn compare<'t>(
     true
 }
 
-/// Whether the writer left `node` out: a paragraph without children, or that holds only nodes that are left out, or a
-/// heading or term whose marker alone is text.
+/// Whether the writer left `node` out: a paragraph without children, or that holds only nodes that are left out, a
+/// heading or term whose marker alone is text, or a lost extension whose fallback has no content.
 fn is_left_out(w: &Writer<'_>, node: V<'_>) -> bool {
+    if kind(node) == NodeKind::BlockExtension {
+        return w.sp.lost.contains_place(id(node), None)
+            && list(node, "fallback").is_none_or(|own| own.iter().all(is_blank_paragraph));
+    }
     if kind(node) == NodeKind::Paragraph && holds_only_left_out(w, children(node)) {
         return plain_block(node).is_empty();
     }
@@ -71,12 +75,27 @@ fn is_left_out(w: &Writer<'_>, node: V<'_>) -> bool {
 /// Whether `nodes` hold a node that is left out, and nothing that is written.
 fn holds_only_left_out(w: &Writer<'_>, nodes: Arr<'_>) -> bool {
     let is_break = |node| matches!(kind(node), NodeKind::Text | NodeKind::SoftBreak);
-    // A lost extension is written as its fallback, also one with a source.
-    let is_blank = |node| match list(node, "fallback") {
+    nodes.iter().any(|node| !is_break(node)) && nodes.iter().all(|node| leaves_nothing(w, node))
+}
+
+/// Whether the inline `node` writes nothing. A lost extension is written as its fallback, also one with a source.
+fn leaves_nothing(w: &Writer<'_>, node: V<'_>) -> bool {
+    match list(node, "fallback") {
         Some(own) if w.is_lost(node) => is_blank_content(own),
         _ => writes_no_content(node),
-    };
-    nodes.iter().any(|node| !is_break(node)) && nodes.iter().all(is_blank)
+    }
+}
+
+/// Whether the inline `node` is lost and writes nothing in its place.
+pub(super) fn is_lost_without_trace(w: &Writer<'_>, node: V<'_>) -> bool {
+    w.is_lost(node) && leaves_nothing(w, node)
+}
+
+/// Whether `node` is a paragraph that writes no text.
+fn is_blank_paragraph(node: V<'_>) -> bool {
+    kind(node) == NodeKind::Paragraph
+        && plain_block(node).is_empty()
+        && is_blank_content(children(node))
 }
 
 /// Reports `node` where the parse holds no block for it. False where it holds one.
@@ -85,13 +104,11 @@ fn lose_unread_block<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>) -> bool
         missing_block(w, c, node);
         return true;
     }
-    let writes_text = kind(node) != NodeKind::Paragraph
-        || !plain_block(node).is_empty()
-        || !is_blank_content(children(node));
-    if !writes_text {
+    let is_blank = is_blank_paragraph(node);
+    if is_blank {
         c.losses.push((node, None));
     }
-    !writes_text
+    is_blank
 }
 
 fn compare_read<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, blocks: &[ReadBlock<'t>], as_: Arr<'_>) {

@@ -112,6 +112,8 @@ pub struct Settlement {
     pub(super) terminal_cr: Option<(usize, usize)>,
     /// A cell holds a soft break that no spelling gives back, so every write of the tree reports a loss.
     pub(super) unreadable_break: bool,
+    /// The count of the losses above the current group.
+    pub(super) losses_above: usize,
 }
 
 /// What the nodes read so far hold below them.

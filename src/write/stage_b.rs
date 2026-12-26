@@ -89,6 +89,7 @@ fn repair_group_stage_b<'t>(
     reads: GroupReads<'_>,
 ) -> usize {
     w.settlement.authored_counter = false;
+    w.settlement.losses_above = w.sp.losses.len();
     w.group_certificate = GroupCertificate::None;
     w.bracket_kind_reported = false;
     w.reported.openers.clear();
@@ -438,11 +439,13 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if self.note_now_or_later(original) {
             return;
         }
+        // A repair can hide a loss from the rounds before the fallback.
+        let hidden = bare.losses.is_empty() && verified.losses.is_empty();
         report_losses(
             self.w,
             (self.doc, self.group),
             bare,
-            verified,
+            if hidden { &fallback } else { verified },
             self.round.last,
             self.reported,
         );

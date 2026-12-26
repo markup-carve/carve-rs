@@ -5,10 +5,11 @@ use super::super::node::{
     N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field,
     result_fields, same_type, text, title, written_inlines,
 };
-use super::super::read_form::blank_lines;
+use super::super::read_form::blank_lines_with;
 use super::super::state::Writer;
 use super::cell_spaces::{skip_row_start, step_over_commented_break};
 use super::placed_lines::resume_by_place;
+use super::read_blocks::is_lost_without_trace;
 use super::unheld::written_children;
 use super::{
     Check, Cursor, RepairProcedure, RoundKind, change_form, compare_blocks, compare_inlines,
@@ -639,7 +640,7 @@ pub(super) fn compare_leaf_content<'t>(
 /// C2-W-124: a soft break at the start of the paragraph `e` is written as a blank line, which no paragraph holds. The
 /// text behind it is compared in the same round. Returns the number of children those lines span.
 fn lose_blank_lines<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, nodes: &[N<'t>]) -> usize {
-    let blank = blank_lines(nodes);
+    let blank = blank_lines_with(nodes, |node| is_lost_without_trace(w, node));
     if blank == 0 || kind(e) != NodeKind::Paragraph || has(e, "attrs") || has(e, "lang") {
         return 0;
     }
