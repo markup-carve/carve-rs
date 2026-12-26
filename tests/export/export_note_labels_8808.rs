@@ -46,6 +46,17 @@ fn export(target: Target, source: &str) -> export::Exported {
     export::export_to(target, &tree(source), &ExportOptions::default()).unwrap()
 }
 
+/// Each case has a name, a source and its Markdown.
+fn check(cases: &[(&str, &str, &str)]) {
+    for (name, source, expected) in cases.iter().copied() {
+        let written = export(Target::Markdown, source);
+        assert_eq!(written.output, expected, "{name}");
+        // Only the title of the list table is reported, as a flattened caption.
+        let titles = source.matches("list-table \"").count();
+        assert_eq!(written.diagnostics.len(), titles, "{name}");
+    }
+}
+
 #[test]
 fn each_note_of_the_document_has_a_label_of_its_own() {
     let cases = [
@@ -119,6 +130,13 @@ fn each_note_of_the_document_has_a_label_of_its_own() {
             "a[^1]\n\n::: list-table\n- - {{ $s }}\n  - q[^1]\n:::\n\n{{ define }}\n\n[^1]: note A\n",
             "a[^1]\n\n|  |  |\n| --- | --- |\n| x[^1-2] | q[^1] |\n\n[^1-2]: note B\n[^1]: note A\n",
         ),
+    ];
+    check(&cases);
+}
+
+#[test]
+fn includes_in_definitions_keep_the_labels_apart() {
+    let cases = [
         (
             "an include in a used note",
             "a[^1]\n\n[^1]: note A\n\n    {{ b }}\n",
@@ -155,13 +173,7 @@ fn each_note_of_the_document_has_a_label_of_its_own() {
             "a[^1-2]\n\nb[^1-2-2]\n\n[^1-2]: note A\n[^1-2-2]: note B\n",
         ),
     ];
-    for (name, source, expected) in cases {
-        let written = export(Target::Markdown, source);
-        assert_eq!(written.output, expected, "{name}");
-        // Only the title of the list table is reported, as a flattened caption.
-        let titles = source.matches("list-table \"").count();
-        assert_eq!(written.diagnostics.len(), titles, "{name}");
-    }
+    check(&cases);
 }
 
 #[test]
