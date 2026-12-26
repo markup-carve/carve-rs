@@ -349,15 +349,19 @@ impl super::Carve {
         )
     }
 
-    fn write_import(&self, imported: &mut Built) -> (super::WriterResult, crate::write::JsonFacts) {
-        // The importer already owns the checked JSON value. The writer reads it
-        // directly; the public tree builds its wire form only when requested.
-        let settings = crate::write::Settings {
+    fn writer_settings(&self) -> crate::write::Settings {
+        crate::write::Settings {
             extensions: super::extensions::claimed_names(
                 self.standard.tabs.then_some("carve.tabs").into_iter(),
             ),
             ..crate::write::Settings::default()
-        };
+        }
+    }
+
+    fn write_import(&self, imported: &mut Built) -> (super::WriterResult, crate::write::JsonFacts) {
+        // The importer already owns the checked JSON value. The writer reads it
+        // directly; the public tree builds its wire form only when requested.
+        let settings = self.writer_settings();
         imported.tree.prepare_projection();
         let facts = imported
             .facts
@@ -396,11 +400,7 @@ impl super::Carve {
             let tree = decode_import(imported.tree, imported.from)?;
             written = self.repair_imported_code(&tree, written);
             if !written.diagnostics.is_empty() {
-                let arena = crate::Arena::new();
-                let doc = tree.document().in_arena(&arena);
-                let doc = crate::view::V::Doc(&doc);
-                written.output =
-                    crate::write::without_live_text(doc, written.output, &written.diagnostics);
+                written = super::CarveWriter::finish(&tree, &self.writer_settings(), written);
             }
             diagnostics.extend(written.diagnostics);
             let entries = if assessed.is_empty() {
@@ -418,8 +418,12 @@ impl super::Carve {
             (tree, entries)
         } else {
             let doc = crate::view::V::Imp(&imported.tree);
-            written.output =
-                crate::write::without_live_text(doc, written.output, &written.diagnostics);
+            (written.output, written.diagnostics) = crate::write::finish_losses(
+                doc,
+                &self.writer_settings(),
+                written.output,
+                written.diagnostics,
+            );
             diagnostics.extend(written.diagnostics);
             let entries = super::hub::assess::finish(
                 assessed,

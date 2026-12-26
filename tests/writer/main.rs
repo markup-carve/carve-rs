@@ -198,6 +198,7 @@ mod writer_supplied_finds_8713;
 mod writer_supplied_shapes_8760;
 mod writer_supplied_text_ends_8878;
 mod writer_table_comment_typed_opener_7367;
+mod writer_table_escapes_8843;
 mod writer_table_nul_wrap_6677;
 mod writer_table_row_limit_8807;
 mod writer_tag_brace_row_one_5711;

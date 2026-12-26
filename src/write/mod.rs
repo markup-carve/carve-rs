@@ -67,6 +67,7 @@ mod repair;
 mod source_places;
 mod state;
 mod table;
+mod table_repair;
 mod taken_blocks;
 mod trim;
 mod typed;
@@ -100,6 +101,7 @@ use repair::{SavedGroup, group_node_ids, refuse_repair, repair_budget, written_e
 pub(crate) use blocks::include_spelling;
 pub(crate) use extension::div_record;
 pub(crate) use table::display_width;
+pub(crate) use table_repair::finish as finish_losses;
 
 /// The visible Carve spelling of an inline attribute run, empty when there is nothing to write.
 pub(crate) fn visible_attributes<'a>(node: impl Into<V<'a>>) -> String {
@@ -265,9 +267,15 @@ impl CodeReadback {
     }
 
     pub(crate) fn inspect<R>(&self, source: &str, inspect: impl FnOnce(V<'_>) -> R) -> Option<R> {
+        let pool = Pool::new();
+        self.read(source, &pool).map(inspect)
+    }
+
+    /// The tree of `source`, held by `pool`.
+    pub(crate) fn read<'p>(&self, source: &str, pool: &'p Pool) -> Option<V<'p>> {
         let mut parsed = parse_in_scope(source, &self.scope)?;
         extension::apply_claims(&mut parsed, &self.extensions, source, &self.scope);
-        Some(inspect(V::Json(&parsed)))
+        Some(V::Json(pool.json(parsed)))
     }
 }
 
