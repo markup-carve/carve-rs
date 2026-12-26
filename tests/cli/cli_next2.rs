@@ -270,6 +270,74 @@ fn directory_import_rejects_source_containment_and_reports_missing_links() {
 }
 
 #[test]
+fn directory_import_checks_urls_in_raw_html() {
+    let root = std::env::temp_dir().join(format!(
+        "carve-import-directory-raw-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let (source, output) = (root.join("source"), root.join("output"));
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("chart.png"), b"png").unwrap();
+    std::fs::write(
+        source.join("other.md"),
+        "# Other\n\n<table><tr><td id=\"cell\">x</td></tr></table>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        source.join("block.md"),
+        "<img src=\"gone.png\">\n\n<div><img src=\" chart.png \" srcset=\"data:x 1x\"></div>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        source.join("inline.md"),
+        "A <a href=\"other.md\">page</a>, <a href=\"other.md#nope\">part</a>, \
+         <img src=\"chart.png\">, <img src=\"chart.png/\">, \
+         <a href=\"other.markdown\">name</a> and [cell](other.md#cell).\n",
+    )
+    .unwrap();
+    let args = [
+        "import",
+        "--from",
+        "gfm",
+        "--directory",
+        source.to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+    ];
+    assert_eq!(run(&args, "").0, 0);
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.join("migration-report.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        report["files"][0]["links"],
+        serde_json::json!([
+            {"target": "gone.png", "status": "unresolved", "reason": "target missing from output"},
+            {"target": "chart.png", "status": "valid"},
+            {"target": "data:x 1x", "status": "unresolved", "reason": "raw HTML srcset needs manual review"},
+        ])
+    );
+    assert_eq!(
+        report["files"][1]["links"],
+        serde_json::json!([
+            {"target": "other.md", "status": "unresolved", "reason": "raw HTML link needs manual rewrite"},
+            {"target": "other.md#nope", "status": "unresolved", "reason": "fragment missing from target"},
+            {"target": "chart.png", "status": "valid"},
+            {"target": "chart.png/", "status": "unresolved", "reason": "target missing from output"},
+            {"target": "other.markdown", "status": "unresolved", "reason": "target missing from output"},
+            {"target": "other.md#cell", "status": "rewritten"},
+        ])
+    );
+    assert_eq!(
+        report["review"],
+        serde_json::json!(["block.md", "inline.md"])
+    );
+}
+
+#[test]
 fn directory_import_matches_no_numbered_heading_id_by_case() {
     let root = std::env::temp_dir().join(format!(
         "carve-import-directory-numbered-{}-{}",
