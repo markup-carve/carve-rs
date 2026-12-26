@@ -2,8 +2,7 @@
 
 use super::{
     Arr, BARE_BREAKS, CLASS_BREAKS, N, NodeKind, V, Writer, children, empty_wrapper,
-    ends_with_fold, fallback, id, invisible_text, is_behind_comment, kind, loses_last_cr, trim_end,
-    write_inlines,
+    ends_with_fold, fallback, invisible_text, is_behind_comment, kind, trim_end, write_inlines,
 };
 use crate::write::note_pairs::writes_fallback;
 
@@ -14,23 +13,10 @@ pub(in crate::write) fn write_content<'t>(
     flags: u32,
 ) -> String {
     let nodes = &*super::without_empty_pairs(w, nodes, flags);
-    let Some(&last) = nodes.last() else {
+    if nodes.is_empty() {
         return String::new();
-    };
-    let space = if kind(last) == NodeKind::NonBreakingSpace {
-        Some(last)
-    } else {
-        match nodes {
-            [head @ .., space, _] if loses_last_cr(nodes, head.len(), flags) => Some(*space),
-            _ => None,
-        }
-    };
-    if let Some(space) = space {
-        w.sources.last_space = Some(id(space));
-        let out = write_inlines(w, nodes, flags);
-        w.sources.last_space = None;
-        return out;
     }
+    w.sources.line_ends_behind.next = true;
     let mut out = write_inlines(w, nodes, flags);
     // C2-W-124: in a line block a soft break starts a new line, also at the end.
     let in_line_block = w.sources.in_line_block;

@@ -220,8 +220,7 @@ pub(super) fn compare_group<'t>(
         equal
     });
     if !round.equal {
-        check::count_open_above(w, group);
-        compare_blocks(w, &mut c, group, actual, doc);
+        compare_unequal(w, &mut c, (group, doc), actual);
     }
     // With no reported construct or escape, the first spelling offers no
     // missing opener for the authored shortcut to recover.
@@ -255,6 +254,20 @@ pub(super) fn compare_group<'t>(
     c
 }
 
+/// Compares the blocks of `group`, and keeps what no spelling of them gives back.
+fn compare_unequal<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    (group, doc): (Arr<'t>, N<'t>),
+    actual: Arr<'_>,
+) {
+    check::count_open_above(w, group);
+    compare_blocks(w, c, group, actual, doc);
+    for &(node, at) in &c.unread {
+        w.sources.unread.entry(id(node)).or_insert(at);
+    }
+}
+
 /// C2-W-117: whether the comparison, which reads each lost hard break of a cell as the no-break space it is written as,
 /// ran to its end and found no difference.
 fn misses_only_breaks(w: &Writer<'_>, c: &Check<'_>, group: Arr<'_>) -> bool {
@@ -285,9 +298,10 @@ pub(super) fn reads_back(w: &Writer<'_>, node: V<'_>, read: V<'_>) -> bool {
     same_as_written(w, node, read) || writer_equal(w, node, read)
 }
 
-/// Whether the candidate misses nothing but line ends and the blanks at a row start, which no spelling keeps.
+/// C2-W-088: whether the candidate misses nothing but breaks and blanks that no spelling keeps.
 fn misses_only_blanks<'t>(w: &mut Writer<'t>, c: &Check<'t>, group: Arr<'t>) -> bool {
-    (c.inline_context.lost_blanks && c.asks_nothing()) || reads_back_but_for_cr(w, c, group)
+    let is_unread = c.inline_context.lost_blanks || !c.unread.is_empty();
+    (is_unread && c.stop_node.is_none() && c.asks_nothing()) || reads_back_but_for_cr(w, c, group)
 }
 
 /// C2-W-016: a lone CR that ends the group has no spelling, so a candidate that misses nothing else reads back as far

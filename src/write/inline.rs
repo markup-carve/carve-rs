@@ -475,34 +475,6 @@ fn verbatim_reference(w: &Writer<'_>, node: V<'_>, flags: u32) -> Option<String>
     Some(trim_line_ends(raw))
 }
 
-/// C2-W-022: no space or tab at the end of a line, except one an odd run of backslashes escapes.
-fn trim_line_ends(raw: &str) -> String {
-    let mut out = String::new();
-    let lines: Vec<&str> = raw.split('\n').collect();
-    let last = lines.len().saturating_sub(1);
-    for (i, line) in lines.iter().enumerate() {
-        if i == last {
-            out.push_str(line);
-            break;
-        }
-        let b = line.as_bytes();
-        let mut cut = b.len();
-        while cut > 0 && matches!(b.get(cut - 1), Some(b' ' | b'\t')) {
-            cut -= 1;
-        }
-        let mut slashes = 0;
-        while cut > slashes && b.get(cut - 1 - slashes) == Some(&b'\\') {
-            slashes += 1;
-        }
-        if slashes % 2 == 1 && b.get(cut) == Some(&b' ') {
-            cut += 1;
-        }
-        out.push_str(line.get(..cut).unwrap_or(""));
-        out.push('\n');
-    }
-    out
-}
-
 /// C2-I-079: a collapsed or shortcut reference whose key, its content, starts with a caret.
 pub fn key_is_content(node: V<'_>) -> bool {
     grammar::content_label(node) && s(node, "key").is_some_and(|k| k.starts_with(ch::CARET))
@@ -700,8 +672,8 @@ pub(super) mod collapsed;
 mod content_end;
 mod edges;
 pub(super) use edges::{
-    empty_wrapper, fallback, holds_nothing, invisible_text, lose_extensions_below, lose_left_out,
-    placed_form, source_form, text_suffix, writes_nothing,
+    code_behind, empty_wrapper, fallback, holds_nothing, invisible_text, lose_extensions_below,
+    lose_left_out, placed_form, source_form, text_suffix, writes_nothing,
 };
 mod image;
 mod line_comment;
@@ -720,7 +692,7 @@ use line_comment::{
 pub(super) use line_comment::{
     is_line_comment, line_comment_text, space_before_closer, write_cell_inlines, write_enclosed,
 };
-use line_end::{line_end_space, loses_last_cr};
+use line_end::{enter_unmarked, line_end_space, trim_line_ends};
 pub(super) use line_end::{report_line_ends, with_read_line_ends};
 pub(super) use place::{Sources, content as unmarked_content, written_breaks, written_slots};
 
@@ -1494,6 +1466,7 @@ fn write_part_into<'t>(
     {
         lose(w, node, None);
     }
+    enter_unmarked(w, nodes, at, flags);
     let start = out.len();
     if end > at + 1 {
         out.push_str(&code_run(w, nodes, at, end));
@@ -1877,6 +1850,7 @@ fn without_empty_pairs<'n, 't>(
 
 fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: &mut String) {
     let nodes = &*without_empty_pairs(w, nodes, flags);
+    let above = w.sources.line_ends_behind.enter();
     let base = out.len();
     let mut line_start = true;
     let mut last: Option<char> = None;
@@ -1939,6 +1913,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
     }
     fragments.finish(w.boundaries.as_deref_mut(), out, base);
     w.sources.list_end = place;
+    w.sources.line_ends_behind = above;
 }
 
 /// C2-L-021: the joining space before a fragment is the line break; a hard break before it already ended the line.

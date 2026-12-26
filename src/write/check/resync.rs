@@ -357,7 +357,7 @@ pub(super) fn compare_inlines<'t>(
     owner: N<'t>,
 ) {
     let kept = with_read_line_ends(w, written);
-    c.inline_context.lost_blanks |= matches!(kept, std::borrow::Cow::Owned(_));
+    c.inline_context.lost_blanks |= matches!(kept, Cow::Owned(_));
     let written = kept.as_ref();
     let outer_parsed = c.inline_context.parsed;
     let outer_text_note_in_list = c.inline_context.text_note_in_list;
@@ -371,6 +371,7 @@ pub(super) fn compare_inlines<'t>(
                 }))
     });
     let spaced = with_cell_spaces(w, c, written, owner);
+    c.inline_context.lost_blanks |= matches!(spaced, Cow::Owned(_));
     let written = &*spaced;
     if w.sp.lost.is_empty() || !written.iter().any(|&n| has_no_spelling(w, n)) {
         let losses = c.losses.len();
@@ -388,6 +389,8 @@ pub(super) fn compare_inlines<'t>(
         return;
     }
     let es = with_lost_content(w, written);
+    let es = with_read_line_ends(w, &es);
+    c.inline_context.lost_blanks |= matches!(es, Cow::Owned(_));
     let before = c.losses.len();
     compare_written(w, c, &es, as_, owner);
     drop_lost_content(w, c, before);

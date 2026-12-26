@@ -378,7 +378,7 @@ fn a_lost_field_does_not_let_the_text_behind_a_sibling_become_its_language() -> 
         ),
         (
             json!([text(" "), plain, behind]),
-            " :foo[q]\\{:de}\n",
+            " :foo[q]\\{\\:de\\}\n",
             "0/value",
         ),
         (

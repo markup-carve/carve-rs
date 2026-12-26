@@ -40,6 +40,18 @@ impl Reads {
             _ => {}
         }
         n.for_each_child(&mut |c| self.walk(c, depth + 1));
+        let slots = match n {
+            Node::BlockExtension(x) => x.slots.as_ref(),
+            Node::InlineExtension(x) => x.slots.as_ref(),
+            _ => None,
+        };
+        for c in slots
+            .into_iter()
+            .flat_map(|slots| &slots.0)
+            .flat_map(|slot| &slot.nodes)
+        {
+            self.walk(c, depth + 1);
+        }
     }
 
     /// Whether a reference link names no definition, so it may fall back to a heading.
@@ -72,11 +84,23 @@ impl Carve {
         if !xrefs && !reads.other(top) {
             return None;
         }
+        // C2-X-032: the facts come from the view of each extension node that the render writes.
+        let renderers = self.extensions.rendered_in(opts, self.standard);
+        Some(Rc::new(crate::resolve::view::with_renderers(
+            renderers,
+            || {
+                let _view = crate::resolve::view::scope();
+                self.facts_in_view(tree, opts, xrefs)
+            },
+        )))
+    }
+
+    fn facts_in_view(&self, tree: &Tree, opts: &RenderOptions, xrefs: bool) -> Facts {
         let arena = crate::Arena::new();
         let mut doc = tree.document().in_arena(&arena);
         let facts = Facts::of(&doc, opts, &arena);
         if !xrefs {
-            return Some(Rc::new(facts));
+            return facts;
         }
         let quotes = opts
             .smart_typography
@@ -91,6 +115,6 @@ impl Carve {
             let _ = crate::resolve_tree(&mut doc, opts, &arena);
             crate::html::document_target_texts(&doc, opts, quotes)
         };
-        Some(Rc::new(facts.with_texts(texts)))
+        facts.with_texts(texts)
     }
 }

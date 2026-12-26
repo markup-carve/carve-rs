@@ -7,7 +7,8 @@ use super::super::node::{
 };
 use super::super::read_form::blank_lines_with;
 use super::super::state::Writer;
-use super::cell_spaces::{skip_row_start, step_over_commented_break};
+use super::cell_spaces::{skip_line_start, step_over_commented_break};
+use super::match_chars::ends_in_blanks;
 use super::placed_lines::resume_by_place;
 use super::read_blocks::is_lost_without_trace;
 use super::unheld::written_children;
@@ -144,8 +145,9 @@ pub(super) fn compare_written<'t>(
     let outer_scan = c.note_scan.take();
     let mut at = behind_box(c, es);
     let mut done = false;
-    while at.i < es.len() {
-        skip_row_start(w, c, es, as_, &mut at);
+    let unread_before = c.unread.len();
+    while at.i < es.len() && !ends_in_blanks(c, (es, as_), &at, owner, unread_before) {
+        skip_line_start(w, c, es, as_, (&mut at, owner));
         // Behind a content that ended early both cursors can stand at a node start without standing at the same byte.
         if !(c.round == RoundKind::Repeated && c.cut) {
             set_anchor(es, as_, &mut at);
