@@ -10,7 +10,8 @@ use crate::view::V;
 use crate::write::inline::is_inline_node;
 use crate::write::node::{id, is_inline_parent, kind, s};
 use crate::write::{Entry, Pool, children};
-use serde_json::{Value, json};
+use serde_json::json;
+use std::fmt::Write as _;
 
 /// A node to read alone: its written copies, and what stands for it in the cell.
 pub(super) struct Sample<'t> {
@@ -20,30 +21,30 @@ pub(super) struct Sample<'t> {
 }
 
 #[derive(Default, Clone)]
-pub(super) struct Kept {
-    /// The fields by the node of the written tree.
-    nodes: AddrMap<usize, Value>,
+pub(super) struct Kept<'t> {
+    /// What each node of the written tree reads as.
+    nodes: AddrMap<usize, V<'t>>,
 }
 
-impl Kept {
+impl<'t> Kept<'t> {
     pub(super) fn holds(&self, node: V<'_>) -> bool {
         self.nodes.contains_key(&id(node))
     }
 
-    pub(super) fn field(&self, node: V<'_>, name: &str) -> Option<&Value> {
+    pub(super) fn field(&self, node: V<'_>, name: &str) -> Option<V<'t>> {
         self.nodes.get(&id(node))?.get(name)
     }
 
     /// Whether `read` is the copied extension `node`. Another place can add an abbreviation to its content.
     pub(super) fn is_copy(&self, node: V<'_>, read: V<'_>) -> bool {
-        let own = self.nodes.get(&id(node)).map(V::Json);
+        let own = self.nodes.get(&id(node)).copied();
         own.is_some_and(|own| {
             s(own, "name") == s(read, "name") && content_of(own) == content_of(read)
         })
     }
 
     /// What the first cell of each table of `read`, the source of `samples`, holds.
-    pub(super) fn of(samples: &[Sample<'_>], read: V<'_>) -> Self {
+    pub(super) fn of(samples: &[Sample<'_>], read: V<'t>) -> Self {
         let mut kept = Self::default();
         if children(read).len() < samples.len() {
             return kept;
@@ -52,9 +53,7 @@ impl Kept {
             let cell = table.lookup("/children/0/children/0/children/0/children/0");
             let back = cell.and_then(|cell| children(cell).last());
             if let Some(back) = back.filter(|back| kind(*back) == kind(sample.node)) {
-                let fields = back.to_value();
-                kept.nodes
-                    .extend(sample.ids.iter().map(|at| (*at, fields.clone())));
+                kept.nodes.extend(sample.ids.iter().map(|at| (*at, back)));
             }
         }
         kept
@@ -67,7 +66,7 @@ fn content_of(node: V<'_>) -> String {
     let mut pending: Vec<_> = children(node).iter().rev().collect();
     while let Some(node) = pending.pop() {
         if !matches!(kind(node), NodeKind::Text | NodeKind::Abbreviation) {
-            out.push_str(&format!("\0{:?}\0", kind(node)));
+            let _ = write!(out, "\0{:?}\0", kind(node));
         }
         out.push_str(s(node, "value").unwrap_or(""));
         pending.extend(children(node).iter().rev());

@@ -90,7 +90,7 @@ const SPAN_FIELDS: [&str; 2] = ["colspan", "rowspan"];
 
 /// The nodes that the entries of a write name.
 #[derive(Default)]
-pub(super) struct Named {
+pub(super) struct Named<'t> {
     /// Those named themselves or by a field.
     pub(super) any: AddrSet<usize>,
     /// Those lost as a whole.
@@ -100,10 +100,10 @@ pub(super) struct Named {
     /// The lost fields by their node.
     pub(super) fields: AddrMap<usize, Vec<String>>,
     /// The nodes with a lost field as a source of their own reads (`kept.rs`).
-    pub(super) kept: Kept,
+    pub(super) kept: Kept<'t>,
 }
 
-impl Named {
+impl Named<'_> {
     pub(super) fn of(trees: &Trees<'_>, entries: &[Entry]) -> Self {
         let mut named = Self::default();
         for entry in entries {
@@ -143,7 +143,7 @@ impl Named {
             if is_lost("attrs")
                 && let Some(attrs) = self.kept.field(node, "attrs")
             {
-                fields.insert("attrs".into(), attrs.clone());
+                fields.insert("attrs".into(), attrs.to_value());
             }
         }
         frame(pool, V::Json(pool.json(copy)), children)
