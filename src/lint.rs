@@ -289,8 +289,7 @@ fn is_repeated_definition(diagnostic: &Diagnostic) -> bool {
         "duplicate-abbreviation-definition",
         "duplicate-snippet",
     ]
-    .iter()
-    .any(|code| diagnostic.code == *code)
+    .contains(&diagnostic.code)
 }
 
 fn finish_includes(
