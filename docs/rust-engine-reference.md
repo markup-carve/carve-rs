@@ -32,7 +32,7 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `renderView` | `api::render_view(input, &RenderOptions)`, `Carve::render_view` and `Carve::render_view_tree` return a typed `RenderView` document with typed snippet origins; `carve ast --view render` exposes its JSON form on the CLI | available |
 | `renderWithDiagnostics` | `api::render_with_diagnostics`, `api::render_tree_with_diagnostics` return `RenderResult { html, diagnostics, suppressed_diagnostics }` | available |
 | `format`, `formatWithDiagnostics` | `Carve::format`, `Carve::format_with_diagnostics` (returns `WriteResult { source, diagnostics }`) | available |
-| `write`, `writeWithDiagnostics` | `Carve::write`, `Carve::write_with_diagnostics` (returns `WriteResult`), `Carve::write_to(target, ...)` (returns `WriterResult { output, diagnostics }`) | `html`, `carve`, `markdown`, `plain` and `ansi` built in |
+| `write`, `writeWithDiagnostics` | `Carve::write`, `Carve::write_with_diagnostics` (returns `WriteResult`), `Carve::write_to(target, ...)` (returns `WriterResult { output, diagnostics, suppressed_diagnostics }`) | `html`, `carve`, `markdown`, `plain` and `ansi` built in |
 | `lint` | `api::lint(input, &LintOptions) -> Result<LintResult, Error>`; `LintResult` carries `diagnostics` and `suppressed_diagnostics` (C2-T-024) | available |
 | `prepareLint` | `api::prepare_lint(input, &LintOptions) -> Result<PreparedLint, Error>`; `PreparedLint::lint()` lints it with the captured options | available |
 | `importDocument` | `api::import_document(input, HtmlImportOptions::default())` or `Carve::import_document` return `Imported { tree, source, diagnostics, suppressed_diagnostics }`. The option type selects HTML, Markdown, GFM, Djot or BBCode. `common` carries loss settings; HTML options carry node and depth budgets, while Markdown and GFM options carry published heading IDs. Another count is `Error::ImportInput` | available |
@@ -69,7 +69,7 @@ assert_eq!(api::render_tree(&again, &opts)?, api::render("# Title", &opts)?);
 # Ok::<(), carve::api::Error>(())
 ```
 
-Owned AST child and fallback fields use `ast::owned::Children`. It dereferences
+Owned AST child and fallback fields use `api::ast::Children`. It dereferences
 to `[Node]`, supports mutable list operations, and converts to or from
 `Vec<Node>` with `.into()`.
 
@@ -129,7 +129,7 @@ For import calls, pass an owned `HtmlImportOptions`, `MarkdownImportOptions`, `G
 
 `api::prepare_lint` retains a resolved document, the parse record, and lint
 findings. The handle owns its results and the options used to produce them, so
-the options passed to `api::lint` with a prepared handle are ignored. The
+`PreparedLint::lint()` takes no options. The
 document and parse record come from the parse the lint itself runs, so preparing
 costs one lint and no separate parse. Inspect `document()`, `diagnostics()` (the
 parse record) and `suppressed_diagnostics()` (the include diagnostics the record
@@ -151,7 +151,7 @@ assert_eq!(prepared.lint(), api::lint("Hello\n", &options)?);
 
 The JSON `importDocument` call accepts `labels` for generated accessible names, such as `admonitionNote`; `HtmlImportOptions::labels` takes the same `Labels` for Rust callers. Pass the map the HTML was rendered with, and an HTML import drops a tabs or code-group name generated from `tabsGroup` or `codeGroup` instead of keeping it as an authored `aria-label`. A key left out keeps its English default; an unknown key is `Error::Option`. `api::FormatOptions` holds `align_tables`, `normalize`, `extensions`, `heading_ids` and `includes` for source formatting. `api::WriteOptions` holds `align_tables`, `extensions` and the layout sidecar (`Option<SourceLayout>`) for tree writing. HTML uses `RenderOptions`, and Markdown, plain-text and ANSI targets use `MarkdownExportOptions`, `PlainTextExportOptions` and `AnsiExportOptions` through `Carve::write_to`. Passing settings for a different target stage returns `Error::Option`.
 
-Markdown and GFM import leave every dollar literal by default. `MarkdownImportOptions::math` or `GfmImportOptions::markdown.math` (JSON option `math`, flag `carve import --math`) reads dollar math with the 0.1 rules: `$$x$$` is display math anywhere in a paragraph, `$x$` is inline math when its body neither starts nor ends with whitespace and no digit follows the closer, a bare number such as `$3.50$` stays text, and `` $`x`$ `` is inline math of the code content. HTML and Djot import refuse the option.
+Markdown and GFM import leave every dollar literal by default. `MarkdownImportOptions::math` or `GfmImportOptions::markdown.math` (JSON option `math`, flag `carve import --math`) reads dollar math with the 0.1 rules: `$$x$$` is display math anywhere in a paragraph, `$x$` is inline math when its body neither starts nor ends with whitespace and no digit follows the closer, a bare number such as `$3.50$` stays text, and `` $`x`$ `` is inline math of the code content. HTML, Djot and BBCode import refuse the option.
 
 `MarkdownImportOptions::dialect` or `GfmImportOptions::markdown.dialect` (`api::MarkdownDialect`) holds the other 0.1 Markdown dialect switches, each also a JSON option of the same name: `highlight` reads `==x==` as a highlight, `superscript` reads `^x^` as a superscript, `inlineFootnotes` reads `^[body]` as an inline footnote, `attributes` reads `[text]{...}` as a span and gives a `{...}` list glued behind an inline element, or alone on the line above a block, to that element, and `fencedDivs` reads `:::` lines as Carve div fences. A list or fence takes the meaning Carve gives it. `abbreviations` (`api::Abbreviations`: `Auto`, `On`, `Off`) reads `*[ABBR]: expansion` definitions; `Auto`, the default, is on for GFM and off for Markdown. HTML, Djot and BBCode import refuse every switch.
 
@@ -163,7 +163,7 @@ Typed structs cannot carry an unknown option, so the refusals of C2-H-137 happen
 
 Includes use the resolver of `includes.md`:
 
-`api::fs::resolver(root)` permits absolute paths that resolve inside the root. Use `api::fs::resolver_with(root, false)` to refuse every absolute include path before reading it. The command line uses the default, which permits contained absolute paths.
+`api::fs::resolver(root)` takes an absolute root and refuses a relative one with `RootError::NotAbsolute`. It permits absolute include paths that resolve inside the root. Use `api::fs::resolver_with(root, false)` to refuse every absolute include path before reading it. The command line uses the default, which permits contained absolute paths.
 
 `Includes` also holds limits a host can lower and not raise: `depth` (16 levels), `bytes` (8,388,608 bytes of included text) and `count` (1,000 includes per expansion, refused ones too). Past `bytes` or `count` an include stays unexpanded and reports `include-budget`.
 
@@ -189,7 +189,7 @@ A host with its own storage passes any `Resolver`, a function from an `api::Requ
 
 ## Errors
 
-Every call returns `api::Error`. Its variants are the library errors of C2-T-040 and carry the fields of their row of the spec error table (`data/errors.json`, C2-T-080). `spec_name()` gives the error name, `category()` the `ErrorCategory` and `category().status()` the exit status. `path()` gives the RFC 6901 pointer of what an option, tree, patch or sidecar error names (`/profile`, `/children/0/type`), and `reason()` the reason code. The JSON boundary writes the same fields beside `name`, `category`, `status` and `message` (C2-A-167).
+Every call returns `api::Error`. Its variants are the library errors of C2-T-040 and carry the fields of their row of the spec error table (`data/errors.json`, C2-T-080), plus `ProseMirror` for the editor bridge. `spec_name()` gives the error name, `category()` the `ErrorCategory` and `category().status()` the exit status. `path()` gives the RFC 6901 pointer of what an option, tree, patch or sidecar error names (`/profile`, `/children/0/type`), and `reason()` the reason code. The JSON boundary writes the same fields beside `name`, `category`, `status` and `message` (C2-A-167).
 
 | Variant | `spec_name()` | `category()` | Fields |
 |---|---|---|---|
@@ -207,6 +207,7 @@ Every call returns `api::Error`. Its variants are the library errors of C2-T-040
 | `Layout` | `CarveLayoutError` | `ast-json-invalid` | `path`, `reason: LayoutErrorReason` |
 | `Preservation` | `CarvePreservationError` | `render-loss` | `report` |
 | `Export` | `CarveExportError` | `render-loss` | `diagnostics`, `suppressed_diagnostics` |
+| `ProseMirror` | `CarveProseMirrorError` | by `reason`, see the [ProseMirror section](#prosemirror--tiptap-bridge) | `pointer`, `reason: ProseMirrorErrorReason` |
 
 Every variant with fields, every reason enum and `Error` itself are `#[non_exhaustive]`: a later version may add a variant, a field or a code, so match with `..` and a `_` arm. A reason's `as_str()` is its code, and the prose stays in the `Display` text. A host callback such as a renderer refuses with `Error::option(name, message)`.
 
@@ -333,7 +334,7 @@ Over JSON, `host.documentTransforms` registers transforms that need no host code
 {"call":"render","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"Hi"}]}]},"host":{"documentTransforms":[{"name":"sample.insert","after":"/children/0","insert":{"type":"paragraph","children":[{"type":"text","value":"There"}]}}]}}
 ```
 
-`Carve::enable_standard("carve.tabs", StandardOptions::new().with_renderer(true))` enables the standard `carve.tabs` extension (C2-X-039): its matcher claims `tabs` divs, and with the renderer its standard renderers render them. `StandardOptions::with_tabs_mode(TabsMode::Aria)` and `with_citation_mode(CitationMode::AuthorDate)` select the host modes of the tabs and `carve.cite` renderers. Over JSON, the option `extensions` names it and `renderers` maps it to `"standard"`:
+`Carve::enable_standard(StandardExtension::Tabs, StandardOptions::new().with_renderer(true))` enables the standard `carve.tabs` extension (C2-X-039): its matcher claims `tabs` divs, and with the renderer its standard renderers render them. `StandardOptions::with_tabs_mode(TabsMode::Aria)` and `with_citation_mode(CitationMode::AuthorDate)` select the host modes of the tabs and `carve.cite` renderers. Over JSON, the option `extensions` names it and `renderers` maps it to `"standard"`:
 
 ```json
 {"call": "render", "source": ":::: tabs\n::: tab \"First\"\nHello.\n:::\n::::\n", "options": {"extensions": ["carve.tabs"], "renderers": {"carve.tabs": "standard"}}}
@@ -355,6 +356,12 @@ The same call enables the other standard extensions:
 - `carve.cite` with its standard renderer: the citations bundle (C2-X-058). A `:cite[key]` whose keys all have an entry in a `references` or `bibliography` directive renders as a numbered link (`[1]`), and the directive lists every entry in source order. A key without an entry keeps its text. `citations` takes the mode (`numbered` or `author-date`) and a CSL-JSON pool.
 - `carve.listTable`: a `list-table` div whose body is a list of row lists as a `<table>`; `header-rows`, `header-cols`, `footer-rows`, `aligns`, `valigns` and `widths` on the div, `header-row`, `header`, `align` and `valign` on a cell, `<` and `^` cells join the cell to their left or above.
 - `carve.colorSwatch`: `:color[value]` as a swatch beside the value when the value is a hex color, an `rgb`/`hsl` function or a named color; `{contrast}` writes the value on its color instead. `color_swatch` takes the chip position, shape, `tint` and `reveal`.
+- `carve.semanticSpan`: `[x]{kbd}` as `<kbd>`, and the other keys of `SEMANTIC_SPAN_KEYS` as their elements.
+- `carve.autolink`: bare URLs and email addresses as links. `carve.externalLinks`: `rel="noopener noreferrer"` and `target="_blank"` on `http` and `https` links.
+- `carve.headingNumbers`: a section number before each heading. `carve.headingPermalinks`: a permalink in each heading. `carve.headingReference`: the class `heading-ref` on a link that a heading resolves.
+- `carve.toc`: a table of contents at the top of the document. `carve.tocPlacement`: the table of contents where a `toc` directive stands.
+- `carve.glossary`: `:term[x]` as a link to its entry in a `glossary` directive. `carve.index`: `:index[x]` as an invisible marker, listed with a link back in an `index` directive.
+- `carve.smartQuotes`: the quote glyphs of a locale.
 - `sanitize_svg` is no extension but the standalone sanitizer the 0.1 crate exported: it takes SVG source and `SanitizeSvgOptions` (`allow_style`, `allow_links`, `allow_animation`, `allow_external_images`, `url_policy`) and returns the sanitized SVG with `ok` false when the input is not one well-formed `<svg>` root. Its output bytes equal carve-php `SvgSanitizer`.
 - `carve.tabNormalize` (tabs in code as two spaces; `TabNormalizeOptions::with_width` for another width) and `carve.inlineFootnotesToParentheses`: document transforms of the render view. `default_attributes` adds attributes per node type under the authored ones and has no JSON form.
 
@@ -445,7 +452,7 @@ A request names the call with its `tooling.md` spelling:
 {"call": "renderWithDiagnostics", "source": "Hi *there*", "options": {"profile": "comment"}}
 ```
 
-Fields: `source` (text) or `sourceBytes` (a list of byte values); `tree` (a tree as a JSON value) for the calls that read a tree and for `render` instead of a source; `json` (text) for `decodeTree`; `options`, keyed as in `data/options.json`; `positions` for `parse`; `target` for `write` (`carve`, `html`, `markdown`, `plain` or `ansi`; the three exports also read `smartTypography`, `strictLosses` and `urlPolicy`); `file` for `includeDependencies`, the id of the top-level document, which a tree in JSON does not carry (`Tree::set_file` in Rust). `from` for `importDocument` (`"html"`, `"markdown"`, `"gfm"`, `"djot"` or `"bbcode"`, with the input as `source`). `a` and `b` for `diffTree`; `tree`, `patch` and `fingerprint` for `applyPatch`; `text` for `headingId`; `offset` for `positionOf`. In JSON, `includes` is `{"root": DIR}` with optional `file`, `depth`, `bytes` and `allowAbsolute` (true by default); `extensions` and `renderers` accept the standard extensions only, since host code has no JSON form (C2-T-010). For the same reason `codeBlockRenderer` takes the harness function of the conformance cases, `{"syntax": "ts", "result": "<div>{default}</div>"}`: `result` replaces each block of that `syntax` (of any syntax without it), with `{default}` and `{syntax}` filled in, and `null` keeps the default HTML. `format` and `importDocument` answer with `source`, `write` with `output`.
+Fields: `source` (text) or `sourceBytes` (a list of byte values); `tree` (a tree as a JSON value) for the calls that read a tree and for `render` instead of a source; `json` (text) for `decodeTree`; `options`, keyed as in `data/options.json`; `positions` for `parse`; `target` for `write` (`carve`, `html`, `markdown`, `plain` or `ansi`; the three exports also read `smartTypography`, `strictLosses` and `urlPolicy`); `file` for `includeDependencies`, the id of the top-level document, which a tree in JSON does not carry (`Tree::set_file` in Rust). `from` for `importDocument` (`"html"`, `"markdown"`, `"gfm"`, `"djot"` or `"bbcode"`, with the input as `source`). `a` and `b` for `diffTree`; `tree`, `patch` and `fingerprint` for `applyPatch`; `text` for `headingId`; `offset` for `positionOf`. In JSON, `includes` is `{"root": DIR}` whose `DIR` is an absolute path, with optional `file`, `depth`, `bytes`, `count` and `allowAbsolute` (true by default); `extensions` and `renderers` accept the standard extensions only, since host code has no JSON form (C2-T-010). For the same reason `codeBlockRenderer` takes the harness function of the conformance cases, `{"syntax": "ts", "result": "<div>{default}</div>"}`: `result` replaces each block of that `syntax` (of any syntax without it), with `{default}` and `{syntax}` filled in, and `null` keeps the default HTML. `format` and `importDocument` answer with `source`, `write` with `output`.
 
 A binding whose host supplies included files (a browser, an in-memory store) passes its resolver beside the request with `api::json::call_with_includes(&str, Includes)`. The resolver is the value of the `includes` option for that call; a request that also names `includes` in its options is refused.
 
@@ -473,6 +480,7 @@ See the [shared command flags](https://github.com/markup-carve/carve/blob/main/s
 | `carve flatten` | writes the source with includes expanded |
 | `carve merge BASE OURS THEIRS` | three-way merge through `api::merge_tree`; canonical source, a JSON result with `--json`, or with `--keep-layout` OURS with the `create_source_patch` result applied, so its layout stays outside the changed blocks (one stderr line and canonical output when no safe patch exists) |
 | `carve region [--code] NAME [file]` | prints the lines of an include region as JSON; a region the file does not open is `carve[include-unresolved]` with status 1 |
+| `carve git diff`, `carve git merge` | the Git diff and merge drivers, see [the README](../README.md#semantic-git-diffs-and-merges-with-carve-rs) |
 | `carve call` | one request of the JSON boundary on standard input (see below) |
 
 `snippet-in-heading-id` warns when a snippet use contributes to a generated heading id. `carve fix` adds an id line above the heading and updates Carve links and cross-references when the new id is available and every reference can be rewritten.
@@ -508,7 +516,7 @@ echo '{"call":"render","source":"Hi"}' | wasmtime target/wasm32-wasip1/release/c
 
 ## Migrating from 0.1
 
-The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1 one. The table maps only the 0.1 calls that the bindings (carve-py, carve-rb, carve-wasm) use today, not the whole 0.1 crate root. [the migration guide](https://github.com/markup-carve/carve-rs/blob/main/docs/migrating-from-0.1.md) maps the remaining 0.1.15 root items, among them the 18 that kept their names under `carve::api`, and the 0.1 command-line flags that [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md) does not name. `carve::profile` names a different module in 0.2: the 0.1 profile filter is now `RenderOptions::profile`, and `carve::profile` holds the stage-timing hooks behind the `unstable-profile` Cargo feature, off by default and outside semver. `gone` means 0.2 has no counterpart.
+The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1 one. The table maps only the 0.1 calls that the bindings (carve-py, carve-rb, carve-wasm) use today, not the whole 0.1 crate root. [the migration guide](https://github.com/markup-carve/carve-rs/blob/main/docs/migrating-from-0.1.md) maps the remaining 0.1.15 root items, among them those that kept their names under `carve::api`, and the 0.1 command-line flags that [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md) does not name. `carve::profile` names a different module in 0.2: the 0.1 profile filter is now `RenderOptions::profile`, and `carve::profile` holds the stage-timing hooks behind the `unstable-profile` Cargo feature, off by default and outside semver. `gone` means 0.2 has no counterpart.
 
 | 0.1 call | 0.2 call |
 |---|---|
@@ -524,7 +532,7 @@ The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1
 | `select_include_region` | `api::include_region(text, name, &RegionOptions)` (field `code` for `@code` markers) returns an `api::Region` (`text`, `start`, `end`) or an `api::RegionError`; `carve region [--code] NAME [file]` prints the lines as JSON |
 | `lint_carve`, `lint_carve_with_options` | `api::lint` |
 | `lint_accessibility` | `api::lint`: `a11y/image-alt` and `heading-level-skip` are catalog rules |
-| `extensions::registry::by_key`, `extensions::registry::keys` | `Carve::register_extension` (provisional) |
+| `extensions::registry::by_key`, `extensions::registry::keys` | `Carve::enable_standard` with a `StandardExtension`, which parses from a qualified name such as `carve.codeGroup` (0.1 `code-group`). `keys` is gone: 0.2 has no call that lists the names. Host extensions go to `Carve::register_extension` |
 | `to_carve`, `render_carve`, `try_to_carve_with_options`, `to_carve_with_report` | `Carve::format`, `Carve::write` |
 | `to_markdown`, `render_markdown`, `render_markdown_with_options`, `try_to_markdown_with_options`, `to_markdown_with_report` | `export::to_markdown`, writer target `markdown` |
 | `to_plain_text`, `render_plain_text`, `render_plain_text_with_options`, `try_to_plain_text_with_options`, `to_plain_text_with_report` | `export::to_plain_text`, writer target `plain` |

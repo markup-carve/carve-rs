@@ -1,5 +1,5 @@
 //! The Rust engine of the Carve 0.2 markup language: parse, resolve, render
-//! HTML, format, lint, import (HTML, Markdown, GFM, Djot) and export
+//! HTML, format, lint, import (HTML, Markdown, GFM, Djot, BBCode) and export
 //! (Markdown, plain text, ANSI). The crate is published as `carve-lang` and
 //! imported as `carve`.
 //!

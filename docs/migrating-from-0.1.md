@@ -4,13 +4,13 @@
 
 The public Rust fields `Entry::code`, `Entry::severity`, `Entry::channel`, `Assessment::fidelity`, and `Assessment::confidence` now hold `RecordCode`, `Severity`, `DiagnosticChannel`, `Fidelity`, and `Confidence` enums. Code that reads those fields as `String` must use `.as_str()` or match the enum. Constructors still accept string values; `Other(String)` keeps host-defined spellings. The JSON record keeps exactly the same string fields and values. This intentional Rust API change follows the maintainer's ruling on carve-rs#5472.
 
-This page lists the public API of the last 0.1 release, carve-lang 0.1.15, that the [README migration table](../README.md#migrating-from-01) does not name, and what a 0.1 user moves to. The README table covers the calls the bindings use; this page covers the rest of the 0.1 crate root. [Results that change in 0.2](#results-that-change-in-02) lists the 0.1.14 outputs that 0.2 changes on purpose. The full 0.1.15 reference stays on [docs.rs](https://docs.rs/carve-lang/0.1.15/carve/). The output comparisons below use 0.1.14 as their measured baseline.
+This page lists the public API of the last 0.1 release, carve-lang 0.1.15, that the [migration table of the engine reference](rust-engine-reference.md#migrating-from-01) does not name, and what a 0.1 user moves to. That table covers the calls the bindings use; this page covers the rest of the 0.1 crate root. [Results that change in 0.2](#results-that-change-in-02) lists the 0.1.14 outputs that 0.2 changes on purpose. The full 0.1.15 reference stays on [docs.rs](https://docs.rs/carve-lang/0.1.15/carve/). The output comparisons below use 0.1.14 as their measured baseline.
 
 Read the CHANGELOG's mentions of the `carve2` crate as release history: `carve2` never shipped. A 0.1 user moves from carve-lang 0.1.15 straight to carve-lang 0.2, whose library is `carve::api`.
 
 ## Same name under `carve::api`
 
-These 0.1 root items keep their names in 0.2 and moved under `carve::api`:
+These 0.1 root items moved under `carve::api`. They keep their names, except where the row gives another:
 
 | 0.1 item | 0.2 path |
 |---|---|
@@ -28,7 +28,7 @@ Each options type now goes to a factory in `api::extensions` (`autolink`, `exter
 
 ## Public Rust construction and moved paths
 
-The 0.2 public AST nodes, options, records, and extension declarations are non-exhaustive. Create an option with `Default` and assign its public fields, for example `let mut opts = api::RenderOptions::default(); opts.heading_shift = 1;`. Owned nodes use `Default`; `api::Entry::new`, `api::Range::new`, and `api::ExtensionDeclaration::new` create records that callers must supply. Match public enums with a wildcard arm. Typed AST field enums are re-exported under `api::ast`, for example `api::ast::XrefDisplay`.
+The 0.2 public AST nodes, options, records, and extension declarations are non-exhaustive. Create an option with `Default` and assign its public fields, for example `let mut opts = api::RenderOptions::default(); opts.heading_shift = 1;`. Owned nodes use `Default`; `api::Entry::new`, `api::ByteRange::new`, and `api::ExtensionDeclaration::new` create records that callers must supply. Match public enums with a wildcard arm. Typed AST field enums are re-exported under `api::ast`, for example `api::ast::XrefDisplay`.
 
 `parse_snapshot` now returns `Result<IncrementalParse, api::Error>`, and its module path `carve::incremental::parse_snapshot` moved to `api::incremental`, behind the `unstable-incremental` feature (see [Incremental parse](#incremental-parse-in-the-02-patch-series)). The old root `carve::SPEC_VERSION` string is now `api::SPEC_VERSION.version`; `api::SPEC_VERSION.commit` names the pinned spec commit.
 
@@ -45,7 +45,7 @@ The 0.2 public AST nodes, options, records, and extension declarations are non-e
 
 ## `carve::profile` is a different module
 
-In 0.1, `carve::profile` was the profile filter: the `Profile` type and the link policy that ran before rendering. In 0.2, `carve::profile` is the stage-timing hook module of the `bench/` timing program. It exists only with the `unstable-profile` Cargo feature, which is off by default and outside semver, and it is no host API. The profile is now the `Options::profile` field (`api::Profile`), and the link policy is the `api::extensions::link_policy` factory.
+In 0.1, `carve::profile` was the profile filter: the `Profile` type and the link policy that ran before rendering. In 0.2, `carve::profile` is the stage-timing hook module of the `bench/` timing program. It exists only with the `unstable-profile` Cargo feature, which is off by default and outside semver, and it is no host API. The profile is now the `RenderOptions::profile` field (`api::Profile`), and the link policy is the `api::extensions::link_policy` factory.
 
 ## Rust API changes in 0.2.x (carve-rs#5474)
 
@@ -66,7 +66,7 @@ patch_options.read = read;
 let patched = api::apply_patch(&tree, &patch, &patch_options)?;
 ```
 
-`migrate_tree` now returns the full `Migrated` result and takes `MigrateOptions`. For an input envelope, `envelope` is present; diagnostics and layout remain available.
+`migrate_tree` now returns the full `MigrationResult` and takes `MigrateOptions`. For an input envelope, `envelope` is present; diagnostics and layout remain available.
 
 ```rust
 // Before
@@ -78,10 +78,10 @@ let full = api::migrate_tree(&old_json, &MigrateOptions::default())?;
 let tree = &full.tree;
 ```
 
-`parse` now accepts `Options::positions = false` when the returned tree should omit source positions. It defaults to `true`.
+`parse` now accepts `ParseOptions::positions = false` when the returned tree should omit source positions. It defaults to `true`.
 
 ```rust
-let mut options = Options::default();
+let mut options = api::ParseOptions::default();
 options.positions = false;
 let tree = api::parse("Hello", &options)?;
 assert!(!api::encode_tree(&tree).contains("\"pos\""));
@@ -106,7 +106,7 @@ let imported = host.import_document(html, &options)?;
 
 The source-layout record and the tree JSON Patch were `serde_json::Value` in the public API. They are now the types `api::SourceLayout` and `api::JsonPatch` (carve-rs#5624):
 
-- `ParsedLayout::layout`, `Migrated::layout` and `WriteOptions::layout` hold a `SourceLayout` (`Option<SourceLayout>` in `WriteOptions`).
+- `LayoutResult::layout`, `MigrationResult::layout` and `WriteOptions::layout` hold a `SourceLayout` (`Option<SourceLayout>` in `WriteOptions`).
 - `IncrementalParse::source_layout_json: String` is now `IncrementalParse::layout: SourceLayout` (behind `unstable-incremental`, see [Incremental parse](#incremental-parse-in-the-02-patch-series)); call `to_json()` for the old text.
 - `api::validate_layout` was removed. Build `SourceLayout::from(record)` and pass the record to the writer, which checks it against the tree.
 - `api::diff_tree` returns `Result<JsonPatch, Error>`. A tree that could not be encoded used to give an empty patch, which reads as "equal trees"; it is now `Error::Patch`.
@@ -208,12 +208,12 @@ Four option fields that held a closed set as strings are typed in 0.2.1 (carve-r
 |---|---|
 | `LintOptions::rules: HashMap<String, String>` | `HashMap<String, RuleSetting>`, `RuleSetting::On` or `RuleSetting::Off` |
 | `LintOptions::platforms: Vec<String>` | `Vec<Platform>`, `Platform::Github` |
-| `Options::allow_losses`, `ImportOptions::allow_losses: Vec<String>` | `Vec<DiagnosticCode>`; a code outside the render-loss channel is still refused |
-| `Options::allows(&str)` | `Options::allows(DiagnosticCode)` |
+| `Options::allow_losses`, `ImportOptions::allow_losses: Vec<String>` | `RenderOptions::allow_losses`, `CommonImportOptions::allow_losses: Vec<DiagnosticCode>`; a code outside the render-loss channel is still refused |
+| `Options::allows(&str)` | `RenderOptions::allows(DiagnosticCode)` |
 | `CodeBlockRenderer::new(\|node, default_html\| ..)` | `CodeBlockRenderer::new(\|request\| ..)` with `request.node`, the owned `&api::ast::CodeBlock`, and `request.default_html` |
 | `CodeBlockRenderer.0`, `SocialResolver.0` | private; build both with `new` |
 
-`RuleSetting`, `Platform` and `DiagnosticCode` have `from_name` or `from_catalog` for a string and `as_str` for the option value. `CodeBlockRequest`, like `SocialRequest`, is `#[non_exhaustive]`, so a later field is no break.
+`RuleSetting` and `Platform` parse from a string (`"off".parse::<RuleSetting>()?`), `DiagnosticCode` has `from_catalog`, and all three have `as_str` for the option value. `CodeBlockRequest`, like `SocialRequest`, is `#[non_exhaustive]`, so a later field is no break.
 
 ```rust
 // Before
@@ -272,7 +272,7 @@ let body: Vec<api::ast::Node> = ext
 Ok(cx.blocks(body.as_slice()))
 
 // After: the slot is a typed node list
-Ok(cx.blocks(ext.slot("body").unwrap_or_default()))
+Ok(ext.slot("body").map_or_else(|| Output::text(""), |body| cx.blocks(body)))
 ```
 
 ## Removed root items by area
@@ -282,7 +282,7 @@ Ok(cx.blocks(ext.slot("body").unwrap_or_default()))
 | 0.1 items | 0.2 |
 |---|---|
 | `ast_json`, `try_to_json`, `to_json_with_options`, `AstJsonError`, `AstJsonErrorKind`, `AST_CONTRACT_VERSION`, `CORE_AST_VOCABULARY`, `RawNodeType` | `api::encode_tree`, `api::encode_tree_with`, `api::decode_tree` and `api::validate_tree` read and write 3.0 trees; `api::NODE_TYPES` lists the node types. Errors are `api::Error` |
-| `ast_envelope`, `to_ast_envelope_json`, `from_ast_envelope_json`, `AstEnvelopeError`, `AstEnvelopeExtension`, `AstEnvelopeOptions`, `AstEnvelopeReaderOptions` | `api::encode_envelope` writes an envelope; `api::decode_tree_with` and `TreeReadOptions` read one |
+| `ast_envelope`, `to_ast_envelope_json`, `from_ast_envelope_json`, `AstEnvelopeError`, `AstEnvelopeExtension`, `AstEnvelopeOptions`, `AstEnvelopeReaderOptions` | `api::encode_envelope` writes an envelope; `api::decode_tree` with `TreeReadOptions` reads one |
 | `ast_sidecars`, `AstSidecarError`, `AnnotationAnchor`, `AnnotationRange`, `AnnotationRanges`, `to_annotation_ranges_json`, `from_annotation_ranges_json`, `to_source_layout_json` | gone as JSON sidecars. Tree nodes carry their source positions (`api::encode_tree_with` writes them), `api::position_of` turns a byte offset of the source into a line and column, and `api::parse_with_layout` returns the source-layout record |
 | `NodeProvenance`, `Provenance`, `ProvenanceOrigin`, `ProvenanceSource`, `authored_provenance`, `parse_with_authored_provenance`, `to_provenance_json`, `from_provenance_json` | gone |
 | `fresh_node_identity`, `to_node_identity_json`, `from_node_identity_json`, `NodeIdentityEntry` | gone: node identity is the core `id` field of AST 3.0, carried by `api::incremental::parse_snapshot_with_prior_tree` and `reparse` |
@@ -291,13 +291,13 @@ Ok(cx.blocks(ext.slot("body").unwrap_or_default()))
 | Table preservation reports | `api::assess_table_preservation` checks a typed 3.0 tree for HTML, Markdown, plain text, or ANSI output; `api::render_with_table_preservation` returns the target output and its independent bounded report. The report remains incomplete even when it has no findings. |
 | `SourcePatch`, `SourcePatchError`, `SourceEdit`, `SourceEditKind`, `SourceSuggestion`, `SourceUnspellable`, `create_source_patch`, `apply_source_patch`, `to_carve_patch` | `api::SourceSnapshot::parse`, `api::create_source_patch`, `api::apply_source_patch` and `api::format_source_patch`. Version 2 patches use SHA-256 and a parsed source snapshot; recreate version 1 patches from their source |
 | `ast_merge`, `MergeConflict`, `MergeConflictReason`, `MergeResolution`, `MergeResult` | `api::merge_tree` and typed `MergeResult` / `MergeConflict`; a resolver callback is not part of the 0.2 contract |
-| `render_html_owned`, `render_html_owned_with_options`, `to_html_with_options_and_report`, `RenderResult`, `RenderLoss`, `RenderLossError`, `RenderDepthError`, `CheckedRenderOptions`, `DEFAULT_MAX_RENDER_LOSSES`, `MAX_RENDER_DEPTH`, `expands_for_target` | `api::render_tree`, or `api::render_tree_with_diagnostics` for the losses (`Rendered { html, diagnostics, suppressed_diagnostics }`). `Options::max_losses`, `allow_losses` and `strict_losses` replace the loss settings |
+| `render_html_owned`, `render_html_owned_with_options`, `to_html_with_options_and_report`, `RenderResult`, `RenderLoss`, `RenderLossError`, `RenderDepthError`, `CheckedRenderOptions`, `DEFAULT_MAX_RENDER_LOSSES`, `MAX_RENDER_DEPTH`, `expands_for_target` | `api::render_tree`, or `api::render_tree_with_diagnostics` for the losses (`RenderResult { html, diagnostics, suppressed_diagnostics }`). `RenderOptions::max_losses`, `allow_losses` and `strict_losses` replace the loss settings |
 | `RenderTarget`, `render_carve_with_options`, `to_carve_with_options`, `CarveWriterOptions`, `RenderCarveError`, `to_markdown_with_options`, `MarkdownRenderError`, `to_plain_text_with_options`, `to_ansi_with_options` | `Carve::write` with `WriteOptions`, or a writer from `Writers`; the targets are `carve`, `html`, `markdown`, `plain` and `ansi`. The exports also live in `carve::export` |
-| `SmartTypographyMode` | `Options::smart_typography` |
-| `label_default`, `LABEL_FOOTNOTE_BACKLINK` | `Options::labels` |
-| `apply_profile`, `profile_filter`, `ProfileFilterResult`, `ProfileViolation`, `ProfileViolationError`, `DisallowedAction` | `Options::profile` on `api::parse` and `api::render`. 0.2 has no standalone filter call |
+| `SmartTypographyMode` | `RenderOptions::smart_typography` |
+| `label_default`, `LABEL_FOOTNOTE_BACKLINK` | `RenderOptions::labels` |
+| `apply_profile`, `profile_filter`, `ProfileFilterResult`, `ProfileViolation`, `ProfileViolationError`, `DisallowedAction` | `ParseOptions::profile` on `api::parse` and `RenderOptions::profile` on `api::render`. 0.2 has no standalone filter call |
 | `LinkPolicy` | `api::extensions::link_policy(LinkPolicyOptions)` |
-| `prepare_doc_with_includes`, `PreparedWithIncludes`, `IncludeResult` | `Options::includes` on `api::parse`: the tree it returns is resolved |
+| `prepare_doc_with_includes`, `PreparedWithIncludes`, `IncludeResult` | `ParseOptions::includes` on `api::parse`: the tree it returns is resolved |
 | `IncludeResolver`, `FileSystemResolver` | `api::Resolver`; the `fs` feature's resolver over a root directory is `api::fs::resolver` |
 | `IncludeDependency` | `api::Dependency` from `api::include_dependencies` |
 | `IncludeWarning`, `IncludeDenial` | diagnostics (`api::Entry`) of `parse_with_diagnostics` and `render_with_diagnostics` |
@@ -305,8 +305,8 @@ Ok(cx.blocks(ext.slot("body").unwrap_or_default()))
 | `DEFAULT_MAX_DEPTH`, `DEFAULT_MAX_FILE_BYTES` | `Includes::depth` and `Includes::bytes`: a host may lower them below the limits of `data/limits.json`, never raise them |
 | `DEFAULT_MAX_RESOLVER_CALLS`, `DEFAULT_MAX_WARNINGS` | gone: 0.2 has no resolver-call or warning budget |
 | `LintWarning`, `accessibility`, `AccessibilityDiagnostic`, `AccessibilitySeverity` | `api::lint` returns `api::Entry` rows; the accessibility checks are catalog rules |
-| `Options::lint_caption_looking_paragraph` | the catalog rule `caption-looking-paragraph`. It is on by default, where the 0.1 option was off; turn it off with `LintOptions::rules` (`"caption-looking-paragraph"` to `"off"`) |
-| `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `HtmlImportOptions::default()` (HTML) or the corresponding `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions` or `BbcodeImportOptions` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, set `HtmlImportOptions::max_nodes`; the JSON option is `maxNodes`. Overflow of either is `Error::ImportLimit`, whose `option` names `MaxNodes` or `MaxDepth` (see [Typed errors](#typed-errors-in-0-2-1)). The old `max_depth` is `HtmlImportOptions::max_depth` (JSON `maxDepth`) |
+| `Options::lint_caption_looking_paragraph` | the catalog rule `caption-looking-paragraph`. It is on by default, where the 0.1 option was off; turn it off with `LintOptions::rules` (`"caption-looking-paragraph"` to `RuleSetting::Off`) |
+| `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `HtmlImportOptions::default()` (HTML) or the corresponding `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions` or `BbcodeImportOptions` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, set `HtmlImportOptions::max_nodes`; the JSON option is `maxNodes`. Overflow of either is `Error::ImportLimit`, whose `option` names `MaxNodes` or `MaxDepth` (see [Typed errors](#typed-errors-in-021)). The old `max_depth` is `HtmlImportOptions::max_depth` (JSON `maxDepth`) |
 | `HtmlImportAdapter` | `api::ImportAdapter` |
 | `markdown_import`, `markdown_to_ast`, `markdown_to_carve`, `try_markdown_to_carve`, `migrate_markdown`, `djot_migrate`, `SourceFormat` | `api::import_document` with `MarkdownImportOptions::default()`, `GfmImportOptions::default()` or `DjotImportOptions::default()` |
 | `migrate_case_only_references` | gone from this crate, which has no 0.1 engine to read 0.1 source. Run `carve upgrade --migrate` of the JavaScript engine (`npm install -g @markup-carve/carve`) on each stored 0.1 file: it respells a cross-reference or reference label that misses its only target by case, record `case-reference` (U-429 of [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md)). On 0.2 source, `api::lint` reports such references |
@@ -316,9 +316,9 @@ Ok(cx.blocks(ext.slot("body").unwrap_or_default()))
 | `CarveExtension`, `BeforeRenderContext`, `BlockMatch`, `InlineMatch`, `MatcherContext`, `StaticRenderers` | `api::Extension`, `ExtensionDeclaration`, `Renderer`, `RenderContext` and `DocumentTransform`, registered with `Carve::register_extension` |
 | `Autolink`, `Citations`, `CodeCallouts`, `CodeGroup`, `ColorSwatch`, `ExternalLinks`, `FencedRender`, `Glossary`, `HeadingNumbers`, `HeadingPermalinks`, `HeadingReference`, `Index`, `ListTable`, `MathBlock`, `SmartQuotes`, `Spoiler`, `TableOfContents`, `TocPlacement`, `TabNormalize`, `Wikilinks` | the factories of `api::extensions`: `autolink`, `citations`, `code_callouts`, `code_group`, `color_swatch`, `external_links`, `fenced_render`, `glossary`, `heading_numbers`, `heading_permalinks`, `heading_reference`, `index`, `list_table`, `math_block`, `smart_quotes`, `spoiler`, `table_of_contents`, `toc_placement`, `tab_normalize`, `wikilinks` |
 | `Tabs`, `TabsMode`, `TabsOptions`, `ImgFence` | the standard extensions `carve.tabs` and `carve.imgFence.img`, enabled with `Carve::enable_standard`; `StandardOptions::with_tabs_mode` takes the tabs mode |
-| `HeadingLevelShift`, `HeadingLevelShiftOptions` | `Options::heading_shift` |
+| `HeadingLevelShift`, `HeadingLevelShiftOptions` | `RenderOptions::heading_shift` |
 | `CslEntry`, `CslName`, `CslDate` | `CitationsOptions::bibliography`, a list of `CslItem` CSL-JSON values |
-| `SocialLinkKind`, `SocialLinkResolver`, `SocialLinkResolverInput` | `api::Social` and `Options::social_resolvers` (`SocialResolvers`, `SocialRequest`) |
+| `SocialLinkKind`, `SocialLinkResolver`, `SocialLinkResolverInput` | `api::Social` and `RenderOptions::social_resolvers` (`SocialResolvers`, `SocialRequest`) |
 | `parse_experimental_event_blocks`, `parse_experimental_event_blocks_with_options` | gone, together with the experimental event parser and its two Cargo flags |
 | `Stamp`, `StampForm` | gone: version stamps belong to the 0.1 upgrade flow |
 
@@ -409,9 +409,9 @@ Every tree call takes its reader settings as one trailing options reference, as 
 | `format_source_patch(&[u8], &options)` | `format_source_patch(text_or_bytes, &options)` |
 | `apply_source_patch(&[u8], patch)`, `apply_source_patch_text(&str, patch)` | `apply_source_patch(source, patch)`: `String` for `&str`, `Vec<u8>` for `&[u8]` (C2-T-068) |
 | `migrate_tree(&Value, &options)` | `migrate_tree(&str, &options)`, the JSON text as `decode_tree` takes it |
-| `Migrated.envelope: Option<String>` | `Migrated.envelope: Option<TreeEnvelope>`; `TreeEnvelope::json()` gives the text |
-| `lint(..) -> Vec<Entry>`, `lint_with_suppressed(..) -> (Vec<Entry>, usize)` | `lint(..) -> Linted { diagnostics, suppressed_diagnostics }`, the fields of `Parsed` and `Rendered` |
-| `LintArgument::lint_with_suppressed` | `LintArgument::lint` |
+| `Migrated.envelope: Option<String>` | `MigrationResult.envelope: Option<TreeEnvelope>`; `TreeEnvelope::json()` gives the text |
+| `lint(..) -> Vec<Entry>`, `lint_with_suppressed(..) -> (Vec<Entry>, usize)` | `lint(..) -> LintResult { diagnostics, suppressed_diagnostics }`, two fields that `ParseResult` and `RenderResult` have too |
+| `LintArgument::lint_with_suppressed` | gone with `LintArgument`; a prepared handle has `PreparedLint::lint()` |
 | `api::Range` | `api::ByteRange`; the wire member is still `range` |
 | `TablePreservationReport.assessment: &'static str` | `TableAssessment::TableStructureV2`; `name()` and the wire value are `table-structure-v2` |
 
@@ -435,7 +435,7 @@ The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `bl
 
 | 0.2.0 path | Now |
 |---|---|
-| `carve::options::{Options, HeadingIds, Mode, Profile, Social, SoftBreak, UrlPolicy}` | the same names under `api` |
+| `carve::options::{Options, HeadingIds, Mode, Profile, Social, SoftBreak, UrlPolicy}` | the same names under `api`; `Options` is `api::RenderOptions`, and a parse takes `api::ParseOptions` |
 | `carve::options::{CodeBlockRenderer, CodeBlockFn}` | `api::CodeBlockRenderer`, `api::CodeBlockFn` |
 | `carve::options::{SocialResolvers, SocialResolver, SocialRequest, SocialKind, SocialFn}` | the same names under `api` |
 | `carve::include::{Includes, Request, Resolver, Cause, Dependency}` | the same names under `api` |
@@ -497,7 +497,7 @@ The 0.1.14 test suite pins outputs that 0.2 changes on purpose. Each entry gives
 - Leading whitespace of a continuation line is dropped. GFM `x\n&#32;second\n` imported as `x\n second\n`; 0.2 writes `x\nsecond\n`, and `carve fmt` turns native `x\n second\n` into the same (the "Lines and columns" rule of `spec/0.2/syntax-blocks.md`).
 - A GFM hyphen line followed by U+000B or U+000C stays paragraph text. For `x\n---\f\nz\n`, 0.1.14 made a setext heading `## x`; a setext underline allows only trailing spaces and tabs, and the control is content in a delimiter row, so 0.2 writes `x\n-\--\f\nz\n`, one paragraph (C2-T-003).
 - Task-shaped pairs outside GFM are escaped. `- [-] foo`, `- [_] foo`, `- [!] foo`, `- [>] foo`, `- [?] foo` and `- [/] foo` imported unescaped; 0.2 writes `- \[-] foo` and so on, so the pair stays text under the task marks of C2-B-046.
-- A Djot task note keeps its text as the item text. `[^1]: + [x]\ntext\n\nt[^1]\n` imported as `[^1]: - [x] {empty}\n\ntext\n\nt[^1]`; 0.2 writes `[^1]: - [x] text\n\nt[^1]\n` (C2-W-024, C2-W-055).
+- An empty task item in a Djot note is written with an empty comment. `[^1]: + [x]\ntext\n\nt[^1]\n` imported as `[^1]: - [x] {empty}\n\ntext\n\nt[^1]`; 0.2 writes `[^1]: - [x] %%\n\ntext\n\nt[^1]\n` (C2-W-024, C2-W-055).
 - An unclosed quoted Djot fence gets its closer. `> ```\n> code\n\n- a\n\n  - b\n` imported the fence without a closer; 0.2 writes `> ```\n> code\n> ```\n\n- a\n  - b\n` (C2-W-033).
 - A Djot `^` with no space after it needs no escape. `| a |\n^cap\n` imported with `\^cap`; 0.2 writes `^cap`, which stays a paragraph because a caption marker needs a space (C2-B-146).
 - An invalid Djot div class remains paragraph text. For `::: :x\nbody\n:::\n`, 0.1.14 made a div with class `:x`; 0.2 writes `\::: :x\nbody\n\:::\n` because Djot div classes cannot start with `:` (C2-B-127).
@@ -544,7 +544,7 @@ The 0.1.14 test suite pins outputs that 0.2 changes on purpose. Each entry gives
   - `> a\n> %% b\n>\n> %% c\n` (0.1.14 added a blank quoted line after `a`).
 
   `- a\n  %% n\n\n  %% t\n- b\n` became `- a\n\n  %% n\n  %% t\n\n- b\n`; 0.2 keeps the blank between the comments and writes `- a\n  %% n\n\n  %% t\n\n- b\n`. `- - s\n  %% note\n  ```\n  y\n  ```\n- next\n` stayed as written; 0.2 writes the comment at the inner item's column and a blank before the fence, `- - s\n    %% note\n\n  ```\n  y\n  ```\n- next\n`.
-- A delimited comment: `a {%\nA b\n%} c\n` became `a {%\nA b\n %} c\n`; 0.2 writes one space after `{%` before the line break, `a {% \nA b\n %} c\n`. An empty comment, `a {%  %} b`, is written `a {%%} b` (C2-W-059).
+- An empty delimited comment, `a {%  %} b`, is written `a {%%} b` (C2-W-059).
 - Supplied trees (`fmt --from-ast`, `Carve::format` on a decoded tree):
   - A code value that starts with a line break, `` {"type":"code","value":"\n`"} `` between the texts `before` and `after`, was refused as unspellable; 0.2 writes ``` before ``\n` `` after ``` (C2-W-077).
   - A line comment value that ends in a space, such as text `"x "` before a comment `"y "`, was written `x %% y`; 0.2 reports `field-unspellable` and returns no source (C2-W-117, C2-W-134).
@@ -564,7 +564,7 @@ These inputs are the 0.2 sources that the upgrade rows give for the 0.1.14 test 
 - A nested list on a tab-led line starts at its marker. In `- a\n\t- b\n\tc\n` the nested list and item started at line 2, column 1, offset 4; in 0.2 at column 2, offset 5 (C2-A-148).
 - A list in a description starts at its marker, not at the description's content column. In `:: t\n:  [^f]: note\n\n    - nested\ntail\n` the list started at line 4, column 4, offset 23; in 0.2 at column 5, offset 24. The end stays at offset 37 (C2-A-148).
 - A supplied tree with an invalid attribute key is refused. A paragraph with the keys `bad name`, `=breakout` and `data-ok` rendered `<p data-ok="1">x</p>`; `render --from-ast` refuses it with `ast-json-invalid` at `/children/0/attrs/keyValues/0/0` (C2-A-035, C2-A-188).
-- A supplied tree deeper than 200 block or inline levels is refused before any writer runs: `carve[ast-json-invalid]: reader at : tree nesting exceeds 200 levels`, for every `--to` target. 0.1.14 rendered 448-deep trees in its non-HTML writers and 201-deep trees as HTML (C2-A-171).
+- A supplied tree deeper than 200 block or inline levels is refused before any writer runs: `carve[ast-json-invalid]: /: tree nesting exceeds 200 levels`, for every `--to` target. 0.1.14 rendered 448-deep trees in its non-HTML writers and 201-deep trees as HTML (C2-A-171).
 
 ## Rust writer settings in the 0.2 patch series
 
@@ -586,7 +586,7 @@ After:
 let mut format = carve::api::FormatOptions::default();
 format.normalize = true;
 let source = host.format(input, &format)?;
-let mut render = carve::api::Options::default();
+let mut render = carve::api::RenderOptions::default();
 render.profile = carve::api::Profile::Minimal;
 let html = host.write_to("html", &tree, &render)?;
 let mut export = carve::export::PlainTextExportOptions::default();
@@ -670,7 +670,7 @@ let writer = ExportWriter::new(Target::Plain);
 | `RenderContext::escape`, `escape_attribute`, `attribute` | gone: the host escapes and maps `idPrefix` |
 | `RenderContext::render_blocks`, `render_inlines` | `blocks`, `blocks_at`, `inlines`, which return `Output::Content` |
 | `RenderContext::attributes` returns ` id="..."` text | returns `Vec<Attribute>` pairs |
-| `RenderContext::slot` | gone: decode `BlockExtension::slots` of the node |
+| `RenderContext::slot` | gone: `BlockExtension::slot(name)` of the node gives the typed slot |
 | `RenderContext::options`, `label`, `block`, `captioned` fields | `labels`, `profile`, `url_policy`, `mode`, `source_lines`, `block_depth`, `captioned()` |
 | `Extension { renderers, transform, .. }` fields | `Extension::new(..).with_renderer(channel, r).with_transform(t)`, `declaration()` |
 | raw HTML from any renderer | `Output::raw` only with `Extension::with_trusted_raw(true)` |
@@ -678,7 +678,7 @@ let writer = ExportWriter::new(Target::Plain);
 | `extension::InsertTransform`, `SetValueTransform`, `SetLevelTransform` | gone from the library; the JSON `host.documentTransforms` form stays |
 | `Matcher` public fields, `Claimer` hidden methods | `Matcher::new(.., claimer)` with `extension()`, `form()`, `name()`; `Claimer::claim` only |
 | `HostFields::semantic_keys: Option<&'static [..]>` | `Option<SemanticKeys>`, built with `SemanticKeys::new` |
-| `Carve::enable_standard(name, bool)` | `Carve::enable_standard(name, StandardOptions)`, or `true` / `false` for the renderer flag alone |
+| `Carve::enable_standard(name, bool)` | `Carve::enable_standard(StandardExtension::Tabs, StandardOptions)`, or `true` / `false` for the renderer flag alone |
 | `Carve::enable_standard_tabs_renderer("aria")` | `StandardOptions::new().with_renderer(true).with_tabs_mode(TabsMode::Aria)` |
 | `Carve::enable_standard_cite_renderer("author-date")` | `StandardOptions::new().with_renderer(true).with_citation_mode(CitationMode::AuthorDate)` |
 
@@ -723,7 +723,7 @@ fn main() -> std::process::ExitCode {
 | 0.2.0 | 0.2.1 |
 |---|---|
 | `PreparedLint::parse_record()` | `PreparedLint::diagnostics()`; `PreparedLint::suppressed_diagnostics()` is new and returns the include diagnostics the parse record cap left out |
-| `Carve::write_with_diagnostics` and `Carve::format_with_diagnostics` return `Written { output, diagnostics }` | They return `WriteResult { source, diagnostics }`. `Carve::write_to` and the `Writer` trait keep `Written { output, diagnostics }`, since their targets are not all Carve; `From` converts either way |
+| `Carve::write_with_diagnostics` and `Carve::format_with_diagnostics` return `Written { output, diagnostics }` | They return `WriteResult { source, diagnostics }`. `Carve::write_to` and the `Writer` trait return `WriterResult`, whose text is `output`, since their targets are not all Carve |
 | `LintOptions::raw_html` | Removed: `rawHtml` is read by import and render only (`data/options.json`). Lint reads the ids of the default render, which escapes raw HTML, so an `id` inside a raw HTML block is no fragment target, as before with the default `false` |
 
 ```rust
@@ -798,7 +798,7 @@ make
 - Step two
 ````
 
-`carve lint` reports `plus-attach` for an attaching `+` and `plus-refused` for one that does not attach, and `carve fix` writes the plus-free form. To keep a literal plus at that position, write `\+`.
+`carve lint` reports `plus-refused` for a `+` that does not attach. The rule `plus-attach` reports an attaching `+` and is off by default: `carve lint --rules '{"plus-attach":"on"}'` turns it on, and `carve fix` with the same flag writes the plus-free form. To keep a literal plus at that position, write `\+`.
 
 ### `carve import` writes the nearest source
 
