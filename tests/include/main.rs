@@ -12,5 +12,6 @@ mod include_reference_scope;
 mod include_security;
 mod include_vectors;
 mod included_by_6812;
+mod losses_with_extensions_6321;
 mod resolve_examples;
 mod tree_render_includes;

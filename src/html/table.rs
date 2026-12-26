@@ -261,7 +261,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 out.push_str(&self.cell_paragraph(p));
             }
             Node::Include(i) if i.caption.is_none() => {
-                self.losses.push("include-unresolved");
+                self.report_include(i);
                 out.push_str("<p>");
                 out.push_str(&super::esc::text_str(&super::block::include_text(i)));
                 out.push_str("</p>");
