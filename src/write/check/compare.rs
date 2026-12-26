@@ -1,8 +1,6 @@
 //! Comparing written and read-back inlines and blocks.
 
-use super::super::inline::{
-    IN_CELL, empty_wrapper, holds_nothing, is_blank_text, text_suffix, write_inlines,
-};
+use super::super::inline::{IN_CELL, empty_wrapper, holds_nothing, text_suffix, write_inlines};
 use super::super::node::{
     N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field,
     result_fields, same_type, text, title, written_inlines,
@@ -10,6 +8,7 @@ use super::super::node::{
 use super::super::read_form::blank_lines_with;
 use super::super::state::Writer;
 use super::cell_spaces::{skip_line_start, step_over_commented_break};
+use super::line_ends::lose_end_breaks;
 use super::match_chars::ends_in_blanks;
 use super::placed_lines::resume_by_place;
 use super::read_blocks::is_lost_without_trace;
@@ -638,7 +637,7 @@ pub(super) fn compare_leaf_content<'t>(
     let outer_code = c.inline_context.unheld_code;
     let is_leaf = is_leaf_block(e);
     let stage_b = c.procedure == RepairProcedure::StageB && is_leaf;
-    c.inline_context.unheld_code = stage_b && code_spans(a) > code_spans(e);
+    c.inline_context.unheld_code = stage_b && code_spans(a) > code_spans_of(e, line);
     let outer_leaf = c.inline_context.leaf.replace(kind(e));
     compare_inlines(w, c, written, children(a), e);
     drop_lost_content(w, c, prior_losses);
@@ -682,29 +681,6 @@ pub(super) fn written_leaf<'t>(w: &mut Writer<'t>, e: N<'t>) -> Vec<N<'t>> {
         return with_lost_content(w, &nodes);
     }
     nodes
-}
-
-/// C2-W-088, C2-W-124: `nodes` without the soft breaks at the end of the leaf block `e`, which write nothing. A line of a
-/// line block and a cell have rules of their own for them.
-fn lose_end_breaks<'n, 't>(c: &mut Check<'t>, e: N<'t>, nodes: &'n [N<'t>]) -> &'n [N<'t>] {
-    let is_leaf = matches!(
-        kind(e),
-        NodeKind::Paragraph | NodeKind::Heading | NodeKind::DefinitionTerm
-    );
-    if !is_leaf || c.procedure != RepairProcedure::StageB {
-        return nodes;
-    }
-    let is_break = |node: &N<'t>| kind(*node) == NodeKind::SoftBreak;
-    let content = (nodes.iter()).rposition(|node| !is_break(node) && !is_blank_text(*node));
-    let behind = content.map_or(0, |at| at + 1);
-    let Some(end) = (nodes.iter().skip(behind).position(is_break)).map(|at| behind + at) else {
-        return nodes;
-    };
-    let (kept, lost) = nodes.split_at(end);
-    // C2-W-151: only the blanks are no loss. An empty text is a node that does not read back.
-    let lost = (lost.iter()).filter(|node| is_break(node) || text(**node).is_empty());
-    c.unread.extend(lost.map(|node| (*node, None)));
-    kept
 }
 
 /// C2-W-016: a line of one CR at the start of the paragraph `e` is written as a blank line, so the CR is the one loss of
@@ -782,6 +758,12 @@ fn code_spans(n: V<'_>) -> usize {
     let mut nodes = Vec::new();
     descendants(n, &mut nodes);
     nodes.iter().filter(|&&n| kind(n) == NodeKind::Code).count()
+}
+
+/// The code spans of the leaf `e`, or of its inlines `line` where the parse holds only those.
+fn code_spans_of<'t>(e: N<'t>, line: Option<&[N<'t>]>) -> usize {
+    let own = |node: &N<'t>| usize::from(kind(*node) == NodeKind::Code) + code_spans(*node);
+    line.map_or_else(|| code_spans(e), |line| line.iter().map(own).sum())
 }
 
 /// C2-W-088: a block that directly holds inline content, the unit of a kind round.

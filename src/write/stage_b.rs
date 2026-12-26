@@ -323,9 +323,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         let mut verified = self.compare();
         if self.round.equal {
             // CC-9233: a text of blanks alone leaves the lines as they would be without it.
-            if (verified.unread.iter())
-                .any(|(node, _)| kind(*node) == NodeKind::Text && !losses::is_blank_text(*node))
-            {
+            if (verified.unread.iter()).any(|(node, _)| !losses::is_blank_text(*node)) {
                 self.take_reported_openers(&verified, choices, original, losses);
             }
             return;
@@ -418,7 +416,8 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
     ) {
         // C2-B-067, C2-W-124: a lost list or a node over a blank line never reads back, so its group is settled where every
         // text of it does.
-        if verified.text_only > 0 && verified.changes() == 0 {
+        let loses_text = (verified.losses.iter()).any(|(node, _)| kind(*node) == NodeKind::Text);
+        if verified.text_only > 0 && verified.changes() == 0 && !loses_text {
             let read = self.round.last;
             report_losses(
                 self.w,
@@ -444,7 +443,9 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             self.prune_verified_carets(&verified.escapes);
             return;
         }
-        if self.plain_fallback(&fallback, verified) {
+        // carve#8862: `stray_code` escapes the backticks beside a node that is lost.
+        let is_stray_code = !fallback.unread.is_empty() && fallback.asks_only_backticks();
+        if !is_stray_code && self.plain_fallback(&fallback, verified) {
             return;
         }
         if self.note_now_or_later(original) {

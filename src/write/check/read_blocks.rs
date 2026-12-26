@@ -9,6 +9,7 @@ use super::super::state::Writer;
 use super::compare::{
     compare_block, compare_block_lines, compare_leaf_content, missing_block, written_leaf,
 };
+use super::line_ends::lose_unwritten_end;
 use super::unheld::disappears_at_lf;
 use super::{Check, RepairProcedure, escape_line_start};
 use crate::ast::NodeKind;
@@ -86,7 +87,7 @@ fn blank_line_blocks<'t>(
         .chain(parts.next()?)
         .collect();
     let mut blocks = vec![ReadBlock::Start(e, first)];
-    for (comments, part) in parts.map(leading_comments) {
+    for (comments, part) in parts.map(|part| leading_comments(&part)) {
         blocks.extend(comments);
         if !part.is_empty() {
             blocks.push(ReadBlock::Leaf(e, part));
@@ -97,10 +98,7 @@ fn blank_line_blocks<'t>(
     }
     c.unread.extend(lost.into_iter().map(|node| (node, None)));
     let end = nodes.get(without_end_breaks(&nodes).len()..)?;
-    let breaks = end
-        .iter()
-        .filter(|node| kind(**node) == NodeKind::SoftBreak);
-    c.unread.extend(breaks.map(|node| (*node, None)));
+    lose_unwritten_end(c, end);
     Some(blocks)
 }
 

@@ -9,7 +9,7 @@ use super::inline::{
     bare_content, invisible_text, is_blank_content, is_blank_text, is_line_comment,
     without_end_breaks,
 };
-use super::node::{N, children, id, is_break};
+use super::node::{N, children, id, is_break, text};
 use super::state::{Writer, lose};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -251,16 +251,22 @@ pub(super) fn blank_line_parts<'t>(nodes: &[N<'t>], lost: &mut Vec<N<'t>>) -> Ve
 }
 
 /// The line comments at the start of `part`, which are blocks behind a blank line, and what stands behind them.
-pub(super) fn leading_comments(mut part: Vec<N<'_>>) -> (Vec<ReadBlock<'_>>, Vec<N<'_>>) {
+pub(super) fn leading_comments<'t>(part: &[N<'t>]) -> (Vec<ReadBlock<'t>>, Vec<N<'t>>) {
     let mut comments = Vec::new();
-    while let Some(at) = part.iter().position(|node| !invisible_text(*node)) {
-        let Some(comment) = part.get(at).filter(|node| is_line_comment(**node)) else {
+    let mut nodes = part.iter().copied().enumerate().peekable();
+    let mut start = 0;
+    while let Some((at, comment)) = nodes.find(|(_, node)| !invisible_text(*node)) {
+        if !is_line_comment(comment) {
             break;
-        };
-        comments.push(ReadBlock::Whole(*comment));
-        part.drain(..(at + 2).min(part.len()));
+        }
+        comments.push(ReadBlock::Whole(comment));
+        // The line end behind the comment can stand in a text that goes on.
+        let line_end = nodes
+            .next_if(|(_, node)| kind(*node) != NodeKind::Text || text(*node).trim().is_empty());
+        start = line_end.map_or(at, |(end, _)| end) + 1;
     }
-    (comments, part)
+    let behind = part.get(start..).unwrap_or_default().to_vec();
+    (comments, behind)
 }
 
 fn whole_node<'t>(block: &ReadBlock<'t>) -> Option<N<'t>> {
@@ -399,18 +405,18 @@ impl<'t> EntryReader<'t> {
         }
         // C2-B-067: a line comment behind the blank line is an entry of the list, which only text ends.
         for part in parts.by_ref() {
-            let (comments, part) = leading_comments(part);
+            let (comments, part) = leading_comments(&part);
             self.lost.extend(comments.iter().filter_map(whole_node));
             self.entries.get_or_insert_default().extend(comments);
             if !part.is_empty() {
                 self.end_list();
-                self.paragraph(entry, part);
+                self.paragraph(entry, &part);
                 break;
             }
         }
         self.goes_on |= self.entries.is_some();
         for part in parts {
-            self.paragraph(entry, part);
+            self.paragraph(entry, &part);
         }
     }
 
@@ -454,7 +460,7 @@ impl<'t> EntryReader<'t> {
         }
         let rest = self.marker_line(entry, &mut lines);
         blocks.push(ReadBlock::Leaf(owner, lines));
-        for (comments, part) in rest.into_iter().map(leading_comments) {
+        for (comments, part) in rest.into_iter().map(|part| leading_comments(&part)) {
             blocks.extend(comments);
             if !part.is_empty() {
                 blocks.push(ReadBlock::Leaf(entry, part));
@@ -470,7 +476,7 @@ impl<'t> EntryReader<'t> {
             !self.is_whole && lines.last().is_some_and(|last| is_comment(*last))
         });
         let Some((owner, mut lines)) = above else {
-            return self.paragraph(comment, vec![comment]);
+            return self.paragraph(comment, &[comment]);
         };
         lines.extend([self.stand_in(None), comment]);
         self.lines = Some((owner, lines));
@@ -492,7 +498,7 @@ impl<'t> EntryReader<'t> {
         self.lines = Some((owner, lines));
         self.is_whole = false;
         for part in rest {
-            self.paragraph(entry, part);
+            self.paragraph(entry, &part);
         }
         for child in written_blocks(entry).skip(1) {
             self.block(child);
@@ -563,7 +569,7 @@ impl<'t> EntryReader<'t> {
     }
 
     /// Starts a paragraph of the lines `part`, which the next entry goes on.
-    fn paragraph(&mut self, owner: N<'t>, part: Vec<N<'t>>) {
+    fn paragraph(&mut self, owner: N<'t>, part: &[N<'t>]) {
         self.end_lines();
         let (comments, part) = leading_comments(part);
         self.blocks.extend(comments);

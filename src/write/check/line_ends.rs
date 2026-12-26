@@ -1,6 +1,7 @@
-//! C2-W-016, C2-W-088, C2-W-117: the line ends that a text holds. The parse reads them as soft breaks or drops them.
+//! C2-W-016, C2-W-088, C2-W-117: the line ends that a text holds and the soft breaks at the end of a block. The parse
+//! reads them as soft breaks or drops them.
 
-use super::super::inline::IN_CELL;
+use super::super::inline::{IN_CELL, is_blank_text};
 use super::super::node::{N, children, id, is_break, text};
 use super::compare::is_leaf_block;
 use super::{Check, Cursor, RepairProcedure};
@@ -26,6 +27,7 @@ pub(super) fn step_over_line_end<'t>(
         rest: text(e).get(at.vi..).unwrap_or_default(),
         next: es.get(at.i + 1).copied(),
         read: as_.get(at.j),
+        is_first: at.i == 0 && at.j == 0,
         owner,
     };
     let Some(behind) = line.behind_feed().or_else(|| line.behind_dropped_cr(e)) else {
@@ -48,6 +50,8 @@ struct Line<'n, 't, 'a> {
     rest: &'n str,
     next: Option<N<'t>>,
     read: Option<V<'a>>,
+    /// Whether nothing of the block is read yet.
+    is_first: bool,
     owner: N<'t>,
 }
 
@@ -77,7 +81,9 @@ impl<'n> Line<'n, '_, '_> {
         if self.is_read_as_break() && kind(self.owner) != NodeKind::Line {
             return Some(behind.trim_start_matches(BLANKS));
         }
-        (self.is_last() && behind.is_empty()).then_some(behind)
+        let is_dropped = self.is_first && self.next.is_some() && kind(self.owner) != NodeKind::Line
+            || self.is_last() && behind.is_empty();
+        is_dropped.then_some(behind)
     }
 
     /// The soft break behind the CR stays to be read. `terminal_cr_loss` takes a CR at the end that no wrapper holds.
@@ -91,4 +97,41 @@ impl<'n> Line<'n, '_, '_> {
             self.is_last() && is_held() || self.is_read_as_break() && is_break(self.next);
         is_dropped.then_some(line)
     }
+}
+
+/// C2-W-088, C2-W-124: `nodes` without the soft breaks at the end of the leaf block `e`, which write nothing. A line of a
+/// line block and a cell have rules of their own for them.
+pub(super) fn lose_end_breaks<'n, 't>(
+    c: &mut Check<'t>,
+    e: N<'t>,
+    nodes: &'n [N<'t>],
+) -> &'n [N<'t>] {
+    let is_leaf = matches!(
+        kind(e),
+        NodeKind::Paragraph | NodeKind::Heading | NodeKind::DefinitionTerm
+    );
+    if !is_leaf || c.procedure != RepairProcedure::StageB {
+        return nodes;
+    }
+    let end = end_breaks(nodes);
+    let (kept, lost) = nodes.split_at(end);
+    lose_unwritten_end(c, lost);
+    kept
+}
+
+/// The count of `nodes` up to the soft breaks at their end, past texts of blanks.
+fn end_breaks(nodes: &[N<'_>]) -> usize {
+    let is_break = |node: &N<'_>| kind(*node) == NodeKind::SoftBreak;
+    let content = (nodes.iter()).rposition(|node| !is_break(node) && !is_blank_text(*node));
+    let behind = content.map_or(0, |at| at + 1);
+    let end = nodes.iter().skip(behind).position(is_break);
+    end.map_or(nodes.len(), |at| behind + at)
+}
+
+/// C2-W-151: of the soft breaks and texts of blanks `lost` at the end of a block, only the blanks are no loss. An empty
+/// text is a node that does not read back.
+pub(super) fn lose_unwritten_end<'t>(c: &mut Check<'t>, lost: &[N<'t>]) {
+    let is_lost = |node: &&N<'t>| kind(**node) == NodeKind::SoftBreak || text(**node).is_empty();
+    c.unread
+        .extend(lost.iter().filter(is_lost).map(|node| (*node, None)));
 }

@@ -62,6 +62,12 @@ fn opening_breaks(text: &str) -> usize {
     }
 }
 
+/// Whether `text` holds nothing but blanks and line ends.
+fn is_blank_lines(text: &str) -> bool {
+    let behind = text.get(opening_breaks(text)..).unwrap_or_default();
+    behind.trim_matches([' ', '\t']).is_empty()
+}
+
 /// The first `count` blocks of `nodes`, which stand at the path `slot`.
 struct Lead<'t> {
     nodes: Arr<'t>,
@@ -328,7 +334,7 @@ impl EmptyBodies {
     /// Whether the inline node at `path` leaves its line empty.
     fn is_blank(&self, node: V<'_>, path: &dyn Fn() -> String) -> bool {
         match kind(node) {
-            NodeKind::Text => text(node).trim_matches([' ', '\t', '\n']).is_empty(),
+            NodeKind::Text => is_blank_lines(text(node)),
             NodeKind::SoftBreak => true,
             NodeKind::SmallCaps => {
                 self.are_blank(children(node), &|| format!("{}/children", path()))

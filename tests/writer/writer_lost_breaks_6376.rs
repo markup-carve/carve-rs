@@ -313,3 +313,63 @@ fn a_text_of_one_line_end_opens_no_item() -> Result<(), Error> {
     }
     Ok(())
 }
+
+/// A CR before the line feed is part of the line end (C2-B-010), so the breaks behind it are left out too.
+#[test]
+fn breaks_behind_a_text_of_cr_and_line_feed_are_left_out() -> Result<(), Error> {
+    let (crlf, b) = (text("\r\n"), soft());
+    let both = [(FIELD, "/0/0/0/0/value"), (FIELD, "/0/0/0/1/value")];
+    check_all(&[
+        (item(&json!([crlf, text("\nz")])), "- z\n", &both),
+        (
+            item(&json!([crlf, b, text("z")])),
+            "- z\n",
+            &[(FIELD, "/0/0/0/0/value"), (NODE, "/0/0/0/1")],
+        ),
+        (
+            heading(&json!([crlf, text("\nz")])),
+            "= z\n",
+            &[(FIELD, "/0/0/value"), (FIELD, "/0/1/value")],
+        ),
+    ])
+}
+
+#[test]
+fn an_empty_text_at_the_end_behind_a_blank_line_is_reported() -> Result<(), Error> {
+    let (a, b, z) = (text("a"), soft(), text("z"));
+    let content = json!([a, b, b, z, b, text("")]);
+    check_all(&[(
+        paragraph(&content),
+        "a\n\nz\n",
+        &[(NODE, "/0/2"), (NODE, "/0/4"), (NODE, "/0/5")],
+    )])
+}
+
+/// A line comment behind a blank line is a block. The text behind it keeps all but the line end of the comment.
+#[test]
+fn a_text_behind_a_comment_behind_a_blank_line_is_compared() -> Result<(), Error> {
+    let (a, b, z, k) = (text("a"), soft(), text("z"), comment("line", "k"));
+    let lost = [(NODE, "/0/2"), (FIELD, "/0/4/value")];
+    check_all(&[
+        (
+            paragraph(&json!([a, b, b, k, b, z])),
+            "a\n\n%% k\nz\n",
+            &[(NODE, "/0/2")],
+        ),
+        (
+            paragraph(&json!([a, b, b, k, text("\nz"), b, z])),
+            "a\n\n%% k\nz\nz\n",
+            &lost,
+        ),
+        (
+            paragraph(&json!([a, b, b, k, text("\nz"), span(), b, z])),
+            "a\n\n%% k\nzS\nz\n",
+            &lost,
+        ),
+        (
+            paragraph(&json!([text("\nb"), span()])),
+            "\nbS\n",
+            &[(FIELD, "/0/0/value")],
+        ),
+    ])
+}
