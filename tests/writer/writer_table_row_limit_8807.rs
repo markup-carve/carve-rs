@@ -2,13 +2,21 @@
 //! spaces (carve#8807). C2-W-088: the texts behind a lost break or blank of a cell keep their escapes (carve#8805).
 
 use carve::api::{
-    Carve, FormatOptions, ImportFormat, ImportOptions, ParseOptions, TreeReadOptions, WriteOptions,
-    WriteResult, decode_tree,
+    Carve, FormatOptions, ImportFormat, ImportOptions, ParseOptions, SourceLayout, TreeReadOptions,
+    WriteOptions, WriteResult, decode_tree, encode_tree, parse_with_layout,
 };
 use serde_json::{Value, json};
 
 const TOKENS: [&str; 9] = [
-    "*x*", "[z](u)", "#t", "~s~", "^[n]", "`c`", "{=h=}", "/e/", "<http://a.b/>",
+    "*x*",
+    "[z](u)",
+    "#t",
+    "~s~",
+    "^[n]",
+    "`c`",
+    "{=h=}",
+    "/e/",
+    "<http://a.b/>",
 ];
 
 fn text(value: &str) -> Value {
@@ -158,7 +166,7 @@ fn the_continuation_rows_of_a_source_stay_and_those_of_a_bare_tree_do_not() {
         .unwrap();
     assert_eq!(continuation_rows(&formatted.source), 100);
     let tree = carve.parse(&source, &ParseOptions::default()).unwrap();
-    let bare: Value = serde_json::from_str(tree.json()).unwrap();
+    let bare: Value = serde_json::from_str(&encode_tree(&tree)).unwrap();
     assert_eq!(continuation_rows(&write(&bare).source), 0);
 }
 
@@ -180,7 +188,13 @@ fn every_text_behind_the_break_stays_text() {
         vec![text("\t"), comment, text(" ")],
     ];
     for gap in &gaps {
-        for kind in ["emphasis", "strong", "strike", "small_caps", "inline_footnote"] {
+        for kind in [
+            "emphasis",
+            "strong",
+            "strike",
+            "small_caps",
+            "inline_footnote",
+        ] {
             let mut nodes = vec![json!({ "type": kind, "children": [text("Bob"), hard()] })];
             nodes.extend(gap.iter().cloned());
             for token in TOKENS {
@@ -195,7 +209,10 @@ fn every_text_behind_the_break_stays_text() {
                     .unwrap();
                 for token in TOKENS {
                     let value = format!("\" {token} .\"");
-                    assert!(read.json().contains(&value), "{kind} {token}: {source}");
+                    assert!(
+                        encode_tree(&read).contains(&value),
+                        "{kind} {token}: {source}"
+                    );
                 }
             }
         }
@@ -223,5 +240,148 @@ fn a_lost_break_is_reported_once() {
         let result = write(&table(&[nodes, vec![text("y")]]));
         assert_eq!(result.source, source);
         assert_eq!(result.diagnostics.len(), losses, "{source}");
+    }
+}
+
+fn node(kind: &str, children: &[Value]) -> Value {
+    json!({ "type": kind, "children": children })
+}
+
+fn ruby(base: &[Value]) -> Value {
+    json!({ "type": "ruby", "pairs": [
+        { "type": "ruby_pair", "base": base, "annotation": [text("r")] }] })
+}
+
+fn extension(fallback: &[Value], source: Option<&Value>) -> Value {
+    let mut node = json!({ "type": "inline_extension", "name": "x.y", "version": "1",
+        "children": [], "fallback": fallback });
+    if let Some(source) = source {
+        node["source"] = source.clone();
+    }
+    node
+}
+
+/// The row with `first` and 200 more cells, in a document that declares the extension.
+fn wide(first: Value) -> Value {
+    let mut row = vec![first];
+    row.extend(blank(200).iter().map(|nodes| cell(nodes)));
+    let mut tree = table_of(&[row]);
+    tree["extensions"] = json!([{ "name": "x.y", "version": "1", "required": false, "slots": [] }]);
+    tree
+}
+
+fn blocks(nodes: &[Value]) -> Value {
+    json!({ "type": "table_cell", "header": false, "children": [
+        { "type": "paragraph", "children": nodes },
+        { "type": "paragraph", "children": [text("y")] }] })
+}
+
+#[test]
+fn the_breaks_of_each_form_without_a_mark_count() {
+    let refused = json!({ "form": "inline", "name": "wiki", "body": "]x[" });
+    let forms = [
+        ruby(&breaks(200)),
+        extension(&breaks(200), None),
+        extension(&breaks(200), Some(&refused)),
+        node("small_caps", &breaks(200)),
+        node("small_caps", &[ruby(&breaks(200))]),
+        node("small_caps", &[extension(&breaks(200), None)]),
+        extension(&[node("small_caps", &[ruby(&breaks(200))])], None),
+    ];
+    for form in &forms {
+        for cell in [
+            cell(std::slice::from_ref(form)),
+            blocks(std::slice::from_ref(form)),
+        ] {
+            let result = write(&wide(cell.clone()));
+            assert_eq!(continuation_rows(&result.source), 0, "{cell}");
+            assert!(
+                result.source.starts_with("| a a a"),
+                "{cell}: {}",
+                result.source
+            );
+        }
+    }
+}
+
+#[test]
+fn each_joined_break_of_a_fallback_is_reported_at_its_place() {
+    for cell in [
+        cell(&[extension(&breaks(200), None)]),
+        blocks(&[extension(&breaks(200), None)]),
+    ] {
+        let result = write(&wide(cell.clone()));
+        let lost: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.path.as_deref())
+            .filter(|path| path.contains("/fallback/"))
+            .collect();
+        assert_eq!(lost.len(), 200, "{cell}");
+        assert!(lost[0].ends_with("/fallback/1"), "{}", lost[0]);
+    }
+}
+
+#[test]
+fn a_line_comment_before_joined_breaks_reports_the_texts_it_takes() {
+    let comment = json!({ "type": "comment", "form": "line", "value": "c" });
+    let mut nodes = vec![text("x"), comment, hard()];
+    nodes.extend(breaks(200));
+    let result = write(&wide(cell(&nodes)));
+    assert_eq!(continuation_rows(&result.source), 0);
+    // The value of the comment, 201 breaks and 201 texts.
+    assert_eq!(result.diagnostics.len(), 403);
+}
+
+#[test]
+fn breaks_without_a_record_beside_recorded_ones_count() {
+    let row = |mark: &str, end: &str| format!("{mark}{}\n", format!(" a{end} |").repeat(102));
+    let source = [row("|", "\\"), row("+", "\\").repeat(100), row("+", "")].concat();
+    let carve = Carve::new();
+    let parsed = parse_with_layout(&source, &ParseOptions::default()).unwrap();
+    let losses = |layout: Value| {
+        let mut options = WriteOptions::default();
+        options.layout = Some(SourceLayout::from(layout));
+        let result = carve
+            .write_with_diagnostics(&parsed.tree, &options)
+            .unwrap();
+        result.diagnostics.len()
+    };
+    let mut layout = parsed.layout.as_value().clone();
+    assert_eq!(losses(layout.clone()), 0);
+    let mut nodes = layout["nodes"].as_array_mut().unwrap().iter_mut();
+    let first = nodes.find(|node| node.get("wraps").is_some()).unwrap();
+    first.as_object_mut().unwrap().remove("wraps");
+    // The first cell has 101 breaks that start rows with 101 empty cells each.
+    assert_eq!(losses(layout), 101);
+}
+
+#[test]
+fn the_text_behind_a_break_at_a_line_start_keeps_its_escapes() {
+    let first_line = |nodes: Vec<Value>| {
+        let source = write(&table(&[nodes, vec![text("y")]])).source;
+        source.lines().last().unwrap_or_default().to_string()
+    };
+    assert_eq!(first_line(vec![soft(), text("'q'")]), "|  \\'q\\' | y |");
+    assert_eq!(
+        first_line(vec![text("a"), hard(), soft(), text("'q' *x*")]),
+        "+ \\'q\\' \\*x* | |"
+    );
+    assert_eq!(first_line(vec![soft(), text("^")]), "|  \\^ | y |");
+    assert_eq!(first_line(vec![soft(), text("<")]), "|  \\< | y |");
+}
+
+#[test]
+fn a_leading_break_past_the_limit_keeps_the_escapes_behind_it() {
+    for value in [" /e/ ", "^", "<", "'q' *x*"] {
+        let mut nodes = vec![hard(), text(value), text("[z](u)")];
+        nodes.extend(breaks(200));
+        let source = write(&wide(cell(&nodes))).source;
+        assert_eq!(continuation_rows(&source), 0);
+        let read = Carve::new()
+            .parse(&source, &ParseOptions::default())
+            .unwrap();
+        let expected = format!("{}[z](u)a a", value.trim_start());
+        assert!(encode_tree(&read).contains(&expected), "{value}: {source}");
     }
 }

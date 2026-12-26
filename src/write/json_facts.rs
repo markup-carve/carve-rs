@@ -203,9 +203,11 @@ impl JsonFacts {
 
     /// Whether a row can hold more generated empty cells than C2-L-035 allows: no more rows than breaks, and no more
     /// columns than cells.
-    pub(super) fn may_pass_row_limit(&self) -> bool {
+    pub(crate) fn may_pass_row_limit(&self) -> bool {
         let breaks = counted_at(NodeKind::HardBreak).and_then(|at| self.nodes.get(at));
-        breaks.is_some_and(|&n| self.cells.saturating_mul(n as usize) > flatten::EMPTY_CELLS)
+        // The marks of a counted span are more cells.
+        let cells = if self.counts { usize::MAX } else { self.cells };
+        breaks.is_some_and(|&n| cells.saturating_mul(n as usize) > flatten::EMPTY_CELLS)
     }
 
     /// Whether [`super::empty_bodies`] may change the tree.

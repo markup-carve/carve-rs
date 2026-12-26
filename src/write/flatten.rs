@@ -23,7 +23,7 @@ pub(super) use cell_marks::{holds_break, is_mark};
 mod line_feeds;
 use line_feeds::{LineFeeds, line_feed_node, lose_line_feeds};
 mod row_limit;
-pub(super) use row_limit::{EMPTY_CELLS, may_pass_row_limit};
+pub(super) use row_limit::{EMPTY_CELLS, may_hold_break, may_pass_row_limit};
 mod spelled;
 use spelled::{spelled, with_field};
 
@@ -483,8 +483,13 @@ impl<'t> Flat<'t> {
     fn copy(&self, value: V<'t>) -> Value {
         if let Some(slot) = self.slot(value) {
             if let Some(block) = children(value).single().filter(|_| slot.split) {
-                let block = with_field(block, "children", spelled(&slot.content, &self.past));
-                return with_field(value, "children", json!([block]));
+                let block = with_field(
+                    block,
+                    "children",
+                    spelled(&slot.content, &self.past),
+                    &self.past,
+                );
+                return with_field(value, "children", json!([block]), &self.past);
             }
             let paragraph = if is_table_cell(value) {
                 "cell_paragraph"
@@ -496,7 +501,7 @@ impl<'t> Flat<'t> {
             } else {
                 json!([{ "type": paragraph, "children": spelled(&slot.content, &self.past) }])
             };
-            return with_field(value, "children", nodes);
+            return with_field(value, "children", nodes, &self.past);
         }
         if let Some(items) = value.as_array() {
             return Value::Array(items.iter().map(|item| self.copy(item)).collect());
@@ -662,6 +667,8 @@ impl<'t> Flat<'t> {
             .collect();
         let held = std::mem::take(&mut w.sources.held_breaks);
         w.sources.held_breaks = held.into_iter().filter_map(to).collect();
+        // The line of the row goes on behind a break that is written as a space.
+        w.sources.held_breaks.extend(&self.past);
         if let Some(starts) = &mut w.wrap_starts {
             *starts = starts.iter().copied().filter_map(to).collect();
         }
@@ -720,6 +727,9 @@ impl<'t> Slot<'t> {
                         ..
                     } => {
                         lists.push((children(copy), inner));
+                        // The fallback of an extension stands as it is.
+                        let fallback = slot(copy, "fallback").iter();
+                        pending.extend(fallback.zip(slot(*node, "fallback")));
                         Some(*node)
                     }
                     Out::Ruby(node, bases) => {

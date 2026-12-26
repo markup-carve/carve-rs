@@ -1,6 +1,7 @@
 //! C2-W-057: an item, a description or a term without content is written as its marker and an empty line comment. The
 //! comment stands in for the content before the write, so the read-back compares the list around it as it is written.
 
+use super::flatten::may_hold_break;
 use super::line_block_comments::written_lists;
 use super::located::{in_document_order, loss_entry};
 use super::node::{caption, children, kind, list, pointer, s, span, text, ty};
@@ -316,9 +317,11 @@ fn has_source(doc: V<'_>, path: &str) -> bool {
 }
 
 /// Writes the tree `doc` with `write`, which gets the bodies that take a comment. The fallback of a source that does not
-/// read back (C2-X-023) may leave a body empty or hold one, so the tree is then written again.
+/// read back (C2-X-023) may leave a body empty or hold one, so the tree is then written again. With `limited`, a row
+/// may be past the limit of C2-L-035 once the breaks of such a fallback count in it, and the tree is written again too.
 pub(crate) fn with_filled_bodies<S>(
     doc: V<'_>,
+    limited: bool,
     mut write: impl FnMut(Option<&EmptyBodies>) -> (S, Vec<Entry>),
 ) -> (S, Vec<Entry>) {
     let mut bodies = EmptyBodies::of(doc, HashSet::new());
@@ -331,8 +334,12 @@ pub(crate) fn with_filled_bodies<S>(
             refused.extend(entry.path.clone().filter(|path| has_source(doc, path)));
         }
         if refused.len() > bodies.refused.len() {
+            let breaks = limited
+                && (refused.difference(&bodies.refused))
+                    .filter_map(|path| pointer(doc, path))
+                    .any(|node| may_hold_break(fallback(node).0));
             let next = EmptyBodies::of(doc, refused);
-            if !next.hosts.is_subset(&bodies.hosts) {
+            if breaks || !next.hosts.is_subset(&bodies.hosts) {
                 bodies = next;
                 continue;
             }

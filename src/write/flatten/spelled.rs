@@ -15,15 +15,16 @@ fn has_full_label(key: &str) -> bool {
             .any(|(at, _)| crate::pair_marks::escaped(key, at))
 }
 
-pub(super) fn with_field(node: V<'_>, name: &str, nodes: Value) -> Value {
+/// The JSON of `node` with `nodes` in its field `name`, and [`kept`] in the others.
+pub(super) fn with_field(node: V<'_>, name: &str, nodes: Value, past: &AddrSet<usize>) -> Value {
     let mut map = Map::new();
     node.each(&mut |key, field| {
         if key != name {
-            map.insert(key.to_string(), field.to_value());
+            map.insert(key.to_string(), kept(field, past));
         }
     });
     map.insert(name.into(), nodes);
-    Value::Object(map)
+    map.into()
 }
 
 /// The JSON of `node` with a soft break, which a cell writes as a space, in place of each hard break in `past`.
@@ -32,7 +33,7 @@ fn kept(node: V<'_>, past: &AddrSet<usize>) -> Value {
         return node.to_value();
     }
     if let Some(items) = node.as_array() {
-        return Value::Array(items.iter().map(|item| kept(item, past)).collect());
+        return items.iter().map(|item| kept(item, past)).collect();
     }
     if past.contains(&id(node)) {
         return json!({ "type": "soft_break" });
@@ -41,7 +42,7 @@ fn kept(node: V<'_>, past: &AddrSet<usize>) -> Value {
     node.each(&mut |key, field| {
         map.insert(key.to_string(), kept(field, past));
     });
-    Value::Object(map)
+    map.into()
 }
 
 pub(super) fn spelled(content: &[Out<'_>], past: &AddrSet<usize>) -> Value {
@@ -53,13 +54,13 @@ pub(super) fn spelled(content: &[Out<'_>], past: &AddrSet<usize>) -> Value {
             let format = s(*node, "format").unwrap_or("");
             json!({ "type": "raw_inline", "format": format, "value": one_line(text(*node)) })
         }
-        Out::Parent(node, inner) => with_field(*node, "children", spelled(inner, past)),
+        Out::Parent(node, inner) => with_field(*node, "children", spelled(inner, past), past),
         Out::Part {
             node,
             content,
             first,
         } => {
-            let mut part = with_field(*node, "children", spelled(content, past));
+            let mut part = with_field(*node, "children", spelled(content, past), past);
             if let Some(map) = part.as_object_mut() {
                 // The part does not stand at the range of the mark.
                 map.remove("pos");
@@ -82,10 +83,10 @@ pub(super) fn spelled(content: &[Out<'_>], past: &AddrSet<usize>) -> Value {
         Out::Ruby(node, bases) => {
             let pairs = ruby_pairs(*node).iter().zip(bases);
             let pairs = pairs.map(|(pair, base)| match base {
-                Some(base) => with_field(pair, "base", spelled(base, past)),
+                Some(base) => with_field(pair, "base", spelled(base, past), past),
                 None => kept(pair, past),
             });
-            let mut ruby = with_field(*node, "pairs", pairs.collect());
+            let mut ruby = with_field(*node, "pairs", pairs.collect(), past);
             if let Some(map) = ruby.as_object_mut() {
                 map.remove("pos");
             }

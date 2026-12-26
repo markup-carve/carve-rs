@@ -9,20 +9,32 @@ use crate::view::{Arr, V};
 use crate::write::facts;
 use crate::write::inline::holds_nothing;
 use crate::write::node::{
-    N, attrs, children, for_each_slot, id, is_inline_parent, kind, list, s, text,
+    N, attrs, children, for_each_slot, id, is_inline_parent, kind, list, text,
 };
+use crate::write::note_pairs::writes_fallback;
 use crate::write::state::Writer;
 
 /// The empty cells that the generated continuation rows of one row may hold.
 pub(in crate::write) const EMPTY_CELLS: usize = 10_000;
 
-/// Where the walk stands: in the row itself, in a mark that a break splits, or in a fallback, whose marks no break
-/// splits.
+/// Where the walk stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Host {
+    /// In the row itself or in the base of a ruby there: a break splits the marks around it.
     Row,
+    /// In small caps of the row. A ruby in them stays whole.
+    Caps,
+    /// In a mark, which a ruby or a fallback does not split.
     Mark,
-    Fallback,
+    /// In content whose marks no break splits.
+    Whole,
+}
+
+impl Host {
+    /// The place of the content of small caps, which have no mark of their own.
+    fn in_caps(self) -> Self {
+        if self == Self::Row { Self::Caps } else { self }
+    }
 }
 
 /// The hard breaks of one cell that start a continuation row no record holds.
@@ -59,19 +71,22 @@ impl RowBreaks<'_> {
             return true;
         }
         match kind(node) {
-            k if host != Host::Fallback && is_mark(k) => self.read(children(node), Host::Mark),
+            NodeKind::SmallCaps => self.read(children(node), host.in_caps()),
+            k if matches!(host, Host::Row | Host::Caps) && is_mark(k) => {
+                self.read(children(node), Host::Mark);
+            }
             _ if host == Host::Mark => return false,
             NodeKind::Ruby => {
+                let host = if host == Host::Row { host } else { Host::Whole };
                 for pair in ruby_pairs(node) {
                     self.read(slot(pair, "base"), host);
                     // The parentheses around the annotation are content.
                     self.close();
                 }
             }
-            NodeKind::SmallCaps => self.read(children(node), Host::Fallback),
             NodeKind::InlineExtension if writes_fallback(node) => {
                 let content = list(node, "fallback").unwrap_or_else(|| children(node));
-                self.read(content, Host::Fallback);
+                self.read(content, Host::Whole);
             }
             _ => return false,
         }
@@ -84,9 +99,14 @@ impl RowBreaks<'_> {
             match out {
                 Out::Text(value) if value.trim_matches([' ', '\t']).is_empty() => {}
                 Out::Kept(node) => self.node(*node, host),
+                Out::Parent(node, inner) if kind(*node) == NodeKind::SmallCaps => {
+                    self.read_joined(inner, host.in_caps());
+                }
                 Out::Parent(node, inner) if is_mark(kind(*node)) => {
                     self.read_joined(inner, Host::Mark);
                 }
+                // The fallback is written as it stands in the tree, and not the joined children.
+                Out::Parent(node, _) if list(*node, "fallback").is_some() => self.node(*node, host),
                 _ => self.close(),
             }
         }
@@ -106,12 +126,8 @@ fn holds_content(node: V<'_>) -> bool {
     }
 }
 
-fn writes_fallback(node: V<'_>) -> bool {
-    node.get("source").is_none() && s(node, "name").is_some_and(|name| name.contains('.'))
-}
-
 /// Whether a break may stand in `nodes`: false only where none does.
-fn may_hold_break(nodes: Arr<'_>) -> bool {
+pub(in crate::write) fn may_hold_break(nodes: Arr<'_>) -> bool {
     nodes.iter().any(|node| match kind(node) {
         NodeKind::Text => false,
         NodeKind::HardBreak | NodeKind::Ruby | NodeKind::InlineExtension => true,
@@ -119,11 +135,23 @@ fn may_hold_break(nodes: Arr<'_>) -> bool {
     })
 }
 
-/// Whether the generated rows with `cells`, the breaks of each cell, hold too many empty cells in `width` columns.
-fn is_past(cells: &[Vec<usize>], width: usize) -> bool {
-    let rows = cells.iter().map(Vec::len).max().unwrap_or(0);
-    let filled: usize = cells.iter().map(Vec::len).sum();
-    rows.saturating_mul(width).saturating_sub(filled) > EMPTY_CELLS
+/// The breaks of each cell of a row that has some, with the columns of the row.
+struct BrokenRow {
+    cells: Vec<Vec<usize>>,
+    width: usize,
+}
+
+impl BrokenRow {
+    /// The cells of the generated rows, the filled ones included.
+    fn generated(&self) -> usize {
+        let rows = self.cells.iter().map(Vec::len).max().unwrap_or(0);
+        rows.saturating_mul(self.width)
+    }
+
+    fn is_past(&self) -> bool {
+        let filled: usize = self.cells.iter().map(Vec::len).sum();
+        self.generated().saturating_sub(filled) > EMPTY_CELLS
+    }
 }
 
 /// The nodes of `doc` at whose start the record `layout` starts a row.
@@ -175,13 +203,16 @@ impl<'t> Flat<'t> {
         rows: &[N<'t>],
         layout: Option<&[facts::Entry]>,
     ) {
-        let past = self.breaks_past_limit(rows, &AddrSet::default());
-        self.past = match layout {
-            Some(layout) if !past.is_empty() => {
-                self.breaks_past_limit(rows, &recorded_starts(doc, pool, layout))
-            }
-            _ => past,
-        };
+        let mut broken = self.broken_rows(rows, &AddrSet::default());
+        // A record takes breaks from both sides of the difference, so only the generated cells are an upper bound.
+        if !broken.iter().any(|row| row.generated() > EMPTY_CELLS) {
+            return;
+        }
+        if let Some(layout) = layout {
+            broken = self.broken_rows(rows, &recorded_starts(doc, pool, layout));
+        }
+        let past = broken.into_iter().filter(BrokenRow::is_past);
+        self.past = past.flat_map(|row| row.cells).flatten().collect();
     }
 
     /// Adds each cell with a break past the limit that is no slot yet.
@@ -214,20 +245,21 @@ impl<'t> Flat<'t> {
         breaks.found
     }
 
-    fn breaks_past_limit(&self, rows: &[N<'t>], starts: &AddrSet<usize>) -> AddrSet<usize> {
-        let mut past = AddrSet::default();
-        for row in rows {
-            let cells = children(*row);
-            let breaks: Vec<_> = cells
-                .iter()
-                .filter(|cell| is_table_cell(*cell))
-                .map(|cell| self.cell_breaks(cell, starts))
-                .filter(|breaks| !breaks.is_empty())
-                .collect();
-            if is_past(&breaks, cells.len()) {
-                past.extend(breaks.into_iter().flatten());
-            }
-        }
-        past
+    fn broken_rows(&self, rows: &[N<'t>], starts: &AddrSet<usize>) -> Vec<BrokenRow> {
+        rows.iter()
+            .filter_map(|row| {
+                let cells = children(*row);
+                let breaks: Vec<_> = cells
+                    .iter()
+                    .filter(|cell| is_table_cell(*cell))
+                    .map(|cell| self.cell_breaks(cell, starts))
+                    .filter(|breaks| !breaks.is_empty())
+                    .collect();
+                (!breaks.is_empty()).then(|| BrokenRow {
+                    cells: breaks,
+                    width: cells.len(),
+                })
+            })
+            .collect()
     }
 }

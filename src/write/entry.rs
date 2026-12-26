@@ -41,7 +41,7 @@ pub(crate) fn write_value_with(
     let pool = Pool::new();
     let editable = || doc.clone();
     if facts.may_fill() {
-        return with_filled_bodies(V::Json(doc), |bodies| {
+        return with_filled_bodies(V::Json(doc), facts.may_pass_row_limit(), |bodies| {
             let Some(bodies) = bodies else {
                 return write_value_with(doc, settings, facts.filled());
             };
