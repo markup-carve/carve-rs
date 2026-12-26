@@ -66,16 +66,38 @@ fn runs_equal<T: JsonTree + PartialEq>(a: &[T], b: &[T], compared: Compared) -> 
     }
 }
 
+/// Whether two texts stand side by side at `at`, or directly before or behind it.
+fn joined_at<T: JsonTree>(nodes: &[T], at: usize) -> bool {
+    let near = &nodes[at.saturating_sub(1).min(nodes.len())..(at + 2).min(nodes.len())];
+    near.windows(2).any(|pair| pair.iter().all(is_text))
+}
+
+fn lists_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Compared) -> bool {
+    let same = left
+        .iter()
+        .zip(right)
+        .take_while(|(x, y)| compared_equal(*x, *y, compared))
+        .count();
+    if same == left.len() && same == right.len() {
+        return true;
+    }
+    // Up to here the runs of both lists end at the same places, so only a run at the difference can still be equal.
+    if !joined_at(left, same) && !joined_at(right, same) {
+        return false;
+    }
+    let (mut left, mut right) = (runs(left), runs(right));
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) if runs_equal(x, y, compared) => {}
+            _ => return false,
+        }
+    }
+}
+
 fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> bool {
     if let (Some(left), Some(right)) = (a.items(), b.items()) {
-        let (mut left, mut right) = (runs(left), runs(right));
-        loop {
-            match (left.next(), right.next()) {
-                (None, None) => return true,
-                (Some(x), Some(y)) if runs_equal(x, y, compared) => {}
-                _ => return false,
-            }
-        }
+        return lists_equal(left, right, compared);
     }
     if let (Some(left), Some(right)) = (a.entries(), b.entries()) {
         let mut left = left.filter(|(key, _)| included(a, key, compared));
@@ -108,11 +130,8 @@ fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher) {
             8u8.hash(hasher);
             match run {
                 [one] if !is_text(one) => hash_authored(one, hasher),
-                texts => {
-                    for byte in run_text(texts).flat_map(str::bytes) {
-                        hasher.write_u8(byte);
-                    }
-                }
+                [text] => run_text(std::slice::from_ref(text)).for_each(|value| value.hash(hasher)),
+                texts => run_text(texts).collect::<String>().hash(hasher),
             }
         }
         9u8.hash(hasher);
