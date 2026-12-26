@@ -1,5 +1,7 @@
 //! Inline spellings used to check a nested block opener.
 use super::{N, NodeKind, V, byte, ch, children, closing_mark, has, is_break, kind, refs, text};
+use crate::write::code_value::join_blank_lines;
+use crate::write::inline::code_span;
 
 /// The rest of a line behind its first text run, as far as the line test needs it (C2-B-118, C2-B-166): a verbatim
 /// node by its spelling, a paired span by its mark and text, another node by a letter. A node it cannot tell ends the
@@ -25,20 +27,16 @@ pub(super) fn rest_of_line(nodes: &[N<'_>], out: &mut String) {
 
 /// Attributes follow a node, so they cannot make a fence behind it valid; they are left out.
 fn spell_on_line(n: N<'_>, out: &mut String) -> bool {
-    let code = || {
-        n.get("value")
-            .and_then(V::as_str)
-            .map(crate::write::inline::code_span)
-    };
+    let code = || n.get("value").and_then(V::as_str).map(code_span);
     match kind(n) {
         t if inline_sigil(t).is_some() => {
             out.push(inline_sigil(t).unwrap_or_default());
             true
         }
-        NodeKind::Code => code().is_some_and(|c| {
-            out.push_str(&c);
+        NodeKind::Code => {
+            out.push_str(&code_span(&join_blank_lines(text(n))));
             true
-        }),
+        }
         NodeKind::Math => code().is_some_and(|c| {
             out.push_str(if crate::write::node::flag(n, "display") {
                 "$$"

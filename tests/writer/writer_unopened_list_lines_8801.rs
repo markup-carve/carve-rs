@@ -181,13 +181,28 @@ fn blank_code_blocks_do_not_end_the_search() -> Result<(), Error> {
 /// The comparison asks for no change here, but a comment mark in the text still takes its escape.
 #[test]
 fn a_comment_mark_behind_a_node_over_a_blank_line_keeps_its_escape() -> Result<(), Error> {
-    let code = json!({"type": "code", "value": "x\n\ny"});
-    let blocks = [
-        bullets(&[paragraph(&[text("q")])]),
-        paragraph(&[code, text(" a %% c")]),
+    let value = "x\n\ny";
+    let rows = [
+        (
+            json!({"type": "math", "display": false, "value": value}),
+            "$`x\n\n  y`",
+            vec![LIST],
+        ),
+        (
+            json!({"type": "code", "value": value}),
+            "`x  y`",
+            vec![LIST, (FIELD, "/0/0/1/0/value")],
+        ),
     ];
-    let source = ": - q\n\n  `x\n\n  y` a \\%% c\n";
-    check(&[list(&[described(&blocks)])], source, &[LIST])
+    for (node, spelled, losses) in rows {
+        let blocks = [
+            bullets(&[paragraph(&[text("q")])]),
+            paragraph(&[node, text(" a %% c")]),
+        ];
+        let source = format!(": - q\n\n  {spelled} a \\%% c\n");
+        check(&[list(&[described(&blocks)])], &source, &losses)?;
+    }
+    Ok(())
 }
 
 /// A node that is spelled with a line end stands in its cell with a space, and its comparison cannot go on by lines.

@@ -11,15 +11,7 @@ use holds::Gate;
 use serde_json::{Value, json};
 
 /// `(entry id, checked field)` of the import clause cases held, each with the clause or cause.
-const HELD: &[(&str, &str)] = &[
-    // carve#8806: a blank line in a code span is written as spaces.
-    ("CC-8309", "carve"),
-    ("CC-8309", "diagnostic:field-unspellable"),
-    ("CC-8328", "carve"),
-    ("CC-8328", "diagnostic:field-unspellable"),
-    ("CC-9216", "carve"),
-    ("CC-9216", "diagnostic:field-unspellable"),
-];
+const HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of the import examples held.
 const EXAMPLES_HELD: &[(&str, &str)] = &[];

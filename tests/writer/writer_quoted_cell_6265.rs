@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 type Failure = Box<dyn std::error::Error>;
 
 const TABLE: &str = "{table}\n```csv\nA,B\n1,\"b\nc\"\n```\n";
-const CODE: &str = "structure-unspellable /children/0/children/0";
+const MATH: &str = "structure-unspellable /children/0/children/0";
 const CELL: &str = "/children/1/children/1/children/0/children/1/children/0/children/0/value";
 
 fn text(value: &str) -> Value {
@@ -22,9 +22,9 @@ fn table() -> Result<Value, Failure> {
     Ok(reply["ok"]["tree"]["children"][0].clone())
 }
 
-/// A paragraph whose code span has a value that no source spells.
+/// A paragraph whose math span has a value that no source spells.
 fn broken() -> Value {
-    paragraph(&json!([{"type": "code", "value": "a\n\nb"}, text(" x")]))
+    paragraph(&json!([{"type": "math", "display": false, "value": "a\n\nb"}, text(" x")]))
 }
 
 fn write(blocks: &Value) -> Result<(String, Vec<String>), Failure> {
@@ -39,15 +39,15 @@ fn write(blocks: &Value) -> Result<(String, Vec<String>), Failure> {
 #[test]
 fn a_quoted_cell_is_not_reported_beside_another_loss() -> Result<(), Failure> {
     let (source, losses) = write(&json!([broken(), table()?]))?;
-    assert_eq!(source, format!("`a\n\nb` x\n\n{TABLE}"));
-    assert_eq!(losses, [CODE]);
+    assert_eq!(source, format!("$`a\n\nb` x\n\n{TABLE}"));
+    assert_eq!(losses, [MATH]);
 
     let (_, losses) = write(&json!([table()?, broken()]))?;
     assert_eq!(losses, ["structure-unspellable /children/1/children/0"]);
 
     let small = json!({"type": "small_caps", "children": [text("s")]});
     let (_, losses) = write(&json!([paragraph(&json!([small])), table()?, table()?]))?;
-    assert_eq!(losses, [CODE]);
+    assert_eq!(losses, [MATH]);
     Ok(())
 }
 
@@ -59,7 +59,7 @@ fn a_quoted_cell_in_a_container_or_with_a_blank_line_is_not_reported() -> Result
     let quote = json!({"type": "block_quote", "children": [table()?]});
     for block in [blank, quote] {
         let (source, losses) = write(&json!([broken(), block]))?;
-        assert_eq!(losses, [CODE], "{source}");
+        assert_eq!(losses, [MATH], "{source}");
     }
     Ok(())
 }
@@ -69,7 +69,7 @@ fn an_equal_text_outside_a_delimited_table_is_still_reported() -> Result<(), Fai
     let small = json!({"type": "small_caps", "children": [text("b\nc")]});
     let (_, losses) = write(&json!([broken(), paragraph(&json!([small])), table()?]))?;
     let lost = [
-        CODE,
+        MATH,
         "structure-unspellable /children/1/children/0",
         "field-unspellable /children/1/children/0/children/0/value",
     ];
@@ -109,15 +109,15 @@ fn a_caption_break_and_a_cell_beside_a_flattened_one_are_not_reported() -> Resul
     let content = json!([text("a"), {"type": "soft_break"}, text("b")]);
     captioned["caption"] = json!({"type": "caption", "children": [paragraph(&content)]});
     let (source, losses) = write(&json!([broken(), captioned]))?;
-    assert_eq!(losses, [CODE], "{source}");
+    assert_eq!(losses, [MATH], "{source}");
 
     let mut flattened = table()?;
     flattened["children"][1]["children"][0]["children"][0]["children"] =
         json!([paragraph(&json!([text("1")]))]);
     let (source, losses) = write(&json!([broken(), flattened]))?;
-    assert_eq!(source, format!("`a\n\nb` x\n\n{TABLE}"));
+    assert_eq!(source, format!("$`a\n\nb` x\n\n{TABLE}"));
     let block = "structure-unspellable /children/1/children/1/children/0/children/0";
-    assert_eq!(losses, [CODE, block]);
+    assert_eq!(losses, [MATH, block]);
     Ok(())
 }
 
@@ -126,8 +126,8 @@ fn a_cell_that_reads_back_changed_does_not_hide_the_loss_of_another() -> Result<
     let mut changed = table()?;
     changed["children"][1]["children"][0]["children"][1]["children"][0]["children"][0]["value"] =
         json!("b\r\nc");
-    // The fence in the code span takes the second table in.
-    let fence = paragraph(&json!([{"type": "code", "value": "a\n\n```\n\nb"}]));
+    // The fence in the math span takes the second table in.
+    let fence = paragraph(&json!([{"type": "math", "display": false, "value": "a\n\n```\n\nb"}]));
     let (source, losses) = write(&json!([changed, fence, table()?]))?;
     let lost = [
         format!("field-unspellable {}", CELL.replacen('1', "0", 1)),

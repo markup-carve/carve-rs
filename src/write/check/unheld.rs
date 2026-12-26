@@ -5,6 +5,7 @@ use super::super::state::{PLACE_COLUMNS, Writer};
 use super::across::interrupts_paragraph;
 use super::opened_line::repair_opened_line;
 use super::opener_shape::{has_opener_shape, is_pending, nested_opener};
+use super::placed_lines::{lose_split_nodes, splits};
 use super::resume::{resume_ended_leaf, resume_leaf_line};
 use super::{
     Check, Chunk, closing_mark, compare_block, escape_at, escape_line_start, exhausted,
@@ -662,6 +663,12 @@ pub(super) fn lost_or_split(w: &Writer<'_>, e: V<'_>) -> bool {
     w.is_lost(e) || holds_lost_break(w, e)
 }
 
+/// `lost_or_split`, but not for a code span: one that lost its value (C2-W-016) or its place in a joined run (C2-W-112)
+/// still stands in the source, where the text behind it can turn it into a raw inline.
+pub(super) fn is_unrepairable(w: &Writer<'_>, node: V<'_>) -> bool {
+    kind(node) != NodeKind::Code && lost_or_split(w, node)
+}
+
 pub(super) fn holds_lost_break(w: &Writer<'_>, e: V<'_>) -> bool {
     super::super::node::is_inline_parent(e)
         && children(e)
@@ -702,10 +709,16 @@ pub fn compare_blocks<'t>(
     owner: N<'t>,
 ) {
     let forms = c.forms.len();
+    let losses = c.losses.len();
     if !compare_unlike(w, c, es, as_, owner) {
         compare_aligned(w, c, es, as_, owner);
     }
-    super::placed_lines::compare(w, c, es, as_, forms);
+    let is_split = c.losses.len() > losses && es.iter().any(splits);
+    if is_split {
+        lose_split_nodes(c, es, losses);
+    }
+    c.text_only += usize::from(is_split);
+    super::placed_lines::compare(w, c, es, as_, (forms, is_split));
 }
 
 fn compare_aligned<'t>(
@@ -718,8 +731,13 @@ fn compare_aligned<'t>(
     let before = c.changes();
     let mut at = 0;
     let mut skipped = 0;
-    for e in es {
+    let mut aligned = 0;
+    for (index, e) in es.iter().enumerate() {
+        if index < aligned {
+            continue;
+        }
         let Some(a) = as_.get(at) else { break };
+        let losses = c.losses.len();
         if es.len() > as_.len() + skipped && disappears_at_lf(e) {
             missing_block(w, c, e);
             skipped += 1;
@@ -733,6 +751,12 @@ fn compare_aligned<'t>(
         }
         resume_ended_leaf(w, c, e, as_, at);
         at += 1;
+        if c.losses.len() > losses && splits(e) {
+            // The parse holds an unknown count of parts, so the blocks behind the last split one align at its end.
+            let mut splitting = es.iter().enumerate().filter(|(_, e)| splits(*e));
+            aligned = splitting.next_back().map_or(aligned, |(last, _)| last + 1);
+            at = at.max(as_.len().saturating_sub(es.len() - aligned));
+        }
     }
     if es.len() == as_.len() + skipped
         || c.changes() > before
@@ -741,6 +765,17 @@ fn compare_aligned<'t>(
         return;
     }
     c.misaligned = true;
+    lose_unaligned(w, c, es, as_, (owner, skipped));
+}
+
+/// Reports what the blocks `es` of `owner` and their parse `as_` do not both hold, `skipped` blocks aside.
+fn lose_unaligned<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: Arr<'t>,
+    as_: Arr<'_>,
+    (owner, skipped): (N<'t>, usize),
+) {
     let missing = es.get(as_.len() + skipped);
     if let (true, Some(m)) = (kind(owner) == NodeKind::LineBlock, missing) {
         escape_line_start(w, c, &refs(children(m)), 0, m);
