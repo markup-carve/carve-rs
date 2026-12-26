@@ -145,3 +145,11 @@ impl ByteSet {
         s.iter().position(|&b| self.has(b))
     }
 }
+
+/// C2-I-030: the values `{:tag}` spells. Any other `lang` is an ordinary key (C2-M-052).
+pub(crate) fn is_language_tag(value: &str) -> bool {
+    value.is_empty()
+        || value
+            .split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric()))
+}

@@ -5,10 +5,11 @@ use super::super::node::{
     N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field,
     result_fields, same_type, text, title, written_inlines,
 };
-use super::super::read_form::blank_lines;
+use super::super::read_form::blank_lines_with;
 use super::super::state::Writer;
 use super::cell_spaces::{skip_row_start, step_over_commented_break};
 use super::placed_lines::resume_by_place;
+use super::read_blocks::is_lost_without_trace;
 use super::unheld::written_children;
 use super::{
     Check, Cursor, RepairProcedure, RoundKind, change_form, compare_blocks, compare_inlines,
@@ -238,8 +239,22 @@ fn compare_other_fields<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_
     }
 }
 
+/// C2-X-023, C2-W-117: whether the source of the extension `e` reads as `a`. A field of `e` it cannot spell is lost alone.
+fn compare_source<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
+    use super::super::extension::{core_of_source, is_read_back_claimed};
+    let Some(core) = core_of_source(w, e, a) else {
+        return is_read_back_claimed(w, e, a);
+    };
+    // A field that only `a` has, or another language, comes from the text behind the source, which takes the escape.
+    let mut fields = differing_fields(w, c, V::Json(&core), a);
+    fields.retain(|field| has(e, field) && (field != "lang" || !has(a, field)));
+    c.losses
+        .extend(fields.into_iter().map(|field| (e, Some(field))));
+    true
+}
+
 pub(super) fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
-    if super::super::extension::source_core_equivalent(w, e, Some(a)) {
+    if compare_source(w, c, e, a) {
         return;
     }
     if has(e, "key") && has_other_form(w, c, e) {
@@ -556,7 +571,7 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         compare_other_fields(w, c, e, a);
         return true;
     }
-    if super::super::extension::source_core_equivalent(w, e, Some(a)) {
+    if compare_source(w, c, e, a) {
         return true;
     }
     if !same_type(e, a) {
@@ -625,7 +640,7 @@ pub(super) fn compare_leaf_content<'t>(
 /// C2-W-124: a soft break at the start of the paragraph `e` is written as a blank line, which no paragraph holds. The
 /// text behind it is compared in the same round. Returns the number of children those lines span.
 fn lose_blank_lines<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, nodes: &[N<'t>]) -> usize {
-    let blank = blank_lines(nodes);
+    let blank = blank_lines_with(nodes, |node| is_lost_without_trace(w, node));
     if blank == 0 || kind(e) != NodeKind::Paragraph || has(e, "attrs") || has(e, "lang") {
         return 0;
     }

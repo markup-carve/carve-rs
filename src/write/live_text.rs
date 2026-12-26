@@ -140,7 +140,8 @@ fn attribute_keys(node: V<'_>) -> Vec<String> {
         .map(|(key, value)| verbatim_key(&format!("{key}="), value));
     let lang = s(node, "lang").map(|lang| format!(":{lang}"));
     classes
-        .chain(id.map(|id| format!("#{id}")))
+        // C2-W-050: a line feed in an id is written as a space.
+        .chain(id.map(|id| format!("#{}", id.replace('\n', " "))))
         .chain(values)
         .chain(lang)
         .collect()

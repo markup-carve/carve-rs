@@ -86,6 +86,7 @@ mod writer_escape_batch_6183;
 mod writer_escape_rounds_7196;
 mod writer_escape_table_6579;
 mod writer_escapes_8435_8468;
+mod writer_extension_fields_6351;
 mod writer_extension_follow_4750;
 mod writer_extension_source_8532;
 mod writer_fallback_hosts;

@@ -5,6 +5,7 @@ use super::dom::{Dom, Id};
 use super::sections::heading_level;
 use super::value::{Map, Value};
 use super::{Code, Cx};
+use crate::chars::is_language_tag;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -379,14 +380,6 @@ fn align_style(style: Option<&str>) -> Option<&'static str> {
         .trim_matches(|c| matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' '))
         .to_ascii_lowercase();
     ALIGN_VALUES.iter().copied().find(|v| *v == value)
-}
-
-/// C2-I-030: the values `{:tag}` spells. Any other `lang` is an ordinary key (C2-M-052).
-fn is_language_tag(value: &str) -> bool {
-    value.is_empty()
-        || value
-            .split('-')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 fn is_authored(name: &str, value: &str, omit: &[&str]) -> bool {

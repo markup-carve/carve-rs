@@ -456,8 +456,7 @@ fn text_bytes(parent: V<'_>) -> impl Iterator<Item = u8> {
 }
 
 pub(super) fn writer_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
-    if node::trees_equal(expected, actual)
-        || extension::source_core_equivalent(w, expected, Some(actual))
+    if node::trees_equal(expected, actual) || extension::source_core_equivalent(w, expected, actual)
     {
         return true;
     }

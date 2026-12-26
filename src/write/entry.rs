@@ -107,6 +107,8 @@ pub(crate) fn write_value_with(
             entry.path = Some(coalesced.remap(path));
         }
     }
+    let losses =
+        super::unhosted_fields::without_covered_values(V::Json(doc), &written_losses, losses);
     written_losses.extend(losses);
     (source, in_document_order(V::Json(doc), written_losses))
 }

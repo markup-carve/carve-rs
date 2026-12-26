@@ -180,6 +180,7 @@ pub(crate) fn write_owned_normalized(
             entry.path = Some(coalesced.remap(path));
         }
     }
+    let losses = super::unhosted_fields::without_covered_values(original_view, &written, losses);
     written.extend(losses);
     let entries = in_document_order(original_view, written);
     (source, entries)
