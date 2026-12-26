@@ -116,19 +116,16 @@ fn resume_behind<'t>(
     as_: Arr<'_>,
     at: &mut Cursor,
 ) -> bool {
-    if !(at.seeks_places && step_over_lost_text(es, as_, at))
-        && !resume_by_place(c, es, as_, at)
-        && !resync(w, c, es, as_, at)
-        && !step_over_lost_text(es, as_, at)
-        && (c.round != RoundKind::Repeated || !resync_repeated_line(w, c.flags, es, as_, at))
-        && !resync_next_line(w, c, es, as_, at)
-    {
-        return false;
-    }
-    if c.round == RoundKind::Repeated {
+    let resumed = at.seeks_places && step_over_lost_text(es, as_, at)
+        || resume_by_place(c, es, as_, at)
+        || resync(w, c, es, as_, at)
+        || step_over_lost_text(es, as_, at)
+        || c.round == RoundKind::Repeated && resync_repeated_line(w, c.flags, es, as_, at)
+        || resync_next_line(w, c, es, as_, at);
+    if resumed && c.round == RoundKind::Repeated {
         c.cut = false;
     }
-    true
+    resumed
 }
 
 pub(super) fn compare_written<'t>(
