@@ -2,8 +2,26 @@
 
 use super::super::node::{N, children};
 use super::cell_marks::{ruby_pairs, slot};
-use super::{Origin, Out, Slot, is_table_cell};
+use super::{Flat, Origin, Out, Slot, is_table_cell};
+use crate::hash::AddrSet;
+use crate::write::node::id;
 use std::collections::VecDeque;
+
+impl<'t> Flat<'t> {
+    /// Each node of `copy`, the copy of `doc`, with the one of `doc` it stands for.
+    pub(in crate::write) fn pairs(&self, copy: N<'t>, doc: N<'t>) -> Vec<(N<'t>, N<'t>)> {
+        let mut pairs = Vec::new();
+        self.each_origin(copy, doc, &mut |copy, origin| {
+            pairs.extend(origin.node.map(|node| (copy, node)));
+        });
+        pairs
+    }
+
+    /// The nodes of the supplied tree that the pass itself reports.
+    pub(in crate::write) fn reported(&self) -> AddrSet<usize> {
+        self.lost.iter().map(|(node, _)| id(*node)).collect()
+    }
+}
 
 impl<'t> Slot<'t> {
     /// [`Flat::each_origin`] below the copy of the slot; nodes that stand as they are go to `pending`.

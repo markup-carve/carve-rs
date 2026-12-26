@@ -17,8 +17,7 @@ impl CanonicalSpeller for Standard {
         let settings = crate::write::Settings::default();
         let (source, entries) = crate::write::write_value(&doc, &settings);
         let view = crate::view::V::Json(&doc);
-        let source = crate::write::without_live_text(view, source, &entries);
-        let first = (source, entries);
+        let first = crate::write::finish_losses(view, &settings, source, entries);
         let (source, entries) = crate::write::without_stray_code(view, first, |escaped| {
             Some(escaped.write_json(document(), &settings))
         });

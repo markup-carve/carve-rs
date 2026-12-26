@@ -3,9 +3,9 @@
 
 use super::for_each_owned_node_mut;
 use super::grammar::content_label;
-use super::live_text::{unescaped, without_live_text};
+use super::live_text::unescaped;
 use super::node::{for_each_slot, is_inline_parent, kind, pointer, s, text, ty};
-use super::{Settings, write_value};
+use super::{Settings, finish_losses, write_value};
 use crate::api::{Entry, LayoutRecord};
 use crate::ast::NodeKind;
 use crate::ast::owned::{Document, Node};
@@ -306,7 +306,7 @@ impl EscapedCode {
             }
         }
         let (source, entries) = write_value(&doc, settings);
-        (without_live_text(V::Json(&doc), source, &entries), entries)
+        finish_losses(V::Json(&doc), settings, source, entries)
     }
 
     /// Moves the wrap places (C2-L-020) of a layout record to the changed texts.

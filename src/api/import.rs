@@ -400,11 +400,7 @@ impl super::Carve {
             let tree = decode_import(imported.tree, imported.from)?;
             written = self.repair_imported_code(&tree, written);
             if !written.diagnostics.is_empty() {
-                let arena = crate::Arena::new();
-                let doc = tree.document().in_arena(&arena);
-                let doc = crate::view::V::Doc(&doc);
-                written.output =
-                    crate::write::without_live_text(doc, written.output, &written.diagnostics);
+                written = super::CarveWriter::finish(&tree, &self.import_settings(), written);
                 written =
                     super::CarveWriter::without_stray_code(&tree, &self.import_options(), written);
             }
@@ -424,8 +420,12 @@ impl super::Carve {
             (tree, entries)
         } else {
             let doc = crate::view::V::Imp(&imported.tree);
-            written.output =
-                crate::write::without_live_text(doc, written.output, &written.diagnostics);
+            (written.output, written.diagnostics) = crate::write::finish_losses(
+                doc,
+                &self.import_settings(),
+                written.output,
+                written.diagnostics,
+            );
             written = self.without_stray_code(&imported.tree, written);
             diagnostics.extend(written.diagnostics);
             let entries = super::hub::assess::finish(
