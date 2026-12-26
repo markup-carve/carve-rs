@@ -1,7 +1,7 @@
 //! C2-W-067, C2-W-088, C2-W-117: the content of a pipe table cell as its source can read back: a space for a soft break
 //! and for a line feed in a value, the content of a form that is not written, no blanks at the ends of a line.
 
-use super::reports::{CONTENT_FIELDS, Named};
+use super::reports::{CONTENT_FIELDS, Named, is_in};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
@@ -283,6 +283,12 @@ impl<'t> CellForms<'t> {
                     self.with_value(node, &value)
                 }
             }
+            NodeKind::Image if s(node, "alt").is_some_and(|alt| alt.contains('\n')) => {
+                self.lose(node, Some("alt"));
+                let alt = s(node, "alt").unwrap_or("").replace('\n', " ");
+                let spaced = self.with_text(node, "alt", &alt);
+                self.wrapper(spaced)
+            }
             _ => self.wrapper(node),
         }
     }
@@ -292,10 +298,10 @@ impl<'t> CellForms<'t> {
     fn reported(&self, own: V<'t>, form: V<'t>, back: Option<V<'_>>) -> Option<V<'t>> {
         let back = back.filter(|back| kind(*back) == kind(own));
         if is_qualified(own) {
-            // Its source is copied as it is.
+            // Its source is copied as it is, and its attributes stand behind it.
             let name = own.lookup("/source/name").and_then(V::as_str);
             let read = back.filter(|back| name.is_some() && s(*back, "name") == name)?;
-            return Some(V::Json(self.pool.json(read.to_value())));
+            return Some(self.with_hosted(read, own));
         }
         let lost = self.fields.get(&id(own)).into_iter().flatten();
         let lost =
@@ -323,6 +329,23 @@ impl<'t> CellForms<'t> {
         Some(V::Json(self.pool.json(copy)))
     }
 
+    /// `read` with the fields behind an inline node that `own` has and no report names.
+    fn with_hosted(&self, read: V<'_>, own: V<'t>) -> V<'t> {
+        let mut copy = read.to_value();
+        let lost = self.fields.get(&id(own));
+        let is_lost =
+            |name: &str| lost.is_some_and(|lost| lost.iter().any(|field| is_in(field, name)));
+        if let Some(fields) = copy.as_object_mut() {
+            for name in HOSTED.into_iter().filter(|name| !is_lost(name)) {
+                match own.get(name) {
+                    Some(value) => fields.insert(name.into(), value.to_value()),
+                    None => fields.remove(name),
+                };
+            }
+        }
+        V::Json(self.pool.json(copy))
+    }
+
     /// The children of `form` with [`Self::reported`]; `None` where that changes none of them.
     fn reported_inside(&self, own: V<'t>, form: V<'t>, back: Option<V<'_>>) -> Option<Vec<V<'t>>> {
         if self.fields.is_empty() || !is_inline_parent(own) {
@@ -347,9 +370,13 @@ impl<'t> CellForms<'t> {
     }
 
     fn with_value(&self, node: V<'_>, value: &str) -> V<'t> {
+        self.with_text(node, "value", value)
+    }
+
+    fn with_text(&self, node: V<'_>, field: &str, value: &str) -> V<'t> {
         let mut copy = node.to_value();
         if let Some(fields) = copy.as_object_mut() {
-            fields.insert("value".into(), value.into());
+            fields.insert(field.into(), value.into());
         }
         V::Json(self.pool.json(copy))
     }

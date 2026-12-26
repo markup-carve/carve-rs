@@ -351,7 +351,7 @@ fn a_table_without_a_loss_stays() -> Result<(), Error> {
 /// carve-js#6948: a node whose field is lost still stands in the source, so it is not lost as a whole.
 #[test]
 fn a_lost_field_is_the_only_report_of_its_node() -> Result<(), Error> {
-    let mention = json!({"type": "mention", "kind": "user", "target": "me", "attrs": {"id": "z"}});
+    let mention = lost_mention();
     let image = json!({"type": "image", "src": "u", "alt": "a\nb"});
     let strong = block("strong", &json!([text("s "), mention]));
     let quote = json!([text("`x`"), soft()]);
@@ -418,5 +418,54 @@ fn a_text_beside_a_rowspan_with_its_mark_keeps_its_escapes() -> Result<(), Error
         &[table],
         "| \\`x\\` | ` |\n| `ab` | ^ |\n",
         &[(NODE, "/0/0/1/0/0/1")],
+    )
+}
+
+fn lost_mention() -> Value {
+    json!({"type": "mention", "kind": "user", "target": "me", "attrs": {"id": "z"}})
+}
+
+/// The report of a field below a node does not hide that the node itself loses its class.
+#[test]
+fn a_wrapper_around_a_lost_field_reports_its_own_loss() -> Result<(), Error> {
+    let mut strong = block("strong", &json!([text("a*"), lost_mention()]));
+    strong["attrs"] = json!({"classes": ["c"]});
+    check(
+        &[row(&[json!([strong, link()]), json!([code("v")])])],
+        "| *a*@me*{.c}[x](a`b) | `v` |\n",
+        &[
+            (FIELD, "/0/columns"),
+            (NODE, "/0/0/0/0/0/0"),
+            (FIELD, "/0/0/0/0/0/0/1/attrs"),
+            (NODE, "/0/0/0/1"),
+        ],
+    )
+}
+
+/// The writer spells the line feed as a space, so the rest of the row keeps its marks.
+#[test]
+fn a_line_feed_in_an_alt_text_keeps_the_marks_around_it() -> Result<(), Error> {
+    let image = json!({"type": "image", "src": "u", "alt": "a\nb"});
+    let strong = block("strong", &json!([text("a*"), image]));
+    written(
+        &[json!([strong]), json!([code("x|y")])],
+        "| {*a*![a b](u)*} | `x|y` |\n",
+        &[(FIELD, "0/0/0/1/alt")],
+    )
+}
+
+/// An extension that is copied from its source reports the class that its attributes lose.
+#[test]
+fn a_copied_extension_reports_its_lost_class() -> Result<(), Error> {
+    let extension = json!({"type": "inline_extension", "name": "x.y", "version": "1",
+        "source": {"form": "inline", "name": "custom", "body": "x"},
+        "attrs": {"classes": ["c d"]}, "children": [], "fallback": [text("fb")]});
+    written(
+        &[
+            json!([text("`"), extension, text("{.k}")]),
+            json!([text("`x`"), soft()]),
+        ],
+        "| \\`:custom[x]{class=\"c d\"}\\{.k} | \\`x`  |\n",
+        &[(NODE, "0/0/1"), (NODE, "1/0/1")],
     )
 }

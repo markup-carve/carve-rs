@@ -25,6 +25,11 @@ pub(super) fn frame<'t>(pool: &'t Pool, node: V<'t>, children: &[V<'t>]) -> V<'t
 /// The field that holds the content of a leaf.
 pub(super) const CONTENT_FIELDS: [&str; 3] = ["value", "href", "src"];
 
+/// Whether the path `lost` below a node is its field `name` or stands in it.
+pub(super) fn is_in(lost: &str, name: &str) -> bool {
+    lost.split('/').next() == Some(name)
+}
+
 /// The supplied tree, and the copy of it that is written where a slot holds blocks (`flatten.rs`).
 pub(super) struct Trees<'t> {
     pub(super) supplied: V<'t>,
@@ -140,6 +145,12 @@ impl Named {
     pub(super) fn loses(&self, node: V<'_>, name: &str) -> bool {
         let lost = self.fields.get(&id(node));
         lost.is_some_and(|lost| lost.iter().any(|field| field == name))
+    }
+
+    /// Whether a report names the field `name` of `node` or a value inside it.
+    pub(super) fn loses_part_of(&self, node: V<'_>, name: &str) -> bool {
+        let mut lost = self.fields.get(&id(node)).into_iter().flatten();
+        lost.any(|field| is_in(field, name))
     }
 
     /// Notes the added `loss`.
