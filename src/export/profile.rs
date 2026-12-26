@@ -20,7 +20,7 @@ use super::places::Around;
 
 mod leaf;
 mod text;
-pub use leaf::View;
+pub(crate) use leaf::View;
 pub use text::Xref;
 
 enum Step {

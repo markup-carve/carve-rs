@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 /// What the HTML render of a view reads beside its nodes.
 #[derive(Clone, Copy)]
-pub struct View<'a> {
+pub(crate) struct View<'a> {
     pub label: XrefLabel<'a>,
     /// The ids of the headings that the profile degrades, so a reference to one is unresolved (C2-H-177).
     pub hidden: &'a HashSet<String>,
