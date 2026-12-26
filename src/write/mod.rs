@@ -205,7 +205,7 @@ pub(crate) fn format_view<'t>(
     }
     // C2-W-016, C2-W-022: only a copy can lose the blanks that a parse keeps before a CR.
     let written = if src.is_some_and(trim::holds_spaced_cr) {
-        V::Json(pool.alloc(doc.to_value()))
+        V::Json(pool.json(doc.to_value()))
     } else {
         doc
     };
