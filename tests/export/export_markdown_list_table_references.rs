@@ -4,6 +4,7 @@ use carve::api::{self, Carve, IncludeAnswer, ParseOptions, extensions};
 use carve::export::{self, ExportOptions};
 use carve::include::{Cause, Includes, Request};
 use carve::options::{HeadingIds, Profile, RenderOptions};
+use serde_json::Value;
 use std::sync::Arc;
 
 const HEAD: &str = "|  |  |\n| --- | --- |\n";
@@ -249,4 +250,72 @@ fn a_reference_that_a_claim_takes_out_of_the_fallback_leaves_the_others() {
     let written = export::to_markdown(&tree, &ExportOptions::default()).unwrap();
     let expected = "|  | [a](https://example.com \"T\") [H](#h) |\n";
     assert_eq!(written.output, format!("{HEAD}{expected}\n# H\n"));
+}
+
+#[test]
+fn a_claim_beside_an_include_leaves_the_references_of_the_included_file() {
+    let resolver = Arc::new(|_: &Request<'_>| {
+        Ok(IncludeAnswer::new(
+            b"[i][ref]\n\n[ref]: /in\n".to_vec(),
+            "b".to_string(),
+        ))
+    });
+    let mut options = RenderOptions::default();
+    options.includes = Some(Includes::new(resolver));
+    let mut carve = claiming();
+    carve
+        .register(extensions::index(extensions::IndexOptions::default()))
+        .unwrap();
+    let rows = "- - :index[x [q][ref]]\n  - [a][ref]\n  - {{ b }}\n";
+    let source = format!("::: list-table\n{rows}:::\n{TAIL}");
+    let tree = carve.parse(&source, &options.parse_options()).unwrap();
+    let written = export::to_markdown(&tree, &ExportOptions::default()).unwrap();
+    let row = "|  | [a](https://example.com \"T\") | [i](/in) |\n";
+    assert!(written.output.contains(row), "{}", written.output);
+}
+
+/// The tree of `source` with the extension, decoded after `edit` changed its JSON.
+fn edited(source: &str, options: &ParseOptions, edit: impl Fn(&mut Value)) -> api::Tree {
+    let tree = claiming().parse(source, options).unwrap();
+    let mut json: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
+    edit(&mut json);
+    api::decode_tree(&json.to_string(), &api::TreeReadOptions::default()).unwrap()
+}
+
+#[test]
+fn a_link_does_not_take_the_target_of_a_cross_reference_with_its_key() {
+    let source = "::: list-table\n- - [a][H]</#H>\n:::\n\n[H]: /def\n\n= H\n";
+    let tree = edited(source, &ParseOptions::default(), |json| {
+        let cell = "/children/0/slots/rows/0/children/0/children/0/children/0/children/0/children";
+        let inlines = json.pointer_mut(cell).and_then(Value::as_array_mut);
+        inlines.unwrap().reverse();
+    });
+    let written = export::to_markdown(&tree, &ExportOptions::default()).unwrap();
+    assert!(
+        written.output.contains("| [H](#h)[a](/def) |"),
+        "{}",
+        written.output
+    );
+}
+
+#[test]
+fn a_heading_that_the_parse_reached_stays_without_an_id() {
+    let source = "::: list-table \"C[^a]\"\n- - x\n:::\n\nb[^b] </#B>\n\n[^a]: = A\n\n[^b]: = B\n";
+    let mut options = RenderOptions::default();
+    options.heading_ids = HeadingIds::Off;
+    let tree = edited(source, &options.parse_options(), |_| {});
+    let written = export::to_markdown(&tree, &ExportOptions::default()).unwrap();
+    assert!(written.output.contains("b[^b] </#B>"), "{}", written.output);
+}
+
+#[test]
+fn an_unknown_version_of_the_extension_keeps_its_caption_out() {
+    let source = "::: list-table \"C[^a]\"\n- - x\n:::\n\nb[^b]\n\n[^a]: one\n\n[^b]: two\n";
+    let tree = edited(source, &ParseOptions::default(), |json| {
+        json["children"][0]["version"] = "2".into();
+        json["extensions"][0]["version"] = "2".into();
+    });
+    let written = export::to_plain_text(&tree, &ExportOptions::default()).unwrap();
+    assert!(!written.output.contains("one"), "{}", written.output);
+    assert!(written.output.contains("two"), "{}", written.output);
 }

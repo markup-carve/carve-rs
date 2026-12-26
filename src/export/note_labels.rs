@@ -101,13 +101,17 @@ pub(super) fn slot<'r, 'a>(x: &'r BlockExtension<'a>, name: &str) -> &'r [Node<'
         .map_or(&[][..], |slot| &*slot.nodes)
 }
 
+/// Whether the export knows `x` as a claimed list table, as `list_table::list_table_title` tells for the exported value.
+pub(super) fn is_claimed(x: &BlockExtension<'_>) -> bool {
+    x.name == NAME && x.version == "1"
+}
+
 /// Whether the Markdown export writes the rows, as `list_table::list_table_rows` tells for the exported value.
 fn is_list_table(x: &BlockExtension<'_>) -> bool {
     let Some(Node::List(outer)) = slot(x, "rows").first() else {
         return false;
     };
-    x.name == NAME
-        && x.version == "1"
+    is_claimed(x)
         && !outer.children.is_empty()
         && outer.children.iter().all(|row| {
             let mut blocks = row.children().unwrap_or_default().iter();

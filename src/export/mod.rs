@@ -36,6 +36,7 @@ mod text;
 pub(crate) mod value;
 
 use crate::api::{Error, Tree, WriteOptions, WriteTargetOptions, Writer, WriterResult};
+use crate::hash::AddrSet;
 use crate::option_names::option_names;
 use crate::options::{HeadingIds, Profile, Social, SocialResolvers, UrlPolicy};
 use std::collections::HashMap;
@@ -282,38 +283,54 @@ fn export_heading_ids(
     let mut headings = Vec::new();
     collect_headings(doc.children, &mut headings, 1);
     headings.retain(|(_, h)| h.attrs.and_then(|a| a.id).is_none());
-    if crate::snippet::expand::holds_use(doc.children) {
-        return (parse_heading_ids(doc, &headings, resolved), None);
+    let mut unreached: AddrSet<usize> = headings
+        .iter()
+        .filter_map(|(at, h)| h.generated_id.is_none().then_some(*at))
+        .collect();
+    if !unreached.is_empty() {
+        if caption_slot::refers_to_note(doc) {
+            let reached = caption_slot::reached_headings(doc);
+            unreached.retain(|at| !reached.contains(at));
+        } else {
+            unreached.clear();
+        }
     }
-    let lacks_id = headings.iter().any(|(_, h)| h.generated_id.is_none());
-    let missing = if lacks_id && caption_slot::refers_to_note(doc) {
-        parse_heading_ids(doc, &headings, resolved)
-    } else {
+    if crate::snippet::expand::holds_use(doc.children) {
+        return (parse_heading_ids(&headings, &unreached, resolved), None);
+    }
+    let missing = if unreached.is_empty() {
         HeadingIds::Off
+    } else {
+        parse_heading_ids(&headings, &unreached, resolved)
     };
     let kept = headings
         .iter()
         .filter_map(|(at, h)| h.generated_id.map(|id| (*at, id.to_string())))
         .collect();
-    let ids = crate::resolve::ParseIds { kept, missing };
+    let ids = crate::resolve::ParseIds {
+        kept,
+        missing,
+        unreached,
+    };
     (HeadingIds::KeepCase, Some(ids))
 }
 
-/// The value the parse resolved `doc` with, as far as its headings without an authored id tell.
+/// The value the parse resolved a tree with, as far as its headings without an authored id tell. The parse did not reach
+/// those in `unreached`.
 fn parse_heading_ids(
-    doc: &crate::ast::Document<'_>,
     unnamed: &[(usize, &crate::ast::Heading<'_>)],
+    unreached: &AddrSet<usize>,
     resolved: Option<HeadingIds>,
 ) -> HeadingIds {
     if unnamed.is_empty() {
         return HeadingIds::KeepCase;
     }
     if unnamed.iter().all(|(_, h)| h.generated_id.is_none()) {
-        if !caption_slot::refers_to_note(doc) {
+        if unreached.is_empty() {
             return HeadingIds::Off;
         }
-        // With `off`, a heading outside the notes lacks its id too.
-        return resolved.unwrap_or(if has_unnamed_outside_notes(doc.children, 1) {
+        // With `off`, a heading that the parse reached lacks its id too.
+        return resolved.unwrap_or(if unreached.len() < unnamed.len() {
             HeadingIds::Off
         } else {
             HeadingIds::KeepCase
@@ -357,18 +374,6 @@ fn carries_slug(id: &str, slug: &str) -> bool {
                 n.starts_with(|c: char| ('1'..='9').contains(&c))
                     && n.bytes().all(|b| b.is_ascii_digit())
             })
-}
-
-/// Whether a heading without an authored id stands outside the footnote definitions.
-fn has_unnamed_outside_notes(nodes: &[crate::ast::Node<'_>], depth: usize) -> bool {
-    use crate::ast::Node;
-    depth <= crate::resolve::WALK_CAP
-        && nodes.iter().any(|node| match node {
-            Node::Footnote(_) => false,
-            Node::Heading(h) if h.attrs.and_then(|a| a.id).is_none() => true,
-            _ => crate::resolve::order::slots(node)
-                .any(|child| has_unnamed_outside_notes(std::slice::from_ref(child), depth + 1)),
-        })
 }
 
 /// Every heading of the tree with its address, in walk order.

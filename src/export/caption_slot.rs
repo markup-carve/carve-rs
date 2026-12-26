@@ -1,14 +1,16 @@
 //! The caption of a claimed list table. Resolution reads the fallback of an extension (C2-X-032), which holds the rows
 //! of the table and not its caption, so the caption stands in front of the fallback while the export resolves.
 
-use super::note_labels::{NAME, slot};
+use super::note_labels::{NAME, is_claimed, slot};
 use crate::Arena;
 use crate::ast::{BlockExtension, Document, ExtensionSlot, Node, Paragraph};
 use crate::hash::AddrSet;
-use crate::include::take;
+use crate::include::{has_expanded, take};
 use crate::resolve::WALK_CAP;
-use crate::resolve::order::slots;
+use crate::resolve::files::Files;
+use crate::resolve::order::{Order, addr, slots};
 use crate::resolve::walk::visit_mut;
+use std::collections::HashMap;
 
 /// Runs `resolve` with the captions in place, and puts each back into its slot.
 pub(super) fn resolved_with<'a, T>(
@@ -43,8 +45,19 @@ pub(super) fn refers_to_note(doc: &Document<'_>) -> bool {
     declares_list_table(doc)
         && any(doc.children, 1, &|node| {
             matches!(node, Node::BlockExtension(x)
-                if x.name == NAME && any(slot(x, "caption"), 1, &is_note))
+                if is_claimed(x) && any(slot(x, "caption"), 1, &is_note))
         })
+}
+
+/// The headings that a resolution without the captions reaches, by address.
+pub(super) fn reached_headings(doc: &Document<'_>) -> AddrSet<usize> {
+    let files = has_expanded(doc.children).then(|| Files::build(doc, HashMap::new()));
+    let order = Order::build_with(doc, files.as_ref());
+    let nodes = order.visits.iter().map(|visit| visit.node);
+    nodes
+        .filter(|node| matches!(node, Node::Heading(_)))
+        .map(addr)
+        .collect()
 }
 
 /// Whether `test` holds for one of `nodes` or a node below them.
@@ -63,7 +76,7 @@ fn declares_list_table(doc: &Document<'_>) -> bool {
 
 /// Moves the caption into a paragraph in front of the fallback, and returns the address of the paragraph.
 fn lend<'a>(x: &mut BlockExtension<'a>, arena: &'a Arena) -> Option<usize> {
-    if x.name != NAME || slot(x, "caption").is_empty() || x.fallback.is_empty() {
+    if !is_claimed(x) || slot(x, "caption").is_empty() || x.fallback.is_empty() {
         return None;
     }
     let caption = caption_mut(x)?;

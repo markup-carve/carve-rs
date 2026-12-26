@@ -27,7 +27,7 @@ pub(super) fn fill(x: &mut BlockExtension<'_>) {
                     .zip(twins)
                     .map(|((at, _), (_, twin))| (*at, twin));
                 results.extend(found);
-            } else if !*paired && !includes {
+            } else if !*paired && includes {
                 results.extend(by_key(&rows, &twins));
             }
         }
@@ -54,20 +54,43 @@ fn is_pair(rows: &Results<'_>, twins: &Results<'_>) -> bool {
     rows.len() == twins.len() && rows.iter().zip(twins).all(|((_, a), (_, b))| a.is_twin(b))
 }
 
-/// The results of `rows` whose key has one target in the fallback. A claim inside a row can leave a reference out there.
+/// The results of `rows` whose key has one target in the fallback, within one file. A claim inside a row can leave a
+/// reference out there.
 fn by_key<'a>(rows: &Results<'a>, twins: &Results<'a>) -> Results<'a> {
     let mut targets = BTreeMap::new();
     for (_, twin) in twins {
-        if let Resolved::Reference { xref, key, .. } = twin {
-            let target = targets.entry((*xref, *key)).or_insert(Some(*twin));
+        if let Resolved::Reference {
+            kind, file, key, ..
+        } = twin
+        {
+            let target = targets.entry((*kind, *file, *key)).or_insert(Some(*twin));
             *target = target.filter(|known| known == twin);
         }
     }
-    let find = |(at, row): &(usize, Resolved<'a>)| match row {
-        Resolved::Reference { xref, key, .. } => Some((*at, (*targets.get(&(*xref, *key))?)?)),
-        _ => None,
+    let find = |(at, row): &(usize, Resolved<'a>)| {
+        let Resolved::Reference {
+            kind, file, key, ..
+        } = row
+        else {
+            return None;
+        };
+        let of = |kind| targets.get(&(kind, *file, *key)).copied();
+        // A link and an image read the same definition, but only a link can name a heading instead.
+        let twin = of(*kind).or_else(|| match kind {
+            Kind::Link => of(Kind::Image),
+            Kind::Image => of(Kind::Link).filter(|twin| !twin.is_some_and(|twin| twin.is_local())),
+            Kind::Xref => None,
+        });
+        Some((*at, twin??))
     };
     rows.iter().filter_map(find).collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Link,
+    Image,
+    Xref,
 }
 
 /// What resolution finds for a node.
@@ -76,7 +99,9 @@ enum Resolved<'a> {
     Number(Option<i64>),
     Heading(Option<&'a str>),
     Reference {
-        xref: bool,
+        kind: Kind,
+        /// The included file that holds the reference.
+        file: Option<&'a str>,
         key: &'a str,
         target: Option<&'a str>,
         title: Option<&'a str>,
@@ -84,17 +109,18 @@ enum Resolved<'a> {
 }
 
 impl<'a> Resolved<'a> {
-    fn of(node: &Node<'a>) -> Option<Self> {
-        let (xref, key, target, title) = match node {
+    fn of(node: &Node<'a>, file: Option<&'a str>) -> Option<Self> {
+        let (kind, key, target, title) = match node {
             Node::CaptionNumber(x) => return Some(Self::Number(x.n)),
             Node::Heading(x) => return Some(Self::Heading(x.generated_id)),
-            Node::Link(x) => (false, x.key?, x.href, x.tooltip),
-            Node::Image(x) => (false, x.key?, x.src, x.tooltip),
-            Node::Xref(x) => (true, x.key, x.href, None),
+            Node::Link(x) => (Kind::Link, x.key?, x.href, x.tooltip),
+            Node::Image(x) => (Kind::Image, x.key?, x.src, x.tooltip),
+            Node::Xref(x) => (Kind::Xref, x.key, x.href, None),
             _ => return None,
         };
         Some(Self::Reference {
-            xref,
+            kind,
+            file,
             key,
             target,
             title,
@@ -104,9 +130,23 @@ impl<'a> Resolved<'a> {
     fn is_twin(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Number(_), Self::Number(_)) | (Self::Heading(_), Self::Heading(_)) => true,
-            (Self::Reference { key, .. }, Self::Reference { key: other, .. }) => key == other,
+            (
+                Self::Reference {
+                    kind, file, key, ..
+                },
+                Self::Reference {
+                    kind: other_kind,
+                    file: other_file,
+                    key: other_key,
+                    ..
+                },
+            ) => (kind, file, key) == (other_kind, other_file, other_key),
             _ => false,
         }
+    }
+
+    fn is_local(&self) -> bool {
+        matches!(self, Self::Reference { target: Some(target), .. } if target.starts_with('#'))
     }
 
     fn set(&self, node: &mut Node<'a>) {
@@ -129,12 +169,14 @@ impl<'a> Resolved<'a> {
 /// tables or in their fallback: the caption numbers, the headings, then the references.
 fn resolved<'a>(nodes: &[Node<'a>], rows: bool, includes: bool) -> [Results<'a>; 3] {
     let [mut numbers, mut headings, mut references] = [Vec::new(), Vec::new(), Vec::new()];
-    let mut pending: Vec<&Node<'a>> = nodes.iter().rev().collect();
-    while let Some(node) = pending.pop() {
-        if matches!(node, Node::Include(_)) && !includes {
-            continue;
-        }
-        if let Some(result) = Resolved::of(node) {
+    let mut pending: Vec<_> = nodes.iter().rev().map(|node| (node, None)).collect();
+    while let Some((node, file)) = pending.pop() {
+        let file = match node {
+            Node::Include(_) if !includes => continue,
+            Node::Include(x) => x.file,
+            _ => file,
+        };
+        if let Some(result) = Resolved::of(node, file) {
             let out = match result {
                 Resolved::Number(_) => &mut numbers,
                 Resolved::Heading(_) => &mut headings,
@@ -143,7 +185,8 @@ fn resolved<'a>(nodes: &[Node<'a>], rows: bool, includes: bool) -> [Results<'a>;
             out.push((node.payload_addr(), result));
         }
         let lists = written(node, rows);
-        pending.extend(lists.into_iter().flatten().rev());
+        let below = lists.into_iter().flatten().rev();
+        pending.extend(below.map(|node| (node, file)));
     }
     [numbers, headings, references]
 }
