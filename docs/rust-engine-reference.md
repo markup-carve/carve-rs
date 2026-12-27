@@ -514,7 +514,7 @@ echo '{"call":"render","source":"Hi"}' | wasmtime target/wasm32-wasip1/release/c
 
 `carve call` reads one request on standard input, writes the response and a line feed on standard output, and exits with the status of the error, or 0. carve-go and hugo-carve can run it under any WASI runtime. CI runs the build under Node's WASI runtime (`tools/wasi-smoke.mjs`).
 
-The WASI build reads tree JSON up to 1,350 levels deep and refuses deeper JSON with reason `too-deep`; the `wasm32-unknown-unknown` build for browsers stops at 1,000. The WASI bound is sized for the stack that carve-go gives. Wasmtime allows 512 KiB by default, which is not enough for every operation on trees that deep. Give it 2 MiB:
+The WASI build reads tree JSON up to 1,350 levels deep; the `wasm32-unknown-unknown` build for browsers stops at 1,000. `decodeTree` refuses a deeper JSON text with a `CarveTreeError` of reason `too-deep`. A tree inside the request, as in `render` or `migrateTree`, counts toward the nesting of the request, which may be three levels deeper; past that the call returns a `CarveOptionError` for the option `request`. The WASI bound is sized for the stack that carve-go gives. Wasmtime allows 512 KiB by default, which is not enough for every operation on trees that deep. Give it 2 MiB:
 
 ```sh
 wasmtime run -W max-wasm-stack=2097152 target/wasm32-wasip1/release/carve.wasm call
