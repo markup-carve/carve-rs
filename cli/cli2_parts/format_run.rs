@@ -542,8 +542,8 @@ fn top_level_help_requested(arguments: &[String]) -> bool {
 }
 
 /// C2-H-052: one line for the run, however many files it escaped.
-fn note_raw_html(reports: &mut RunReports) {
-    if std::mem::take(&mut reports.raw_html_escaped) {
+fn note_raw_html(escaped: &mut bool) {
+    if std::mem::take(escaped) {
         // The output is already written, so a stderr that takes no more text must not end the run.
         let _ = writeln!(
             std::io::stderr(),
@@ -587,7 +587,7 @@ pub fn run(arguments: &[String]) -> i32 {
     let ran = run_files(&args, &standard, staged, &mut reports);
     let status = write_run_output(&args, ran, &mut reports);
     // C2-T-039: behind the line of a failure.
-    note_raw_html(&mut reports);
+    note_raw_html(&mut reports.raw_html_escaped);
     status
 }
 

@@ -25,22 +25,27 @@ fn finish_run_output(
     {
         return code;
     }
+    let written = [
+        (str_value(args, "report-losses"), &reports.losses),
+        (str_value(args, "report-includes"), &reports.includes),
+    ];
+    for (path, files) in written {
+        if let Some(path) = path.filter(|path| *path != "-")
+            && let Err(code) = report(path, files)
+        {
+            return code;
+        }
+    }
     // C2-T-015: a report on standard error ends it.
-    if str_value(args, "report-losses") == Some("-") {
-        note_raw_html(reports);
+    if written.iter().any(|(path, _)| *path == Some("-")) {
+        note_raw_html(&mut reports.raw_html_escaped);
     }
-    if let Some(path) = str_value(args, "report-losses")
-        && let Err(code) = report(path, &reports.losses)
-    {
-        return code;
-    }
-    if str_value(args, "report-includes") == Some("-") {
-        note_raw_html(reports);
-    }
-    if let Some(path) = str_value(args, "report-includes")
-        && let Err(code) = report(path, &reports.includes)
-    {
-        return code;
+    for (path, files) in written {
+        if path == Some("-")
+            && let Err(code) = report("-", files)
+        {
+            return code;
+        }
     }
     status
 }

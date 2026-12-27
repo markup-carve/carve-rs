@@ -85,6 +85,13 @@ fn a_file_that_cannot_be_written_comes_first_and_a_report_last() {
         assert!(text.starts_with("carve[output-unwritable]: "), "{text}");
         assert!(text.ends_with(&format!("\n{NOTE}\n")), "{text}");
     }
+    let output = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .current_dir(&dir)
+        .args(["render", "--report-losses", "-"])
+        .args(["--report-includes", "missing/file", "block.crv"])
+        .output()
+        .unwrap();
+    assert!(output.stderr.starts_with(b"carve[output-unwritable]: "));
     for flag in ["--report-losses", "--report-includes"] {
         let text = stderr(flag, "-");
         assert!(text.starts_with(&format!("{NOTE}\n{{")), "{text}");
