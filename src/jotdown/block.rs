@@ -1195,13 +1195,12 @@ impl<'s> MeteredBlock<'s> {
                 span.end = span.start + 1;
             }
             let end = span.end.min(l.len());
-            let base = if matches!(kind, Kind::Blockquote { .. }) { 0 } else { at + end };
             let list_item = matches!(kind, Kind::ListItem { .. });
             if let Kind::Blockquote { lazy, .. }
             | Kind::ListItem { lazy, .. }
             | Kind::Definition { lazy, .. } = &mut kind
             {
-                lazy.step_at(&l[end..], base);
+                lazy.step_at(&l[end..], at + end);
                 if list_item {
                     lazy.content_col = end + 1;
                 }
@@ -1312,9 +1311,8 @@ enum Kind<'s> {
 /// container's content, or follows a blank line, is not lazy.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Lazy {
-    /// The markers before the open paragraph, if one is open, which of them are quotes, and the
-    /// column of the innermost one.
-    para: Option<(u8, u64, usize)>,
+    /// The containers of the open paragraph, if one is open.
+    para: Option<Path>,
     heading: bool,
     content_col: usize,
     attributes: bool,
@@ -1336,9 +1334,9 @@ impl Lazy {
 
     /// A quote marker keeps an open fence in the quote even when the code
     /// line is left of a nested list item's content column.
-    fn step_quoted(&mut self, content: &str, shifted: bool) {
+    fn step_quoted(&mut self, content: &str, base: usize, shifted: bool) {
         let held = self.fence.and_then(|fence| {
-            let (level, at) = fence.path.walk(content, 0);
+            let (level, at) = fence.path.walk(content, base);
             (shifted && fence.path.prefix(level).quotes == fence.path.quotes)
                 .then_some((fence, at))
         });
@@ -1351,7 +1349,7 @@ impl Lazy {
                 self.open = Some(fence.path);
             }
         } else {
-            self.step_at(content, 0);
+            self.step_at(content, base);
         }
     }
 
@@ -1364,20 +1362,14 @@ impl Lazy {
         let Some((path, at)) = self.resume(content, base) else {
             return;
         };
+        let level = path.depth;
         let Path {
             mut depth,
             mut quotes,
             mut cols,
         } = path;
-        let mut col = path.col();
         content = &content[at..];
         let kind = loop {
-            if self.reached(depth, quotes, base + len - content.len(), content) {
-                // A Djot paragraph is never interrupted: the rest of the line is its text.
-                self.attributes = false;
-                self.unfinished_attributes = false;
-                return;
-            }
             let block = IdentifiedBlock::new(content);
             match block.kind {
                 Kind::Blockquote { .. }
@@ -1388,20 +1380,28 @@ impl Lazy {
                     if matches!(block.kind, Kind::Blockquote { .. }) {
                         quotes |= 1 << depth;
                     }
-                    col = base + len - content.trim_start_matches([' ', '\t']).len();
-                    cols[usize::from(depth)] = col;
+                    cols[usize::from(depth)] = base + len - content.trim_start_matches([' ', '\t']).len();
                     content = &content[block.span.end..];
                     depth += 1;
                 }
                 kind => break kind,
             }
         };
+        // The line opens no container, so those it leaves out stay open.
+        if matches!(kind, Kind::Paragraph)
+            && depth == level
+            && (self.para.is_some() || self.heading && depth == 0)
+            && !table_candidate(content)
+            && !caret_paragraph(content)
+        {
+            return;
+        }
         // djot.js has no lazy line for an unfinished attribute block either.
         self.unfinished_attributes = matches!(kind, Kind::AttributeLines { .. });
         self.attributes = matches!(kind, Kind::Atom(Attributes)) || self.unfinished_attributes;
-        self.para = matches!(kind, Kind::Paragraph).then_some((depth, quotes, col));
-        self.heading = matches!(kind, Kind::Heading { .. });
         let path = Path { depth, quotes, cols };
+        self.para = matches!(kind, Kind::Paragraph).then_some(path);
+        self.heading = matches!(kind, Kind::Heading { .. });
         match kind {
             Kind::Fenced { kind: FenceKind::CodeBlock(marker), fence_length, .. } => {
                 self.fence = Some(LazyFence {
@@ -1423,7 +1423,7 @@ impl Lazy {
     }
 
     /// The containers a line goes on in before it reads markers of its own, and where its rest
-    /// starts; `None` for a line of an open fence, or its closer.
+    /// starts; `None` for a line of an open fence, its closer, or a line of the open paragraph.
     fn resume(&mut self, content: &str, base: usize) -> Option<(Path, usize)> {
         if let Some(fence) = self.fence.take() {
             let (level, at) = fence.path.walk(content, base);
@@ -1437,28 +1437,17 @@ impl Lazy {
             }
             return None;
         }
-        Some(self.open.take().map_or((Path::default(), 0), |open| {
-            let (level, at) = open.walk(content, base);
-            (open.prefix(level), at)
-        }))
-    }
-
-    /// Whether the rest of a line at column `at`, after `depth` markers, goes on in the open
-    /// paragraph without laziness. A skipped list item or footnote needs indentation past its marker.
-    fn reached(&self, depth: u8, quotes: u64, at: usize, rest: &str) -> bool {
-        let text = rest.trim_start_matches([' ', '\t']);
-        let indent = at + rest.len() - text.len();
-        !text.trim_start_matches(is_space).is_empty()
-            && self.para.is_some_and(|(d, path, c)| {
-                Self::reaches(depth, quotes, d, path) && (depth == d || indent > c)
-            })
-    }
-
-    /// Whether a line of `depth` markers, all quotes, goes on in the paragraph after `d` markers:
-    /// the line repeats its outer quotes, and the inner containers it skips go on by indentation.
-    fn reaches(depth: u8, quotes: u64, d: u8, path: u64) -> bool {
-        let all = |n: u8| if n >= 64 { u64::MAX } else { (1u64 << n) - 1 };
-        depth <= d && quotes == all(depth) && path & all(depth) == quotes && path & all(d) & !all(depth) == 0
+        let Some(open) = self.para.or(self.open.take()) else {
+            return Some((Path::default(), 0));
+        };
+        let (level, at) = open.walk(content, base);
+        if self.para.is_some() && level == open.depth && !content[at..].trim_matches(is_space).is_empty() {
+            // A Djot paragraph is never interrupted: the rest of the line is its text.
+            self.attributes = false;
+            self.unfinished_attributes = false;
+            return None;
+        }
+        Some((open.prefix(level), at))
     }
 
     fn allows(&self) -> bool {
@@ -1507,11 +1496,6 @@ impl Path {
             quotes: self.quotes & mask,
             cols: self.cols,
         }
-    }
-
-    /// The column of the innermost marker.
-    fn col(&self) -> usize {
-        self.depth.checked_sub(1).map_or(0, |l| self.cols[usize::from(l)])
     }
 }
 
@@ -1894,13 +1878,13 @@ impl<'s> Kind<'s> {
                 match next.kind {
                     Self::Blockquote { .. } => {
                         let shifted = at + next.span.start > *marker_col;
-                        lazy.step_quoted(&line[next.span.end..], shifted);
+                        lazy.step_quoted(&line[next.span.end..], at + next.span.end, shifted);
                         true
                     }
                     Self::Paragraph
                         if lazy.allows() && !table_candidate(line) && !caret_paragraph(line) =>
                     {
-                        lazy.step_at(line, 0);
+                        lazy.step_at(line, at);
                         true
                     }
                     _ => false,
@@ -1950,7 +1934,7 @@ impl<'s> Kind<'s> {
                     && !table_candidate(line);
                 let under_width_attribute = matches!(next, Self::Atom(Attributes))
                     && !matches!(ty, ListType::Description)
-                    && lazy.para.is_some_and(|(depth, _, _)| {
+                    && lazy.para.is_some_and(|Path { depth, .. }| {
                         (depth == 0 && whitespace == lazy.content_col)
                             || (depth > 0
                                 && lazy.content_col > 2
