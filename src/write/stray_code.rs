@@ -261,10 +261,34 @@ pub(crate) struct EscapedCode {
     slash: char,
 }
 
+/// More about the first write for [`without_hinted_strays`].
+#[derive(Default)]
+pub(super) struct Hints<'a> {
+    /// Further reports. They name leaves to escape and excuse no span.
+    pub(super) found: &'a [Entry],
+    /// The paths of the tables that keep their texts.
+    pub(super) held: Vec<String>,
+}
+
+impl Hints<'_> {
+    fn holds(&self, path: &str) -> bool {
+        self.held.iter().any(|table| {
+            path.strip_prefix(table.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }
+}
+
 impl EscapedCode {
-    fn of(leaves: &Leaves, strayed: &HashSet<usize>, source: &str) -> Option<Self> {
+    fn of(
+        leaves: &Leaves,
+        strayed: &HashSet<usize>,
+        source: &str,
+        hints: &Hints<'_>,
+    ) -> Option<Self> {
         let chosen = strayed.iter().filter_map(|at| leaves.list.get(*at));
-        let texts: Vec<_> = chosen.flat_map(|leaf| &leaf.texts).collect();
+        let texts = chosen.flat_map(|leaf| &leaf.texts);
+        let texts: Vec<_> = texts.filter(|(path, _)| !hints.holds(path)).collect();
         if !texts.iter().any(|(_, value)| value.contains('`')) {
             return None;
         }
@@ -387,13 +411,12 @@ pub(super) fn lost_texts(doc: V<'_>, written: &Written) -> usize {
     reported + leaves.strays(written, &[]).map_or(0, |strays| strays.count)
 }
 
-/// The reports of nodes and of fields other than a value, which an escape must not add to.
-pub(super) fn other_losses(entries: &[Entry]) -> usize {
-    let is_other = |entry: &&Entry| {
-        let path = entry.path.as_deref();
-        entry.code == STRUCTURE || !path.is_some_and(|path| path.ends_with("/value"))
-    };
-    entries.iter().filter(is_other).count()
+/// The paths of the reports of nodes and of fields other than a value, which an escape must not add to.
+pub(super) fn other_loss_paths(entries: &[Entry]) -> impl Iterator<Item = &str> {
+    entries.iter().filter_map(|entry| {
+        let path = entry.path.as_deref().unwrap_or("");
+        (entry.code == STRUCTURE || !path.ends_with("/value")).then_some(path)
+    })
 }
 
 /// `first`, a write of `doc`. Where it reads as a span that `doc` does not hold, `again` writes the leaves with one with
@@ -403,30 +426,31 @@ pub(crate) fn without_stray_code(
     first: Written,
     again: impl Fn(&EscapedCode) -> Option<Written>,
 ) -> Written {
-    without_found_strays(doc, first, &[], again)
+    without_hinted_strays(doc, first, &Hints::default(), again)
 }
 
-/// [`without_stray_code`] with `found`, more reports of `first`. They name leaves to escape and excuse no span.
-pub(super) fn without_found_strays(
+/// [`without_stray_code`] with `hints` about `first`.
+pub(super) fn without_hinted_strays(
     doc: V<'_>,
     first: Written,
-    found: &[Entry],
+    hints: &Hints<'_>,
     again: impl Fn(&EscapedCode) -> Option<Written>,
 ) -> Written {
-    if (first.1.is_empty() && found.is_empty()) || !first.0.contains('`') {
+    if (first.1.is_empty() && hints.found.is_empty()) || !first.0.contains('`') {
         return first;
     }
     let mut leaves = Leaves::of(doc);
     leaves.add_lost_texts(doc, &first.1);
-    let Some(strays) = leaves.strays(&first, found) else {
+    let Some(strays) = leaves.strays(&first, hints.found) else {
         return first;
     };
     let write = |chosen: &HashSet<usize>| {
-        let escaped = EscapedCode::of(&leaves, chosen, &first.0)?;
+        let escaped = EscapedCode::of(&leaves, chosen, &first.0, hints)?;
         let (source, entries) = again(&escaped)?;
         let second = (escaped.spelled(&source), entries);
         let left = leaves.strays(&second, &[])?;
-        let stands = left.count < strays.count && other_losses(&second.1) <= other_losses(&first.1);
+        let keeps_nodes = other_loss_paths(&second.1).count() <= other_loss_paths(&first.1).count();
+        let stands = left.count < strays.count && keeps_nodes;
         stands.then_some((second, left))
     };
     let Some((second, left)) = write(&strays.leaves) else {

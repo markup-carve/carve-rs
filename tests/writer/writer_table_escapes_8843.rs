@@ -632,14 +632,20 @@ fn a_code_span_over_a_separator_takes_escapes_in_an_aligned_table() -> Result<()
 #[test]
 fn an_escape_that_joins_two_cells_does_not_stand() -> Result<(), Error> {
     let cells = [json!([text("`x`"), link()]), json!([code("v")])];
-    let doc = json!({"type": "document", "astVersion": "3.0", "children": [row(&cells)]});
-    let tree = decode_tree(&doc.to_string(), &TreeReadOptions::default())?;
-    let written = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
-    assert_eq!(written.source, "| \\`x`[x](a`b) | `v` |\n");
-    let mut paths = written
-        .diagnostics
-        .iter()
-        .filter_map(|entry| entry.path.as_deref());
-    assert!(!paths.any(|path| path.ends_with("/columns")));
-    Ok(())
+    written(&cells, "| \\`x`[x](a`b) | `v` |\n", &[(NODE, "0/0")])
+}
+
+/// The table that would lose a cell keeps its texts, and the other blocks take their escapes.
+#[test]
+fn an_escape_that_joins_two_cells_stands_in_the_other_blocks() -> Result<(), Error> {
+    let table = row(&[json!([text("`x`"), link()]), json!([code("v")])]);
+    let above = block(
+        "paragraph",
+        &json!([text("`x` `v`"), comment("braced", "q %} r")]),
+    );
+    check(
+        &[above, table],
+        "\\`x\\` \\`v\\`{% q %} r %}\n\n| \\`x`[x](a`b) | `v` |\n",
+        &[(FIELD, "/0/1/value"), (NODE, "/1/0/0/0/0")],
+    )
 }

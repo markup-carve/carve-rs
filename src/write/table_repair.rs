@@ -176,7 +176,7 @@ impl<'t> TableRepair<'t> {
             .placed(source, &read, rows)
             .unwrap_or_else(|| (source.to_string(), read, Rows::new()));
         let (source, now, is_escaped) = self.escaped(source, now, &failed, entries);
-        let settled = self.settled(&kept, &now);
+        let settled = self.settled(&failed, &kept, &now);
         self.read_columns(&now);
         self.report(&failed, &now);
         Some(Repaired {
@@ -635,27 +635,32 @@ impl<'t> TableRepair<'t> {
         None
     }
 
-    /// The nodes of the cells and tables that the new rows give back, whose losses the first write reported.
-    fn settled(&mut self, rows: &Rows<NewRow<'t>>, now: &[FormTable<'t>]) -> AddrSet<usize> {
+    /// The nodes that the rows `failed` and the new rows `kept` hold in the source, which reads as `now`.
+    fn settled(
+        &mut self,
+        failed: &Rows<FormRow<'t>>,
+        kept: &Rows<NewRow<'t>>,
+        now: &[FormTable<'t>],
+    ) -> AddrSet<usize> {
         let mut settled = AddrSet::default();
-        for (&(at, index), new) in rows {
-            let Some(table) = self.wanted.get(at) else {
+        let places: BTreeSet<_> = failed.keys().chain(kept.keys()).collect();
+        for &&(at, index) in &places {
+            let wanted = self.wanted.get(at).and_then(|table| table.rows.get(index));
+            let back = now.get(at).and_then(|table| table.rows.get(index));
+            let Some((wanted, back)) = wanted.zip(back) else {
                 continue;
             };
-            let Some(wanted) = table.rows.get(index) else {
-                continue;
-            };
-            if wanted.is_same(&new.form) {
+            if wanted.is_same(back) {
                 settled.insert(id(wanted.row));
             }
-            let cells = wanted.cells.iter().zip(&new.form.cells);
+            let cells = wanted.cells.iter().zip(&back.cells);
             for (cell, (own, back)) in cells_of(wanted.row).zip(cells) {
                 if same_cell(own, back) {
                     settled.extend(written_nodes(cell, &self.named.whole).into_iter().map(id));
                 }
             }
         }
-        for at in rows.keys().map(|(at, _)| *at).collect::<HashSet<_>>() {
+        for at in kept.keys().map(|(at, _)| *at).collect::<HashSet<_>>() {
             if let Some((table, now)) = self.wanted.get(at).zip(now.get(at))
                 && table.differing_rows(now).is_empty()
                 && table.has_groups_of(now)
