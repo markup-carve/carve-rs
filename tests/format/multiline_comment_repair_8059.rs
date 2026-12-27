@@ -64,6 +64,10 @@ fn comment_lines_above_a_lazy_line_keep_their_column() {
             "> - {%\n>            a\n>      b\n> %}\\`/[\n. {\n `/",
             "> - {%\n>   a\n>   b\n>    %}\\`/[\n. {\n `/\n",
         ),
+        (
+            "[^a]: {%\n b\n%}\\`/[\n. {\n`/\n",
+            "[^a]: {%\n  b\n   %}\\`/[\n. {\n`/\n",
+        ),
     ] {
         let first = carve.format(source, &opts).unwrap();
         assert_eq!(first, expected, "{source:?}");

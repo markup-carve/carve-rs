@@ -230,8 +230,7 @@ fn lazy_lines(w: &Writer<'_>, leaf: N<'_>) -> Option<Vec<(usize, String)>> {
     let paragraph = Some(id(leaf)).filter(|_| kind(leaf) == NodeKind::Paragraph)?;
     let content = w.authored_leaves.contents.get(&paragraph)?;
     let kids = children(leaf);
-    // The indentation inside a braced comment is its content, not a prefix of the paragraph. Where such a line is lazy
-    // itself, no state keeps the paragraph as authored.
+    // The lines of a braced comment take the content column (`normalize_authored_content`), so none of them is lazy.
     let continuation = braced_comment_continuation_lines(kids);
     let first_line = node::pos_field(kids.first()?, "startLine")?;
     let start = *w.authored_leaves.starts.get(&id(leaf))?;
@@ -239,13 +238,13 @@ fn lazy_lines(w: &Writer<'_>, leaf: N<'_>) -> Option<Vec<(usize, String)>> {
     let raw = source.get(paragraph_span(kids)?)?;
     let mut lines = Vec::new();
     for (at, (raw, line)) in raw.lines().zip(content.lines()).enumerate().skip(1) {
+        if continuation.contains(&(first_line + i64::try_from(at).ok()?)) {
+            continue;
+        }
         let written = w.lines.get(start + at);
         let Some(lazy) = written.and_then(|written| indented_less(raw, line, written)) else {
             continue;
         };
-        if continuation.contains(&(first_line + i64::try_from(at).ok()?)) {
-            return None;
-        }
         lines.push((start + at, lazy));
     }
     Some(lines)
