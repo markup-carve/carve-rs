@@ -221,3 +221,27 @@ fn a_citation_and_a_missing_number_write_nothing() {
         );
     }
 }
+
+/// C2-H-160: link text writes no destination of its own, so an autolink there has none to refuse.
+#[test]
+fn a_refused_autolink_is_reported_only_where_its_destination_is_written() {
+    let paths = |source: &str| -> Vec<String> {
+        let rendered = api::render_with_diagnostics(source, &options(Profile::Comment)).unwrap();
+        let denied = rendered.diagnostics.into_iter();
+        denied
+            .filter(|entry| entry.code == "destination-denied")
+            .filter_map(|entry| entry.path)
+            .collect()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(paths("[o <javascript:9>](/u)"), none);
+    assert_eq!(paths("[o [p <javascript:9>](javascript:1)](/u)"), none);
+    assert_eq!(
+        paths("[o <javascript:9>](/u) <javascript:8>"),
+        ["/children/0/children/2/href"]
+    );
+    assert_eq!(
+        html("[o <javascript:9>](/u)", Profile::Comment),
+        "<p><a href=\"/u\" rel=\"nofollow ugc\">o javascript:9</a></p>"
+    );
+}
