@@ -382,6 +382,10 @@ mod comment_kind_test;
 mod repair_work_growth_test;
 
 #[cfg(test)]
+#[path = "tests/partly_lost_comment_cost_test.rs"]
+mod partly_lost_comment_cost_test;
+
+#[cfg(test)]
 #[path = "tests/authored_fallback_test.rs"]
 mod authored_fallback_test;
 
