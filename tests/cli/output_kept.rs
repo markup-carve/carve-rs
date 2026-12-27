@@ -140,6 +140,20 @@ mod targets {
     }
 
     #[test]
+    fn an_unreadable_input_is_not_overwritten() {
+        let dir = folder("unreadable");
+        let input = dir.join("b.crv");
+        fs::set_permissions(&input, Permissions::from_mode(0o200)).unwrap();
+        // Root reads it.
+        if fs::read(&input).is_err() {
+            let run = carve(&dir, &["fmt", "a.crv", "b.crv", "-o", "b.crv"]);
+            assert_eq!(run.status.code(), Some(2));
+            fs::set_permissions(&input, Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(fs::read_to_string(&input).unwrap(), "b\n");
+        }
+    }
+
+    #[test]
     fn a_device_takes_a_result() {
         let dir = folder("device");
         let run = carve(&dir, &["render", "a.crv", "b.crv", "-o", "/dev/stdout"]);

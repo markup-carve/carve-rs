@@ -568,6 +568,16 @@ pub fn run(arguments: &[String]) -> i32 {
         Ok(standard) => standard,
         Err(code) => return code,
     };
+    // An input that is the output file too has to be readable before the results of earlier files replace it.
+    if let Some(path) = str_value(&args, "output") {
+        for input in args.files.iter().filter(|input| *input != "-") {
+            if same_output_file(input, path)
+                && let Err(code) = read(input)
+            {
+                return code;
+            }
+        }
+    }
     let mut reports = RunReports::default();
     let ran = run_files(&args, &standard, &mut reports);
     // A run without a result leaves the file as it was. The results before a failure are written, as on stdout.
