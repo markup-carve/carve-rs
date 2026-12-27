@@ -8,8 +8,10 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
+const LONGEST_GROUP: usize = 32;
+
 /// The lengths of the groups that two texts are matched by: the shorter ones fill the gaps of the longer ones.
-const GROUPS: [usize; 5] = [32, 16, 8, 4, 2];
+const GROUPS: [usize; 5] = [LONGEST_GROUP, 16, 8, 4, 2];
 
 /// How many letters behind a slot tell it from another one.
 const REST: usize = 16;
@@ -36,6 +38,8 @@ struct Slot {
     letters: Range<usize>,
     marks: Range<usize>,
     is_entered: bool,
+    /// Whether the write names a loss at the slot or around it. Only such a slot can be lost.
+    is_reported: bool,
 }
 
 /// The letters of a tree, and the marks between them by the keys of the constructs.
@@ -65,8 +69,11 @@ impl Order {
         self.letters.extend(letters);
     }
 
-    pub(super) fn add_slot(&mut self) -> usize {
-        self.slots.push(Slot::default());
+    pub(super) fn add_slot(&mut self, is_reported: bool) -> usize {
+        self.slots.push(Slot {
+            is_reported,
+            ..Slot::default()
+        });
         self.slots.len() - 1
     }
 
@@ -79,6 +86,7 @@ impl Order {
                 letters: at..at,
                 marks: index..index,
                 is_entered: true,
+                is_reported: slot.is_reported,
             };
         }
     }
@@ -142,10 +150,12 @@ impl Order {
 
     /// The slots that `source` lacks, in order.
     fn lost_in(&self, source: &Self) -> Vec<&Slot> {
-        let mut left: Vec<&Slot> = self.slots.iter().collect();
-        if left.is_empty() {
-            return left;
+        if !self.slots.iter().any(|slot| slot.is_reported) {
+            return Vec::new();
         }
+        let mut left: Vec<&Slot> = self.slots.iter().collect();
+        // Of two slots with the same letters, the one without a report is the one in the source.
+        left.sort_by_key(|slot| slot.is_reported);
         let mut found: Vec<&Slot> = source.slots.iter().collect();
         // Two slots can have the same letters, so those behind them are compared too.
         for rest in [REST, 0] {
@@ -159,7 +169,9 @@ impl Order {
                 slots.and_then(VecDeque::pop_front).is_none()
             });
             found = texts.into_values().flatten().collect();
+            found.sort_by_key(|slot| slot.letters.start);
         }
+        left.retain(|slot| slot.is_reported);
         left.sort_by_key(|slot| slot.letters.start);
         left
     }
@@ -265,12 +277,14 @@ impl SharedLetters {
             left: vec![0; left.len() + 1],
             right: vec![0; right.len() + 1],
         };
-        let mut gaps = vec![Gap {
+        let all = Gap {
             from: 0,
             to: left.len(),
             start: 0,
             end: right.len(),
-        }];
+        };
+        let all = shared.share_start((left, right), all);
+        let mut gaps = vec![shared.share_end((left, right), all, LONGEST_GROUP)];
         for size in GROUPS {
             let mut rest = Vec::new();
             for gap in gaps {
@@ -278,8 +292,10 @@ impl SharedLetters {
             }
             gaps = rest;
         }
+        // Single letters come last: at the end of a gap, they often belong to a lost node.
         for gap in gaps {
-            shared.share_ends((left, right), gap);
+            let gap = shared.share_start((left, right), gap);
+            shared.share_end((left, right), gap, 1);
         }
         for counts in [&mut shared.left, &mut shared.right] {
             let mut before = 0;
@@ -306,14 +322,20 @@ impl SharedLetters {
         gap
     }
 
-    /// Shares single letters last: at the end of a gap, they often belong to a lost node.
-    fn share_ends(&mut self, (left, right): (&[char], &[char]), gap: Gap) {
-        let mut gap = self.share_start((left, right), gap);
-        while gap.is_open() && left.get(gap.to - 1) == right.get(gap.end - 1) {
-            gap.to -= 1;
-            gap.end -= 1;
-            self.share(gap.to, gap.end);
+    /// Shares the letters that both texts of `gap` end with if there are `least` of them, and gives what is left.
+    fn share_end(&mut self, (left, right): (&[char], &[char]), gap: Gap, least: usize) -> Gap {
+        let mut rest = gap;
+        while rest.is_open() && left.get(rest.to - 1) == right.get(rest.end - 1) {
+            rest.to -= 1;
+            rest.end -= 1;
         }
+        if gap.to - rest.to < least {
+            return gap;
+        }
+        for (at, place) in (rest.to..gap.to).zip(rest.end..) {
+            self.share(at, place);
+        }
+        rest
     }
 
     /// Matches `gap` by groups of `size` letters, and adds the gaps that stay to `rest`.
@@ -377,11 +399,13 @@ fn drop_lost(wanted: &mut Vec<Mark>, found: &[Mark], part: Part) {
     };
     let kinds: HashSet<_> = found.iter().map(Mark::kind).collect();
     wanted.retain(|mark| stays(mark.owner.is_some() && !kinds.contains(&mark.kind())));
-    // The parse joins an attribute with the same one behind it.
-    let mut before: Option<Mark> = None;
+    // The parse joins an attribute with the same ones behind it.
+    let mut hosted_at = None;
     wanted.retain(|mark| {
-        let host = before.replace(*mark).filter(|host| host.owner.is_some());
-        let is_joined = mark.owner.is_none() && host.is_some_and(|host| host.at == mark.at);
+        if mark.owner.is_some() {
+            hosted_at = Some(mark.at);
+        }
+        let is_joined = mark.owner.is_none() && hosted_at == Some(mark.at);
         stays(part == Part::Attribute && is_joined)
     });
     drop_nodes(wanted, surplus);

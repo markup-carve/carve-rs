@@ -215,3 +215,133 @@ fn equal_paragraphs_are_matched() {
     let twin = "\nclick here now click here `now`\\{onclick=y}\n";
     assert_eq!(write(&blocks), format!("gone\n{}", twin.repeat(9)));
 }
+
+fn extension(children: &[Value], fallback: &[Value]) -> Value {
+    json!({"type": "inline_extension", "name": "x.y", "version": "1", "props": {"k": "v"}, "children": children,
+        "fallback": fallback})
+}
+
+fn titled(title: &[Value]) -> Value {
+    json!({"type": "div", "title": title, "children": [paragraph(&[text("!")])]})
+}
+
+#[test]
+fn a_slot_without_a_report_is_not_lost() {
+    let joined = titled(&[code("<"), code("b>"), text("{.x}")]);
+    let source = "xyz\n\n::: \"`<b>`\\{.x}\"\n!\n:::\n";
+    assert_eq!(write(&[lost(), joined]), source);
+
+    let twins = [titled(&[text("b{.x}\n")]), titled(&[classed(code("b"))])];
+    assert_eq!(write(&twins), ":::\n!\n:::\n\n::: \"`b`{.x}\"\n!\n:::\n");
+
+    let inside = paragraph(&[text("hey\n\n{.x}\nyo")]);
+    let caption = json!({"type": "caption", "children": [inside]});
+    let quote =
+        json!({"type": "block_quote", "children": [paragraph(&[text("i")])], "caption": caption});
+    let written = write(&[lost(), quote]);
+    assert!(written.contains("\\{.x}"), "{written}");
+}
+
+#[test]
+fn joined_code_spans_keep_their_letters() {
+    let joined = paragraph(&[code("<"), code("b>"), text("{.x}")]);
+    let source = "xyz\n\n`<b>`\\{.x}\n\nb\n";
+    assert_eq!(write(&[lost(), joined, paragraph(&[text("b")])]), source);
+
+    let joined = paragraph(&[code("<"), code("ab"), text("{.x}")]);
+    let kept = paragraph(&[classed(code("ab"))]);
+    assert_eq!(write(&[joined, kept]), "`<ab`\\{.x}\n\n`ab`{.x}\n");
+
+    let spelled = paragraph(&[code("a"), text("\n\n`<foo>`")]);
+    assert_eq!(write(&[spelled]), "`a`\n\n\\`<foo>`\n");
+}
+
+#[test]
+fn a_ruby_keeps_its_text() {
+    let pair = json!({"type": "ruby_pair", "base": [text("a")], "annotation": [text("bc")]});
+    let ruby = json!({"type": "ruby", "pairs": [pair]});
+    let spelled = paragraph(&[ruby, code("a"), code("b"), text("{.x}")]);
+    let source = "xyz\n\na(bc)`ab`\\{.x}\n\nc\n";
+    assert_eq!(write(&[lost(), spelled, paragraph(&[text("c")])]), source);
+}
+
+#[test]
+fn only_the_fallback_of_an_extension_counts() {
+    let link = json!({"type": "link", "href": "u", "children": [text("Read more")]});
+    let linked = extension(&[text("[Read more](u)")], &[link]);
+    let source = "xyz\n\n[Read more](u)\n";
+    assert_eq!(write(&[lost(), paragraph(&[linked])]), source);
+
+    let kept = extension(&[text("abcdefgh{.x}")], &[classed(code("abcdefgh"))]);
+    let source = "xyz\n\n`abcdefgh`{.x}\n";
+    assert_eq!(write(&[lost(), paragraph(&[kept])]), source);
+
+    let between = extension(&[], &[text("q")]);
+    let texts = paragraph(&[text("a"), between, text("abcdefgh\n\n{.x}\nyo")]);
+    let source = "xyz\n\naqabcdefgh\n\n\\{.x}\nyo\n";
+    assert_eq!(write(&[lost(), texts]), source);
+}
+
+#[test]
+fn a_class_behind_an_empty_code_span_is_text() {
+    let twice = paragraph(&[code("a"), code("b"), text("{.x}{.x}")]);
+    let empty = paragraph(&[classed(code(""))]);
+    let source = "`ab`\\{.x}\\{.x}\n\n``{.x}\n";
+    assert_eq!(write(&[twice, empty]), source);
+}
+
+#[test]
+fn an_attribute_line_is_escaped_and_not_the_last_inline_node() {
+    let inlines = [text("g\n\n{.x}\njk"), code("l"), classed(code("n"))];
+    let source = "g\n\n\\{.x}\njk`ln`{.x}\n";
+    assert_eq!(write(&[paragraph(&inlines)]), source);
+}
+
+fn quote(caption: &[Value], short: &[Value]) -> Value {
+    let mut caption = json!({"type": "caption", "children": caption});
+    if !short.is_empty() {
+        caption["short"] = json!(short);
+    }
+    json!({"type": "block_quote", "children": [paragraph(&[text("i")])], "caption": caption})
+}
+
+#[test]
+fn a_caption_in_a_cell_or_a_caption_is_written_as_text() {
+    let inner = quote(&[paragraph(&[code("a"), code("b"), text("{.x}")])], &[]);
+    let source = "xyz\n\n> i\n^ i `ab`\\{.x}\n";
+    assert_eq!(
+        write(&[lost(), quote(std::slice::from_ref(&inner), &[])]),
+        source
+    );
+
+    let image = json!({"type": "image", "src": "u", "alt": "a"});
+    let images = paragraph(&[image, text("![a](u)")]);
+    let div = json!({"type": "div", "title": [text("a")], "children": [images]});
+    let source = "> i\n^ a ![a](u)!\\[a](u)\n";
+    assert_eq!(write(&[quote(&[div], &[])]), source);
+
+    let cell = json!({"type": "table_cell", "header": false, "children": [inner]});
+    let row = json!({"type": "table_row", "children": [cell]});
+    let body = json!({"type": "table_body", "children": [row]});
+    let table = json!({"type": "table", "columns": [], "children": [body]});
+    let source = "xyz\n\n| i `ab`\\{.x} |\n";
+    assert_eq!(write(&[lost(), table]), source);
+}
+
+#[test]
+fn a_block_keeps_its_class_behind_a_lost_text() {
+    let q = classed(paragraph(&[text("q")]));
+    let short = quote(&[paragraph(&[text("i")])], &[text("{.x}")]);
+    assert_eq!(write(&[short, q.clone()]), "> i\n^ i\n\n{.x}\nq\n");
+
+    let raw = classed(json!({"type": "raw_inline", "format": "html", "value": ""}));
+    let source = "``{=html}\n\n{.x}\nq\n";
+    assert_eq!(write(&[paragraph(&[raw]), q.clone()]), source);
+
+    let joined = paragraph(&[code("a"), classed(code(""))]);
+    let source = "`a`{.x}\n\n{.x}\nq\n";
+    assert_eq!(write(&[joined, q.clone()]), source);
+
+    let block = classed(json!({"type": "code_block", "value": ""}));
+    assert_eq!(write(&[quote(&[block], &[]), q]), "> i\n\n{.x}\nq\n");
+}
