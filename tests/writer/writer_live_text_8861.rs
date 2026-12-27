@@ -309,7 +309,10 @@ fn quote(caption: &[Value], short: &[Value]) -> Value {
 fn a_caption_in_a_cell_or_a_caption_is_written_as_text() {
     let inner = quote(&[paragraph(&[code("a"), code("b"), text("{.x}")])], &[]);
     let source = "xyz\n\n> i\n^ i `ab`\\{.x}\n";
-    assert_eq!(write(&[lost(), quote(&[inner.clone()], &[])]), source);
+    assert_eq!(
+        write(&[lost(), quote(std::slice::from_ref(&inner), &[])]),
+        source
+    );
 
     let image = json!({"type": "image", "src": "u", "alt": "a"});
     let images = paragraph(&[image, text("![a](u)")]);
