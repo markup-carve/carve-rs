@@ -1,6 +1,8 @@
 //! Loss reporting after all Stage B candidates have failed.
 
-use super::super::node::{N, children, descendants, for_each_slot, id, kind, text};
+use super::super::node::{
+    N, children, descendants, for_each_slot, id, is_inline_parent, kind, s, text,
+};
 use super::super::read_form::comments_in_front;
 use super::super::report_unread;
 use super::super::state::Writer;
@@ -198,34 +200,48 @@ fn only_line_ends_lost(w: &Writer<'_>, group: Arr<'_>, before: usize) -> bool {
     })
 }
 
-/// C2-W-016: comparison can stop at the first missing line. A CR
-/// immediately before each written LF is lost independently.
+/// C2-W-016, C2-W-117: the comparison can stop in front of a CR that ends a written line. Each one is lost independently.
 fn report_line_endings(w: &mut Writer<'_>, group: Arr<'_>) {
-    use crate::ast::NodeKind;
     if !w.lines.iter().any(|line| line.ends_with('\r')) {
         return;
     }
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
-        let kids = children(node);
-        if kind(node) != NodeKind::Paragraph {
-            pending.extend(kids);
+        // A cell has a rule of its own for the end of a line. A lost heading or wrapper takes its content with it.
+        let is_content = is_inline_parent(node) && kind(node) != NodeKind::Paragraph;
+        let is_lost = is_content && w.sp.lost.contains_place(id(node), None);
+        if is_lost || kind(node) == NodeKind::CellParagraph || hides_children(node) {
             continue;
         }
+        let kids = children(node);
+        let is_leaf = kind(node) == NodeKind::Paragraph || is_marked_leaf(node);
         for (index, child) in kids.iter().enumerate() {
-            if kind(child) == NodeKind::Text
-                && text(child).ends_with('\r')
-                && (index + 1 == kids.len()
-                    || kids
-                        .get(index + 1)
-                        .is_some_and(|next| kind(next) == NodeKind::SoftBreak))
-            {
+            let next = kids.get(index + 1);
+            // The closing mark of a wrapper stands behind its last text.
+            let ends_line = next.map_or(is_leaf, |next| kind(next) == NodeKind::SoftBreak);
+            if kind(child) != NodeKind::Text {
+                pending.push(child);
+            } else if ends_line && let Some(at) = end_cr(text(child)) {
                 // The offset names the text of a joined run that holds the CR.
-                let at = text(child).len() - 1;
                 super::super::state::lose_at(w, child, Some("value"), Some(at));
             }
         }
     }
+}
+
+/// Whether `node` is an extension that is written as its source form or its fallback.
+fn hides_children(node: V<'_>) -> bool {
+    let is_extension = matches!(
+        kind(node),
+        NodeKind::InlineExtension | NodeKind::LeafExtension
+    );
+    is_extension && s(node, "name").is_some_and(|name| name.contains('.'))
+}
+
+/// The offset of the CR that ends `value`, past the blanks that the end of a line drops.
+fn end_cr(value: &str) -> Option<usize> {
+    let line = value.trim_end_matches([' ', '\t']);
+    line.ends_with('\r').then(|| line.len() - 1)
 }
 
 /// A line consisting only of a lone CR disappears in the read-back.
