@@ -553,7 +553,10 @@ impl<'s> Renderer<'s> {
                             && attrs.unique_pairs().any(|(a, _)| a == self.nested_marker);
                         self.link_spans.push(span);
                         out.write_str(if span { "<span" } else { "<a" })?;
-                        if !matches!(ty, LinkType::Span(SpanLinkType::Unresolved)) {
+                        if !matches!(
+                            ty,
+                            LinkType::Span(SpanLinkType::Unresolved | SpanLinkType::Blank)
+                        ) {
                             out.write_str(r#" href=""#)?;
                             if matches!(ty, LinkType::Email) {
                                 out.write_str("mailto:")?;
@@ -750,7 +753,9 @@ impl<'s> Renderer<'s> {
                             self.img_unresolved = false;
                         } else if self.img_alt_text == 1 {
                             // carve-rs#5221: as djot.js, an empty destination is a present, empty `src`.
-                            if !src.is_empty() || ty != SpanLinkType::Unresolved {
+                            if !src.is_empty()
+                                || !matches!(ty, SpanLinkType::Unresolved | SpanLinkType::Blank)
+                            {
                                 out.write_str(r#"" src=""#)?;
                                 write_attr(&src, out)?;
                             }

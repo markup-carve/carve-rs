@@ -1963,6 +1963,8 @@ pub enum SpanLinkType {
     Reference,
     /// Like reference, but the tag is unresolved.
     Unresolved,
+    /// A reference with a blank tag that has a definition; djot.js gives it no destination.
+    Blank,
     /// A reference link without a definition that names a heading; `authored` when the
     /// heading's id is written rather than generated.
     Heading { authored: bool },
@@ -2331,7 +2333,10 @@ impl<'s> PrePass<'s> {
                     } else {
                         "".into() // static
                     };
-                    link_definitions.insert(normalize_label(label), (url, attrs));
+                    // djot.js keeps no definition with an empty label.
+                    if !label.is_empty() {
+                        link_definitions.insert(normalize_label(label), (url, attrs));
+                    }
                     attr_prev = Vec::new();
                 }
                 block::EventKind::Enter(block::Node::Leaf(block::Leaf::Heading { .. })) => {
@@ -2708,7 +2713,11 @@ impl<'s> Parser<'s> {
                                 .get(normalize_label(tag.as_ref()).as_ref())
                                 .cloned();
 
-                            let (url_or_tag, ty) = if let Some((url, attrs_def)) = link_def {
+                            let (url_or_tag, ty) = if link_def.is_some()
+                                && normalize_label(tag.as_ref()).is_empty()
+                            {
+                                ("".into(), SpanLinkType::Blank)
+                            } else if let Some((url, attrs_def)) = link_def {
                                 if enter {
                                     merge_definition_attributes(attrs_def, &mut attributes);
                                 }
