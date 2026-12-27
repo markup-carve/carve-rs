@@ -1,5 +1,7 @@
 //! The lines of the plain-text and ANSI exports: trims, prefixes and the join of blank lines between blocks.
 
+use std::borrow::Cow;
+
 // U+0000 stands for a non-breaking space until the end, so the trims leave it alone.
 pub(super) const NBSP_HOLD: char = '\0';
 
@@ -75,8 +77,11 @@ fn is_held_blank(line: &str) -> bool {
     line.strip_prefix(BLANK_HOLD).is_some_and(str::is_empty)
 }
 
-/// Code with its empty lines marked.
-pub(super) fn hold_blank_lines(code: &str) -> String {
+/// Code with its empty lines marked. A single empty line between two others needs no mark: nothing takes it.
+pub(super) fn hold_blank_lines(code: &str) -> Cow<'_, str> {
+    if !(code.starts_with('\n') || code.ends_with("\n\n") || code.contains("\n\n\n")) {
+        return Cow::Borrowed(code);
+    }
     let mut out = String::with_capacity(code.len());
     for line in code.split_inclusive('\n') {
         if line == "\n" {
@@ -84,7 +89,7 @@ pub(super) fn hold_blank_lines(code: &str) -> String {
         }
         out.push_str(line);
     }
-    out
+    Cow::Owned(out)
 }
 
 /// The finished text without its marks.
@@ -93,6 +98,9 @@ pub(super) fn release_holds(text: &str) -> String {
 }
 
 pub(super) fn collapse_blank_lines(text: &str) -> String {
+    if !text.contains("\n\n\n") {
+        return text.to_string();
+    }
     let mut out = String::with_capacity(text.len());
     let mut run = 0;
     for c in text.chars() {
