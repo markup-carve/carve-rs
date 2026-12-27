@@ -285,6 +285,8 @@ struct Taken<'t> {
 #[derive(Clone, Default)]
 pub struct GroupMemo<'t> {
     taken: HashMap<String, Vec<Taken<'t>>>,
+    /// The source lengths that more than one paragraph has. A paragraph of any other length equals no other one.
+    shared_lengths: AddrSet<usize>,
 }
 
 /// A group that may be taken from or kept in the memo, with its state before the rounds.
@@ -314,6 +316,13 @@ pub fn pending<'t>(
         return None;
     }
     let (start, end) = span(node)?;
+    if !w
+        .group_memo
+        .shared_lengths
+        .contains(&end.checked_sub(start)?)
+    {
+        return None;
+    }
     let key = w.authored.as_deref()?.get(start..end)?.to_string();
     let group = nodes.slice(from, from + 1)?;
     let ids = super::group_node_ids(w, group);
@@ -339,6 +348,21 @@ fn replayed_work(w: &Writer<'_>) -> (usize, usize) {
 }
 
 impl<'t> GroupMemo<'t> {
+    /// The memo of a document with the blocks `nodes`.
+    pub fn of(nodes: Arr<'_>) -> Self {
+        let mut seen = AddrSet::default();
+        let shared_lengths = nodes
+            .iter()
+            .filter(|node| kind(*node) == NodeKind::Paragraph)
+            .filter_map(|node| span(node).and_then(|(start, end)| end.checked_sub(start)))
+            .filter(|&length| !seen.insert(length))
+            .collect();
+        Self {
+            taken: HashMap::new(),
+            shared_lengths,
+        }
+    }
+
     /// Writes the group of `p` as the equal earlier group was written, where its work fits the budget.
     pub fn take(&self, w: &mut Writer<'t>, p: &Pending<'t>) -> bool {
         let Some(found) = self.taken.get(&p.key).and_then(|list| {

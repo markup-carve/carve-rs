@@ -30,7 +30,11 @@ pub(super) fn take_verbatim_references<'t>(
     if !w.tree_refs || w.lines.is_empty() {
         return;
     }
-    let references = verbatim_references(w, group);
+    let references = if w.sp.losses.len() == reported {
+        written_references(w, group)
+    } else {
+        verbatim_references(w, group)
+    };
     if references.is_empty() {
         return;
     }
@@ -706,6 +710,15 @@ fn without_quote_markers(line: &str, depth: usize) -> &str {
         rest = grammar::after_quote(after);
     }
     rest
+}
+
+/// [`verbatim_references`] of a group without a loss, where each reference has its bracket in the lines.
+fn written_references<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<N<'t>> {
+    if w.lines.iter().any(|line| line.contains('[')) {
+        verbatim_references(w, group)
+    } else {
+        Vec::new()
+    }
 }
 
 /// The references of `group` whose sidecar records their verbatim text, in document order.
