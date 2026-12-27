@@ -286,7 +286,7 @@ impl Constructs {
                 let is_apart = name != "children" && !is_inline && !is_flattened(ty(node));
                 let is_losable = is_reported || losses.has_field(node, name);
                 let slot = is_apart.then(|| letters.order.add_slot(is_losable));
-                let reads = add_runs(nodes, &mut runs);
+                let reads = add_runs(nodes, losses, &mut runs);
                 pending.extend(nodes.iter().zip(reads).map(|(node, reads)| Place {
                     node,
                     range,

@@ -1,12 +1,12 @@
 //! The letters of a tree in document order. The last ones before a code span tell where it stands in the tree.
 
-use super::losses::shows_nothing;
+use super::losses::{Losses, shows_nothing};
 use super::order::Order;
 use super::places::{SpelledKeys, spelled_keys};
 use super::{CONTEXT, Construct, Part, spelling_of};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
-use crate::write::inline::is_inline_node;
+use crate::write::inline::{is_inline_node, is_line_comment};
 use crate::write::node::{kind, s, ty};
 use std::ops::Range;
 use std::rc::Rc;
@@ -20,6 +20,8 @@ pub(super) enum Reads {
     Run(usize),
     /// An empty code or math span that no other one joins: what stands behind it is text.
     Blank,
+    /// A comment that the write leaves out.
+    Lost,
 }
 
 /// A node on the way to the last one.
@@ -54,10 +56,9 @@ pub(super) struct Letters {
     spelled: Vec<Vec<String>>,
 }
 
-/// What `node` shows by itself.
+/// What `node` holds by itself. A line comment takes the text behind it into its value, so its value counts too.
 fn shown_of(node: V<'_>) -> &str {
     let shown = match ty(node) {
-        "comment" => None,
         "citation_group" => s(node, "raw"),
         "image" => s(node, "alt"),
         "mention" => s(node, "target"),
@@ -91,7 +92,11 @@ impl Letters {
             is_blank: matches!(reads, Reads::Blank),
             found,
         });
-        let shown = shown_of(node);
+        let shown = if matches!(reads, Reads::Lost) {
+            ""
+        } else {
+            shown_of(node)
+        };
         match ty(node) {
             "text" => {
                 if let Reads::Run(run) = reads {
@@ -237,8 +242,8 @@ const fn without_spelled(c: char) -> char {
 }
 
 /// Joins the texts of `nodes`, adds each run to `runs`, and tells how each node reads. What reads as nothing stands in a
-/// run too.
-pub(super) fn add_runs(nodes: Arr<'_>, runs: &mut Vec<String>) -> Vec<Reads> {
+/// run too, but a line comment ends it.
+pub(super) fn add_runs(nodes: Arr<'_>, losses: &Losses, runs: &mut Vec<String>) -> Vec<Reads> {
     let mut is_open = false;
     let mut reads = Vec::new();
     for (at, node) in nodes.iter().enumerate() {
@@ -250,9 +255,13 @@ pub(super) fn add_runs(nodes: Arr<'_>, runs: &mut Vec<String>) -> Vec<Reads> {
         if is_text && let Some(run) = runs.last_mut() {
             run.push_str(s(node, "value").unwrap_or_default());
         }
-        is_open = is_text || (is_open && shows_nothing(node));
+        let is_lost = ty(node) == "comment" && losses.has(node);
+        let is_joined = is_lost || (shows_nothing(node) && !is_line_comment(node));
+        is_open = is_text || (is_open && is_joined);
         reads.push(if is_first {
             Reads::Run(runs.len() - 1)
+        } else if is_lost {
+            Reads::Lost
         } else if is_blank_span(nodes, at) {
             Reads::Blank
         } else {
