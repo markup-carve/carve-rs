@@ -20,7 +20,7 @@ The minimum supported Rust version is **1.89** (edition 2024), set as
 ## Running the tests
 
 ```bash
-cargo test -- --skip c2_fixed_oracle_corpus_and_clause_differences
+cargo test
 cargo test --test conformance -- conformance::
 ```
 
@@ -91,7 +91,7 @@ has no `tests/`. To build what a downstream crate sees, set
 
 This repository implements the language; it does not define it. Syntax and
 semantics live in [markup-carve/carve](https://github.com/markup-carve/carve)
-(`resources/grammar.ebnf` plus the corpus), and the
+(`spec/0.2/`, with the corpus in `spec/0.2/conformance/`), and the
 [versioning contract](https://markup-carve.github.io/carve/versioning) says what
 a release may change. If your change would alter what valid Carve means, open the
 discussion there first.
