@@ -183,9 +183,14 @@ pub(in crate::write) fn with_read_line_ends<'n, 't>(
 /// C2-W-117: a candidate that reads back takes the losses of its `group` back, all behind `reported`. The line ends and
 /// the blanks it lost are lost in every spelling, so they are reported again.
 pub(in crate::write) fn report_line_ends(w: &mut Writer<'_>, group: Arr<'_>, reported: usize) {
-    if w.sources.read_back_whole() {
-        return;
+    if !w.sources.read_back_whole() {
+        report_unread(w, group, reported);
+        report_split_tables(w, group, reported);
     }
+    report_rowless_tables(w, group, reported);
+}
+
+fn report_unread(w: &mut Writer<'_>, group: Arr<'_>, reported: usize) {
     let mut nodes = Vec::new();
     for node in group {
         descendants(node, &mut nodes);
@@ -216,8 +221,6 @@ pub(in crate::write) fn report_line_ends(w: &mut Writer<'_>, group: Arr<'_>, rep
         w.sp.lost.remove_place(id(node), field);
         lose_at(w, node, field, unread.flatten());
     }
-    report_split_tables(w, group, reported);
-    report_rowless_tables(w, group, reported);
 }
 
 /// C2-W-066: a delimited table keeps the blanks that a pipe table loses, whichever was written first.

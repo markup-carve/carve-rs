@@ -56,13 +56,12 @@ pub struct Sources {
 }
 
 impl Sources {
-    /// Whether the written source left nothing for `report_line_ends`.
+    /// Whether the source holds no node that every spelling loses, and no comment in front of its table.
     pub(super) fn read_back_whole(&self) -> bool {
         self.line_ends.is_empty()
             && self.unread.is_empty()
             && self.cell_blanks.is_empty()
             && self.split_tables.is_empty()
-            && self.rowless_tables.is_empty()
     }
 
     /// Whether the last write gave the fallback of the inline extension `node`. An unqualified one has none.
