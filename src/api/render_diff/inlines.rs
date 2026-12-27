@@ -53,10 +53,16 @@ fn unchanged(steps: &[Step<'_>]) -> bool {
 }
 
 /// A qualified extension has a renderer or a fallback, which may read the content.
-fn has_fixed_tags(node: &Value) -> bool {
-    let plain = |name: &str| !name.contains('.');
-    TAGS.contains(&kind(node))
-        || kind(node) == "inline_extension" && node["name"].as_str().is_some_and(plain)
+fn has_fixed_tags<T: JsonTree>(node: &T) -> bool {
+    let text = |key| node.field(key).and_then(T::string);
+    text("type").is_some_and(|kind| {
+        TAGS.contains(&kind)
+            || kind == "inline_extension" && text("name").is_some_and(|name| !name.contains('.'))
+    })
+}
+
+fn refs<'a, T: ToOwned>(nodes: &'a [Cow<'_, T>]) -> impl Iterator<Item = &'a T> {
+    nodes.iter().map(AsRef::as_ref)
 }
 
 impl Diff<'_> {
@@ -103,7 +109,9 @@ impl Diff<'_> {
             return self.inline_steps(&steps);
         }
         let (old, next) = (joined(&old), joined(&next));
-        let whole = self.align_joined(&old, &next);
+        let known = self.fingerprints.borrow();
+        let whole = align_known(refs(&old), refs(&next), Some(compatible), &known);
+        drop(known);
         if unchanged(&whole) {
             return self.inline_steps(&whole);
         }
@@ -121,20 +129,10 @@ impl Diff<'_> {
             return self.inline_steps(steps);
         }
         let (old, next) = (joined(&old), joined(&next));
-        self.inline_steps(&self.align_joined(&old, &next))
-    }
-
-    fn align_joined<'a>(
-        &self,
-        old: &'a [Cow<'_, Value>],
-        next: &'a [Cow<'_, Value>],
-    ) -> Vec<Step<'a>> {
-        align_known(
-            old.iter().map(AsRef::as_ref),
-            next.iter().map(AsRef::as_ref),
-            Some(compatible),
-            &self.fingerprints.borrow(),
-        )
+        let known = self.fingerprints.borrow();
+        let steps = align_known(refs(&old), refs(&next), Some(compatible), &known);
+        drop(known);
+        self.inline_steps(&steps)
     }
 
     fn inline_steps(&self, steps: &[Step<'_>]) -> Result<String, Error> {
@@ -151,9 +149,10 @@ impl Diff<'_> {
         Ok(out)
     }
 
-    /// The render of `node` for its opening and closing tag. A plain wrapper stands around a text there: the whole
+    /// The render of the new node for its opening and closing tag. A plain wrapper stands around a text there: the whole
     /// content again at each level would cost the square of the nesting.
-    pub(super) fn shell(&self, node: &Value) -> Result<String, Error> {
+    pub(super) fn shell(&self, pair: Pair<'_>) -> Result<String, Error> {
+        let node = pair.next;
         let Some(fields) = node.as_object().filter(|_| has_fixed_tags(node)) else {
             return self.inline_fragment(Source::Next, node);
         };
@@ -198,7 +197,7 @@ impl Diff<'_> {
         if kind(b) == "link" {
             return self.paired_link(pair);
         }
-        let after = self.shell(b)?;
+        let after = self.shell(pair)?;
         Ok(with_inside(
             &after,
             &self.inlines(children(a), children(b))?,

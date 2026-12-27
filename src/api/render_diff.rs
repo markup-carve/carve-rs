@@ -271,17 +271,17 @@ fn gap<'a>(old: &[&'a Value], next: &[&'a Value], can_pair: CanPair) -> Vec<Step
     out
 }
 
-fn align<'a>(
-    old: impl IntoIterator<Item = &'a Value>,
-    next: impl IntoIterator<Item = &'a Value>,
+fn align<'a, I: IntoIterator<Item = &'a Value>>(
+    old: I,
+    next: impl IntoIterator<Item = I::Item>,
     can_pair: CanPair,
 ) -> Vec<Step<'a>> {
     align_known(old, next, can_pair, &compare::Fingerprints::new())
 }
 
-fn align_known<'a>(
-    old: impl IntoIterator<Item = &'a Value>,
-    next: impl IntoIterator<Item = &'a Value>,
+fn align_known<'a, I: IntoIterator<Item = &'a Value>>(
+    old: I,
+    next: impl IntoIterator<Item = I::Item>,
     can_pair: CanPair,
     known: &compare::Fingerprints,
 ) -> Vec<Step<'a>> {
