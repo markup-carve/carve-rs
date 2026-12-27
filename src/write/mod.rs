@@ -285,6 +285,7 @@ impl CodeReadback {
 thread_local! {
     static REPAIR_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PAIR_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LINT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static WRITTEN_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PROBE_SORTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INLINE_BUFFERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -328,6 +329,9 @@ mod first_write_test;
 #[cfg(test)]
 #[path = "tests/plain_table_certificate_test.rs"]
 mod plain_table_certificate_test;
+#[cfg(test)]
+#[path = "tests/trailing_colon_test.rs"]
+mod trailing_colon_test;
 
 #[cfg(test)]
 #[path = "tests/batched_repair_test.rs"]
