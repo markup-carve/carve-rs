@@ -275,21 +275,6 @@ fn platform_names(v: &Value) -> Result<Vec<api::Platform>, i32> {
         .collect()
 }
 
-fn stage_output(args: &Args) -> Result<Vec<Option<Vec<u8>>>, i32> {
-    let mut staged = vec![None; args.files.len()];
-    if let Some(path) = str_value(args, "output") {
-        for (index, input) in args.files.iter().enumerate() {
-            if input != "-" && same_output_file(input, path) {
-                staged[index] = Some(read(input)?);
-            }
-        }
-        if let Err(e) = std::fs::write(path, "") {
-            return Err(fail("output-unwritable", e));
-        }
-    }
-    Ok(staged)
-}
-
 fn same_output_file(input: &str, output: &str) -> bool {
     if absolute(input) == absolute(output) {
         return true;

@@ -564,32 +564,28 @@ pub fn run(arguments: &[String]) -> i32 {
     if let Some(source) = str_value(&args, "directory") {
         return run_directory(&args, source);
     }
-    // Before `-o` truncates its file.
     let standard = match StandardExtensions::from_args(&args) {
         Ok(standard) => standard,
         Err(code) => return code,
     };
-    let staged = match stage_output(&args) {
+    let staged = match read_overwritten_inputs(&args) {
         Ok(staged) => staged,
         Err(code) => return code,
     };
-    let mut status = 0;
     let mut reports = RunReports::default();
-    for (path, staged_bytes) in args.files.iter().zip(staged) {
-        let bytes = match read_run_input(&args, path, staged_bytes) {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) => {
-                status = status.max(2);
-                continue;
-            }
-            Err(code) => return code,
-        };
-        match one(&args, &standard, path, &bytes, &mut reports) {
-            Ok(code) => status = status.max(code),
-            Err(1) => status = status.max(1),
-            Err(code) => return code,
-        }
+    let ran = run_files(&args, &standard, staged, &mut reports);
+    // A run without a result leaves the file as it was. The results before a failure are written, as on stdout.
+    let product = args.product.take().or_else(|| (ran == Ok(0)).then(String::new));
+    // In place: a renamed new file would lose links, the owner and the access list.
+    if let Some((path, text)) = str_value(&args, "output").zip(product)
+        && let Err(e) = std::fs::write(path, text)
+    {
+        return fail("output-unwritable", format!("{path}: {e}"));
     }
+    let status = match ran {
+        Ok(status) => status,
+        Err(code) => return code,
+    };
     finish_run_output(
         &args,
         status,
@@ -598,6 +594,42 @@ pub fn run(arguments: &[String]) -> i32 {
         &reports.diagnostics,
         &reports.llms,
     )
+}
+
+/// The bytes of each input that is the output file too. An unreadable one ends the run before the results of the
+/// files before it replace it.
+fn read_overwritten_inputs(args: &Args) -> Result<Vec<Option<Vec<u8>>>, i32> {
+    let mut staged = vec![None; args.files.len()];
+    if let Some(path) = str_value(args, "output") {
+        for (bytes, input) in staged.iter_mut().zip(&args.files) {
+            if input != "-" && same_output_file(input, path) {
+                *bytes = Some(read(input)?);
+            }
+        }
+    }
+    Ok(staged)
+}
+
+/// The status of all files, or that of the failure that ends the run.
+fn run_files(
+    args: &Args,
+    standard: &StandardExtensions,
+    staged: Vec<Option<Vec<u8>>>,
+    reports: &mut RunReports,
+) -> Result<i32, i32> {
+    let mut status = 0;
+    for (path, staged) in args.files.iter().zip(staged) {
+        let Some(bytes) = read_run_input(args, path, staged)? else {
+            status = status.max(2);
+            continue;
+        };
+        match one(args, standard, path, &bytes, reports) {
+            Ok(code) => status = status.max(code),
+            Err(1) => status = status.max(1),
+            Err(code) => return Err(code),
+        }
+    }
+    Ok(status)
 }
 
 fn run_merge(args: &Args) -> i32 {
@@ -683,11 +715,7 @@ fn output_bytes(bytes: &[u8]) -> Result<(), i32> {
         .map_err(|e| fail("output-unwritable", e))
 }
 
-fn read_run_input(
-    args: &Args,
-    path: &str,
-    staged: Option<Vec<u8>>,
-) -> Result<Option<Vec<u8>>, i32> {
+fn read_run_input(args: &Args, path: &str, staged: Option<Vec<u8>>) -> Result<Option<Vec<u8>>, i32> {
     match staged.map_or_else(|| read(path), Ok) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(_) if yes(args, "llms") => Ok(None),
