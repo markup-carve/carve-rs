@@ -754,14 +754,6 @@ impl<'s> TreeParser<'s> {
             Kind::ListItem { indent, col, .. } => col - indent,
             _ => 0,
         };
-        // carve#7508: djot.js measures what a task's first line opens from its column there, so a
-        // heading up to the last marker on that line leaves it.
-        let first_line = lines.first().cloned().unwrap_or_default();
-        let last_marker = std::cell::LazyCell::new(|| {
-            let shift = if let Kind::ListItem { indent, col, .. } = k { col - indent } else { 0 };
-            let start = shift + outer_len + first_line.start.saturating_sub(span_start.end);
-            last_marker_offset(&self.src[first_line.clone()]).map(|at| start + at)
-        });
         // update spans, remove indentation / container prefix
         let mut wrapped_attribute_indent = None;
         let mut nested_note_indent = None;
@@ -819,12 +811,6 @@ impl<'s> TreeParser<'s> {
                 {
                     whitespace.min(attribute_indent.unwrap_or(outer_width))
                 }
-                Kind::ListItem { ty: Task(..), .. }
-                    if matches!(IdentifiedBlock::new(src).kind, Kind::Heading { .. })
-                        && last_marker.is_some_and(|column| whitespace <= column) =>
-                {
-                    whitespace.min(outer_width)
-                }
                 Kind::ListItem { ty: Task(..), indent, .. } => {
                     whitespace.min(indent.saturating_add(2))
                 }
@@ -862,7 +848,7 @@ impl<'s> TreeParser<'s> {
             }
         });
 
-        if let Kind::ListItem { ty, indent, .. } = k {
+        if let Kind::ListItem { ty, col, .. } = k {
             let same_depth = self
                 .open_lists
                 .last()
@@ -878,7 +864,7 @@ impl<'s> TreeParser<'s> {
                     ty_alt: ty.ambiguity(),
                     depth: self.open.len().try_into().unwrap(),
                     event,
-                    indent: *indent,
+                    indent: *col,
                 });
             }
         }
@@ -1241,7 +1227,7 @@ impl<'s> MeteredBlock<'s> {
                 *code_fence = code_fence_opener(&l[span.end.min(l.len())..]);
                 *list = open_list.filter(|o| o.admits(*ty));
             }
-            if let Kind::Fenced { indent, .. } = &mut kind {
+            if let Kind::Fenced { indent, .. } | Kind::Definition { indent, .. } = &mut kind {
                 *indent += shift;
             }
             let rest = lines.clone();
@@ -2093,21 +2079,6 @@ fn code_fence_line(line: &str) -> Option<(u8, usize, bool)> {
             ..
         } => Some((marker, fence_length, spec.is_empty())),
         _ => None,
-    }
-}
-
-/// Where in `line` its last container marker starts, as the last `-` in `1. - - a`.
-fn last_marker_offset(line: &str) -> Option<usize> {
-    let mut at = 0;
-    let mut last = None;
-    loop {
-        let rest = &line[at..];
-        let block = IdentifiedBlock::new(rest);
-        let (Kind::ListItem { .. } | Kind::Definition { .. } | Kind::Blockquote { .. }) = block.kind else {
-            return last;
-        };
-        last = Some(at + rest.len() - rest.trim_start_matches(is_space).len());
-        at += block.span.end;
     }
 }
 
