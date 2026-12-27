@@ -433,7 +433,14 @@ fn requests<'t>(
     batch: bool,
 ) -> pairs::Requests<'t> {
     let mut requests = pairs::requests(w, group, batch);
-    if requests.possible {
+    let read = match requests.marks {
+        pairs::Marks::None => false,
+        pairs::Marks::OpenColon => w.lines.iter().any(|line| line.contains(":::")),
+        pairs::Marks::Possible => true,
+    };
+    if read {
+        #[cfg(test)]
+        super::LINT_READS.with(|count| count.set(count.get() + 1));
         let source = group_source(w, first);
         let verified = reads.lint_tree(w, source, group, first, |w, source, parsed| {
             let mut places = Places {
