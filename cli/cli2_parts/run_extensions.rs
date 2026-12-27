@@ -290,7 +290,8 @@ fn same_output_file(input: &str, output: &str) -> bool {
         std::fs::canonicalize(input)
             .ok()
             .zip(std::fs::canonicalize(output).ok())
-            .is_some_and(|(a, b)| a == b)
+            // WASI resolves no path.
+            .map_or_else(|| absolute(input) == absolute(output), |(a, b)| a == b)
     }
 }
 
