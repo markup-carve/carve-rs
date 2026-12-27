@@ -1,7 +1,7 @@
 //! Accessible names for task boxes (C2-H-032, C2-H-174).
 
 use super::Renderer;
-use crate::ast::Node;
+use crate::ast::{Document, Node};
 use crate::resolve::plain::{QuoteGlyphs, text_of_with_style};
 use std::borrow::Cow;
 
@@ -13,7 +13,7 @@ pub(crate) fn blocks_text(nodes: &[Node]) -> String {
 
 fn text_of_blocks(
     nodes: &[Node],
-    declared: Option<&serde_json::Value>,
+    doc: Option<&Document>,
     quotes: Option<&QuoteGlyphs>,
     smart: bool,
 ) -> String {
@@ -31,7 +31,7 @@ fn text_of_blocks(
     }
 
     let mut collector = TaskTextCollector {
-        declared,
+        doc,
         quotes,
         smart,
         text: String::new(),
@@ -54,7 +54,7 @@ impl Renderer<'_, '_> {
             .then(|| self.hook.and_then(|h| h.quotes()))
             .flatten();
         let smart = self.opts.smart_typography;
-        let text = text_of_blocks(children, self.doc.extensions, quotes, smart);
+        let text = text_of_blocks(children, Some(self.doc), quotes, smart);
         if !text.is_empty() {
             return Cow::Owned(text);
         }
@@ -67,14 +67,14 @@ impl Renderer<'_, '_> {
     }
 }
 
-struct TaskTextCollector<'r> {
-    declared: Option<&'r serde_json::Value>,
+struct TaskTextCollector<'r, 'a> {
+    doc: Option<&'r Document<'a>>,
     quotes: Option<&'r QuoteGlyphs>,
     smart: bool,
     text: String,
 }
 
-impl TaskTextCollector<'_> {
+impl TaskTextCollector<'_, '_> {
     fn visit(&mut self, node: &Node, depth: usize) {
         if depth > crate::resolve::WALK_CAP {
             return;
@@ -153,7 +153,8 @@ impl TaskTextCollector<'_> {
             return;
         };
         let declared = self
-            .declared
+            .doc
+            .and_then(|doc| doc.extensions)
             .and_then(|value| value.as_array())
             .and_then(|items| {
                 items
