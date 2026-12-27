@@ -22,26 +22,22 @@ mod plain;
 mod recorded;
 mod reports;
 mod row_lines;
+mod span_rows;
 mod written;
 use cell_forms::{CellForms, Item, NodeLoss, is_blank, same_cell};
 use form_tables::{
-    FormRow, FormTable, Part, cell_table, cells_of, keys_of, loses_field, missing_content,
+    FormRow, FormTable, NewRow, Part, cell_table, cells_of, keys_of, loses_field, missing_content,
 };
 use kept::Kept;
 pub(super) use plain::needs_repair;
 use recorded::Recorded;
 use reports::{FIELD, Named, STRUCTURE, Trees, entry_of, node_at};
 use row_lines::RowLines;
+use span_rows::span_rows;
 use written::{placed_nodes, written_blocks, written_nodes};
 
 /// The rows of the tables, by table and row index.
 type Rows<T> = BTreeMap<(usize, usize), T>;
-
-#[derive(Clone)]
-struct NewRow<'t> {
-    form: FormRow<'t>,
-    lines: Vec<String>,
-}
 
 /// A cell as its own source reads, and that source without its pipes; `None` where it takes more than one line.
 struct CellSource<'t> {
@@ -171,7 +167,12 @@ impl<'t> TableRepair<'t> {
         } else {
             self.rewritten_once(&failed)
         };
-        let rows = self.better(rows, &read);
+        let mut rows = self.better(rows, &read);
+        if !self.settings.align_tables {
+            let open = self.take_loose(&mut rows, &read);
+            let again = self.rewritten_once(&open);
+            rows.extend(self.better(again, &read));
+        }
         let (source, now, kept) = self
             .placed(source, &read, rows)
             .unwrap_or_else(|| (source.to_string(), read, Rows::new()));
@@ -261,14 +262,11 @@ impl<'t> TableRepair<'t> {
             match kind(node) {
                 NodeKind::Table => {
                     let recorded = self.recorded.is_delimited(node).then_some("csv");
-                    let table = if table::writes_delimited(node, recorded) {
-                        FormTable {
-                            table: node,
-                            rows: Vec::new(),
-                        }
-                    } else {
-                        FormTable::of(&mut self.forms, node, read.get(self.wanted.len()))
-                    };
+                    let mut table = FormTable::empty(node);
+                    if !table::writes_delimited(node, recorded) {
+                        table = FormTable::of(&mut self.forms, node, read.get(self.wanted.len()));
+                        table.spans = span_rows(node);
+                    }
                     self.wanted.push(table);
                 }
                 NodeKind::LinkReferenceDefinition
@@ -446,11 +444,15 @@ impl<'t> TableRepair<'t> {
         };
         let source = RowLines::of(&source);
         for ((at, part), table) in parts.iter().zip(tables) {
-            if table.rows.len() != part.indexes.len() {
+            if table.rows.len() != part.above + part.indexes.len() {
                 continue;
             }
-            let mut lines = source.rows(&table).into_iter();
-            for (index, back) in part.indexes.iter().zip(table.rows) {
+            let mut lines = source.rows(&table).into_iter().skip(part.above);
+            for (index, back) in part
+                .indexes
+                .iter()
+                .zip(table.rows.into_iter().skip(part.above))
+            {
                 let place = (*at, *index);
                 let written = lines.next();
                 let Some(form) = forms.get(&place) else {
@@ -461,7 +463,14 @@ impl<'t> TableRepair<'t> {
                     && form.has_fields_of(&back, &self.named)
                 {
                     let form = form.clone();
-                    done.insert(place, NewRow { form, lines });
+                    done.insert(
+                        place,
+                        NewRow {
+                            form,
+                            lines,
+                            is_short: false,
+                        },
+                    );
                 }
                 read.insert(place, back);
             }
@@ -510,52 +519,6 @@ impl<'t> TableRepair<'t> {
         cells
     }
 
-    /// The rows of `rows` without fields or spans that the sources `cells`, side by side, read as.
-    fn joined(
-        &mut self,
-        rows: &Rows<FormRow<'t>>,
-        cells: &HashMap<String, CellSource<'t>>,
-    ) -> Rows<NewRow<'t>> {
-        let mut found = Rows::new();
-        let mut lines = Vec::new();
-        for (place, form) in rows {
-            let sources = form.cells.iter().map(|items| {
-                let cell = cells.get(&keys_of(items))?;
-                cell.line.as_deref()
-            });
-            if !self.settings.align_tables
-                && form.is_bare()
-                && let Some(sources) = sources.collect::<Option<Vec<_>>>()
-            {
-                lines.push((place, form, format!("| {} |", sources.join(" | "))));
-            }
-        }
-        if lines.is_empty() {
-            return found;
-        }
-        let mut source = String::new();
-        for (_, _, line) in &lines {
-            source.push_str(line);
-            source.push_str("\n\n");
-        }
-        if !self.definitions.is_empty() {
-            source.push_str(&self.alone(&[], Vec::new()));
-        }
-        let read = self.tables_of(&source).unwrap_or_default();
-        if read.len() < lines.len() {
-            return found;
-        }
-        for ((place, form, line), table) in lines.into_iter().zip(read) {
-            if let [row] = table.rows.as_slice()
-                && let Some(form) = form.as_read(row)
-            {
-                let lines = vec![line];
-                found.insert(*place, NewRow { form, lines });
-            }
-        }
-        found
-    }
-
     /// Those of `rows` that give back more than `read` does. An aligned table takes all or none, to keep its padding.
     fn better(&mut self, rows: Rows<NewRow<'t>>, read: &[FormTable<'t>]) -> Rows<NewRow<'t>> {
         let mut kept = Rows::new();
@@ -566,8 +529,9 @@ impl<'t> TableRepair<'t> {
             let (Some(wanted), Some(before)) = (wanted.cloned(), before) else {
                 continue;
             };
-            if wanted.is_same(&row.form)
-                || self.missing(&wanted, &row.form) < self.missing(&wanted, before)
+            if !row.is_short
+                && (wanted.is_same(&row.form)
+                    || self.missing(&wanted, &row.form) < self.missing(&wanted, before))
             {
                 kept.insert((at, index), row);
             } else if self.settings.align_tables {

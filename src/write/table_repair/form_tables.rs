@@ -5,6 +5,7 @@ use super::cell_forms::{
 };
 use super::recorded::Recorded;
 use super::reports::{CONTENT_FIELDS, Named, frame};
+use super::span_rows::SpanRow;
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::Pool;
@@ -20,9 +21,19 @@ pub(super) struct FormRow<'t> {
     pub(super) cells: Vec<Vec<Item<'t>>>,
 }
 
+#[derive(Clone)]
+pub(super) struct NewRow<'t> {
+    pub(super) form: FormRow<'t>,
+    pub(super) lines: Vec<String>,
+    /// Whether a cell takes in another one, so that no table holds the row as its form says.
+    pub(super) is_short: bool,
+}
+
 pub(super) struct FormTable<'t> {
     pub(super) table: V<'t>,
     pub(super) rows: Vec<FormRow<'t>>,
+    /// The slots of each row; empty for a table without spans, and for one that a source reads as.
+    pub(super) spans: Vec<SpanRow<'t>>,
 }
 
 fn rows_of(group: V<'_>) -> impl Iterator<Item = V<'_>> {
@@ -54,6 +65,14 @@ fn content_of(cell: V<'_>) -> Arr<'_> {
 }
 
 impl<'t> FormTable<'t> {
+    pub(super) const fn empty(table: V<'t>) -> Self {
+        Self {
+            table,
+            rows: Vec::new(),
+            spans: Vec::new(),
+        }
+    }
+
     /// The rows of `table`, which its source reads as `back`.
     pub(super) fn of(
         forms: &mut CellForms<'t>,
@@ -70,7 +89,10 @@ impl<'t> FormTable<'t> {
             let cells = cells.collect();
             rows.push(FormRow { row, cells });
         }
-        Self { table, rows }
+        Self {
+            rows,
+            ..Self::empty(table)
+        }
     }
 
     /// The indexes of the rows that `other` holds in another form; every row where the numbers of rows differ.
@@ -133,8 +155,7 @@ impl<'t> FormTable<'t> {
             .any(|cell| cell.get("rowspan").is_some() || cell.at("span") == "rowspan")
     }
 
-    /// Tables with the rows `forms`, by index: each row in a table of its own, or `among_all` rows, also where a cell
-    /// crosses rows.
+    /// Tables with the rows `forms`, by index: each row in a table of its own, or `among_all` rows.
     pub(super) fn parts(
         &self,
         pool: &'t Pool,
@@ -143,7 +164,6 @@ impl<'t> FormTable<'t> {
         named: &Named<'_>,
         recorded: &Recorded,
     ) -> Vec<Part<'t>> {
-        let whole = among_all || self.crosses_rows();
         let mut parts = Vec::new();
         let mut groups = Vec::new();
         let mut layout = Vec::new();
@@ -153,32 +173,36 @@ impl<'t> FormTable<'t> {
             for row in rows_of(group) {
                 let index = at;
                 at += 1;
-                let own = self.rows.get(index).filter(|_| whole);
+                let own = self.rows.get(index).filter(|_| among_all);
                 let Some(form) = forms.get(&index).copied().or(own) else {
                     continue;
                 };
                 let written = row_with(pool, named, row, &form.cells);
-                if whole {
+                if among_all {
                     let place = format!("/children/{}/children/{}", groups.len(), rows.len());
                     layout.extend(recorded.at(row, &form.cells, &place));
                     rows.push(written);
                 } else {
+                    let alone = self.alone(pool, group, index, written);
+                    let above = alone.rows.len() - 1;
+                    let columns = alone.rows.last().map_or(1, |row| columns_of(*row));
+                    let place = format!("/children/0/children/{above}");
+                    let layout = recorded.at(row, &form.cells, &place);
+                    let group = named.copy_with(pool, group, &alone.rows);
                     parts.push(Part {
-                        table: table_of(
-                            pool,
-                            &[named.copy_with(pool, group, &[written])],
-                            columns_of(row),
-                        ),
+                        table: table_of(pool, &[group], columns),
+                        above,
                         indexes: vec![index],
-                        layout: recorded.at(row, &form.cells, "/children/0/children/0"),
+                        layout: alone.layout(layout, &place),
                     });
                 }
             }
             groups.push(named.copy_with(pool, group, &rows));
         }
-        if whole {
+        if among_all {
             parts.push(Part {
                 table: table_of(pool, &groups, list_of(self.table, "columns").len()),
+                above: 0,
                 indexes: (0..self.rows.len()).collect(),
                 layout,
             });
@@ -229,13 +253,15 @@ impl FormRow<'_> {
         })
     }
 
-    /// Whether nothing but the content of its cells is written for the row.
+    /// Whether nothing but the content of its cells and the marks of spans is written for the row.
     pub(super) fn is_bare(&self) -> bool {
         let is_plain = |cell: V<'_>| {
             let mut plain = true;
             cell.each(&mut |name, value| {
-                plain &= matches!(name, "type" | "children" | "pos")
-                    || value.is_null()
+                plain &= matches!(
+                    name,
+                    "type" | "children" | "pos" | "span" | "colspan" | "rowspan"
+                ) || value.is_null()
                     || value.as_bool() == Some(false);
             });
             plain
@@ -245,7 +271,7 @@ impl FormRow<'_> {
     }
 
     /// Whether `other` holds each cell at its place.
-    fn is_held_by(&self, other: &FormRow<'_>) -> bool {
+    pub(super) fn is_held_by(&self, other: &FormRow<'_>) -> bool {
         let mut cells = self.cells.iter().enumerate();
         cells.all(|(at, cell)| {
             let read = other.cells.get(at).map_or(&[][..], Vec::as_slice);
@@ -279,6 +305,8 @@ impl FormRow<'_> {
 pub(super) struct Part<'t> {
     pub(super) table: V<'t>,
     pub(super) indexes: Vec<usize>,
+    /// The number of rows in front of them that are none of the table.
+    pub(super) above: usize,
     /// The recorded lines of the rows, by paths below the table.
     pub(super) layout: Vec<Entry>,
 }
