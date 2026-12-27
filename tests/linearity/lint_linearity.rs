@@ -131,3 +131,28 @@ fn unmatched_quoted_attribute_candidates_on_one_line() {
         );
     }
 }
+
+/// carve-rs#6421: finding the lines of a block must not walk the lines in front of it. The cost of
+/// that walk only shows with thousands of blocks, past the sizes that `check` measures.
+#[test]
+fn many_short_blocks() {
+    let _serial = serial();
+    let opts = LintOptions::default();
+    for unit in ["```\na\n```\n\n", "> quote [ ] text\n\n"] {
+        let scale = || {
+            let small = time_of(&unit.repeat(4_000), &opts).as_secs_f64();
+            let large = time_of(&unit.repeat(32_000), &opts).as_secs_f64();
+            large / small.max(1e-9)
+        };
+        // Eight times the blocks is linear at 8 and quadratic at 64.
+        let first = scale();
+        if first < 14.0 {
+            continue;
+        }
+        let second = scale();
+        assert!(
+            second < 14.0,
+            "{unit:?}: 32,000 blocks took {first:.1}x and {second:.1}x as long as 4,000"
+        );
+    }
+}

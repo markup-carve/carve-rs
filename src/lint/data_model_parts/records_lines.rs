@@ -137,8 +137,10 @@ impl<'a> Records<'a> {
                 continue;
             }
             let first = range.start_line.saturating_sub(1);
-            let own = model.iter().zip(&mut leaves).skip(first);
-            for (line, place) in own.take(range.end_line.min(count).saturating_sub(first)) {
+            let last = range.end_line.min(count).max(first);
+            let own = model.get(first..last).unwrap_or(&[]);
+            let places = leaves.get_mut(first..last).unwrap_or(&mut []);
+            for (line, place) in own.iter().zip(places) {
                 if range.joined && comment_line(line) {
                     continue;
                 }
