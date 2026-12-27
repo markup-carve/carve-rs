@@ -326,7 +326,10 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         let mut verified = self.compare();
         if self.round.equal {
             // CC-9233: a text of blanks alone leaves the lines as they would be without it.
-            if (verified.unread.iter()).any(|(node, _)| !losses::is_blank_text(*node)) {
+            if verified
+                .unread_content()
+                .any(|node| !losses::is_blank_text(node))
+            {
                 self.take_reported_openers(&verified, choices, original, losses);
             }
             return;
@@ -447,7 +450,8 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             return;
         }
         // carve#8862: `stray_code` escapes the backticks beside a node that is lost.
-        let is_stray_code = !fallback.unread.is_empty() && fallback.asks_only_backticks();
+        let is_stray_code =
+            fallback.unread_content().next().is_some() && fallback.asks_only_backticks();
         if !is_stray_code && self.plain_fallback(&fallback, verified) {
             return;
         }

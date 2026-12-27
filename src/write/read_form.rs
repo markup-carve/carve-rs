@@ -1,6 +1,6 @@
 //! C2-B-067, C2-W-117: what a definition list reads back as where its source loses entries: a marker with nothing behind
 //! it opens no entry, and what no term opens is read as the lines of paragraphs. The texts in and behind lost entries are
-//! still compared, so they keep their escapes.
+//! still compared, so they keep their escapes. C2-W-088: a table with a comment in front of its rows, in the same way.
 
 use super::Pool;
 use super::attrs::plain_block;
@@ -18,6 +18,10 @@ use crate::write::node::kind;
 use serde_json::json;
 use std::rc::Rc;
 
+#[path = "split_table.rs"]
+mod split_table;
+pub(super) use split_table::{comments_in_front, is_split_table, report_split_tables};
+
 /// A block of the parse, by the nodes of the tree it holds.
 #[derive(Clone)]
 pub(super) enum ReadBlock<'t> {
@@ -34,14 +38,14 @@ pub(super) enum ReadBlock<'t> {
 
 #[derive(Default)]
 pub(super) struct ReadForm<'t> {
-    /// None where the blocks depend on more than the paragraphs of the list, or where the list reads back.
+    /// None where the blocks depend on more than the paragraphs of the list, or where the list or the table reads back.
     pub(super) blocks: Option<Vec<ReadBlock<'t>>>,
     lost: Vec<N<'t>>,
     /// Whether every entry opens in the list and stays whole.
     keeps_entries: bool,
     /// Whether the list goes on behind line comments that a blank line takes out of a term.
     goes_on: bool,
-    /// The markers and line ends that the parse reads as text.
+    /// The markers and line ends that the parse reads as text, or the comments of a table, which are lost as a whole.
     pub(super) stand_ins: AddrSet<usize>,
 }
 
@@ -58,7 +62,7 @@ impl ReadForm<'_> {
 #[derive(Clone, Default)]
 pub(super) struct ReadForms<'t> {
     by_list: AddrMap<usize, Rc<ReadForm<'t>>>,
-    /// The lists and entries that do not read back, whatever is lost in them.
+    /// The lists, entries and tables that do not read back, whatever is lost in them.
     pub(super) unread: AddrSet<usize>,
 }
 
@@ -83,12 +87,14 @@ pub(super) fn lose_unread_entries<'t>(w: &mut Writer<'t>, list: N<'t>) {
     }
 }
 
-/// The form of `list`, kept for all rounds: a repair settles only where it meets the same nodes again.
+/// The form of the list or table `list`, kept for all rounds: a repair settles only where it meets the same nodes again.
 pub(super) fn form<'t>(w: &mut Writer<'t>, list: N<'t>) -> Rc<ReadForm<'t>> {
     if let Some(known) = w.read_forms.by_list.get(&id(list)) {
         return Rc::clone(known);
     }
-    let form = Rc::new(if keeps_entries(list) {
+    let form = Rc::new(if kind(list) == NodeKind::Table {
+        split_table::read(w.pool, list)
+    } else if keeps_entries(list) {
         ReadForm {
             keeps_entries: true,
             ..ReadForm::default()

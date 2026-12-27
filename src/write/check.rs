@@ -656,10 +656,18 @@ fn is_compared(c: &Check<'_>, node: V<'_>, fields: Option<&Fields>, name: &str) 
     !node.is_object() || !skipped_in(node, fields, name, c.span_marks)
 }
 
+/// The id of `node`, or of the node of the tree that it frames.
+fn own_id(node: V<'_>) -> usize {
+    match node {
+        V::Frame(frame) => id(frame.node),
+        _ => id(node),
+    }
+}
+
 /// C2-W-136: the `attrs` of `e` without the keys the writer reported and did not write.
 fn written_attrs(w: &Writer<'_>, e: V<'_>) -> Option<Value> {
     let a = e.get("attrs")?;
-    let Some(keys) = w.sp.lost_keys.get(&id(e)) else {
+    let Some(keys) = w.sp.lost_keys.get(&own_id(e)) else {
         return Some(a.to_value());
     };
     let mut rest = a.to_value().as_object()?.clone();
@@ -683,7 +691,7 @@ fn written_attrs(w: &Writer<'_>, e: V<'_>) -> Option<Value> {
 
 /// Whether the field `name` of `e` reads back as `other`, the same field of the parse.
 fn field_differs(w: &Writer<'_>, e: V<'_>, name: &str, field: V<'_>, other: Option<V<'_>>) -> bool {
-    if name == "attrs" && w.sp.lost_keys.contains_key(&id(e)) {
+    if name == "attrs" && w.sp.lost_keys.contains_key(&own_id(e)) {
         return written_attrs(w, e).is_some_and(|v| !same_value(V::Json(&v), other));
     }
     !same_value(field, other)

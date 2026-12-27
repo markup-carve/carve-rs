@@ -1,10 +1,13 @@
-//! C2-W-117: compares blocks that the source loses as nodes with what the parse gives for them, so that the texts in and
-//! behind them are still compared.
+//! C2-W-117: compares blocks that the source loses as nodes, or does not hold in their place, with what the parse gives
+//! for them, so that the texts in and behind them are still compared.
 
 use super::super::attrs::plain_block;
 use super::super::inline::{is_blank_content, without_end_breaks, writes_no_content};
 use super::super::node::{N, caption, children, id, list};
-use super::super::read_form::{ReadBlock, blank_line_parts, blank_lines, form, leading_comments};
+use super::super::read_form::{
+    ReadBlock, blank_line_parts, blank_lines, comments_in_front, form, is_split_table,
+    leading_comments,
+};
 use super::super::state::Writer;
 use super::compare::{
     compare_block, compare_block_lines, compare_leaf_content, missing_block, written_leaf,
@@ -25,15 +28,24 @@ pub(super) fn compare<'t>(
     es: Arr<'t>,
     as_: Arr<'_>,
 ) -> bool {
-    if w.sp.lost.is_empty() {
+    if w.sp.lost.is_empty() && !es.iter().any(|e| is_split_table(w, e)) {
         return false;
     }
     let mut blocks = Vec::new();
+    let mut comments: Vec<N<'t>> = Vec::new();
     let mut stand_ins = AddrSet::default();
     let mut differs = false;
     for e in es {
         if is_left_out(w, e) {
             differs = true;
+            continue;
+        }
+        if is_split_table(w, e) {
+            let read = form(w, e);
+            differs = true;
+            comments.extend(comments_in_front(e));
+            blocks.extend(read.blocks.iter().flatten().cloned());
+            stand_ins.extend(&read.stand_ins);
             continue;
         }
         if kind(e) == NodeKind::DefinitionList {
@@ -60,8 +72,35 @@ pub(super) fn compare<'t>(
     }
     let asked = Asked::of(c);
     compare_read(w, c, &blocks, as_);
+    lose_at_framed(w, c, asked.losses);
+    let changed: AddrSet<usize> = (c.losses.iter().skip(asked.losses))
+        .filter(|(_, field)| field.is_some())
+        .map(|(node, _)| id(*node))
+        .collect();
     drop_stand_ins(c, &stand_ins, &asked);
+    // No spelling keeps a comment in the table, and nothing else is lost for it.
+    if c.procedure == RepairProcedure::StageB {
+        // A place in a comment says that its value reads back changed.
+        let unread = |node| (node, changed.contains(&id(node)).then_some(0));
+        c.unread.extend(comments.into_iter().map(unread));
+    } else {
+        c.losses
+            .extend(comments.into_iter().map(|node| (node, None)));
+    }
     true
+}
+
+/// Moves the losses from `from` on that name a table without its comments to the table of the tree.
+fn lose_at_framed(w: &Writer<'_>, c: &mut Check<'_>, from: usize) {
+    for (node, field) in c.losses.split_off(from) {
+        let V::Frame(frame) = node else {
+            c.losses.push((node, field));
+            continue;
+        };
+        if !w.sp.lost.contains_place(id(frame.node), field.as_deref()) {
+            c.losses.push((frame.node, field));
+        }
+    }
 }
 
 /// C2-W-088, C2-W-124: what a paragraph or a heading reads back as where blank lines split it: itself up to the first one,

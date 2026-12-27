@@ -191,18 +191,14 @@ fn a_loss_beside_the_rows_of_a_table_stays_reported() -> Result<(), Error> {
     Ok(())
 }
 
-/// carve-php#7918: a line comment in the table takes the line above it, and the row below it keeps its escapes.
+/// CC-9371, carve-php#7918: a line comment in the table takes the line above it, and the row below it keeps its escapes.
 #[test]
 fn a_line_comment_in_a_table_keeps_its_report_beside_the_rows() -> Result<(), Error> {
     let mut table = row(&[json!([text("`x`")]), json!([text("`")])]);
     if let Some(groups) = table.pointer_mut("/children").and_then(Value::as_array_mut) {
         groups.insert(0, comment("line", "q"));
     }
-    check(
-        &[table],
-        "%% q\n| \\`x\\` | ` |\n",
-        &[(NODE, "/0"), (FIELD, "/0/0/value")],
-    )
+    check(&[table], "%% q\n| \\`x\\` | ` |\n", &[(NODE, "/0")])
 }
 
 /// A span with counts has no cell for its marks, so the cells behind it stand further right in the source.
