@@ -87,19 +87,47 @@ fn check(
 ) -> Result<(), Failure> {
     #[cfg(test)]
     CHECK_VISITS.with(|count| count.set(count.get() + 1));
-    if let Some(reference) = rule["$ref"].as_str() {
-        let Some(target) = reference.strip_prefix("#/") else {
-            return Err(fail(path, "external schema reference"));
-        };
-        let pointer = format!("/{target}");
-        let Some(referred) = root.pointer(&pointer) else {
-            return Err(fail(path, "missing schema reference"));
-        };
-        return check(value, referred, root, path, regexes);
-    }
+    let rule = resolve(value, rule, root, path)?;
     check_base(value, rule, path)?;
     check_combinators(value, rule, root, path, regexes)?;
     check_content(value, rule, root, path, regexes)
+}
+
+/// The rule that decides: a reference and a rule that only names alternatives take no level of the stack.
+fn resolve<'a>(
+    value: &Value,
+    mut rule: &'a Value,
+    root: &'a Value,
+    path: &str,
+) -> Result<&'a Value, Failure> {
+    loop {
+        if let Some(reference) = rule["$ref"].as_str() {
+            let Some(target) = reference.strip_prefix('#').filter(|t| t.starts_with('/')) else {
+                return Err(fail(path, "external schema reference"));
+            };
+            rule = root
+                .pointer(target)
+                .ok_or_else(|| fail(path, "missing schema reference"))?;
+        } else if let Some(branch) = sole_alternative(value, rule) {
+            rule = branch;
+        } else {
+            return Ok(rule);
+        }
+    }
+}
+
+fn sole_alternative<'a>(value: &Value, rule: &'a Value) -> Option<&'a Value> {
+    let rule = rule.as_object().filter(|rule| rule.len() == 1)?;
+    let branches = rule.get("anyOf").or_else(|| rule.get("oneOf"))?.as_array()?;
+    alternative(value, branches)
+}
+
+/// The branch the type or a constant of the value names.
+fn alternative<'a>(value: &Value, branches: &'a [Value]) -> Option<&'a Value> {
+    value["type"]
+        .as_str()
+        .and_then(|kind| typed_branch(branches, kind))
+        .or_else(|| constant_branch(branches, value))
 }
 
 fn check_base(value: &Value, rule: &Value, path: &str) -> Result<(), Failure> {
@@ -187,13 +215,7 @@ fn check_alternative(
     regexes: &mut HashMap<String, Regex>,
 ) -> Result<(), Failure> {
     if name != "allOf"
-        && let Some(kind) = value["type"].as_str()
-        && let Some(branch) = typed_branch(branches, kind)
-    {
-        return check(value, branch, root, path, regexes);
-    }
-    if name != "allOf"
-        && let Some(branch) = constant_branch(branches, value)
+        && let Some(branch) = alternative(value, branches)
     {
         return check(value, branch, root, path, regexes);
     }
