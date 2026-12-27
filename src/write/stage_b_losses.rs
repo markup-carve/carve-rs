@@ -46,6 +46,7 @@ pub(super) fn report_losses<'t>(
             let stands = is_paragraph(*node) || (is_marked_leaf(*node) && *read_back);
             if is_above_lost(w, doc, (*node, stands)) {
                 above_lost.insert(id(*node));
+                lose_comments_in_front(w, *node);
                 continue;
             }
         }
@@ -61,6 +62,46 @@ pub(super) fn report_losses<'t>(
     if only_line_ends_lost(w, group, before) {
         report_unread(w, group, last);
     }
+}
+
+/// C2-W-117: a line comment in front of the rows of a table stands in front of the table in the source. A loss in the table
+/// does not explain that one, so each such comment is reported itself, without its fields.
+fn lose_comments_in_front(w: &mut Writer<'_>, node: V<'_>) {
+    if kind(node) != NodeKind::Table {
+        return;
+    }
+    let comments = comments_in_front(node);
+    let mut partly_lost = AddrSet::default();
+    for comment in &comments {
+        if w.sp.lost.remove(id(*comment)).is_some() {
+            partly_lost.insert(id(*comment));
+        }
+    }
+    if !partly_lost.is_empty() {
+        let is_covered = |node: Option<usize>| node.is_some_and(|node| partly_lost.contains(&node));
+        w.sp.losses.retain(|loss| !is_covered(loss.node));
+    }
+    for comment in comments {
+        super::super::state::lose(w, comment, None);
+    }
+}
+
+/// The comments of `table` before its first row, also those inside a group of rows.
+fn comments_in_front(table: V<'_>) -> Vec<V<'_>> {
+    let mut comments = Vec::new();
+    for child in children(table) {
+        if kind(child) == NodeKind::Comment {
+            comments.push(child);
+            continue;
+        }
+        for entry in children(child) {
+            if kind(entry) != NodeKind::Comment {
+                return comments;
+            }
+            comments.push(entry);
+        }
+    }
+    comments
 }
 
 /// Whether a loss below `node` explains the one of `node`: any where the node itself `stands` in the parse. Every group can
