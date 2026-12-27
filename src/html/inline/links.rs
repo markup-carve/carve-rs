@@ -185,12 +185,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     fn autolink_html(&mut self, n: &'r Node<'a>, a: &ast::Autolink, out: &mut String) {
         let text = a.text.unwrap_or(a.href);
-        if self.opts.profile == Profile::Comment && !url::allowed(a.href, &self.opts.url_policy) {
-            self.record_denied(a.href, n);
+        if self.in_link > 0 {
             esc::text(text, out);
             return;
         }
-        if self.in_link > 0 {
+        if self.opts.profile == Profile::Comment && !url::allowed(a.href, &self.opts.url_policy) {
+            self.record_denied(a.href, n);
             esc::text(text, out);
             return;
         }

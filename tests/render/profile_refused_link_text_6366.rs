@@ -221,3 +221,50 @@ fn a_citation_and_a_missing_number_write_nothing() {
         );
     }
 }
+
+/// C2-H-160: link text writes no destination of its own, so an autolink there has none to refuse.
+#[test]
+fn a_refused_autolink_is_reported_only_where_its_destination_is_written() {
+    let paths = |source: &str| -> Vec<String> {
+        let rendered = api::render_with_diagnostics(source, &options(Profile::Comment)).unwrap();
+        let denied = rendered.diagnostics.into_iter();
+        denied
+            .filter(|entry| entry.code == "destination-denied")
+            .filter_map(|entry| entry.path)
+            .collect()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(paths("[o <javascript:9>](/u)"), none);
+    assert_eq!(paths("[o [p <javascript:9>](javascript:1)](/u)"), none);
+    assert_eq!(
+        paths("[o <javascript:9>](/u) <javascript:8>"),
+        ["/children/0/children/2/href"]
+    );
+    assert_eq!(
+        html("[o <javascript:9>](/u)", Profile::Comment),
+        "<p><a href=\"/u\" rel=\"nofollow ugc\">o javascript:9</a></p>"
+    );
+}
+
+#[test]
+fn a_strict_change_view_refuses_an_autolink_where_the_render_does() {
+    let mut strict = options(Profile::Comment);
+    strict.strict_losses = true;
+    let empty = api::parse("", &ParseOptions::default()).unwrap();
+    for (source, accepted) in [
+        ("[x <javascript:1>](/u)", true),
+        ("[x *y <javascript:1>*](/u)", true),
+        ("- [x <javascript:1>](/u)", true),
+        ("> [x :kbd[<javascript:1>]](/u)", true),
+        ("[x [y <javascript:1>](/v)](/u)", true),
+        ("[x](/u) <javascript:1>", false),
+        ("*<javascript:1>*", false),
+        ("[x <javascript:1>][h]\n\n= h\n", false),
+    ] {
+        let tree = api::parse(source, &ParseOptions::default()).unwrap();
+        let rendered = api::render_tree(&tree, &strict);
+        let deleted = api::render_diff(&tree, &empty, &strict);
+        assert_eq!(deleted.is_ok(), rendered.is_ok(), "{source}");
+        assert_eq!(deleted.is_ok(), accepted, "{source}: {deleted:?}");
+    }
+}

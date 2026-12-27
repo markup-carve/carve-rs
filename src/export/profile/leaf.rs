@@ -50,7 +50,8 @@ pub(crate) struct Targets {
 /// Read only at a reference to a fragment, so a caller can collect them there.
 pub(crate) type TargetSource<'a> = &'a dyn std::ops::Deref<Target = Targets>;
 
-/// Whether a link stands below `node`. Without one nothing asks for the targets, which costs a walk of the document.
+/// Whether a link or an autolink stands below `node`. Without one nothing asks for the targets, which costs a walk of the
+/// document.
 fn holds_link<T: JsonTree>(node: &T) -> bool {
     let mut entries = node.entries().into_iter().flatten();
     entries.any(|(key, value)| {
@@ -58,7 +59,7 @@ fn holds_link<T: JsonTree>(node: &T) -> bool {
         key == "slots" && holds_link(value)
             || items.any(|item| match ty(item) {
                 "" | "text" => false,
-                kind => kind == "link" || holds_link(item),
+                kind => matches!(kind, "link" | "autolink") || holds_link(item),
             })
     })
 }
@@ -155,7 +156,10 @@ impl Filter<'_> {
     fn refused<T: JsonTree>(&self, node: &T, view: View<'_>) -> Option<String> {
         let policy = self.denied?;
         match ty(node) {
-            "autolink" if !crate::html::url::allowed(sv(node, "href").unwrap_or(""), policy) => {
+            "autolink"
+                if !self.in_link
+                    && !crate::html::url::allowed(sv(node, "href").unwrap_or(""), policy) =>
+            {
                 Some(sv(node, "text").or_else(|| sv(node, "href"))?.into())
             }
             "link" if self.is_text_link(node) => {
