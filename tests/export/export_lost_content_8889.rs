@@ -71,6 +71,23 @@ fn a_code_block_of_a_table_cell_stays_on_one_line() {
 }
 
 #[test]
+fn plain_text_keeps_an_empty_code_line_before_blank_tails() {
+    check(
+        Target::Plain,
+        &[
+            ("```\nX\n\n   \n```", "X\n\n"),
+            ("```\nX\n\n\t\n```", "X\n\n"),
+            ("```\nX\n\n\t\n\t\t\n```", "X\n\n"),
+            ("```\nX\n\n \n\n\t\n```", "X\n\n \n\n"),
+            ("> ```\n> X\n>\n>    \n> ```", "\"X\n\"\n"),
+            ("```\nX\n\n   \n```\n^ c", "X\n\nc\n"),
+            ("```\n   \n\nX\n```", "   \n\nX\n"),
+            ("```\nX\n\nY\n```", "X\n\nY\n"),
+        ],
+    );
+}
+
+#[test]
 fn ansi_without_colors_keeps_the_layout() {
     for source in [
         "```\n  a\n  b\n```",
