@@ -97,6 +97,7 @@ mod djot_scheme_autolinks_7213;
 mod djot_shared_fixtures_6292;
 mod djot_span_edges_5303;
 mod djot_tab_bullet_5160;
+mod djot_task_fence_heading_line_6388;
 mod djot_task_first_line_column_5695;
 mod djot_task_nested_fence_strip_5699;
 mod djot_task_raw_7330;
