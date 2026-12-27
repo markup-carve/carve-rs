@@ -260,3 +260,31 @@ fn c2_i_066_unclosed_destinations_stay_linear() {
         check(part, &|k| part.repeat(4000 * k));
     }
 }
+
+/// C2-A-035: the keys of a run of attribute blocks fold once, not once per block.
+#[test]
+fn c2_a_035_runs_of_attribute_blocks_stay_linear() {
+    let blocks = |k: usize, end: &str| {
+        (0..500 * k).fold(String::new(), |mut s, i| {
+            let _ = write!(s, "{{abc{i}=x}}{end}");
+            s
+        })
+    };
+    check("attribute lines", &|k| format!("{}Hi", blocks(k, "\n")));
+    for host in ["[x]", "`x`", "*x*", "::x[y]"] {
+        check(host, &|k| format!("{host}{}", blocks(k, "")));
+    }
+}
+
+/// C2-B-176: the header state of the row is read once per continuation row, not once per fragment.
+#[test]
+fn c2_b_176_wide_continuation_rows_stay_linear() {
+    check("wide continuation row", &|k| {
+        let n = 2000 * k;
+        format!(
+            "{{header-rows=0}}\n|{}  H |\n+{}\n",
+            "= H |".repeat(n - 1),
+            " x |".repeat(n)
+        )
+    });
+}

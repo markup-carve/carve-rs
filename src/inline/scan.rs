@@ -1205,9 +1205,13 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let Some((mut block, mut end)) = self.attr_block(i + 1) else {
             return false;
         };
+        let first_end = end;
         while let Some((next, e)) = self.attr_block(end) {
-            block.merge(next);
+            block.append(next);
             end = e;
+        }
+        if end != first_end {
+            block.attrs.fold_keys();
         }
         self.form(top, i, end, Kind::Span, Some(block));
         true

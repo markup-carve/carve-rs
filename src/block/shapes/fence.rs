@@ -206,9 +206,10 @@ impl FenceInfo {
                 .filter(|&at| line.get(..at).is_some_and(|p| !p.contains("%%")))
                 .and_then(|at| crate::attr::parse_glued(line, at))
             {
-                block.merge(parsed);
+                block.append(parsed);
             }
         }
+        block.attrs.fold_keys();
         block
             .attrs
             .get("header-rows")

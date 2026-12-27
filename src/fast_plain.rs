@@ -9,7 +9,7 @@
 use crate::inline::{Seg, line_segments};
 use crate::options::{HeadingIds, Profile, RenderOptions};
 use crate::resolve::slug;
-use crate::tables::TASK_STATES;
+use crate::tables::{BLOCK_DEPTH, TASK_STATES};
 
 #[derive(Clone, Copy)]
 struct Task {
@@ -85,7 +85,12 @@ fn classify<'a>(line: &'a str, segs: &mut Vec<Seg>) -> Option<Line<'a>> {
     if indent % 2 == 0
         && let Some(rest) = line.get(indent..).and_then(|l| l.strip_prefix("- "))
     {
-        return item_line(indent / 2, rest, segs);
+        let level = indent / 2;
+        // C2-B-190: a list and its item count two, and a marker past the cap is text.
+        if 2 * (level + 1) > BLOCK_DEPTH {
+            return None;
+        }
+        return item_line(level, rest, segs);
     }
     Some(Line::Text(line, plain(line, true, segs)?))
 }
@@ -553,6 +558,25 @@ mod tests {
             }
         }
         assert!(streamed > 100, "{streamed} of {total}");
+    }
+
+    /// C2-B-190: a list and its item count two of 200, so the marker of a 101st list is text.
+    #[test]
+    fn a_list_past_the_depth_cap_falls_back() {
+        let opts = RenderOptions::default();
+        let nested = |levels: usize| {
+            (0..levels).fold(String::new(), |mut s, i| {
+                let _ = writeln!(s, "{}- x", "  ".repeat(i));
+                s
+            })
+        };
+        let full = nested(100);
+        assert_eq!(render(&full, &opts), Some(generic(&full, &opts)));
+        let over = nested(101);
+        assert!(render(&over, &opts).is_none());
+        let html = crate::render(&over, &opts);
+        assert_eq!(html.matches("<ul>").count(), 100);
+        assert!(html.contains("<li>x\n- x</li>"), "{html}");
     }
 
     #[test]

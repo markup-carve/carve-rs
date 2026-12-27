@@ -409,43 +409,75 @@ impl<'a> Builder<'_, 'a> {
         if pieces.len() <= 1 {
             return self.inline(ContentKind::Cell, pieces);
         }
-        let mut out = Vec::new();
+        let mut out = CellNodes::new(self.arena);
         for piece in pieces {
             let nodes = self.inline(ContentKind::Cell, std::slice::from_ref(piece));
             if nodes.is_empty() {
                 continue;
             }
             // No space stands behind a fragment that ends in a hard break.
-            if !matches!(out.last(), None | Some(Node::HardBreak(_))) {
-                append_text(&mut out, self.arena, " ");
+            if !matches!(out.nodes.last(), None | Some(Node::HardBreak(_))) {
+                out.text(" ");
             }
             for node in nodes {
                 let node =
                     std::mem::replace(node, Node::Text(self.arena.alloc(ast::Text::default())));
-                if let Node::Text(t) = &node {
-                    if matches!(out.last(), Some(Node::Text(_))) {
-                        append_text(&mut out, self.arena, t.value);
-                    } else {
-                        out.push(node);
+                match &node {
+                    Node::Text(t) if matches!(out.nodes.last(), Some(Node::Text(_))) => {
+                        out.text(t.value);
                     }
-                } else {
-                    out.push(node);
+                    _ => out.push(node),
                 }
             }
         }
-        self.arena.nodes(&mut out)
+        out.flush();
+        self.arena.nodes(&mut out.nodes)
     }
 }
 
-fn append_text<'a>(out: &mut Vec<Node<'a>>, arena: &'a Arena, value: &str) {
-    if let Some(Node::Text(t)) = out.last_mut() {
-        t.value = arena.str(&format!("{}{value}", t.value));
-        t.pos = None;
-    } else {
-        out.push(Node::Text(arena.alloc(ast::Text {
-            value: arena.str(value),
-            ..Default::default()
-        })));
+/// The nodes of a cell joined from fragments. Joined text grows in one buffer and goes to the arena
+/// once: the arena frees nothing, so a copy per fragment would keep every length.
+struct CellNodes<'a> {
+    arena: &'a Arena,
+    nodes: Vec<Node<'a>>,
+    /// The value of the last node, a text, once something joined it.
+    joined: Option<String>,
+}
+
+impl<'a> CellNodes<'a> {
+    const fn new(arena: &'a Arena) -> Self {
+        Self {
+            arena,
+            nodes: Vec::new(),
+            joined: None,
+        }
+    }
+
+    fn push(&mut self, node: Node<'a>) {
+        self.flush();
+        self.nodes.push(node);
+    }
+
+    fn text(&mut self, value: &str) {
+        if let Some(Node::Text(t)) = self.nodes.last() {
+            self.joined
+                .get_or_insert_with(|| t.value.to_owned())
+                .push_str(value);
+        } else {
+            self.push(Node::Text(self.arena.alloc(ast::Text {
+                value: self.arena.str(value),
+                ..Default::default()
+            })));
+        }
+    }
+
+    fn flush(&mut self) {
+        if let Some(value) = self.joined.take()
+            && let Some(Node::Text(t)) = self.nodes.last_mut()
+        {
+            t.value = self.arena.str(&value);
+            t.pos = None;
+        }
     }
 }
 

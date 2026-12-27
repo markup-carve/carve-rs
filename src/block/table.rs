@@ -358,12 +358,10 @@ fn marked_cell_brace(
 /// `frags` are the fragment areas.
 pub fn join_continuation(row: &mut Row, text: &str, frags: &[(usize, usize)]) {
     row.joined = true;
+    // C2-B-176: a formed cell takes the value of the cells before it, so one scan answers for the row.
+    let mut formed_header = None;
     for (col, &(s, e)) in frags.iter().enumerate() {
         let (a, z) = trim(text, s, e);
-        let header = row
-            .cells
-            .iter()
-            .all(|cell| cell.header || cell.span == Some('<'));
         match row.cells.get_mut(col) {
             // C2-B-184: an empty fragment adds nothing to a cell.
             Some(_) if a >= z => {}
@@ -384,19 +382,26 @@ pub fn join_continuation(row: &mut Row, text: &str, frags: &[(usize, usize)]) {
                 }
             }
             // C2-B-176: a fragment past the last column forms a cell, even an empty one.
-            None => row.cells.push(Cell {
-                start: s,
-                end: e,
-                header,
-                joined: true,
-                formed: true,
-                pieces: Pieces::One(Some(Piece {
-                    start: a,
-                    end: z.max(a),
-                    join: Join::Line,
-                })),
-                ..Cell::default()
-            }),
+            None => {
+                let header = *formed_header.get_or_insert_with(|| {
+                    row.cells
+                        .iter()
+                        .all(|cell| cell.header || cell.span == Some('<'))
+                });
+                row.cells.push(Cell {
+                    start: s,
+                    end: e,
+                    header,
+                    joined: true,
+                    formed: true,
+                    pieces: Pieces::One(Some(Piece {
+                        start: a,
+                        end: z.max(a),
+                        join: Join::Line,
+                    })),
+                    ..Cell::default()
+                });
+            }
         }
     }
 }

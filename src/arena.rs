@@ -229,3 +229,50 @@ impl Arena {
             .alloc_slice_fill_iter(v.iter().map(|(k, x)| (self.str(k), self.str(x))))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// C2-A-035: one fold per run gives what a fold per block gives, on each kind of host.
+    #[test]
+    fn a_run_of_attribute_blocks_keeps_the_last_value_at_the_first_place() {
+        let run = "{b=1 #x .c}{a=2}{B=3 .d}{a=4 #y}";
+        let attrs = "id=\"y\" class=\"c d\" b=\"3\" a=\"4\"";
+        let html = |s: &str| crate::render(s, &crate::RenderOptions::default());
+        assert_eq!(
+            html(&format!("*x*{run}")),
+            format!("<p><strong {attrs}>x</strong></p>")
+        );
+        assert_eq!(
+            html(&format!("`x`{run}")),
+            format!("<p><code {attrs}>x</code></p>")
+        );
+        assert_eq!(
+            html(&format!("[x]{run}")),
+            format!("<p><span {attrs}>x</span></p>")
+        );
+        let lines = run.replace("}{", "}\n{");
+        assert_eq!(html(&format!("{lines}\nx")), format!("<p {attrs}>x</p>"));
+        assert_eq!(
+            html("[x]{Abbr=1}{abbr=2}{Abbr=3}"),
+            html("[x]{Abbr=1 abbr=2 Abbr=3}")
+        );
+    }
+
+    /// The arena frees nothing: a value copied into it once per part of a run keeps every length.
+    #[test]
+    fn a_run_of_parts_takes_linear_memory() {
+        for (name, input) in [
+            (
+                "continuation rows",
+                format!("| a |\n{}", "+ continuation |\n".repeat(3000)),
+            ),
+            ("blocks on a leaf", format!("`x`{}", "{.a}".repeat(6000))),
+            ("blocks on a pair", format!("*x*{}", "{.a}".repeat(6000))),
+        ] {
+            let arena = crate::Arena::for_input(&input);
+            assert!(crate::parse_in(&input, &arena).is_ok());
+            let used = arena.allocated_bytes();
+            assert!(used < 64 * input.len(), "{name}: {used} bytes");
+        }
+    }
+}
