@@ -9,6 +9,8 @@ struct Args {
     version: bool,
     /// The result for `--output`, held until the run is over. `None` until a file gives one.
     product: std::cell::RefCell<Option<String>>,
+    /// How many results `product` took, empty ones included.
+    product_parts: std::cell::Cell<usize>,
 }
 
 fn fail(category: &str, message: impl std::fmt::Display) -> i32 {
@@ -437,6 +439,7 @@ fn strict_text<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str, i32> {
 fn product(args: &Args, text: &str) -> Result<(), i32> {
     if args.values.contains_key("output") {
         args.product.borrow_mut().get_or_insert_default().push_str(text);
+        args.product_parts.set(args.product_parts.get() + 1);
         Ok(())
     } else {
         output(text)

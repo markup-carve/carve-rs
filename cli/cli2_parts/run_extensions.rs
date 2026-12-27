@@ -276,11 +276,8 @@ fn platform_names(v: &Value) -> Result<Vec<api::Platform>, i32> {
 }
 
 fn same_output_file(input: &str, output: &str) -> bool {
-    if absolute(input) == absolute(output) {
-        return true;
-    }
     let (Ok(input_meta), Ok(output_meta)) = (std::fs::metadata(input), std::fs::metadata(output)) else {
-        return false;
+        return absolute(input) == absolute(output);
     };
     #[cfg(unix)]
     {
@@ -293,7 +290,8 @@ fn same_output_file(input: &str, output: &str) -> bool {
         std::fs::canonicalize(input)
             .ok()
             .zip(std::fs::canonicalize(output).ok())
-            .is_some_and(|(a, b)| a == b)
+            // WASI resolves no path.
+            .map_or_else(|| absolute(input) == absolute(output), |(a, b)| a == b)
     }
 }
 

@@ -578,6 +578,10 @@ pub fn run(arguments: &[String]) -> i32 {
     let product = args.product.take().or_else(|| (ran == Ok(0)).then(String::new));
     // In place: a renamed new file would lose links, the owner and the access list.
     if let Some((path, text)) = str_value(&args, "output").zip(product)
+        // C2-T-053: an input that the run has no result for stays.
+        && !args.files.iter().enumerate().any(|(at, input)| {
+            input != "-" && !reports.results.get(at).is_some_and(|had| *had) && same_output_file(input, path)
+        })
         && let Err(e) = std::fs::write(path, text)
     {
         return fail("output-unwritable", format!("{path}: {e}"));
@@ -619,15 +623,16 @@ fn run_files(
 ) -> Result<i32, i32> {
     let mut status = 0;
     for (path, staged) in args.files.iter().zip(staged) {
-        let Some(bytes) = read_run_input(args, path, staged)? else {
-            status = status.max(2);
-            continue;
+        let before = args.product_parts.get();
+        let code = match read_run_input(args, path, staged)? {
+            Some(bytes) => match one(args, standard, path, &bytes, reports) {
+                Ok(code) | Err(code @ 1) => code,
+                Err(code) => return Err(code),
+            },
+            None => 2,
         };
-        match one(args, standard, path, &bytes, reports) {
-            Ok(code) => status = status.max(code),
-            Err(1) => status = status.max(1),
-            Err(code) => return Err(code),
-        }
+        status = status.max(code);
+        reports.results.push(args.product_parts.get() > before);
     }
     Ok(status)
 }
