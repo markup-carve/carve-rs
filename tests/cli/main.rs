@@ -43,3 +43,4 @@ mod render_view_7414;
 mod semantic_name_fixes_7781;
 mod semantic_name_includes_7781;
 mod strict_render_losses_8386;
+mod url_policy_two_lists_6382;
