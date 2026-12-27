@@ -25,6 +25,10 @@ pub(crate) struct Hooked<'n, 'a> {
 pub(crate) trait ExtensionHook {
     /// Whether the host has a renderer for the node, so the core writes its fallback only when that fails.
     fn takes(&self, node: &Node<'_>) -> bool;
+    /// Whether the standard tabs renderer takes the node.
+    fn writes_tabs(&self, _node: &Node<'_>) -> bool {
+        false
+    }
 
     /// The checked output of a node that stands in no tree of the render;
     /// `None` when no renderer of the selected channel takes it, `Some(Err)`

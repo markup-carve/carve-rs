@@ -1,7 +1,7 @@
 //! Structured output of the standard tabs renderer.
 
 use crate::api::extension::places::{Places, slot};
-use crate::api::{Attribute, Element, Error, Output, RenderContext};
+use crate::api::{Attribute, AttributeValue, Element, Error, Output, RenderContext};
 use crate::ast::{Node, owned};
 use crate::html::NodeOrigin;
 use crate::options::Mode;
@@ -45,7 +45,67 @@ fn wrapper(node: &owned::Node, cx: &RenderContext<'_>, aria: bool) -> Vec<Attrib
     attrs
 }
 
-/// The language and the direction of a tab, for each element that writes a part of it (C2-X-044).
+fn has(attrs: &[Attribute], name: &str) -> bool {
+    attrs.iter().any(|a| a.name.eq_ignore_ascii_case(name))
+}
+
+/// The authored attributes of a tab on its panel, with the generated class first and without
+/// `selected`, which only chooses the tab (C2-X-056).
+fn panel(tab: &Node<'_>, name: &str) -> Vec<Attribute> {
+    let mut attrs = RenderContext::authored_attributes(tab);
+    attrs.retain(|a| !a.name.eq_ignore_ascii_case("selected"));
+    let mut classes = vec![name];
+    let own = tab.attrs().map(|a| a.owned().classes).unwrap_or_default();
+    for class in own.iter().map(String::as_str) {
+        if !crate::html::url::value_fails(class) && !classes.contains(&class) {
+            classes.push(class);
+        }
+    }
+    let class = Attribute::new("class", classes.join(" "));
+    attrs.retain(|a| a.name != "class");
+    let at = usize::from(attrs.first().is_some_and(|a| a.name == "id"));
+    attrs.insert(at, class);
+    attrs
+}
+
+/// C2-X-047: the generated role and name that no authored attribute replaces.
+fn unauthored(attrs: &[Attribute], role: &str, key: &str, name: &str) -> [Option<Attribute>; 2] {
+    let named = has(attrs, "aria-label") || has(attrs, "aria-labelledby");
+    [
+        (!has(attrs, "role")).then(|| Attribute::new("role", role)),
+        (!named).then(|| Attribute::new(key, name)),
+    ]
+}
+
+/// The id of the ARIA panel of a button: the authored one that `aria-controls` can name, else the
+/// generated one.
+fn panel_id(tab: &Node<'_>, button: &str) -> String {
+    match tab.attrs().and_then(|a| a.owned().id) {
+        Some(id) if !id.is_empty() && !id.contains(['\t', '\n', '\x0c', '\r', ' ']) => id,
+        _ => format!("{button}-panel"),
+    }
+}
+
+/// The attributes of an ARIA panel: the generated ones keep their order.
+fn aria_panel(tab: &Node<'_>, button: &str, hidden: bool) -> Vec<Attribute> {
+    let mut rest = panel(tab, "tab-panel");
+    rest.retain(|a| a.name != "id");
+    let [role, name] = unauthored(&rest, "tabpanel", "aria-labelledby", button);
+    let mut attrs = vec![rest.remove(0)];
+    attrs.extend(role);
+    attrs.push(Attribute::new("id", panel_id(tab, button)));
+    attrs.extend(name);
+    if hidden && !has(&rest, "hidden") {
+        rest.push(Attribute {
+            name: "hidden".to_string(),
+            value: AttributeValue::Present,
+        });
+    }
+    attrs.extend(rest);
+    attrs
+}
+
+/// The language and the direction of a tab, for its label (C2-X-044).
 fn locale(tab: &Node<'_>) -> Vec<Attribute> {
     let lang = match tab {
         Node::BlockExtension(ext) => ext.lang,
@@ -63,8 +123,12 @@ fn locale(tab: &Node<'_>) -> Vec<Attribute> {
 fn selected(tabs: &[Node<'_>]) -> usize {
     tabs.iter()
         .position(|tab| {
-            tab.attrs()
-                .is_some_and(|attrs| attrs.key_values.iter().any(|(key, _)| *key == "selected"))
+            tab.attrs().is_some_and(|attrs| {
+                attrs
+                    .key_values
+                    .iter()
+                    .any(|(key, _)| key.eq_ignore_ascii_case("selected"))
+            })
         })
         .unwrap_or(0)
 }
@@ -107,8 +171,7 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                 let title = self.title(tab, at);
                 Some(
                     Element::new("section")
-                        .with_attribute("class", "tabs-panel")
-                        .with_attributes(locale(tab))
+                        .with_attributes(panel(tab, "tabs-panel"))
                         .with_child(
                             Element::new("h3")
                                 .with_attribute("class", "tabs-label")
@@ -156,12 +219,12 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                     return None;
                 }
                 let label = self.label(tab, at);
+                let mut attrs = panel(tab, "tab-panel");
+                let generated = unauthored(&attrs, "group", "aria-label", &label);
+                attrs.extend(generated.into_iter().flatten());
                 Some(
                     Element::new("div")
-                        .with_attribute("class", "tab-panel")
-                        .with_attributes(locale(tab))
-                        .with_attribute("role", "group")
-                        .with_attribute("aria-label", label)
+                        .with_attributes(attrs)
                         .with_child(self.body(tab))
                         .into(),
                 )
@@ -183,7 +246,7 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                     .with_attribute("role", "tab")
                     .with_attribute("id", &id)
                     .with_attribute("aria-selected", (at == selected).to_string())
-                    .with_attribute("aria-controls", format!("{id}-panel"))
+                    .with_attribute("aria-controls", panel_id(tab, &id))
                     .with_attributes(locale(tab));
                 if at != selected {
                     button = button.with_attribute("tabindex", "-1");
@@ -201,15 +264,8 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                     return None;
                 }
                 let id = format!("{group}-{at}");
-                let mut panel = Element::new("div")
-                    .with_attribute("class", "tab-panel")
-                    .with_attribute("role", "tabpanel")
-                    .with_attribute("id", format!("{id}-panel"))
-                    .with_attribute("aria-labelledby", id)
-                    .with_attributes(locale(tab));
-                if at != selected {
-                    panel = panel.with_flag("hidden");
-                }
+                let panel =
+                    Element::new("div").with_attributes(aria_panel(tab, &id, at != selected));
                 Some(panel.with_child(self.body(tab)).into())
             })
             .collect()

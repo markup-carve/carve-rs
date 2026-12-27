@@ -18,6 +18,11 @@ impl crate::html::ExtensionHook for Host<'_> {
         }
     }
 
+    fn writes_tabs(&self, node: &Node<'_>) -> bool {
+        matches!(node, Node::BlockExtension(e)
+            if matches!(self.selected(e.name, Some(e.version)), Some(Selected::Tabs)))
+    }
+
     fn enclosing(&self) -> Enclosing {
         self.enclosing.borrow().clone()
     }

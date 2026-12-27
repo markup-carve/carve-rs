@@ -49,6 +49,168 @@ fn a_tab_keeps_its_language() {
     );
 }
 
+/// The source, the mode and the HTML of tabs that carry attributes (C2-X-047, C2-X-048, carve#8878).
+const TABS_WITH_ATTRIBUTES: &[(&str, &str, &str)] = &[
+    (
+        r#":::: tabs
+{#one .wide data-k=v}
+::: tab "One"
+F
+:::
+
+{selected .n}
+::: tab "Two"
+S
+:::
+::::
+
+[Go](#one)
+"#,
+        "css",
+        r##"<div class="tabs" role="group" aria-label="Tabs"><input type="radio" name="tabs-1" id="tabs-1-0"><label for="tabs-1-0">One</label><input type="radio" name="tabs-1" id="tabs-1-1" checked><label for="tabs-1-1">Two</label><div id="one" class="tab-panel wide" data-k="v" role="group" aria-label="One"><p>F</p></div><div class="tab-panel n" role="group" aria-label="Two"><p>S</p></div></div>
+<p><a href="#one">Go</a></p>"##,
+    ),
+    (
+        r#":::: tabs
+{role=region aria-label=Mine}
+::: tab "One"
+F
+:::
+
+{aria-labelledby=h}
+::: tab "Two"
+S
+:::
+::::
+"#,
+        "css",
+        r#"<div class="tabs" role="group" aria-label="Tabs"><input type="radio" name="tabs-1" id="tabs-1-0" checked><label for="tabs-1-0">One</label><input type="radio" name="tabs-1" id="tabs-1-1"><label for="tabs-1-1">Two</label><div class="tab-panel" role="region" aria-label="Mine"><p>F</p></div><div class="tab-panel" aria-labelledby="h" role="group"><p>S</p></div></div>"#,
+    ),
+    (
+        r#":::: tabs
+{#one .wide data-k=v}
+::: tab "One"
+F
+:::
+
+{selected .n}
+::: tab "Two"
+S
+:::
+::::
+"#,
+        "static",
+        r#"<div class="tabs" role="group" aria-label="Tabs"><section id="one" class="tabs-panel wide" data-k="v"><h3 class="tabs-label">One</h3><p>F</p></section><section class="tabs-panel n"><h3 class="tabs-label">Two</h3><p>S</p></section></div>"#,
+    ),
+    (
+        r#":::: tabs
+{#one .wide data-k=v}
+::: tab "One"
+F
+:::
+
+{:fr}
+{#two hidden=x}
+::: tab "Two"
+S
+:::
+::::
+"#,
+        "aria",
+        r#"<div class="tabs" role="tablist" aria-label="Tabs"><button type="button" role="tab" id="tabs-1-0" aria-selected="true" aria-controls="one">One</button><button type="button" role="tab" id="tabs-1-1" aria-selected="false" aria-controls="two" lang="fr" tabindex="-1">Two</button><div class="tab-panel wide" role="tabpanel" id="one" aria-labelledby="tabs-1-0" data-k="v"><p>F</p></div><div class="tab-panel" role="tabpanel" id="two" aria-labelledby="tabs-1-1" lang="fr" hidden="x"><p>S</p></div></div>"#,
+    ),
+    (
+        r#":::: tabs
+{#one}
+::: tab "One"
+F
+:::
+::::
+
+{#tabs-1-0-panel}
+x
+"#,
+        "aria",
+        r#"<div class="tabs" role="tablist" aria-label="Tabs"><button type="button" role="tab" id="tabs-2-0" aria-selected="true" aria-controls="one">One</button><div class="tab-panel" role="tabpanel" id="one" aria-labelledby="tabs-2-0"><p>F</p></div></div>
+<p id="tabs-1-0-panel">x</p>"#,
+    ),
+    (
+        r#":::: tabs
+{onclick=x href="javascript:x" .tab-panel}
+::: tab "One"
+F
+:::
+::::
+"#,
+        "css",
+        r#"<div class="tabs" role="group" aria-label="Tabs"><input type="radio" name="tabs-1" id="tabs-1-0" checked><label for="tabs-1-0">One</label><div class="tab-panel" href="" role="group" aria-label="One"><p>F</p></div></div>"#,
+    ),
+    (
+        r#":::: tabs
+{role=region aria-label=Mine}
+::: tab "One"
+F
+:::
+
+{aria-labelledby=h}
+::: tab "Two"
+S
+:::
+::::
+"#,
+        "aria",
+        r#"<div class="tabs" role="tablist" aria-label="Tabs"><button type="button" role="tab" id="tabs-1-0" aria-selected="true" aria-controls="tabs-1-0-panel">One</button><button type="button" role="tab" id="tabs-1-1" aria-selected="false" aria-controls="tabs-1-1-panel" tabindex="-1">Two</button><div class="tab-panel" id="tabs-1-0-panel" role="region" aria-label="Mine"><p>F</p></div><div class="tab-panel" role="tabpanel" id="tabs-1-1-panel" aria-labelledby="h" hidden><p>S</p></div></div>"#,
+    ),
+    (
+        r#":::: tabs
+{id="one two"}
+::: tab "One"
+F
+:::
+::::
+"#,
+        "aria",
+        r#"<div class="tabs" role="tablist" aria-label="Tabs"><button type="button" role="tab" id="tabs-1-0" aria-selected="true" aria-controls="tabs-1-0-panel">One</button><div class="tab-panel" role="tabpanel" id="tabs-1-0-panel" aria-labelledby="tabs-1-0"><p>F</p></div></div>"#,
+    ),
+    (
+        r#":::: tabs
+::: tab "One"
+F
+:::
+
+{Selected=x}
+::: tab "Data: Two"
+S
+:::
+::::
+"#,
+        "css",
+        r#"<div class="tabs" role="group" aria-label="Tabs"><input type="radio" name="tabs-1" id="tabs-1-0"><label for="tabs-1-0">One</label><input type="radio" name="tabs-1" id="tabs-1-1" checked><label for="tabs-1-1">Data: Two</label><div class="tab-panel" role="group" aria-label="One"><p>F</p></div><div class="tab-panel" role="group" aria-label="Data: Two"><p>S</p></div></div>"#,
+    ),
+];
+
+#[test]
+fn a_panel_takes_the_attributes_of_its_tab() {
+    let tabs = ["carve.tabs"];
+    for (source, mode, html) in TABS_WITH_ATTRIBUTES {
+        let more = match *mode {
+            "aria" => json!({"renderers": {"carve.tabs": {"standard": {"mode": "aria"}}}}),
+            "static" => json!({"mode": "static"}),
+            _ => json!({}),
+        };
+        let (out, _) = render(&json!(source), &tabs, &tabs, &more);
+        assert_eq!(out, *html, "{source}");
+    }
+    let source =
+        ":::: tabs\n{data-marker=x href=\"javascript:x\"}\n::: tab \"One\"\nF\n:::\n::::\n";
+    let (_, codes) = render(&json!(source), &tabs, &tabs, &json!({}));
+    // C2-H-205: the entry of the tab set stands before the one of its tab.
+    assert_eq!(
+        codes,
+        json!(["destination-denied", "carrier-attribute-dropped"])
+    );
+}
+
 /// carve-rs#6215 (C2-X-022, C2-X-035, C2-H-116).
 #[test]
 fn a_placement_fallback_holds_core_content() {

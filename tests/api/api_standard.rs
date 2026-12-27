@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 /// Cases held, each with its cause; a held case must keep failing and be a case of the runner.
 #[rustfmt::skip]
 const HELD: &[&str] = &[
+    // carve#8878: a panel takes the attributes of its tab, stated after the pinned spec.
+    "CC-1233",
 ];
 
 fn call(request: &Value) -> Value {
@@ -208,7 +210,7 @@ fn c2_x_056_selected_tab_and_static_sections() {
             ":::: tabs\n::: tab \"A\"\na\n:::\n\n{k=v}\n::: tab \"B\"\nb\n:::\n::::\n",
             None,
             true,
-            "<div class=\"tabs\" role=\"group\" aria-label=\"Tabs\"><input type=\"radio\" name=\"tabs-1\" id=\"tabs-1-0\" checked><label for=\"tabs-1-0\">A</label><input type=\"radio\" name=\"tabs-1\" id=\"tabs-1-1\"><label for=\"tabs-1-1\">B</label><div class=\"tab-panel\" role=\"group\" aria-label=\"A\"><p>a</p></div><div class=\"tab-panel\" role=\"group\" aria-label=\"B\"><p>b</p></div></div>",
+            "<div class=\"tabs\" role=\"group\" aria-label=\"Tabs\"><input type=\"radio\" name=\"tabs-1\" id=\"tabs-1-0\" checked><label for=\"tabs-1-0\">A</label><input type=\"radio\" name=\"tabs-1\" id=\"tabs-1-1\"><label for=\"tabs-1-1\">B</label><div class=\"tab-panel\" role=\"group\" aria-label=\"A\"><p>a</p></div><div class=\"tab-panel\" k=\"v\" role=\"group\" aria-label=\"B\"><p>b</p></div></div>",
         ),
         tabs(
             two,
