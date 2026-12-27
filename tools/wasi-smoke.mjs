@@ -117,6 +117,11 @@ if (reread.response.ok?.tree.type !== "document") {
   failed++;
   console.error("FAIL decodeTree of a full table cell", JSON.stringify(reread.response).slice(0, 300));
 }
+const formatted = await call({ call: "format", source: `${quotes}|= h |\n${quotes}| ${cell} |\n` });
+if (!formatted.response.ok?.source.includes(cell.replace('"v"', "v"))) {
+  failed++;
+  console.error("FAIL format of a full table cell", JSON.stringify(formatted.response).slice(0, 300));
+}
 const rendered = await call({ call: "render", tree: JSON.parse(document(full)) });
 if (!rendered.response.ok?.html.includes("<em>x</em>")) {
   failed++;
