@@ -57,10 +57,12 @@ fn text_lines(source: &str, is_in_item: bool) -> Vec<String> {
         if at > 0 {
             place.escape_block_opener(&mut line);
         }
-        place = match is_blank_line(&line) {
-            true => Place::Start,
-            false if is_in_item => Place::ItemParagraph,
-            false => Place::Paragraph,
+        place = if is_blank_line(&line) {
+            Place::Start
+        } else if is_in_item {
+            Place::ItemParagraph
+        } else {
+            Place::Paragraph
         };
         lines.push(line);
     }

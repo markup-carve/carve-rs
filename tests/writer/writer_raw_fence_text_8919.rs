@@ -314,7 +314,7 @@ fn a_link_in_its_value_is_text_beside_an_equal_link() -> Result<(), Error> {
             format!("\\```=1\n\\[Download]\\[{label}]\n\\```\n\n[{value}][{key}]\n\n[{key}]: x\n");
         if label != key {
             blocks.push(definition(label, "y"));
-            lines += &format!("\n[{label}]: y\n");
+            lines = format!("{lines}\n[{label}]: y\n");
         }
         check(&blocks, &lines, &lost)?;
     }
