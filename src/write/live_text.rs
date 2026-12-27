@@ -19,10 +19,13 @@ mod losses;
 mod order;
 #[path = "live_text_places.rs"]
 mod places;
+#[path = "live_text_taken.rs"]
+mod taken;
 use letters::{Letters, Reads, add_runs};
 use losses::{Host, Losses, is_flattened};
 use order::{Order, OrderPair};
 use places::{Finder, LinkMark};
+use taken::TakenLines;
 
 const DIV_FENCE: &str = ":::";
 const CODE_FENCE: &str = "```";
@@ -254,6 +257,7 @@ impl Constructs {
         let mut above: Vec<Option<usize>> = Vec::new();
         let (mut letters, mut starts) = (Letters::default(), Vec::new());
         let mut runs: Vec<String> = Vec::new();
+        let mut taken_lines = TakenLines::default();
         let mut pending = vec![Place::root(root)];
         while let Some(place) = pending.pop() {
             let node = place.node;
@@ -272,7 +276,8 @@ impl Constructs {
             let start = letters.order.len();
             starts.resize(constructs.found.len(), start);
             let own = (from..constructs.found.len(), constructs.found.as_slice());
-            letters.enter(node, (index, place.slot), (place.reads, &runs), own);
+            let taken = taken_lines.read(&place, losses);
+            letters.enter(node, (index, place.slot), (place.reads, &runs), own, taken);
             let first = pending.len();
             let is_reported = place.is_reported || losses.has(node);
             let is_inline = place.host != Host::Block;

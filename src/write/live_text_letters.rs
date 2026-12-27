@@ -3,10 +3,11 @@
 use super::losses::{Losses, shows_nothing};
 use super::order::Order;
 use super::places::{SpelledKeys, spelled_keys};
+use super::taken::{Taken, takes_text};
 use super::{CONTEXT, Construct, Part, spelling_of};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
-use crate::write::inline::{is_inline_node, is_line_comment};
+use crate::write::inline::is_inline_node;
 use crate::write::node::{kind, s, ty};
 use std::ops::Range;
 use std::rc::Rc;
@@ -20,8 +21,6 @@ pub(super) enum Reads {
     Run(usize),
     /// An empty code or math span that no other one joins: what stands behind it is text.
     Blank,
-    /// A comment that the write leaves out.
-    Lost,
 }
 
 /// A node on the way to the last one.
@@ -36,6 +35,8 @@ struct Open {
     is_inline: bool,
     /// Whether an attribute behind the node reads as text.
     is_blank: bool,
+    /// Whether a line comment takes the node.
+    is_taken: bool,
     /// The constructs of the node.
     found: Range<usize>,
 }
@@ -56,9 +57,10 @@ pub(super) struct Letters {
     spelled: Vec<Vec<String>>,
 }
 
-/// What `node` holds by itself. A line comment takes the text behind it into its value, so its value counts too.
+/// What `node` shows by itself.
 fn shown_of(node: V<'_>) -> &str {
     let shown = match ty(node) {
+        "comment" => None,
         "citation_group" => s(node, "raw"),
         "image" => s(node, "alt"),
         "mention" => s(node, "target"),
@@ -69,19 +71,22 @@ fn shown_of(node: V<'_>) -> &str {
 }
 
 impl Letters {
-    /// Enters `node`, whose constructs are `found`. It can start one of the `runs` of texts.
+    /// Enters `node`, whose constructs are `found`. It can start one of the `runs` of texts. What a line comment takes
+    /// of it has no letters.
     pub(super) fn enter(
         &mut self,
         node: V<'_>,
         (place, slot): (usize, Option<usize>),
         (reads, runs): (Reads, &[String]),
         (found, constructs): (Range<usize>, &[Construct]),
+        taken: Taken,
     ) {
         if let Some(slot) = slot {
             self.order.enter_slot(slot);
         }
         let is_inline = is_inline_node(kind(node));
-        if !is_inline {
+        let is_taken = taken == Taken::All;
+        if !is_inline && !is_taken {
             self.mark(constructs.get(found.clone()).unwrap_or_default(), false);
         }
         self.open.push(Open {
@@ -90,19 +95,26 @@ impl Letters {
             before: self.trail(),
             is_inline,
             is_blank: matches!(reads, Reads::Blank),
+            is_taken,
             found,
         });
-        let shown = if matches!(reads, Reads::Lost) {
-            ""
-        } else {
-            shown_of(node)
-        };
+        let mut shown = shown_of(node);
+        if is_taken && ty(node) != "text" {
+            return;
+        }
         match ty(node) {
             "text" => {
                 if let Reads::Run(run) = reads {
                     self.read(runs.get(run).map(String::as_str).unwrap_or_default());
                 }
-                self.add(shown, None);
+                let (skipped, rest) = match taken {
+                    Taken::Nothing => ("", shown),
+                    Taken::Start(end) => shown.split_at(end),
+                    Taken::All => (shown, ""),
+                };
+                self.skip(skipped);
+                self.add(rest, None);
+                shown = rest;
             }
             // The writer copies the source of a citation, so what it spells is no text.
             "citation_group" => {
@@ -126,7 +138,7 @@ impl Letters {
             for construct in &mut *found {
                 construct.trail = Rc::clone(&trail);
             }
-            if node.is_inline {
+            if node.is_inline && !node.is_taken {
                 self.mark(found, node.is_blank);
             }
             if let Some(slot) = node.slot {
@@ -195,6 +207,16 @@ impl Letters {
         self.spelled.reverse();
     }
 
+    /// Passes `value`, the next part of the run, with what it spells.
+    fn skip(&mut self, value: &str) {
+        let end = self.added + value.len();
+        let part = self.run.as_deref().and_then(|run| run.get(self.added..end));
+        let count = part.unwrap_or_default().matches(SPELLED).count();
+        self.spelled
+            .truncate(self.spelled.len().saturating_sub(count));
+        self.added = end;
+    }
+
     /// Adds `value`, the next part of the run. What it spells belongs to `owner`, or to the text.
     fn add(&mut self, value: &str, owner: Option<(usize, NodeKind)>) {
         let Some(run) = self.run.take() else {
@@ -242,7 +264,7 @@ const fn without_spelled(c: char) -> char {
 }
 
 /// Joins the texts of `nodes`, adds each run to `runs`, and tells how each node reads. What reads as nothing stands in a
-/// run too, but a line comment ends it.
+/// run too, unless it takes in a text.
 pub(super) fn add_runs(nodes: Arr<'_>, losses: &Losses, runs: &mut Vec<String>) -> Vec<Reads> {
     let mut is_open = false;
     let mut reads = Vec::new();
@@ -255,13 +277,9 @@ pub(super) fn add_runs(nodes: Arr<'_>, losses: &Losses, runs: &mut Vec<String>) 
         if is_text && let Some(run) = runs.last_mut() {
             run.push_str(s(node, "value").unwrap_or_default());
         }
-        let is_lost = ty(node) == "comment" && losses.has(node);
-        let is_joined = is_lost || (shows_nothing(node) && !is_line_comment(node));
-        is_open = is_text || (is_open && is_joined);
+        is_open = is_text || (is_open && shows_nothing(node) && !takes_text(node, losses));
         reads.push(if is_first {
             Reads::Run(runs.len() - 1)
-        } else if is_lost {
-            Reads::Lost
         } else if is_blank_span(nodes, at) {
             Reads::Blank
         } else {

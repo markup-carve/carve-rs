@@ -1,6 +1,6 @@
 //! C2-W-088, C2-W-117: a text that a line comment takes in is no text of the source, so no node in front of the comment
 //! takes a backslash for it (carve#8883).
-use crate::tree_losses::{FIELD, block, check, comment, row, soft, text};
+use crate::tree_losses::{FIELD, NODE, block, check, comment, row, soft, text};
 use carve::api::Error;
 use serde_json::{Value, json};
 
@@ -77,4 +77,47 @@ fn an_empty_text_keeps_the_comment_behind_it() -> Result<(), Error> {
         text("x"),
     ];
     written(&nodes, "[a](u) %% q[z](u)\nx\n", &[1, 2, 3])
+}
+
+#[test]
+fn a_text_below_a_taken_link_stays_a_text() -> Result<(), Error> {
+    let nodes = [text("A"), line(), link(&[text("a")]), text("\n[!](u)")];
+    let losses = [
+        (FIELD, "/0/1/value"),
+        (NODE, "/0/2"),
+        (FIELD, "/0/2/0/value"),
+        (FIELD, "/0/3/value"),
+    ];
+    let source = "A %% q[a](u)\n\\[!](u)\n";
+    check(&[paragraph(&nodes)], source, &losses)
+}
+
+#[test]
+fn a_comment_that_a_text_completes_takes_no_link() -> Result<(), Error> {
+    let nodes = [link(&[text("a")]), comment("line", "<u"), text("v>")];
+    written(&nodes, "[a](u) %% <uv>\n", &[1, 2])
+}
+
+#[test]
+fn a_comment_that_starts_the_paragraph_takes_the_text_too() -> Result<(), Error> {
+    let nodes = [line(), text("[z](u)"), soft(), link(&[text("!")])];
+    let losses = [(NODE, "/0/0"), (FIELD, "/0/1/value")];
+    check(&[paragraph(&nodes)], "%% q[z](u)\n[!](u)\n", &losses)
+}
+
+#[test]
+fn a_block_comment_in_a_paragraph_takes_a_text_like_a_line_comment() -> Result<(), Error> {
+    let nodes = [
+        link(&[text("a")]),
+        comment("block", "q"),
+        text("[z](u)"),
+        soft(),
+        text("x"),
+    ];
+    let losses = [
+        (FIELD, "/0/1/form"),
+        (FIELD, "/0/1/value"),
+        (FIELD, "/0/2/value"),
+    ];
+    check(&[paragraph(&nodes)], "[a](u) %% q\\[z](u)\nx\n", &losses)
 }
