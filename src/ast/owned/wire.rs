@@ -4,7 +4,7 @@
 //! nodes through [`Ser`] and [`De`].
 
 use super::{
-    Attrs, Children, ExtensionPayload, ExtensionSlot, ExtensionSlots, ExtensionSource, Marker, Node,
+    Attrs, Children, Document, ExtensionPayload, ExtensionSlot, ExtensionSlots, ExtensionSource, Marker, Node,
     Pos, Task,
 };
 use serde::ser::SerializeMap;
@@ -60,6 +60,106 @@ pub fn to_value<T: WireSer + ?Sized>(v: &T) -> Result<serde_json::Value, serde_j
 /// `serde_json::from_value` into an owned value.
 pub fn from_value<T: Wire>(v: serde_json::Value) -> Result<T, serde_json::Error> {
     serde_json::from_value::<De<T>>(v).map(|d| d.0)
+}
+
+/// The document of a tree in JSON form. Its nodes are read from a list of open nodes, so a level of the tree takes
+/// none of the stack, which the host sizes on WASM.
+pub(crate) fn document_from_value(mut v: serde_json::Value) -> Result<Document, serde_json::Error> {
+    let children = v.get_mut("children").map_or_else(Vec::new, take_items);
+    let mut document = from_value::<Document>(v)?;
+    if !children.is_empty() {
+        document.children = nodes_from(children)?;
+    }
+    Ok(document)
+}
+
+/// A node list of a node that is read apart from the other fields.
+enum Place {
+    Children,
+    Fallback,
+    Slot(String),
+}
+
+impl Place {
+    fn fill(&self, node: &mut Node, nodes: Children) {
+        let place = match (self, node) {
+            (Self::Children, node) => node.children_mut(),
+            (Self::Fallback, Node::BlockExtension(n)) => Some(&mut n.fallback),
+            (Self::Fallback, Node::InlineExtension(n)) => n.fallback.as_mut(),
+            (Self::Slot(name), Node::BlockExtension(n)) => {
+                n.slots.as_mut().and_then(|slots| slots.get_mut(name))
+            }
+            (Self::Slot(name), Node::InlineExtension(n)) => {
+                n.slots.as_mut().and_then(|slots| slots.get_mut(name))
+            }
+            _ => None,
+        };
+        if let Some(place) = place {
+            *place = nodes;
+        }
+    }
+}
+
+/// A list with the nodes read so far and the values still to read.
+struct Reading {
+    nodes: Children,
+    values: std::vec::IntoIter<serde_json::Value>,
+}
+
+impl Reading {
+    fn new(values: Vec<serde_json::Value>) -> Self {
+        Self {
+            nodes: Children::with_capacity(values.len()),
+            values: values.into_iter(),
+        }
+    }
+}
+
+fn nodes_from(values: Vec<serde_json::Value>) -> Result<Children, serde_json::Error> {
+    let mut list = Reading::new(values);
+    let mut open = Vec::new();
+    loop {
+        let (node, mut lists) = if let Some(mut value) = list.values.next() {
+            let lists = take_lists(&mut value);
+            (from_value::<Node>(value)?, lists)
+        } else if let Some((mut node, lists, place, outer)) = open.pop() {
+            Place::fill(&place, &mut node, std::mem::replace(&mut list, outer).nodes);
+            (node, lists)
+        } else {
+            return Ok(list.nodes);
+        };
+        if let Some((place, values)) = lists.pop() {
+            let outer = std::mem::replace(&mut list, Reading::new(values));
+            open.push((node, lists, place, outer));
+        } else {
+            list.nodes.push(node);
+        }
+    }
+}
+
+/// Takes the values out of an array and leaves it empty.
+fn take_items(v: &mut serde_json::Value) -> Vec<serde_json::Value> {
+    v.as_array_mut().map(std::mem::take).unwrap_or_default()
+}
+
+/// The node lists of a node with values, taken out of `v`, the last one first.
+fn take_lists(v: &mut serde_json::Value) -> Vec<(Place, Vec<serde_json::Value>)> {
+    let mut lists = Vec::new();
+    let Some(fields) = v.as_object_mut() else {
+        return lists;
+    };
+    if let Some(slots) = fields.get_mut("slots").and_then(|v| v.as_object_mut()) {
+        for (name, list) in slots.iter_mut().rev() {
+            lists.push((Place::Slot(name.clone()), take_items(list)));
+        }
+    }
+    for (key, place) in [("fallback", Place::Fallback), ("children", Place::Children)] {
+        if let Some(list) = fields.get_mut(key) {
+            lists.push((place, take_items(list)));
+        }
+    }
+    lists.retain(|(_, values)| !values.is_empty());
+    lists
 }
 
 impl<T: WireSer + ?Sized> WireSer for &T {

@@ -47,7 +47,7 @@ impl Kept {
         }
         // The JSON keeps file stamps for the claim pass; the owned tree keeps the
         // resolved structure for rendering.
-        let document = crate::ast::owned::from_value(v).ok()?;
+        let document = crate::ast::owned::document_from_value(v).ok()?;
         Some(Self {
             claims: Vec::new(),
             json: Some(json),

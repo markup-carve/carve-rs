@@ -1543,7 +1543,7 @@ pub(crate) fn tree_parts_with_sources_bytes(
     if let Some(m) = v.as_object_mut() {
         m.remove("type");
     }
-    let owned = crate::ast::owned::from_value(v).ok()?;
+    let owned = crate::ast::owned::document_from_value(v).ok()?;
     Some((Some(json), owned, sources))
 }
 

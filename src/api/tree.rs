@@ -370,7 +370,7 @@ impl Tree {
         if let Some(map) = value.as_object_mut() {
             map.remove("type");
         }
-        let document: Document = crate::ast::owned::from_value(value).map_err(|e| {
+        let document = crate::ast::owned::document_from_value(value).map_err(|e| {
             Error::Tree(crate::reader::TreeError::new(
                 "",
                 super::TreeErrorReason::InvalidValue,
