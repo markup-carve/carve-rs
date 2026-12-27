@@ -34,6 +34,7 @@ pub(crate) mod profile;
 mod row_results;
 mod terminal;
 mod text;
+mod text_lines;
 pub(crate) mod value;
 
 use crate::api::{Error, Tree, WriteOptions, WriteTargetOptions, Writer, WriterResult};

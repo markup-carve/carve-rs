@@ -7,6 +7,7 @@ mod export_derived_budget_5186;
 mod export_examples;
 mod export_list_table_caption_profiles_8850;
 mod export_list_table_identity_6300;
+mod export_lost_content_8889;
 mod export_markdown_8039;
 mod export_markdown_8057;
 mod export_markdown_8190;

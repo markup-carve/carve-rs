@@ -64,16 +64,16 @@ pub(super) fn list_block<'v>(m: &mut State<'_, 'v>, node: &'v Value, mark: &str)
         m.x.loss(node, "list-style-dropped", message);
     }
     let tight = sv(node, "spacing") == Some("tight") && !paragraphs_all_wrapped(node);
-    let mut counter = int(marker, "start").unwrap_or(1);
+    let start = int(marker, "start").unwrap_or(1);
     let mut out = String::new();
-    for (at, item) in children(node).iter().enumerate() {
+    for ((at, item), counter) in children(node).iter().enumerate().zip(start..) {
         if !tight && at > 0 {
             out.push('\n');
         }
         let mut prefix = if ordered {
-            let p = format!("{counter}{mark} ");
-            counter += 1;
-            p
+            // CommonMark reads at most nine digits in a marker, and takes the number of the first item alone.
+            let number = if counter > 999_999_999 { 1 } else { counter };
+            format!("{number}{mark} ")
         } else {
             format!("{mark} ")
         };
