@@ -64,6 +64,18 @@ pub struct Loss {
 }
 
 impl Loss {
+    /// The loss of the whole `node`.
+    pub fn of_node(node: V<'_>) -> Self {
+        Self {
+            code: "structure-unspellable",
+            message: format!("Carve source cannot spell a {} node here", ty(node)),
+            node: Some(id(node)),
+            step: None,
+            at: None,
+            holds_fallback: false,
+        }
+    }
+
     /// The field the loss stands at, or `None` where it stands at the node.
     pub fn place(&self) -> Option<&str> {
         self.step.as_deref()?.strip_prefix('/')

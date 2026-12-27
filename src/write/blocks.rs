@@ -148,7 +148,7 @@ fn opener_tail(w: &mut Writer<'_>, node: V<'_>, title: Option<&str>, spelled: &s
 fn fence_info(w: &mut Writer<'_>, node: V<'_>) -> String {
     if kind(node) == NodeKind::RawBlock {
         let format = s(node, "format").unwrap_or("");
-        if !is_fence_word(format, true) && !raw_text::is_text(node) {
+        if !is_fence_word(format, true) {
             lose(w, node, Some("format"));
         }
         return format!("={format}");
@@ -208,10 +208,6 @@ fn body_prefix(w: &Writer<'_>, prefix: &str, lines: &[&str]) -> String {
 
 fn code_block(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     attribute_line(w, node, prefix, &BlockParts::default());
-    // C2-W-124: it reads back as a paragraph, so the node is lost and not a field of it.
-    if raw_text::is_text(node) {
-        lose(w, node, None);
-    }
     let lines = value_lines(w, node);
     let mut info = fence_info(w, node);
     // The lines of a format below its first one read as lines of the block.

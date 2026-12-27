@@ -351,3 +351,15 @@ fn crlf_lines_in_its_value_split_it_too() -> Result<(), Error> {
         &[(NODE, "/0/0")],
     )
 }
+
+/// The report at the raw block excuses nothing behind it.
+#[test]
+fn a_link_behind_a_raw_block_keeps_the_escapes_of_its_text() -> Result<(), Error> {
+    let link = json!({"type": "link", "href": "u", "children": [text("`y`{=html}")]});
+    let html = json!({"type": "raw_inline", "format": "html", "value": "<b>"});
+    check(
+        &[raw("=1", "a"), block("paragraph", &json!([link, html]))],
+        "\\```==1\na\n\\```\n\n[\\`y\\`{=html}](u)`<b>`{=html}\n",
+        &[(NODE, "/0")],
+    )
+}
