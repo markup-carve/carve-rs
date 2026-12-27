@@ -446,7 +446,7 @@ fn tree_loss_diagnostics(
             if code == heading_shift::ABOVE_6 {
                 finding.message = heading_shift::message(opts.heading_shift);
             }
-            if let Some(message) = extension.and_then(|loss| loss.failure(code)) {
+            if let Some(message) = extension.and_then(|loss| loss.message(code)) {
                 finding.message = message;
             }
             finding.path = match code {

@@ -65,6 +65,7 @@ pub(crate) mod places;
 mod render_context;
 mod returned;
 pub(crate) use harness::{InsertTransform, SetLevelTransform, SetValueTransform};
+pub(crate) use output::CoreReport;
 pub(crate) use output::is_void as is_void_element;
 pub use output::{Attribute, AttributeValue, Content, Element, MAX_OUTPUT_DEPTH, Output};
 use places::{Place, Places};

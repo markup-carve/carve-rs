@@ -1,9 +1,50 @@
 //! Accessible names for task boxes (C2-H-032, C2-H-174).
 
 use super::Renderer;
-use crate::ast::{Document, Node};
+use crate::ast::Node;
 use crate::resolve::plain::{QuoteGlyphs, text_of_with_style};
 use std::borrow::Cow;
+
+/// The plain text of blocks, as the running render writes it: that of their leaves, joined by spaces.
+pub(crate) fn blocks_text(nodes: &[Node]) -> String {
+    let smart = crate::resolve::plain::generated_smart();
+    text_of_blocks(nodes, None, None, smart)
+}
+
+fn text_of_blocks(
+    nodes: &[Node],
+    declared: Option<&serde_json::Value>,
+    quotes: Option<&QuoteGlyphs>,
+    smart: bool,
+) -> String {
+    let direct = nodes
+        .iter()
+        .filter_map(|node| match node {
+            Node::Paragraph(p) => Some(text_of_with_style(p.children, quotes, smart)),
+            Node::Heading(h) => Some(text_of_with_style(h.children, quotes, smart)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !direct.trim().is_empty() {
+        return direct;
+    }
+
+    let mut collector = TaskTextCollector {
+        declared,
+        quotes,
+        smart,
+        text: String::new(),
+    };
+    for node in nodes {
+        if matches!(node, Node::Paragraph(_) | Node::Heading(_)) {
+            node.for_each_child(&mut |child| collector.visit(child, 1));
+            continue;
+        }
+        collector.visit(node, 0);
+    }
+    collector.text
+}
 
 impl Renderer<'_, '_> {
     pub(super) fn task_label(&self, children: &[Node]) -> Cow<'_, str> {
@@ -13,34 +54,9 @@ impl Renderer<'_, '_> {
             .then(|| self.hook.and_then(|h| h.quotes()))
             .flatten();
         let smart = self.opts.smart_typography;
-        let direct = children
-            .iter()
-            .filter_map(|node| match node {
-                Node::Paragraph(p) => Some(text_of_with_style(p.children, quotes, smart)),
-                Node::Heading(h) => Some(text_of_with_style(h.children, quotes, smart)),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        if !direct.trim().is_empty() {
-            return Cow::Owned(direct);
-        }
-
-        let mut collector = TaskTextCollector {
-            doc: self.doc,
-            quotes,
-            smart,
-            text: String::new(),
-        };
-        for node in children {
-            if matches!(node, Node::Paragraph(_) | Node::Heading(_)) {
-                node.for_each_child(&mut |child| collector.visit(child, 1));
-                continue;
-            }
-            collector.visit(node, 0);
-        }
-        if !collector.text.is_empty() {
-            return Cow::Owned(collector.text);
+        let text = text_of_blocks(children, self.doc.extensions, quotes, smart);
+        if !text.is_empty() {
+            return Cow::Owned(text);
         }
         let fallback = self.opts.label("task");
         if fallback.trim().is_empty() {
@@ -51,14 +67,14 @@ impl Renderer<'_, '_> {
     }
 }
 
-struct TaskTextCollector<'r, 'a> {
-    doc: &'r Document<'a>,
+struct TaskTextCollector<'r> {
+    declared: Option<&'r serde_json::Value>,
     quotes: Option<&'r QuoteGlyphs>,
     smart: bool,
     text: String,
 }
 
-impl TaskTextCollector<'_, '_> {
+impl TaskTextCollector<'_> {
     fn visit(&mut self, node: &Node, depth: usize) {
         if depth > crate::resolve::WALK_CAP {
             return;
@@ -136,9 +152,8 @@ impl TaskTextCollector<'_, '_> {
         let Some(slots) = slots.as_deref() else {
             return;
         };
-        let doc = self.doc;
-        let declared = doc
-            .extensions
+        let declared = self
+            .declared
             .and_then(|value| value.as_array())
             .and_then(|items| {
                 items

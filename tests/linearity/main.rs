@@ -16,4 +16,5 @@ mod inline_openers;
 mod linearity;
 mod lint_attribute_runs_6488;
 mod lint_linearity;
+mod table_chart;
 mod writer_losses_6350;

@@ -1,7 +1,7 @@
 //! The node lists a standard renderer hands back where they stand in the tree,
 //! so the core writes them there and copies none.
 
-use super::{ArenaRenderer, Content, Element, Error, Output, RenderContext};
+use super::{ArenaRenderer, Content, CoreReport, Element, Error, Output, RenderContext};
 use crate::ast::{self, Node, owned};
 use crate::html::{NodeOrigin, wraps_fallback};
 use std::cell::RefCell;
@@ -14,6 +14,8 @@ pub(crate) struct Place<'n, 'a> {
     pub depth: Option<usize>,
     /// The bytes of the first and the last text that the output leaves out.
     pub cut: (usize, usize),
+    /// The table without what its figure carries: the caption, the id, the language and the direction.
+    pub bare: bool,
 }
 
 /// The lists of one renderer call; a [`Content`] names its list by index.
@@ -28,7 +30,22 @@ impl<'n, 'a> Places<'n, 'a> {
             block: true,
             depth,
             cut: (0, 0),
+            bare: false,
         })
+    }
+
+    /// The core output that a renderer keeps for its node, with the loss that says why.
+    pub(crate) fn reported(
+        &self,
+        nodes: &'n [Node<'a>],
+        depth: usize,
+        report: CoreReport,
+    ) -> Output {
+        let mut output = self.blocks(nodes, Some(depth));
+        if let Output::Content(content) = &mut output {
+            content.report = Some(report);
+        }
+        output
     }
 
     pub(crate) fn inlines(&self, nodes: &'n [Node<'a>]) -> Output {
@@ -42,6 +59,18 @@ impl<'n, 'a> Places<'n, 'a> {
             block: false,
             depth: None,
             cut,
+            bare: false,
+        })
+    }
+
+    /// The table of a figure that the renderer writes around it (C2-H-062).
+    pub(crate) fn bare_table(&self, table: &'n Node<'a>, depth: usize) -> Output {
+        self.add(Place {
+            nodes: std::slice::from_ref(table),
+            block: true,
+            depth: Some(depth),
+            cut: (0, 0),
+            bare: true,
         })
     }
 
@@ -53,6 +82,7 @@ impl<'n, 'a> Places<'n, 'a> {
             block: place.block,
             depth: place.depth,
             place: Some(places.len() - 1),
+            report: None,
         })
     }
 
@@ -141,9 +171,26 @@ fn own(output: &mut Output, places: &[Place<'_, '_>], origin: &NodeOrigin<'_, '_
             if let Some(place) = content.place.take().and_then(|at| places.get(at)) {
                 content.nodes = place.nodes.iter().map(|n| origin.node(n)).collect();
                 cut_texts(&mut content.nodes, place.cut);
+                if place.bare {
+                    content.nodes.iter_mut().for_each(strip_table);
+                }
             }
         }
         Output::Text(_) | Output::Raw(_) => {}
+    }
+}
+
+fn strip_table(node: &mut owned::Node) {
+    if let owned::Node::Table(table) = node {
+        table.caption = None;
+        table.lang = None;
+        table.dir = None;
+        if let Some(attrs) = &mut table.attrs {
+            attrs.id = None;
+            attrs.key_values.retain(|(key, _)| {
+                !(key.eq_ignore_ascii_case("lang") || key.eq_ignore_ascii_case("dir"))
+            });
+        }
     }
 }
 

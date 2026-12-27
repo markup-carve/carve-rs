@@ -36,6 +36,7 @@ mod navigation;
 mod semantic_span;
 mod smart_quotes;
 mod svg_sanitize;
+mod table_chart;
 mod tabs_mode;
 mod transforms;
 mod wikilinks;
@@ -73,6 +74,7 @@ pub use smart_quotes::{
     smart_quotes,
 };
 pub use svg_sanitize::{SanitizeResult, SanitizeSvgOptions, sanitize_svg};
+pub use table_chart::{ChartTable, TableChartOptions, table_chart};
 pub use tabs_mode::TabsMode;
 pub use transforms::{
     DefaultAttributesOptions, InlineFootnotesToParenthesesOptions, TabNormalizeOptions,

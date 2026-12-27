@@ -28,6 +28,7 @@ mod notes;
 pub(crate) mod profile;
 mod table;
 mod task;
+pub(crate) use task::blocks_text;
 pub(crate) use table::percent;
 pub mod url;
 pub(crate) use inline::CORE_SEMANTIC_KEYS;
@@ -408,6 +409,8 @@ pub(crate) struct Renderer<'r, 'a> {
     /// List, quote, and div levels for C2-H-166, separate from walk depth.
     profile_depth: usize,
     caption_inner: Option<usize>,
+    /// The table inside the figure a renderer writes, which carries its caption and identity.
+    bare_table: Option<usize>,
     /// The `longDescription` blocks met in the block being written (C2-H-080).
     long_desc: Vec<&'r [Node<'a>]>,
     /// The notes the section writes.
@@ -602,6 +605,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             level: 0,
             profile_depth: 0,
             caption_inner: None,
+            bare_table: None,
             long_desc: Vec::new(),
             shown: Vec::new(),
             started: false,
