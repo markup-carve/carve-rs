@@ -14,16 +14,7 @@ use holds::{Gate, Holds};
 use serde_json::Value;
 
 /// `(entry id, reason)` of the `write` and `format` clause cases.
-const HELD: Holds = &[
-    (
-        "CC-9080",
-        "carve#8736: comment lines above a lazy line move right",
-    ),
-    (
-        "CC-9081",
-        "carve#8736: comment lines above a lazy line move right",
-    ),
-];
+const HELD: Holds = &[];
 
 /// `(example id, reason)` of the `write` examples.
 const EXAMPLES_HELD: Holds = &[];
