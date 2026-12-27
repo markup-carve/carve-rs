@@ -495,7 +495,11 @@ impl<'n, 'a> Figure<'_, 'n, 'a> {
             return Vec::new();
         }
         let body = match self.caption() {
-            [Node::Paragraph(p)] if p.caption.is_none() => vec![self.places.inlines(p.children)],
+            [Node::Paragraph(p)]
+                if p.caption.is_none() && p.attrs.is_none() && p.lang.is_none() =>
+            {
+                vec![self.places.inlines(p.children)]
+            }
             blocks => vec![
                 Output::text("\n"),
                 self.places.blocks(blocks, Some(self.cx.block_depth() + 2)),

@@ -380,6 +380,21 @@ fn an_image_in_the_caption_keeps_its_own_caption() {
 }
 
 #[test]
+fn a_caption_paragraph_keeps_its_attributes() {
+    let tree = api::parse(SALES, &api::ParseOptions::default()).unwrap();
+    let mut json: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
+    json["children"][0]["caption"]["children"][0]["attrs"] = json!({ "id": "cap" });
+    let tree = api::decode_tree(&json.to_string(), &api::TreeReadOptions::default()).unwrap();
+    let html = host(TableChartOptions::default())
+        .render_tree(&tree, &RenderOptions::default())
+        .unwrap();
+    assert!(
+        html.contains(r#"<p id="cap">Sales by region</p>"#),
+        "{html}"
+    );
+}
+
+#[test]
 fn a_chart_table_in_a_cell_of_another_one_stays_a_table() {
     let json = |source: &str| -> Value {
         let tree = api::parse(source, &api::ParseOptions::default()).unwrap();
