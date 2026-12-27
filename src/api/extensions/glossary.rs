@@ -172,13 +172,13 @@ impl PlaceRenderer for Term {
             .props
             .and_then(|props| props.get("href"))
             .and_then(Value::as_str);
-        let mut element = if let Some(href) = href {
-            Element::new("a").with_attribute("href", href)
-        } else {
-            Element::new("span")
+        // The entry's `href` wins over an authored one, so the link has one.
+        let (element, dropped): (_, &[&str]) = match href {
+            Some(href) => (Element::new("a").with_attribute("href", href), &["href"]),
+            None => (Element::new("span"), &[]),
         };
-        element =
-            element.with_attributes(output_attrs(&origin.shell(node), cx, &["term"], &["href"]));
+        let element =
+            element.with_attributes(output_attrs(&origin.shell(node), cx, &["term"], dropped));
         let content = slot(node, "text").unwrap_or_default();
         Ok(element.with_child(places.inlines(content)).into())
     }

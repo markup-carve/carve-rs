@@ -459,3 +459,20 @@ fn a_replaced_node_keeps_its_language() {
         assert!(html.contains(tag), "{html}");
     }
 }
+
+/// C2-H-161: only a term that an entry claims takes its `href` from there.
+#[test]
+fn a_term_without_an_entry_keeps_an_authored_href() {
+    let source = ":term[P]{href=\"/api\" .k data-x=1}";
+    assert_eq!(
+        standard(source, "carve.term"),
+        "<p><span class=\"term k\" href=\"/api\" data-x=\"1\">P</span></p>"
+    );
+    let claimed = format!("{source}\n\n::: glossary\n:: P\n: d\n:::\n");
+    let glossary = ["carve.glossary", "carve.term"];
+    let (html, _) = render(&json!(claimed), &glossary, &glossary, &json!({}));
+    assert!(
+        html.starts_with("<p><a href=\"#gloss-P\" class=\"term k\" data-x=\"1\">P</a></p>"),
+        "{html}"
+    );
+}
