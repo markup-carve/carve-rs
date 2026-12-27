@@ -514,6 +514,12 @@ echo '{"call":"render","source":"Hi"}' | wasmtime target/wasm32-wasip1/release/c
 
 `carve call` reads one request on standard input, writes the response and a line feed on standard output, and exits with the status of the error, or 0. carve-go and hugo-carve can run it under any WASI runtime. CI runs the build under Node's WASI runtime (`tools/wasi-smoke.mjs`).
 
+The WASI build reads tree JSON up to 1,350 levels deep and refuses deeper JSON with reason `too-deep`; the `wasm32-unknown-unknown` build for browsers stops at 1,000. The WASI bound is sized for the stack that carve-go gives. Wasmtime allows 512 KiB by default, which is not enough for every operation on trees that deep. Give it 2 MiB:
+
+```sh
+wasmtime run -W max-wasm-stack=2097152 target/wasm32-wasip1/release/carve.wasm call
+```
+
 ## Migrating from 0.1
 
 The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1 one. The table maps only the 0.1 calls that the bindings (carve-py, carve-rb, carve-wasm) use today, not the whole 0.1 crate root. [the migration guide](https://github.com/markup-carve/carve-rs/blob/main/docs/migrating-from-0.1.md) maps the remaining 0.1.15 root items, among them those that kept their names under `carve::api`, and the 0.1 command-line flags that [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md) does not name. `carve::profile` names a different module in 0.2: the 0.1 profile filter is now `RenderOptions::profile`, and `carve::profile` holds the stage-timing hooks behind the `unstable-profile` Cargo feature, off by default and outside semver. `gone` means 0.2 has no counterpart.

@@ -408,8 +408,8 @@ fn read_tree_json_inner(
 }
 
 /// The JSON nesting the tree reader accepts. A chain of includes nests 17 files (C2-A-171). WASM reads on the stack
-/// of its host, and a browser gives less of it than a WASI runtime. The deepest tree known from one file has 816
-/// levels, a table cell at both nesting limits.
+/// of its host. The WASI bound is sized for the stack carve-go gives; Wasmtime needs a larger one than its default
+/// (docs/rust-engine-reference.md). The deepest tree known from one file has 816 levels, a table cell at both limits.
 pub(crate) const JSON_DEPTH: usize = if cfg!(target_os = "wasi") {
     1350
 } else if cfg!(target_family = "wasm") {
