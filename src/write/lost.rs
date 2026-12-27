@@ -56,6 +56,11 @@ impl LostNodes {
         places.iter().any(|known| known.as_deref() == place)
     }
 
+    pub fn holds_field(&self, node: usize) -> bool {
+        let places = self.0.get(&node).map(Vec::as_slice).unwrap_or_default();
+        places.iter().any(Option::is_some)
+    }
+
     /// Records the loss, and returns whether it is new.
     pub fn insert(&mut self, node: usize, place: Option<&str>) -> bool {
         let is_new = !self.contains_place(node, place);

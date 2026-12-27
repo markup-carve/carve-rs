@@ -4,6 +4,7 @@ use super::edges::{self, Ahead};
 use super::place;
 use super::{Arr, IN_CELL, N, NodeKind, V, Writer, id, kind, lose, text, writes_no_content};
 use crate::write::node::{attrs, descendants, is};
+use crate::write::read_form::report_split_tables;
 use crate::write::state::lose_at;
 use std::collections::HashSet;
 
@@ -201,7 +202,8 @@ pub(in crate::write) fn report_line_ends(w: &mut Writer<'_>, group: Arr<'_>, rep
         let blank =
             (w.sources.cell_blanks.get(&id(node))).filter(|_| !delimited.contains(&id(node)));
         let unread = w.sources.unread.get(&id(node)).or(blank).copied();
-        if unread.is_none() && !w.sources.line_ends.contains(&id(node)) {
+        let is_never_read = unread.is_some() || w.sources.line_ends.contains(&id(node));
+        if !is_never_read || kind(node) == NodeKind::Comment {
             continue;
         }
         // An empty text is lost as a node.
@@ -214,6 +216,7 @@ pub(in crate::write) fn report_line_ends(w: &mut Writer<'_>, group: Arr<'_>, rep
         w.sp.lost.remove_place(id(node), field);
         lose_at(w, node, field, unread.flatten());
     }
+    report_split_tables(w, group, reported);
 }
 
 /// C2-W-066: a delimited table keeps the blanks that a pipe table loses, whichever was written first.

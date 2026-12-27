@@ -56,7 +56,13 @@ impl<'t> StageB<'_, 't, '_> {
     }
 }
 
-impl Check<'_> {
+impl<'t> Check<'t> {
+    /// The nodes of `unread` in the content of a block, without the comments in front of the rows of a table.
+    pub(super) fn unread_content(&self) -> impl Iterator<Item = N<'t>> {
+        let nodes = self.unread.iter().map(|(node, _)| *node);
+        nodes.filter(|node| kind(*node) != NodeKind::Comment)
+    }
+
     /// Whether the escapes that are missing all stand before backticks.
     pub(super) fn asks_only_backticks(&self) -> bool {
         !self.escapes.is_empty() && self.escapes.iter().all(is_backtick)
