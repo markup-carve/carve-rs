@@ -66,6 +66,51 @@ if (round.status !== 0 || round.response.ok.tree.type !== "document") {
   failed++;
   console.error("FAIL decodeTree", JSON.stringify(round.response));
 }
+// The nesting bound of tree JSON on this target: a file at the nesting limits reads, a deeper text is refused.
+const wrap = (n, type, inner) => `{"type":"${type}","children":[`.repeat(n) + inner + "]}".repeat(n);
+const document = (inner) => `{"type":"document","astVersion":"3.0","children":[${inner}]}`;
+const full = wrap(200, "block_quote", wrap(1, "paragraph", wrap(200, "emphasis", '{"type":"text","value":"x"}')));
+const tooDeep = (r) => r.error?.name === "CarveTreeError" && r.error.reason === "too-deep";
+const arrays = (n) => "[".repeat(n) + "]".repeat(n);
+const objects = (n) => '{"a":'.repeat(n) + "1" + "}".repeat(n);
+for (const [name, json, ok] of [
+  ["full tree", document(full), (r) => r.ok?.tree.type === "document"],
+  ["arrays at the bound", arrays(1250), (r) => r.error?.name === "CarveTreeError" && !tooDeep(r)],
+  ["objects at the bound", objects(1250), (r) => r.error?.name === "CarveTreeError" && !tooDeep(r)],
+  ["arrays above the bound", arrays(1251), tooDeep],
+  ...[10_000, 100_000].flatMap((n) => [
+    [`${n} closed arrays`, arrays(n), tooDeep],
+    [`${n} open arrays`, "[".repeat(n), tooDeep],
+    [`${n} closed objects`, objects(n), tooDeep],
+  ]),
+]) {
+  const got = await call({ call: "decodeTree", json });
+  if (!ok(got.response)) {
+    failed++;
+    console.error("FAIL decodeTree", name, got.status, JSON.stringify(got.response).slice(0, 300));
+  }
+}
+const migrated = await call({ call: "migrateTree", tree: JSON.parse(arrays(1251)) });
+if (!tooDeep(migrated.response)) {
+  failed++;
+  console.error("FAIL migrateTree above the bound", JSON.stringify(migrated.response).slice(0, 300));
+}
+// The tree of a document transform has the same bound: its inserted node stands two levels higher than in the request.
+for (const [n, refused] of [[1246, false], [1247, true]]) {
+  const insert = { type: "paragraph", children: [], data: { "ex.a": JSON.parse(arrays(n)) } };
+  const documentTransforms = [{ name: "ex.a", after: "/children/0", insert }];
+  const got = await call({ call: "renderWithDiagnostics", source: "x", host: { documentTransforms } });
+  const text = JSON.stringify(got.response);
+  if (!text.includes("<p>x</p>") || text.includes("JSON nesting exceeds the reader bound") !== refused) {
+    failed++;
+    console.error("FAIL transform", n, text.slice(0, 300));
+  }
+}
+const rendered = await call({ call: "render", tree: JSON.parse(document(full)) });
+if (!rendered.response.ok?.html.includes("<em>x</em>")) {
+  failed++;
+  console.error("FAIL render of the full tree", JSON.stringify(rendered.response).slice(0, 300));
+}
 // carve-rs#4326: a contained resolver reads a target inside its mounted root.
 const root = await mkdtemp(join(tmpdir(), "carve-root-"));
 await writeFile(join(root, "part.crv"), "*inside*\n");

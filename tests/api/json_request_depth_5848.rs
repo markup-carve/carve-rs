@@ -154,3 +154,41 @@ fn brackets_inside_strings_do_not_count() {
         assert!(!is_too_deep(&out), "{}", &out[..out.len().min(200)]);
     }
 }
+
+#[test]
+fn a_tree_text_past_the_bound_is_refused() {
+    let read = |json: &str| match api::decode_tree(json, &TreeReadOptions::default()) {
+        Err(api::Error::Tree(error)) => error.reason,
+        other => panic!("{:?}", other.is_ok()),
+    };
+    for (open, close) in [("[", "]"), ("{\"a\":", "}")] {
+        let text = |n: usize, m: usize| format!("{}1{}", open.repeat(n), close.repeat(m));
+        for n in [1_250, 10_000, 32_768] {
+            assert_ne!(read(&text(n, n)), api::TreeErrorReason::TooDeep, "{n}");
+        }
+        for n in [32_769, 100_000] {
+            assert_eq!(read(&text(n, n)), api::TreeErrorReason::TooDeep, "{n}");
+            assert_eq!(read(&text(n, 0)), api::TreeErrorReason::TooDeep, "{n}");
+        }
+    }
+}
+
+/// The inserted node stands two levels higher in the tree than in the request.
+#[test]
+fn a_tree_from_a_document_transform_has_the_same_bound() {
+    let request = json!({"call": "renderWithDiagnostics", "source": "x", "host": {"documentTransforms": [{
+        "name": "ex.a", "after": "/children/0",
+        "insert": {"type": "paragraph", "children": [], "data": {"ex.a": "PLACEHOLDER"}},
+    }]}});
+    for (n, refused) in [(32_764, false), (32_765, true)] {
+        let request = request.to_string().replace("\"PLACEHOLDER\"", &nested(n));
+        let out = call(&request);
+        assert_eq!(
+            out.contains("JSON nesting exceeds the reader bound"),
+            refused,
+            "{n}: {out}"
+        );
+        assert!(out.contains("extension-transform-failed"), "{n}: {out}");
+        assert!(out.contains("<p>x</p>"), "{n}: {out}");
+    }
+}

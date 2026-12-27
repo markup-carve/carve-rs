@@ -407,8 +407,13 @@ fn read_tree_json_inner(
     read_tree_value_inner(value, Some(input.len()), extensions)
 }
 
-/// The JSON nesting the tree reader accepts.
-pub(crate) const JSON_DEPTH: usize = 32768;
+/// The JSON nesting the tree reader accepts. A chain of includes nests 17 files (C2-A-171). WASM reads on the stack
+/// of its host, which holds one file at the nesting limits: 200 blocks and 200 inlines of three JSON levels at most.
+pub(crate) const JSON_DEPTH: usize = if cfg!(target_family = "wasm") {
+    1250
+} else {
+    32768
+};
 
 pub(crate) fn check_json_depth(input: &str) -> Result<(), TreeError> {
     match crate::tree_number::scan(input, JSON_DEPTH, |_| true) {
@@ -606,7 +611,7 @@ fn check_depth(root: &Value) -> Result<(), TreeError> {
     let mut pending = vec![(root, 0usize, 0usize, 0usize)];
     while let Some((value, blocks, inlines, json_depth)) = pending.pop() {
         let json_depth = json_depth + usize::from(value.is_object() || value.is_array());
-        if json_depth > 32768 {
+        if json_depth > JSON_DEPTH {
             return Err(refuse("", TreeErrorReason::TooDeep, "JSON value nesting exceeds the reader bound"));
         }
         match value {
