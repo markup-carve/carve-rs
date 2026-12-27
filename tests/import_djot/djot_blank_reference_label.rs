@@ -32,3 +32,14 @@ fn a_blank_label_finds_no_definition() {
         assert_eq!(import(input), (source.to_owned(), codes), "{input}");
     }
 }
+
+#[test]
+fn an_image_with_attributes_keeps_its_element() {
+    for (input, source) in [
+        ("![b][ ]{.x}\n", "![b](){.x}\n"),
+        ("![][]{.x}\n", "![](){.x}\n"),
+    ] {
+        let codes = vec!["image-src-unknown".to_owned()];
+        assert_eq!(import(input), (source.to_owned(), codes), "{input}");
+    }
+}

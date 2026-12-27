@@ -23,9 +23,12 @@ struct Reference {
 
 impl Reference {
     /// Whether djot.js import reports the element as lost: a link whose key spells a link
-    /// was no element to lose.
+    /// was no element to lose, and an image without a key or suffix stays an image.
     fn loses_element(&self, image: bool) -> bool {
-        image || !self.plain_text || !spells_link(&self.key)
+        if image {
+            return !self.key.is_empty() || self.suffix.is_some();
+        }
+        !self.plain_text || !spells_link(&self.key)
     }
 }
 
