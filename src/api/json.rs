@@ -9,6 +9,8 @@
 //! an object of the options of `data/options.json`; `positions` (default
 //! true) for parse calls. Both writer calls take the settings of their
 //! target (Carve source by default, HTML, Markdown, plain text or ANSI).
+//! With Carve source as the target they also take `layout`, the sidecar of
+//! `parseWithLayout`.
 //! Render calls also take the conformance harness’s `host.documentTransforms`.
 //!
 //! The response is `{"ok": RESULT}` or `{"error": {"name", "category",
@@ -195,6 +197,7 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
     };
     match call {
         Call::Write(call) => {
+            opts.write.layout = supplied_layout(req);
             let written = call.run(host, &tree(host, req)?, &opts)?;
             Ok(Reply::Value(write_reply(&written)))
         }
@@ -310,6 +313,13 @@ fn writer_call(name: &str, req: &Value) -> Result<Option<writer::Call>, Error> {
         Some(_) => return Err(Error::option("target", "expected a writer name")),
     };
     Ok(Some(writer::Call { mode, target }))
+}
+
+/// The sidecar of a writer call; the Carve writer validates it.
+fn supplied_layout(req: &Value) -> Option<super::SourceLayout> {
+    req.get("layout")
+        .filter(|layout| !layout.is_null())
+        .map(|layout| layout.clone().into())
 }
 
 fn write_reply(written: &super::WriterResult) -> Value {
