@@ -18,15 +18,50 @@ pub(super) struct WrittenLines<'a, 't> {
     pub joined: &'a Coalesced,
 }
 
-fn field_losses(losses: &[Entry]) -> HashMap<&str, &Entry> {
-    losses
-        .iter()
-        .filter(|entry| entry.code == RecordCode::Known(DiagnosticCode::FieldUnspellable))
-        .filter_map(|entry| {
-            let path = entry.path.as_deref()?;
-            Some((path.split_once(TEXT_AT).map_or(path, |(p, _)| p), entry))
-        })
-        .collect()
+/// The losses of a write by the path of their node or field.
+struct Losses<'a> {
+    fields: HashMap<&'a str, &'a Entry>,
+    nodes: HashMap<&'a str, &'a Entry>,
+}
+
+impl<'a> Losses<'a> {
+    fn new(losses: &'a [Entry]) -> Self {
+        let of = |code| {
+            losses
+                .iter()
+                .filter(|entry| entry.code == RecordCode::Known(code))
+                .filter_map(|entry| {
+                    let path = entry.path.as_deref()?;
+                    Some((path.split_once(TEXT_AT).map_or(path, |(p, _)| p), entry))
+                })
+                .collect()
+        };
+        Self {
+            fields: of(DiagnosticCode::FieldUnspellable),
+            nodes: of(DiagnosticCode::StructureUnspellable),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.nodes.is_empty()
+    }
+
+    /// The loss of the value `field` of the text at `path`, of a run that lost its value. A run that is lost as a node is
+    /// reported at its first text, so a CR that a later text loses is not.
+    fn of_text(&self, joined: &Coalesced, path: &str, is_later_cr: bool) -> Option<Entry> {
+        let field = format!("{path}/value");
+        let mut entry = if let Some(loss) = self.fields.get(joined.forward(&field).as_str()) {
+            (*loss).clone()
+        } else {
+            let lost = self.nodes.get(joined.forward(path).as_str());
+            let mut entry = (*lost.filter(|_| is_later_cr)?).clone();
+            entry.code = RecordCode::Known(DiagnosticCode::FieldUnspellable);
+            entry.message = "Carve source cannot spell field value of a text node here".into();
+            entry
+        };
+        entry.path = Some(field);
+        Some(entry)
+    }
 }
 
 /// C2-W-117: each original text value changed by a losing joined run keeps
@@ -36,8 +71,8 @@ pub(super) fn joined_value_losses(
     lines: &WrittenLines<'_, '_>,
     losses: &[Entry],
 ) -> Vec<Entry> {
-    let fields = field_losses(losses);
-    if fields.is_empty() {
+    let losses = Losses::new(losses);
+    if losses.is_empty() {
         return Vec::new();
     }
     let edges = lines.edges.mapped(lines.doc, doc, |path| {
@@ -72,20 +107,18 @@ pub(super) fn joined_value_losses(
             let path = format!("{parent}/{index}");
             // The primary loss may point into a later piece, so the first
             // one also needs a check. append_new_losses deduplicates paths.
-            let offset = joined.offsets.get(&path).copied().unwrap_or(0);
             let value = node::text(piece);
-            let consumed = before.consumes(value)
+            let loses_cr = lines.loses_cr(&path, value, nodes.from(index + 1), form);
+            let consumed = loses_cr
+                || before.consumes(value)
                 || (ends_in_blanks(piece) && blanks.contains(&index))
-                || value.contains('\n')
-                || lines.loses_cr(&path, offset, value, nodes.get(index + 1), form);
-            if !consumed {
-                continue;
-            }
-            let field = format!("{path}/value");
-            if let Some(loss) = fields.get(joined.forward(&field).as_str()) {
-                let mut entry = (*loss).clone();
-                entry.path = Some(field);
-                additional.push(entry);
+                || value.contains('\n');
+            if consumed {
+                additional.extend(losses.of_text(
+                    joined,
+                    &path,
+                    loses_cr && joined.offsets.contains_key(&path),
+                ));
             }
         }
     }
@@ -237,48 +270,32 @@ impl WrittenLines<'_, '_> {
 
     // A CR changes only when its next written byte is LF. Work in the
     // normalized view so an empty child joined to a trimmed blank is gone.
-    fn loses_cr(
-        &self,
-        path: &str,
-        offset: usize,
-        value: &str,
-        next: Option<V<'_>>,
-        form: BreakForm,
-    ) -> bool {
+    fn loses_cr(&self, path: &str, value: &str, behind: Arr<'_>, form: BreakForm) -> bool {
         let end = value.trim_end_matches([' ', '\t']);
         if !end.ends_with('\r') || matches!(form, BreakForm::Cell | BreakForm::JoinedCell) {
             return false;
         }
-        // Ordinary adjacent pieces are still in this run. A following
-        // nonblank byte cannot be removed by line-end trimming, which takes the blanks between the CR and an LF.
-        if let Some(next) = next.filter(|n| kind(*n) == NodeKind::Text)
-            && let Some(byte) = node::text(next).as_bytes().first()
-            && !matches!(byte, b' ' | b'\t')
-        {
-            return *byte == b'\n';
+        // Line-end trimming removes only the blanks between the CR and an LF. The texts of the supplied tree tell what
+        // follows, as trimming moves the offsets in the written run.
+        let texts = (behind.iter()).take_while(|node| kind(*node) == NodeKind::Text);
+        let next = texts
+            .flat_map(|node| node::text(node).bytes())
+            .find(|byte| !matches!(byte, b' ' | b'\t'));
+        if let Some(byte) = next {
+            return byte == b'\n';
         }
         let joined = self.joined.forward(path);
-        let written;
-        let path = if let Some(paths) = self.trimmed {
-            let Some(mapped) = paths.forward(&joined) else {
-                return false;
-            };
-            written = mapped;
-            written.as_str()
-        } else {
-            joined.as_str()
+        let path = match self.trimmed {
+            Some(paths) => paths.forward(&joined),
+            None => Some(joined),
         };
-        let Some(node) = node::pointer(self.doc, path) else {
+        let Some(path) = path else {
             return false;
         };
-        let rest = node::text(node)
-            .get(offset + end.len()..)
-            .unwrap_or_default();
-        if rest.starts_with('\n') {
-            return true;
-        }
-        rest.trim_start_matches([' ', '\t']).is_empty()
-            && after_child(self.doc, path, form, &self.edges, !rest.is_empty())
+        node::pointer(self.doc, &path).is_some_and(|run| {
+            let has_blanks = node::text(run).ends_with([' ', '\t']);
+            after_child(self.doc, &path, form, &self.edges, has_blanks)
+        })
     }
 }
 

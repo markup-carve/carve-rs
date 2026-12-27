@@ -89,8 +89,8 @@ impl<'n> Line<'n, '_, '_> {
         is_dropped.then_some(behind)
     }
 
-    /// The soft break behind the CR stays to be read. `terminal_cr_loss` takes a CR at the end of the group that no wrapper
-    /// holds.
+    /// The soft break behind the CR stays to be read. A CR stepped over is `unread`, so `report_line_ends` names it. Only the
+    /// one at the end of the group that no wrapper holds is left to `terminal_cr_loss`.
     fn behind_dropped_cr(&self, e: N<'_>) -> Option<&'n str> {
         let line = self.behind_cr();
         if !line.is_empty() || !self.rest.contains('\r') {

@@ -229,6 +229,7 @@ mod writer_unhosted_fields_8413;
 mod writer_unopened_list_lines_8801;
 mod writer_unopened_list_starts_8793;
 mod writer_unopened_lists_8716;
+mod writer_unreported_cr_8916;
 mod writer_unwritten_ends_8641;
 mod writer_verbatim_pass_6852;
 mod writer_verbatim_quote_4755;
