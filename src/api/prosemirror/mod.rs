@@ -1,7 +1,8 @@
 //! The ProseMirror / Tiptap bridge: a 0.2 tree to a ProseMirror document and
 //! back, in the schema of the carve-grammars Tiptap kit (`tiptap/tree.js`).
 //! A port of the carve-php bridge, so the engines and the kit read what each
-//! other saved. The README section "ProseMirror / Tiptap bridge" has the calls.
+//! other saved. The section "ProseMirror / Tiptap bridge" of
+//! `docs/rust-engine-reference.md` has the calls.
 //!
 //! ```
 //! use carve::api::{Carve, ParseOptions, WriteOptions};
