@@ -355,19 +355,18 @@ fn text_start(value: &str, at: usize, b: u8) -> bool {
         b'{' => starts_line(value, at) || behind_mark(value, at),
         b'|' => starts_line(value, at),
         b'/' | b'*' => delimiter_start(value, at),
-        b':' => {
-            if at > 0 && value.as_bytes().get(at - 1) == Some(&b':') {
-                return false;
-            }
-            let tail = value.as_bytes().get(at..).unwrap_or_default();
-            match tail {
-                [b':'] | [b':', b':'] | [b':', b':', b':'] => true,
-                [b':', b':', b':', next, ..] => {
-                    !matches!(next, b' ' | b'\t') && starts_line(value, at)
-                }
-                _ => false,
-            }
-        }
+        b':' => fence_start(value, at),
+        _ => false,
+    }
+}
+
+fn fence_start(value: &str, at: usize) -> bool {
+    if at > 0 && value.as_bytes().get(at - 1) == Some(&b':') {
+        return false;
+    }
+    match value.as_bytes().get(at..).unwrap_or_default() {
+        [b':'] | [b':', b':'] | [b':', b':', b':'] => true,
+        [b':', b':', b':', next, ..] => !matches!(next, b' ' | b'\t') && starts_line(value, at),
         _ => false,
     }
 }
