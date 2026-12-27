@@ -203,6 +203,7 @@ pub(super) fn compare_group<'t>(
         } else {
             check::RoundKind::Ordinary
         },
+        group_end: check::last_text(group.last()).map(id),
         ..Check::default()
     };
     let actual = children(parsed);

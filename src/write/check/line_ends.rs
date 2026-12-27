@@ -29,6 +29,7 @@ pub(super) fn step_over_line_end<'t>(
         read: as_.get(at.j),
         is_first: at.i == 0 && at.j == 0,
         owner,
+        ends_group: c.group_end == Some(id(e)),
     };
     let Some(behind) = line.behind_feed().or_else(|| line.behind_dropped_cr(e)) else {
         return false;
@@ -53,6 +54,8 @@ struct Line<'n, 't, 'a> {
     /// Whether nothing of the block is read yet.
     is_first: bool,
     owner: N<'t>,
+    /// Whether the text is the last one of the group.
+    ends_group: bool,
 }
 
 impl<'n> Line<'n, '_, '_> {
@@ -86,15 +89,16 @@ impl<'n> Line<'n, '_, '_> {
         is_dropped.then_some(behind)
     }
 
-    /// The soft break behind the CR stays to be read. `terminal_cr_loss` takes a CR at the end that no wrapper holds.
+    /// The soft break behind the CR stays to be read. `terminal_cr_loss` takes a CR at the end of the group that no wrapper
+    /// holds.
     fn behind_dropped_cr(&self, e: N<'_>) -> Option<&'n str> {
         let line = self.behind_cr();
         if !line.is_empty() || !self.rest.contains('\r') {
             return None;
         }
         let is_held = || children(self.owner).last().map(id) != Some(id(e));
-        let is_dropped =
-            self.is_last() && is_held() || self.is_read_as_break() && is_break(self.next);
+        let is_dropped = self.is_last() && (!self.ends_group || is_held())
+            || self.is_read_as_break() && is_break(self.next);
         is_dropped.then_some(line)
     }
 }
