@@ -131,9 +131,19 @@ pub(super) enum Spelling {
     Children,
 }
 
+/// Whether the lint can find a mark in the text of a group.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Marks {
+    #[default]
+    None,
+    /// A text ends in a colon: a fence starts there if the written lines hold one.
+    OpenColon,
+    Possible,
+}
+
 #[derive(Default)]
 struct Run<'t> {
-    possible: bool,
+    marks: Marks,
     has_loss: bool,
     fallbacks: crate::hash::AddrSet<usize>,
     spellings: std::collections::VecDeque<Spelling>,
@@ -173,7 +183,9 @@ impl<'t> Run<'t> {
         } else {
             Spelling::Stored
         });
-        self.possible |= writable;
+        if writable {
+            self.marks = Marks::Possible;
+        }
     }
 
     fn stored_extension(&mut self, w: &Writer<'_>, node: N<'_>) -> bool {
@@ -365,13 +377,22 @@ fn delimiter_start(value: &str, at: usize) -> bool {
         .is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{'))
 }
 
-fn possible_warning(w: &Writer<'_>, node: N<'_>) -> bool {
+fn text_marks(w: &Writer<'_>, node: N<'_>) -> Marks {
     let value = text(node);
-    value.bytes().enumerate().any(|(at, b)| {
+    let colons = value.trim_end_matches(':').len();
+    let marks = value.bytes().enumerate().filter(|&(at, b)| {
         TEXT_STARTS.has(b)
             && text_start(value, at, b)
             && w.escapes_of(node).binary_search(&at).is_err()
-    })
+    });
+    let mut found = Marks::None;
+    for (at, _) in marks {
+        if at < colons {
+            return Marks::Possible;
+        }
+        found = Marks::OpenColon;
+    }
+    found
 }
 
 pub(super) fn source_form(source: N<'_>) -> Option<ExtensionForm> {
@@ -532,7 +553,9 @@ fn walk<'t>(
 ) {
     let host = kind(node);
     if host == NodeKind::Text {
-        run.possible = run.possible || possible_warning(w, node);
+        if run.marks < Marks::Possible {
+            run.marks = run.marks.max(text_marks(w, node));
+        }
         return;
     }
     let fallback = uses_fallback(w, node);
@@ -573,7 +596,7 @@ pub(super) struct Requests<'t> {
     pub asked: Vec<(N<'t>, TextOffset)>,
     pub later: Vec<Scheduled<'t>>,
     pub(super) singles: Vec<SingleRun<'t>>,
-    pub possible: bool,
+    pub marks: Marks,
     pub has_loss: bool,
     pub fallbacks: crate::hash::AddrSet<usize>,
     pub spellings: std::collections::VecDeque<Spelling>,
@@ -625,7 +648,7 @@ pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> R
         asked: found,
         later: run.later,
         singles: run.singles,
-        possible: run.possible,
+        marks: run.marks,
         has_loss: run.has_loss,
         fallbacks: run.fallbacks,
         spellings: run.spellings,
