@@ -446,6 +446,8 @@ impl Parser<'_> {
                 let mut a = p.attrs;
                 if let Some(own) = attrs {
                     a.merge(own);
+                } else if p.lines.len() > 1 {
+                    a.attrs.fold_keys();
                 }
                 self.own_starts.insert(p.start, start);
                 (p.start, Some(a))
@@ -799,7 +801,7 @@ impl Parser<'_> {
         let _ = e;
         match &mut self.pending {
             Some(p) => {
-                p.attrs.merge(block);
+                p.attrs.append(block);
                 p.end = end;
                 p.lines.push((start, e));
             }

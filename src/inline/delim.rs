@@ -295,13 +295,14 @@ fn attach<'a>(toks: &mut [Tok<'a>], arena: &'a Arena) {
                 let glued = prev.and_then(|p| toks.get(p)).is_some_and(|t| t.v1 == v0);
                 if let Some(p) = prev.filter(|&p| glued && is_host(toks, p)) {
                     let Some(t) = toks.get_mut(k) else { break };
-                    let block = match std::mem::replace(&mut t.k, K::Skip) {
+                    let mut block = match std::mem::replace(&mut t.k, K::Skip) {
                         K::Attr(b) => *b,
                         _ => AttrBlock::default(),
                     };
+                    let end = append_glued(toks, k + 1, v1, &mut block);
                     if let Some(host) = toks.get_mut(p) {
                         add_attrs(host, block, arena);
-                        host.v1 = v1;
+                        host.v1 = end;
                     }
                     continue;
                 }
@@ -314,6 +315,28 @@ fn attach<'a>(toks: &mut [Tok<'a>], arena: &'a Arena) {
         }
         prev = Some(k);
     }
+}
+
+/// Appends the blocks from token `k` on that are glued to `end`, and returns the end of the run:
+/// each write to a host copies all its attributes into the arena.
+fn append_glued(toks: &mut [Tok<'_>], k: usize, mut end: usize, block: &mut AttrBlock) -> usize {
+    let first_end = end;
+    for t in toks.iter_mut().skip(k) {
+        match &t.k {
+            K::Skip => {}
+            K::Attr(_) if t.v0 == end => {
+                if let K::Attr(next) = std::mem::replace(&mut t.k, K::Skip) {
+                    block.append(*next);
+                }
+                end = t.v1;
+            }
+            _ => break,
+        }
+    }
+    if end != first_end {
+        block.attrs.fold_keys();
+    }
+    end
 }
 
 fn add_attrs<'a>(host: &mut Tok<'a>, block: AttrBlock, arena: &'a Arena) {

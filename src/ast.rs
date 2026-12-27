@@ -543,11 +543,22 @@ pub mod owned {
         /// Merges `later` into `self` (C2-A-035, C2-I-039): classes add up, a later
         /// id wins, a later key replaces the value at the first key's place.
         pub fn merge(&mut self, later: Attrs) {
+            self.append(later);
+            self.fold_keys();
+        }
+
+        /// [`Attrs::merge`] without the fold: a run of blocks appends each one and calls
+        /// [`Attrs::fold_keys`] once, since a fold per block is quadratic in the keys.
+        pub(crate) fn append(&mut self, later: Attrs) {
             if later.id.is_some() {
                 self.id = later.id;
             }
             self.classes.extend(later.classes);
             self.key_values.extend(later.key_values);
+        }
+
+        /// Folds the keys of the appended blocks (C2-A-035).
+        pub(crate) fn fold_keys(&mut self) {
             merge_keys_ordered(&mut self.key_values);
         }
     }

@@ -591,9 +591,10 @@ pub fn leaf_extension(r: &str) -> Option<LeafLine> {
     };
     let mut at = close + 1;
     while let Some((block, end)) = parse_block(r, at) {
-        attrs.merge(block);
+        attrs.append(block);
         at = end;
     }
+    attrs.attrs.fold_keys();
     r.get(at..)
         .is_some_and(crate::chars::is_blank_line)
         .then_some(LeafLine { open, close, attrs })

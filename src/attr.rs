@@ -17,7 +17,14 @@ pub struct AttrBlock {
 impl AttrBlock {
     /// Merges a later glued block (C2-I-039).
     pub fn merge(&mut self, later: Self) {
-        self.attrs.merge(later.attrs);
+        self.append(later);
+        self.attrs.fold_keys();
+    }
+
+    /// [`AttrBlock::merge`] without the fold of the keys, for a run of blocks that ends in one
+    /// `attrs.fold_keys()`.
+    pub(crate) fn append(&mut self, later: Self) {
+        self.attrs.append(later.attrs);
         if later.lang.is_some() {
             self.lang = later.lang;
         }
