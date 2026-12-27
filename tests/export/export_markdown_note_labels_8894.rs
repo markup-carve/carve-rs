@@ -3,7 +3,7 @@
 use carve::api::{self, Carve};
 use carve::export::{self, ExportOptions, Target};
 use carve::include::{Includes, Request};
-use carve::options::RenderOptions;
+use carve::options::{Profile, RenderOptions};
 use std::sync::Arc;
 
 fn export(target: Target, source: &str) -> String {
@@ -101,6 +101,50 @@ fn the_length_of_a_label_counts_code_points() {
     let source = format!("A[^{long}a]\n\n[^{long}a]: Hi\n");
     let expected = "A[^note_1]\n\n[^note_1]: Hi\n";
     assert_eq!(export(Target::Markdown, &source), expected);
+}
+
+/// A generated label makes a link text more likely to read as the label of a note (carve#8889).
+#[test]
+fn a_link_text_that_reads_as_a_label_keeps_its_destination() {
+    let cases = [
+        (
+            "[\\^note_1](/u) x[^a b]\n\n[^a b]: hi\n",
+            "[\\^note_1](/u) x[^note_1]\n\n[^note_1]: hi\n",
+        ),
+        (
+            "[\\^A][r] x[^a]\n\n[^a]: hi\n\n[r]: /u \"t\"\n",
+            "[\\^A](/u \"t\") x[^a]\n\n[^a]: hi\n",
+        ),
+        (
+            "= \\^a\n\n</#a> x[^a]\n\n[^a]: hi\n",
+            "# ^a\n\n[\\^a](#a) x[^a]\n\n[^a]: hi\n",
+        ),
+        (
+            "[\u{202a}\\^a](/u) x[^a]\n\n[^a]: hi\n",
+            "[\\^a](/u) x[^a]\n\n[^a]: hi\n",
+        ),
+        (
+            "[\\^a b](/u) x[^a]\n\n[^a]: hi\n",
+            "[^a b](/u) x[^a]\n\n[^a]: hi\n",
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(export(Target::Markdown, source), expected, "{source}");
+    }
+}
+
+#[test]
+fn a_reference_without_a_note_uses_no_replaced_label_under_a_profile() {
+    let tree = Carve::new()
+        .parse(
+            "A[^note_1]\n\n[^a b]: Hi\n",
+            &RenderOptions::default().parse_options(),
+        )
+        .unwrap();
+    let mut options = ExportOptions::default();
+    options.profile = Profile::Article;
+    let written = export::export_to(Target::Markdown, &tree, &options).unwrap();
+    assert_eq!(written.output, "A\\[^note_1\\]\n");
 }
 
 #[test]

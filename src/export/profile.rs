@@ -64,6 +64,8 @@ struct Filter<'a> {
     losses: Vec<(Option<usize>, Reached)>,
     origins: Origins,
     target: Target,
+    /// Whether the notes have the labels of the export; then a reference is one of a note only with a number.
+    labeled: bool,
     /// What the nodes around the list or node being filtered are.
     kinds: Vec<Kind>,
     /// The JSON pointer of the list or node being filtered.
@@ -118,7 +120,10 @@ pub type Origins = HashMap<*const Vec<Value>, Vec<usize>>;
 pub enum Scope<'a> {
     /// The form in which the HTML render writes the tree, for `render_diff`.
     View(View<'a>),
-    Export(Target),
+    Export {
+        target: Target,
+        labeled: bool,
+    },
 }
 
 /// Degrades, in place, every node of the export's own resolved copy that is
@@ -151,8 +156,9 @@ pub fn apply(
         origins: Origins::new(),
         target: match scope {
             Scope::View(_) => Target::Markdown,
-            Scope::Export(target) => target,
+            Scope::Export { target, .. } => target,
         },
+        labeled: matches!(scope, Scope::Export { labeled: true, .. }),
         kinds: Vec::new(),
         path: String::new(),
         around: Around::default(),
@@ -161,7 +167,7 @@ pub fn apply(
         owner: None,
         view: match scope {
             Scope::View(view) => Some(view),
-            Scope::Export(_) => None,
+            Scope::Export { .. } => None,
         },
         in_link: false,
         targets,
@@ -324,7 +330,7 @@ impl Filter<'_> {
     }
 
     fn reference(&mut self, node: &Value) {
-        if ty(node) != "footnote_ref" {
+        if ty(node) != "footnote_ref" || (self.labeled && node.get("number").is_none()) {
             return;
         }
         let key = sv(node, "key").unwrap_or("").to_string();
@@ -673,7 +679,10 @@ mod tests {
                 heading_shift: 0,
             },
             &crate::options::UrlPolicy::default(),
-            Scope::Export(Target::Markdown),
+            Scope::Export {
+                target: Target::Markdown,
+                labeled: false,
+            },
             &&Targets {
                 hidden: HashSet::new(),
                 defined: HashSet::new(),

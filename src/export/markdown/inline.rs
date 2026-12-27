@@ -311,6 +311,18 @@ pub(super) fn title_attribute(node: &Value) -> Option<&str> {
         .as_str()
 }
 
+/// The written text of a link. GFM reads `[^a]` as a note before it looks for a destination, so the caret is escaped.
+/// The bidirectional controls in front of it are dropped from the output later.
+fn link_text(written: String) -> String {
+    let bidi = |c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    match written.trim_start_matches(bidi).strip_prefix('^') {
+        Some(label) if !label.is_empty() && !label.contains([' ', '\t', '\n']) => {
+            format!("\\{written}")
+        }
+        _ => written,
+    }
+}
+
 pub(super) fn link<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     if let Some(key) = sv(node, "key").filter(|_| is_unresolved(node)) {
         return Ok(format!(
@@ -329,7 +341,7 @@ pub(super) fn link<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     m.x.link_depth += 1;
     let text = inlines(m, children(node));
     m.x.link_depth -= 1;
-    let text = text?;
+    let text = link_text(text?);
     Ok(match tooltip(m, node) {
         None => format!("[{text}]({destination})"),
         Some(title) => format!("[{text}]({destination} \"{}\")", escape_title(title)),
@@ -367,7 +379,7 @@ pub(super) fn autolink<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     if let Some(title) = title_attribute(node) {
         return format!(
             "[{}]({} \"{}\")",
-            escape_text(&label, false),
+            link_text(escape_text(&label, false)),
             destination_text(&href),
             escape_title(title)
         );
@@ -380,7 +392,7 @@ pub(super) fn autolink<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     }
     format!(
         "[{}]({})",
-        escape_text(&label, false),
+        link_text(escape_text(&label, false)),
         destination_text(&href)
     )
 }
@@ -573,7 +585,7 @@ pub(super) fn inline_xref<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
         let slug = m.slugs.get(&safe_decode(href.get(1..).unwrap_or("")));
         match slug {
             Some(slug) if m.x.link_depth == 0 => {
-                format!("[{}](#{slug})", escape_text(&text, false))
+                format!("[{}](#{slug})", link_text(escape_text(&text, false)))
             }
             _ => escape_text(&text, false),
         }
@@ -715,7 +727,7 @@ pub(super) fn social<'v>(
         None => escape_literal(m, node, label),
         Some(url) => format!(
             "[{}]({})",
-            escape_text(label, true),
+            link_text(escape_text(label, true)),
             link_destination(m, &url, node)
         ),
     }
