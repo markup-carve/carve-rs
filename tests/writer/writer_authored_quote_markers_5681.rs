@@ -17,8 +17,11 @@ fn authored_slice_drops_quote_markers_inside_a_node() {
         ("> /{=\\`{//`{%\n>%}\n", escaped),
         (escaped, escaped),
         (authored, authored),
-        ("> > /{=\\`{//` {%\n> > %}\n", "> > /{=\\`{//` {%\n> > %}\n"),
-        ("> > /{=\\`{//` {%\n> %}\n", "> > /{=\\`{//` {%\n> > %}\n"),
+        (
+            "> > /{=\\`{//` {%\n> > %}\n",
+            "> > /{=\\`{//` {%\n> >  %}\n",
+        ),
+        ("> > /{=\\`{//` {%\n> %}\n", "> > /{=\\`{//` {%\n> >  %}\n"),
     ] {
         let once = format(source);
         assert_eq!(written_as(&once, expected), expected, "{source:?}");

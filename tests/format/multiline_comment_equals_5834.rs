@@ -19,7 +19,8 @@ fn equals_after_multiline_comment_formats_twice() {
 #[test]
 fn a_prior_paragraph_keeps_quote_markers_literal() {
     let input = "prefix\n> > {%\n%}`\n> >`=\\`\\`}\\`}=`";
-    let expected = format!("{input}\n");
+    // C2-W-059: the closer of a comment takes one space.
+    let expected = "prefix\n> > {%\n %}`\n> >`=\\`\\`}\\`}=`\n";
     let carve = Carve::new();
     let first = carve
         .format(input, &FormatOptions::default())

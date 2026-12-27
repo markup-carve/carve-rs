@@ -497,76 +497,33 @@ pub(super) fn authored_content(w: &Writer<'_>, leaf: N<'_>) -> Option<String> {
         append_authored_break(b, to, &mut at, &mut prefixes, &mut text, &decode)?;
     }
     text.push_str(&prefixes.strip(&decode(at, to)?));
-    let host = AuthoredHost {
-        source,
-        from,
-        prefixes: &prefixes,
-    };
-    Some(normalize_authored_content(&text, kids, leaf, &host))
+    Some(normalize_authored_content(&text, kids, leaf))
 }
 
-/// Where a leaf's authored content starts in its source, and the container prefixes its lines drop.
-struct AuthoredHost<'a> {
-    source: &'a str,
-    from: usize,
-    prefixes: &'a LinePrefixes,
-}
-
-impl AuthoredHost<'_> {
-    /// The non-quote host indentation before the first inline node, where no break spelled a prefix.
-    fn content_indent(&self) -> usize {
-        if !self.prefixes.prefix.is_empty() {
-            return 0;
-        }
-        let head = self.source.get(..self.from).unwrap_or_default();
-        let leading = head.rsplit('\n').next().unwrap_or_default();
-        after_last_quote_marker(leading, self.prefixes.quotes)
-            .encode_utf16()
-            .count()
-    }
-}
-
-/// A list marker can stand before the quote (`- > `), so only the bytes after the last marker and one blank indent.
-fn after_last_quote_marker(leading: &str, quotes: usize) -> &str {
-    if quotes == 0 {
-        return leading;
-    }
-    let Some(at) = leading.rfind(ch::QUOTE) else {
-        return leading;
-    };
-    let rest = &leading[at + 1..];
-    grammar::after_quote(rest)
-}
-
-/// C2-W-022, C2-W-024, C2-W-059: `trim_line_edges`, except that a line inside a multiline braced comment drops only
-/// the host indentation, so the canonical space before its closer stays.
-fn normalize_authored_content(
-    text: &str,
-    kids: Arr<'_>,
-    leaf: N<'_>,
-    host: &AuthoredHost<'_>,
-) -> String {
-    if !text.contains(grammar::COMMENT_OPEN) || !text.contains('\n') {
-        return trim_line_edges(text);
+/// C2-W-022, C2-W-024: `trim_line_edges`, where a comment closer that starts its line takes the one space of
+/// C2-W-059. The indentation of a line is no content, also inside a comment (C2-I-002).
+fn normalize_authored_content(text: &str, kids: Arr<'_>, leaf: N<'_>) -> String {
+    let flush = trim_line_edges(text);
+    if !flush.contains(grammar::COMMENT_OPEN) || !flush.contains('\n') {
+        return flush;
     }
     let continuation = braced_comment_continuation_lines(kids);
-    if continuation.is_empty() {
-        return trim_line_edges(text);
-    }
     let first_line = kids
         .first()
         .and_then(|n| node::pos_field(n, "startLine"))
         .or_else(|| node::pos_field(leaf, "startLine"))
         .unwrap_or(1);
-    let indent = host.content_indent();
-    trim_lines(text, |at, line| {
-        let source_line = first_line.saturating_add(i64::try_from(at).unwrap_or(i64::MAX));
-        if !continuation.contains(&source_line) {
-            return line.trim_start_matches([' ', '\t']);
+    let mut out = String::with_capacity(flush.len() + 1);
+    for (line, source_line) in flush.split('\n').zip(first_line..) {
+        if source_line > first_line {
+            out.push('\n');
         }
-        let blanks = line.len() - line.trim_start_matches([' ', '\t']).len();
-        line.get(blanks.min(indent)..).unwrap_or(line)
-    })
+        if line.starts_with(grammar::COMMENT_CLOSE) && continuation.contains(&source_line) {
+            out.push(' ');
+        }
+        out.push_str(line);
+    }
+    out
 }
 
 /// The source lines after the first of each multiline braced comment below `nodes`.
@@ -592,17 +549,12 @@ fn braced_comment_continuation_lines(nodes: Arr<'_>) -> HashSet<i64> {
 /// C2-W-022, C2-W-024, C2-I-002: a line feed inside a node, as in a code span or a wrapped label, ends no line with
 /// blanks and starts none with them; one blank stays behind an odd run of backslashes, the hard-break spelling.
 pub(super) fn trim_line_edges(text: &str) -> String {
-    trim_lines(text, |_, line| line.trim_start_matches([' ', '\t']))
-}
-
-/// Trims the blanks ending each line but the last as `trim_line_edges` does; `lead` cuts each later line's start.
-fn trim_lines<'a>(text: &'a str, lead: impl Fn(usize, &'a str) -> &'a str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut lines = text.split('\n').enumerate().peekable();
     while let Some((at, mut line)) = lines.next() {
         if at > 0 {
             out.push('\n');
-            line = lead(at, line);
+            line = line.trim_start_matches([' ', '\t']);
         }
         if lines.peek().is_none() {
             out.push_str(line);
