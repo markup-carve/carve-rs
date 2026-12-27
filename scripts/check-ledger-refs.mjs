@@ -8,17 +8,18 @@
 //   node scripts/check-ledger-refs.mjs --engine <carve-js|carve-php|carve-rs>
 //        [--root <checkout>] [--ledger-dir <dir>] [--ref <carve git ref>]
 //        [--base-url <url of the carve repository>] [--timeout <ms per try>]
+//        [--pauses <ms before each further try, comma-separated>]
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const LEDGERS = ['carve-js', 'carve-php', 'carve-rs']
-// With the default timeout of 8 s per try, three tries and both pauses stay under 30 s.
-const RETRY_PAUSES = [1000, 3000]
+// Five tries over 52 s of pauses; with the default timeout of 8 s per try the check ends within 95 s.
+const RETRY_PAUSES = [2000, 5000, 15000, 30000]
 const TARGET = /^([\w.-]+):([^:#]+)(?:::(.+)|#(.+))?$/
 
 function parseArgs(argv) {
-  const opts = { engine: null, root: process.cwd(), ledgerDir: null, ref: 'main', timeout: 8000,
+  const opts = { engine: null, root: process.cwd(), ledgerDir: null, ref: 'main', timeout: 8000, pauses: RETRY_PAUSES,
     baseUrl: 'https://raw.githubusercontent.com/markup-carve/carve' }
   for (let i = 0; i < argv.length; i++) {
     const [key, value] = [argv[i], argv[i + 1]]
@@ -28,6 +29,7 @@ function parseArgs(argv) {
     else if (key === '--ref') opts.ref = value
     else if (key === '--base-url') opts.baseUrl = value
     else if (key === '--timeout') opts.timeout = Number(value)
+    else if (key === '--pauses') opts.pauses = value.split(',').map(Number)
     else throw new Error(`unknown argument ${key}`)
     i++
   }
@@ -47,17 +49,17 @@ async function tryFetch(url, timeout) {
   }
 }
 
-async function fetchLedger(url, timeout) {
+async function fetchLedger(url, timeout, pauses) {
   for (let attempt = 0; ; attempt++) {
     const { text, error, retry } = await tryFetch(url, timeout)
     if (error === undefined) return JSON.parse(text)
-    if (!retry || attempt === RETRY_PAUSES.length) throw new Error(`fetching ${url}: ${error}`)
-    console.error(`fetching ${url}: ${error}, trying again in ${RETRY_PAUSES[attempt] / 1000} s`)
-    await sleep(RETRY_PAUSES[attempt])
+    if (!retry || attempt === pauses.length) throw new Error(`fetching ${url}: ${error}`)
+    console.error(`fetching ${url}: ${error}, trying again in ${pauses[attempt] / 1000} s`)
+    await sleep(pauses[attempt])
   }
 }
 
-async function loadLedgers({ ledgerDir, ref, baseUrl, timeout }) {
+async function loadLedgers({ ledgerDir, ref, baseUrl, timeout, pauses }) {
   if (ledgerDir) {
     return readdirSync(ledgerDir)
       .filter((f) => f.endsWith('.json'))
@@ -66,7 +68,7 @@ async function loadLedgers({ ledgerDir, ref, baseUrl, timeout }) {
   return Promise.all(
     LEDGERS.map(async (engine) => {
       const url = `${baseUrl}/${ref}/resources/compat/01-assertions/${engine}.json`
-      return { name: `${engine}.json`, data: await fetchLedger(url, timeout) }
+      return { name: `${engine}.json`, data: await fetchLedger(url, timeout, pauses) }
     }),
   )
 }

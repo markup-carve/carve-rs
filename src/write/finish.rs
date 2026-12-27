@@ -1,0 +1,102 @@
+//! The last steps of a write with a loss: the rows of the tables, live texts and stray code spans.
+
+use super::Settings;
+use super::live_text::without_live_text;
+use super::node::{kind, pointer};
+use super::stray_code::{
+    EscapedCode, Hints, Written, lost_texts, other_loss_paths, without_hinted_strays,
+    without_stray_code,
+};
+use super::table_repair::{needs_repair, repair_tables};
+use crate::ast::NodeKind;
+use crate::view::V;
+use std::collections::HashSet;
+
+/// `first`, a write of `doc`, with what a loss kept from reading back: the rows of its tables, and its texts. `again` is
+/// that of [`without_stray_code`].
+pub(crate) fn finish_losses(
+    doc: V<'_>,
+    settings: &Settings,
+    first: Written,
+    again: impl Fn(&EscapedCode) -> Option<Written>,
+) -> Written {
+    if !needs_repair(doc, settings, &first.1) {
+        let source = without_live_text(doc, first.0, &first.1);
+        return without_stray_code(doc, (source, first.1), again);
+    }
+    let repaired = repair_tables(doc, settings, first.clone());
+    let lost = lost_texts(doc, &repaired);
+    if lost == 0 {
+        return repaired;
+    }
+    let source = without_live_text(doc, first.0, &first.1);
+    let first = (source, first.1);
+    // The stand-ins of an escaped write hide a loss, so its tables are read once more.
+    let escaped = |hints: &Hints<'_>| {
+        let escaped = without_hinted_strays(doc, first.clone(), hints, &again);
+        (escaped.0 != first.0).then(|| repair_tables(doc, settings, escaped))
+    };
+    let mut best = Best {
+        doc,
+        nodes: other_loss_paths(&repaired.1).count(),
+        written: repaired.clone(),
+        lost,
+    };
+    // A span can join two cells, and only the reports of the repair name those.
+    for found in [&[][..], &repaired.1] {
+        let mut hints = Hints {
+            found,
+            held: Vec::new(),
+        };
+        if let Some(rejected) = escaped(&hints).and_then(|second| best.take(second)) {
+            hints.held = worse_tables(doc, &repaired, &rejected);
+            if !hints.held.is_empty() {
+                escaped(&hints).and_then(|third| best.take(third));
+            }
+        }
+        if best.lost == 0 {
+            break;
+        }
+    }
+    best.written
+}
+
+/// The write that loses the fewest texts, and no more nodes than the first one.
+struct Best<'t> {
+    doc: V<'t>,
+    /// How many reports of nodes a write may have.
+    nodes: usize,
+    written: Written,
+    lost: usize,
+}
+
+impl Best<'_> {
+    /// Takes `next` if it loses fewer texts, or gives it back if it loses more nodes.
+    fn take(&mut self, next: Written) -> Option<Written> {
+        if other_loss_paths(&next.1).count() > self.nodes {
+            return Some(next);
+        }
+        let lost = lost_texts(self.doc, &next);
+        if lost < self.lost {
+            self.lost = lost;
+            self.written = next;
+        }
+        None
+    }
+}
+
+/// The paths of the tables where `second` reports a node that `first` does not.
+fn worse_tables(doc: V<'_>, first: &Written, second: &Written) -> Vec<String> {
+    let known: HashSet<_> = other_loss_paths(&first.1).collect();
+    let added = other_loss_paths(&second.1).filter(|path| !known.contains(path));
+    let table_of = |path: &str| {
+        let mut above = path.match_indices('/').map(|(end, _)| end);
+        above.find_map(|end| {
+            let path = path.get(..end)?;
+            let node = pointer(doc, path)?;
+            (kind(node) == NodeKind::Table).then(|| path.to_string())
+        })
+    };
+    let tables: HashSet<_> = added.filter_map(table_of).collect();
+    tables.into_iter().collect()
+}

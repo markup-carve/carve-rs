@@ -295,17 +295,15 @@ impl Writer for CarveWriter {
             let document = tree.document().in_arena(&arena);
             read_layout(crate::view::V::Doc(&document), layout)?;
         }
-        let first = Self::write_once(tree, opts)?;
-        Ok(Self::without_stray_code(tree, opts, first))
+        let first = Self::write_named(tree, opts)?;
+        Ok(Self::finish_losses(tree, opts, first))
     }
 }
 
 impl CarveWriter {
     /// The write of `tree` where no text reads back as a construct.
     fn write_once(tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
-        let first = Self::write_base(tree, opts)?;
-        let repaired = Self::repair_code(tree, opts, first);
-        let mut written = Self::name_independent_losses(tree, opts, repaired);
+        let mut written = Self::write_named(tree, opts)?;
         if !written.diagnostics.is_empty() {
             let arena = crate::Arena::new();
             let doc = tree.document().in_arena(&arena);
@@ -316,8 +314,15 @@ impl CarveWriter {
         Ok(written)
     }
 
-    /// `written`, a write of `tree`, without the code spans that two backticks of its texts form.
-    pub(super) fn without_stray_code(
+    /// The write of `tree` with a report for each loss.
+    fn write_named(tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
+        let first = Self::write_base(tree, opts)?;
+        let repaired = Self::repair_code(tree, opts, first);
+        Ok(Self::name_independent_losses(tree, opts, repaired))
+    }
+
+    /// `written` with what a loss kept from reading back as `tree`: the rows of its tables, and its texts.
+    pub(super) fn finish_losses(
         tree: &Tree,
         opts: &WriteOptions,
         written: WriterResult,
@@ -328,8 +333,9 @@ impl CarveWriter {
         let arena = crate::Arena::new();
         let doc = tree.document().in_arena(&arena);
         let first = (written.output, written.diagnostics);
+        let settings = Self::settings(opts);
         let (output, diagnostics) =
-            crate::write::without_stray_code(crate::view::V::Doc(&doc), first, |escaped| {
+            crate::write::finish_losses(crate::view::V::Doc(&doc), &settings, first, |escaped| {
                 let mut copy = tree.clone_for_write_repair();
                 copy.document.with_mut(|doc| escaped.put_in_document(doc));
                 let record = opts.layout.as_ref().and_then(super::SourceLayout::record);
@@ -426,9 +432,8 @@ impl CarveWriter {
         )
     }
 
-    fn write_base(tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
-        check_extensions(&opts.extensions)?;
-        let settings = crate::write::Settings {
+    fn settings(opts: &WriteOptions) -> crate::write::Settings {
+        crate::write::Settings {
             align_tables: opts.align_tables,
             extensions: super::extensions::claimed_names(
                 opts.extensions.iter().map(super::WriterExtension::as_str),
@@ -441,7 +446,12 @@ impl CarveWriter {
             text_at: false,
             origin: crate::write::Origin::Supplied,
         }
-        .with_layout(opts.layout.as_ref().map(super::SourceLayout::as_value));
+        .with_layout(opts.layout.as_ref().map(super::SourceLayout::as_value))
+    }
+
+    fn write_base(tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
+        check_extensions(&opts.extensions)?;
+        let settings = Self::settings(opts);
         // A tree from this engine's parse is already normalized. Its typed
         // view needs no JSON wire copy or scan of normalization facts.
         if tree.is_core_parse() && settings.layout.is_none() && opts.extensions.is_empty() {
