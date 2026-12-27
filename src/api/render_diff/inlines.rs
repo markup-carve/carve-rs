@@ -52,6 +52,13 @@ fn unchanged(steps: &[Step<'_>]) -> bool {
     steps.iter().all(|step| step.kind == Kind::Same)
 }
 
+/// A qualified extension has a renderer or a fallback, which may read the content.
+fn has_fixed_tags(node: &Value) -> bool {
+    let plain = |name: &str| !name.contains('.');
+    TAGS.contains(&kind(node))
+        || kind(node) == "inline_extension" && node["name"].as_str().is_some_and(plain)
+}
+
 impl Diff<'_> {
     fn text(&self, source: Source, value: &str) -> Result<String, Error> {
         if value.is_empty() {
@@ -96,11 +103,7 @@ impl Diff<'_> {
             return self.inline_steps(&steps);
         }
         let (old, next) = (joined(&old), joined(&next));
-        let whole = align(
-            old.iter().map(AsRef::as_ref),
-            next.iter().map(AsRef::as_ref),
-            Some(compatible),
-        );
+        let whole = self.align_joined(&old, &next);
         if unchanged(&whole) {
             return self.inline_steps(&whole);
         }
@@ -118,11 +121,20 @@ impl Diff<'_> {
             return self.inline_steps(steps);
         }
         let (old, next) = (joined(&old), joined(&next));
-        self.inline_steps(&align(
+        self.inline_steps(&self.align_joined(&old, &next))
+    }
+
+    fn align_joined<'a>(
+        &self,
+        old: &'a [Cow<'_, Value>],
+        next: &'a [Cow<'_, Value>],
+    ) -> Vec<Step<'a>> {
+        align_known(
             old.iter().map(AsRef::as_ref),
             next.iter().map(AsRef::as_ref),
             Some(compatible),
-        ))
+            &self.fingerprints.borrow(),
+        )
     }
 
     fn inline_steps(&self, steps: &[Step<'_>]) -> Result<String, Error> {
@@ -142,7 +154,7 @@ impl Diff<'_> {
     /// The render of `node` for its opening and closing tag. A plain wrapper stands around a text there: the whole
     /// content again at each level would cost the square of the nesting.
     pub(super) fn shell(&self, node: &Value) -> Result<String, Error> {
-        let Some(fields) = node.as_object().filter(|_| TAGS.contains(&kind(node))) else {
+        let Some(fields) = node.as_object().filter(|_| has_fixed_tags(node)) else {
             return self.inline_fragment(Source::Next, node);
         };
         let mut shell = serde_json::Map::new();

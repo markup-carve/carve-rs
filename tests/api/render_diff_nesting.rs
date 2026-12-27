@@ -52,12 +52,14 @@ fn a_change_below_many_nodes_renders_its_content_once() -> Result<(), Error> {
         json!({"type": "span", "attrs": {"classes": ["x"]}}),
         json!({"type": "strong"}),
         json!({"type": "emphasis", "lang": "de"}),
+        json!({"type": "inline_extension", "name": "custom"}),
     ];
-    let (html, calls) = diff(3, &wrappers)?;
+    let (html, calls) = diff(4, &wrappers)?;
     assert_eq!(
         html,
-        "<p><em lang=\"de\"><strong><span class=\"x\">!<del class=\"carve-diff\">X</del>\
-         <ins class=\"carve-diff\">Y</ins></span></strong></em></p>"
+        "<p><span class=\"ext-custom\"><em lang=\"de\"><strong><span class=\"x\">!\
+         <del class=\"carve-diff\">X</del><ins class=\"carve-diff\">Y</ins>\
+         </span></strong></em></span></p>"
     );
     assert_eq!(diff(60, &wrappers)?.1, calls);
     Ok(())
