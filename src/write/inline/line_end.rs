@@ -6,6 +6,7 @@ use super::{Arr, IN_CELL, N, NodeKind, V, Writer, id, kind, lose, text, writes_n
 use crate::write::node::{attrs, descendants, is};
 use crate::write::read_form::report_split_tables;
 use crate::write::state::lose_at;
+use crate::write::table::report_rowless_tables;
 use std::collections::HashSet;
 
 const UNSPELLED_SPACE: &str = "\u{a0}";
@@ -186,7 +187,8 @@ pub(in crate::write) fn report_line_ends(w: &mut Writer<'_>, group: Arr<'_>, rep
     let has_unread_place = !sources.line_ends.is_empty()
         || !sources.unread.is_empty()
         || !sources.cell_blanks.is_empty();
-    if !has_unread_place && sources.split_tables.is_empty() {
+    let has_table = !sources.split_tables.is_empty() || !sources.rowless_tables.is_empty();
+    if !has_unread_place && !has_table {
         return;
     }
     let mut nodes = Vec::new();
@@ -220,6 +222,7 @@ pub(in crate::write) fn report_line_ends(w: &mut Writer<'_>, group: Arr<'_>, rep
         lose_at(w, node, field, unread.flatten());
     }
     report_split_tables(w, group, reported);
+    report_rowless_tables(w, group, reported);
 }
 
 /// C2-W-066: a delimited table keeps the blanks that a pipe table loses, whichever was written first.

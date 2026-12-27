@@ -33,7 +33,8 @@ fn columns(table: V<'_>) -> Arr<'_> {
 mod percentage;
 use percentage::percentage_text;
 mod rowless;
-use rowless::{is_rowless, lose_empty_groups};
+pub(super) use rowless::{is_rowless, report_rowless_tables};
+use rowless::lose_empty_groups;
 
 fn column_entry(column: V<'_>, field: &str) -> String {
     match field {

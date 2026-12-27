@@ -2,7 +2,7 @@
 //! two apart as well, so that the cells and the caption are still compared.
 
 use super::super::Pool;
-use super::super::node::{N, children, descendants, id, kind};
+use super::super::node::{N, children, descendants, has, id, kind, s, text};
 use super::super::state::{Writer, lose};
 use super::{ReadBlock, ReadForm};
 use crate::ast::NodeKind;
@@ -112,6 +112,13 @@ pub(in crate::write) fn report_split_tables(w: &mut Writer<'_>, group: Arr<'_>, 
     }
 }
 
+/// Whether `comment` holds more than a line comment does, also where the comparison ended in front of it.
+fn is_no_line_comment(comment: N<'_>) -> bool {
+    has(comment, "attrs")
+        || s(comment, "form").is_some_and(|form| form != "line")
+        || text(comment).contains('\r')
+}
+
 /// Whether `table` loses more than its comments: a field of its own or of one of the `comments`, or anything in its other
 /// nodes.
 fn loses_more(w: &Writer<'_>, table: N<'_>, comments: &AddrSet<usize>) -> bool {
@@ -122,7 +129,7 @@ fn loses_more(w: &Writer<'_>, table: N<'_>, comments: &AddrSet<usize>) -> bool {
         || nodes.into_iter().any(|node| {
             if comments.contains(&id(node)) {
                 let is_changed = matches!(w.sources.unread.get(&id(node)), Some(Some(_)));
-                is_changed || w.sp.lost.holds_field(id(node))
+                is_changed || is_no_line_comment(node) || w.sp.lost.holds_field(id(node))
             } else {
                 w.is_lost(node) || w.sources.unread.contains_key(&id(node))
             }

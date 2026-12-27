@@ -84,3 +84,93 @@ fn a_commented_table_is_reported_behind_a_lost_block() -> Result<(), Error> {
         &[(NODE, "/0/0/1"), (NODE, "/0/0/2/0/0")],
     )
 }
+
+/// `inner` in a quote, behind a braced comment at which the comparison stops.
+fn unread(inner: &Value) -> Value {
+    let quote = block("block_quote", &json!([inner]));
+    block("block_quote", &json!([comment("braced", "c"), quote]))
+}
+
+/// The columns and the fields of a body are reported where the comparison does not reach the table.
+#[test]
+fn a_table_without_rows_is_reported_behind_a_lost_block() -> Result<(), Error> {
+    let mut body = block("table_body", &json!([]));
+    body["lang"] = json!("fr");
+    body["dir"] = json!("rtl");
+    let losses = [
+        (FIELD, "/0/columns"),
+        (FIELD, "/0/0/lang"),
+        (FIELD, "/0/0/dir"),
+    ];
+    let source = "{table body-rows=0}\n```csv\n```\n";
+    check(&[table(&[body.clone()])], source, &losses)?;
+    check(
+        &[unread(&table(&[body]))],
+        &format!("> {{% c %}}\n>\n{}", quoted(&quoted(source))),
+        &[
+            (NODE, "/0/0"),
+            (FIELD, "/0/1/0/columns"),
+            (FIELD, "/0/1/0/0/lang"),
+            (FIELD, "/0/1/0/0/dir"),
+        ],
+    )
+}
+
+/// The report of the columns adds no escape to the caption.
+#[test]
+fn the_caption_of_a_table_without_rows_keeps_its_escapes() -> Result<(), Error> {
+    let mut table = table(&[block("table_head", &json!([]))]);
+    let caption = block("paragraph", &json!([text(":a:")]));
+    table["caption"] = block("caption", &json!([caption]));
+    check(
+        &[table],
+        &format!("{EMPTY}^ \\:a:\n"),
+        &[(FIELD, "/0/columns"), (NODE, "/0/0")],
+    )
+}
+
+/// The parse holds the bodies only, so no body is compared with the one behind it.
+#[test]
+fn the_bodies_behind_an_unwritten_group_keep_their_header_columns() -> Result<(), Error> {
+    let body = |columns: u32| {
+        let mut body = block("table_body", &json!([]));
+        body["rowHeadColumns"] = json!(columns);
+        body
+    };
+    for unwritten in [comment("line", "c"), block("table_head", &json!([]))] {
+        check(
+            &[table(&[unwritten, body(1), body(2)])],
+            "{table body-rows=0,0 body-header-cols=1,2}\n```csv\n```\n",
+            &[(FIELD, "/0/columns"), (NODE, "/0/0")],
+        )?;
+    }
+    Ok(())
+}
+
+/// A comment that no line comment holds is the loss, whether or not the comparison reaches its table.
+#[test]
+fn a_changed_comment_is_reported_behind_a_lost_block() -> Result<(), Error> {
+    let mut attributed = comment("line", "c");
+    attributed["attrs"] = json!({"classes": ["x"]});
+    let changed = [
+        (comment("line", "c\r"), "%% c\r"),
+        (comment("braced", "c"), "%% c"),
+        (attributed, "%% c"),
+    ];
+    for (entry, line) in changed {
+        let mut table = row(&[json!([text("a")])]);
+        let body = table["children"][0].take();
+        table["children"] = json!([entry, body]);
+        check(
+            &[table.clone()],
+            &format!("{line}\n| a |\n"),
+            &[(NODE, "/0/0")],
+        )?;
+        check(
+            &[unread(&table)],
+            &format!("> {{% c %}}\n>\n> > {line}\n> > | a |\n"),
+            &[(NODE, "/0/0"), (NODE, "/0/1/0/0")],
+        )?;
+    }
+    Ok(())
+}

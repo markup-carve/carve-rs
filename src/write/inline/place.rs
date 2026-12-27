@@ -47,6 +47,8 @@ pub struct Sources {
     /// C2-W-088: the pipe tables written with a comment in front of their first row, which reads back in front of the
     /// table. A comparison can stop before it meets them.
     pub(in crate::write) split_tables: AddrSet<usize>,
+    /// C2-L-036: the tables written without a row.
+    pub(in crate::write) rowless_tables: AddrSet<usize>,
     /// Where the next inline list starts.
     pub(super) list_start: Place,
     /// Where the last inline list ended.
