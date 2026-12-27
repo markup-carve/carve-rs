@@ -67,6 +67,7 @@ if (round.status !== 0 || round.response.ok.tree.type !== "document") {
   console.error("FAIL decodeTree", JSON.stringify(round.response));
 }
 // The nesting bound of tree JSON on this target: a file at the nesting limits reads, a deeper text is refused.
+const bound = 1000; // JSON_DEPTH in src/reader.rs
 const wrap = (n, type, inner) => `{"type":"${type}","children":[`.repeat(n) + inner + "]}".repeat(n);
 const document = (inner) => `{"type":"document","astVersion":"3.0","children":[${inner}]}`;
 const full = wrap(200, "block_quote", wrap(1, "paragraph", wrap(200, "emphasis", '{"type":"text","value":"x"}')));
@@ -75,9 +76,10 @@ const arrays = (n) => "[".repeat(n) + "]".repeat(n);
 const objects = (n) => '{"a":'.repeat(n) + "1" + "}".repeat(n);
 for (const [name, json, ok] of [
   ["full tree", document(full), (r) => r.ok?.tree.type === "document"],
-  ["arrays at the bound", arrays(1250), (r) => r.error?.name === "CarveTreeError" && !tooDeep(r)],
-  ["objects at the bound", objects(1250), (r) => r.error?.name === "CarveTreeError" && !tooDeep(r)],
-  ["arrays above the bound", arrays(1251), tooDeep],
+  ["sections at the bound", document(wrap(Math.floor((bound - 7) / 2), "section", wrap(1, "paragraph", '{"type":"text","value":"x"}'))), (r) => r.ok?.tree.type === "document"],
+  ["arrays at the bound", arrays(bound), (r) => r.error?.name === "CarveTreeError" && !tooDeep(r)],
+  ["objects at the bound", objects(bound), (r) => r.error?.name === "CarveTreeError" && !tooDeep(r)],
+  ["arrays above the bound", arrays(bound + 1), tooDeep],
   ...[10_000, 100_000].flatMap((n) => [
     [`${n} closed arrays`, arrays(n), tooDeep],
     [`${n} open arrays`, "[".repeat(n), tooDeep],
@@ -90,13 +92,13 @@ for (const [name, json, ok] of [
     console.error("FAIL decodeTree", name, got.status, JSON.stringify(got.response).slice(0, 300));
   }
 }
-const migrated = await call({ call: "migrateTree", tree: JSON.parse(arrays(1251)) });
+const migrated = await call({ call: "migrateTree", tree: JSON.parse(arrays(bound + 1)) });
 if (!tooDeep(migrated.response)) {
   failed++;
   console.error("FAIL migrateTree above the bound", JSON.stringify(migrated.response).slice(0, 300));
 }
 // The tree of a document transform has the same bound: its inserted node stands two levels higher than in the request.
-for (const [n, refused] of [[1246, false], [1247, true]]) {
+for (const [n, refused] of [[bound - 4, false], [bound - 3, true]]) {
   const insert = { type: "paragraph", children: [], data: { "ex.a": JSON.parse(arrays(n)) } };
   const documentTransforms = [{ name: "ex.a", after: "/children/0", insert }];
   const got = await call({ call: "renderWithDiagnostics", source: "x", host: { documentTransforms } });
@@ -105,6 +107,15 @@ for (const [n, refused] of [[1246, false], [1247, true]]) {
     failed++;
     console.error("FAIL transform", n, text.slice(0, 300));
   }
+}
+// The deepest tree known from one file: a table cell at both nesting limits.
+const quotes = "> ".repeat(200);
+const cell = `${"[".repeat(200)}\`c\`{.x k="v"}${"]{.x}".repeat(200)}`;
+const parsed = await call({ call: "parse", source: `${quotes}|= h |\n${quotes}| ${cell} |\n` });
+const reread = await call({ call: "decodeTree", json: JSON.stringify(parsed.response.ok?.tree ?? null) });
+if (reread.response.ok?.tree.type !== "document") {
+  failed++;
+  console.error("FAIL decodeTree of a full table cell", JSON.stringify(reread.response).slice(0, 300));
 }
 const rendered = await call({ call: "render", tree: JSON.parse(document(full)) });
 if (!rendered.response.ok?.html.includes("<em>x</em>")) {

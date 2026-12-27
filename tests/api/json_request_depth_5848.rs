@@ -133,6 +133,29 @@ fn a_deep_valid_tree_still_renders_through_a_call() {
     assert_eq!(out, direct);
 }
 
+/// The deepest tree known from one file: a table cell at both nesting limits.
+#[test]
+fn the_tree_of_a_full_table_cell_reads_back() {
+    let quotes = "> ".repeat(200);
+    let cell = format!(
+        "{}`c`{{.x k=\"v\"}}{}",
+        "[".repeat(200),
+        "]{.x}".repeat(200)
+    );
+    let source = format!("{quotes}|= h |\n{quotes}| {cell} |\n");
+    let tree = api::parse(source.as_str(), &api::ParseOptions::default()).unwrap();
+    let json = api::encode_tree(&tree);
+    let (mut depth, mut deepest) = (0, 0);
+    for byte in json.bytes() {
+        depth += i32::from(matches!(byte, b'[' | b'{'));
+        deepest = deepest.max(depth);
+        depth -= i32::from(matches!(byte, b']' | b'}'));
+    }
+    assert_eq!(deepest, 816);
+    let read = api::decode_tree(&json, &TreeReadOptions::default()).unwrap();
+    assert_eq!(api::encode_tree(&read), json);
+}
+
 #[test]
 fn the_other_json_text_entry_points_refuse_an_excess() {
     let deep = nested(100_000);
@@ -155,6 +178,7 @@ fn brackets_inside_strings_do_not_count() {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn a_tree_text_past_the_bound_is_refused() {
     let read = |json: &str| match api::decode_tree(json, &TreeReadOptions::default()) {
@@ -174,6 +198,7 @@ fn a_tree_text_past_the_bound_is_refused() {
 }
 
 /// The inserted node stands two levels higher in the tree than in the request.
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn a_tree_from_a_document_transform_has_the_same_bound() {
     let request = json!({"call": "renderWithDiagnostics", "source": "x", "host": {"documentTransforms": [{

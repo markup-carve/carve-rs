@@ -408,9 +408,9 @@ fn read_tree_json_inner(
 }
 
 /// The JSON nesting the tree reader accepts. A chain of includes nests 17 files (C2-A-171). WASM reads on the stack
-/// of its host, which holds one file at the nesting limits: 200 blocks and 200 inlines of three JSON levels at most.
+/// of its host. The deepest tree known from one file has 816 levels, a table cell at both nesting limits.
 pub(crate) const JSON_DEPTH: usize = if cfg!(target_family = "wasm") {
-    1250
+    1000
 } else {
     32768
 };
