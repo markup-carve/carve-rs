@@ -53,7 +53,7 @@ fn has(attrs: &[Attribute], name: &str) -> bool {
 /// `selected`, which only chooses the tab (C2-X-056).
 fn panel(tab: &Node<'_>, name: &str) -> Vec<Attribute> {
     let mut attrs = RenderContext::authored_attributes(tab);
-    attrs.retain(|a| a.name != "selected");
+    attrs.retain(|a| !a.name.eq_ignore_ascii_case("selected"));
     let mut classes = vec![name];
     let own = tab.attrs().map(|a| a.owned().classes).unwrap_or_default();
     for class in own.iter().map(String::as_str) {
@@ -77,11 +77,12 @@ fn unauthored(attrs: &[Attribute], role: &str, key: &str, name: &str) -> [Option
     ]
 }
 
-/// The id of the ARIA panel of a button: the authored one, else the generated one.
+/// The id of the ARIA panel of a button: the authored one that `aria-controls` can name, else the
+/// generated one.
 fn panel_id(tab: &Node<'_>, button: &str) -> String {
     match tab.attrs().and_then(|a| a.owned().id) {
-        Some(id) => id,
-        None => format!("{button}-panel"),
+        Some(id) if !id.is_empty() && !id.contains(['\t', '\n', '\x0c', '\r', ' ']) => id,
+        _ => format!("{button}-panel"),
     }
 }
 
@@ -122,8 +123,12 @@ fn locale(tab: &Node<'_>) -> Vec<Attribute> {
 fn selected(tabs: &[Node<'_>]) -> usize {
     tabs.iter()
         .position(|tab| {
-            tab.attrs()
-                .is_some_and(|attrs| attrs.key_values.iter().any(|(key, _)| *key == "selected"))
+            tab.attrs().is_some_and(|attrs| {
+                attrs
+                    .key_values
+                    .iter()
+                    .any(|(key, _)| key.eq_ignore_ascii_case("selected"))
+            })
         })
         .unwrap_or(0)
 }
