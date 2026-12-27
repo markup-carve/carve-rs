@@ -146,3 +146,54 @@ fn a_comment_is_reported_beside_another_loss_in_the_table() -> Result<(), Error>
         &[COMMENT, (FIELD, "/0/1/0/0/attrs")],
     )
 }
+
+#[test]
+fn a_group_without_rows_stays_behind_a_comment() -> Result<(), Error> {
+    let caption = [text("[k][] "), lost_link()];
+    let (c, d) = (comment("line", "c"), comment("line", "d"));
+    let groups = [c.clone(), body_without_rows(&[]), body(&[])];
+    check(
+        &[table(&groups, &[text("w")])],
+        "{body-rows=0,1}\n%% c\n| a |\n^ w\n",
+        &[(NODE, "/0")],
+    )?;
+    let groups = [c, body_without_rows(&[d]), body(&[])];
+    check(
+        &[table(&groups, &caption), definition()],
+        "{body-rows=0,1}\n%% c\n%% d\n| a |\n^ \\[k][] [p](a b)\n\n[k]: /u\n",
+        &[COMMENT, (NODE, "/0/1/0"), (NODE, "/0/caption/0/1")],
+    )
+}
+
+fn body_without_rows(comments: &[Value]) -> Value {
+    let mut group = body(&[]);
+    group["children"] = json!(comments);
+    group
+}
+
+#[test]
+fn a_lost_key_of_the_table_is_reported_once_beside_the_comment() -> Result<(), Error> {
+    let mut table = commented(&[text("w")]);
+    table["columns"][0]["align"] = json!("left");
+    table["attrs"] = json!({"keyValues": [["aligns", "x"], ["foo", "y"]]});
+    check(
+        &[table],
+        "{foo=y aligns=left}\n%% c\n| a |\n^ w\n",
+        &[(FIELD, "/0/attrs/keyValues/0"), COMMENT],
+    )
+}
+
+#[test]
+fn a_comment_that_reads_back_changed_is_reported_itself() -> Result<(), Error> {
+    let table = table(&[comment("line", "c\r"), body(&[])], &[text("w")]);
+    check(&[table], "%% c\r\n| a |\n^ w\n", &[COMMENT])
+}
+
+#[test]
+fn the_comments_of_a_table_without_rows_are_reported() -> Result<(), Error> {
+    let mut table = table(&[comment("line", "abc "), comment("line", "b")], &[]);
+    if let Some(table) = table.as_object_mut() {
+        table.remove("caption");
+    }
+    check(&[table], "%% abc\n%% b\n", &[COMMENT, (NODE, "/0/1")])
+}

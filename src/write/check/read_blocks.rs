@@ -73,11 +73,16 @@ pub(super) fn compare<'t>(
     let asked = Asked::of(c);
     compare_read(w, c, &blocks, as_);
     lose_at_framed(w, c, asked.losses);
+    let changed: AddrSet<usize> = (c.losses.iter().skip(asked.losses))
+        .filter(|(_, field)| field.is_some())
+        .map(|(node, _)| id(*node))
+        .collect();
     drop_stand_ins(c, &stand_ins, &asked);
     // No spelling keeps a comment in the table, and nothing else is lost for it.
     if c.procedure == RepairProcedure::StageB {
-        c.unread
-            .extend(comments.into_iter().map(|node| (node, None)));
+        // A place in a comment says that its value reads back changed.
+        let unread = |node| (node, changed.contains(&id(node)).then_some(0));
+        c.unread.extend(comments.into_iter().map(unread));
     } else {
         c.losses
             .extend(comments.into_iter().map(|node| (node, None)));

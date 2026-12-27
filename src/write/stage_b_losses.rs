@@ -1,6 +1,7 @@
 //! Loss reporting after all Stage B candidates have failed.
 
 use super::super::node::{N, children, descendants, for_each_slot, id, kind, text};
+use super::super::read_form::comments_in_front;
 use super::super::report_unread;
 use super::super::state::Writer;
 use super::Check;
@@ -46,6 +47,7 @@ pub(super) fn report_losses<'t>(
             let stands = is_paragraph(*node) || (is_marked_leaf(*node) && *read_back);
             if is_above_lost(w, doc, (*node, stands)) {
                 above_lost.insert(id(*node));
+                leave_comments(w, *node);
                 continue;
             }
         }
@@ -60,6 +62,15 @@ pub(super) fn report_losses<'t>(
     super::backticks::report_backtick_losses(w, group, last);
     if only_line_ends_lost(w, group, before) {
         report_unread(w, group, last);
+    }
+}
+
+/// Leaves the comments of `node` to `report_split_tables`, also where it is a table without rows.
+fn leave_comments(w: &mut Writer<'_>, node: V<'_>) {
+    if kind(node) == NodeKind::Table {
+        for comment in comments_in_front(node) {
+            w.sources.unread.entry(id(comment)).or_insert(None);
+        }
     }
 }
 

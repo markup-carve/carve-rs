@@ -42,14 +42,20 @@ pub(super) fn read<'t>(pool: &'t Pool, table: N<'t>) -> ReadForm<'t> {
     let Some((at, row)) = first_row(table) else {
         return ReadForm::default();
     };
-    let groups = children(table);
     let framed = |node, children: Vec<N<'t>>| {
         let children = pool.slice(children.into_iter());
         V::Frame(pool.alloc(Frame { node, children }))
     };
-    let mut held: Vec<_> = groups.from(at).iter().collect();
-    if let Some(group) = held.first_mut().filter(|_| row > 0) {
-        *group = framed(*group, children(*group).from(row).iter().collect());
+    // A group without rows stays: the keys of the table count it.
+    let mut held = Vec::new();
+    for (place, group) in children(table).iter().enumerate() {
+        let entries = children(group);
+        let start = if place < at { entries.len() } else { row };
+        if place > at || start == 0 && kind(group) != NodeKind::Comment {
+            held.push(group);
+        } else if kind(group) != NodeKind::Comment {
+            held.push(framed(group, entries.from(start).iter().collect()));
+        }
     }
     let comments = comments_in_front(table).map(ReadBlock::Whole);
     ReadForm {
@@ -63,12 +69,18 @@ pub(super) fn read<'t>(pool: &'t Pool, table: N<'t>) -> ReadForm<'t> {
     }
 }
 
-/// C2-W-117, C2-W-124: the split tables of `group`, whose losses start at `reported`. A table that loses nothing else is
-/// reported itself. Beside another loss, which does not explain them, each comment in front of the rows is.
+/// C2-W-117, C2-W-124: the tables of `group` whose comments the source holds in front of them. The losses of the group
+/// start at `reported`. A table that loses nothing else is reported itself. Beside another loss, which does not explain
+/// them, each of these comments is.
 pub(in crate::write) fn report_split_tables(w: &mut Writer<'_>, group: Arr<'_>, reported: usize) {
+    let losses = w.sp.losses.get(reported..).unwrap_or_default();
+    // C2-W-133: nothing is checked where a parse was refused.
+    if losses.iter().any(|loss| loss.code == "writer-refused") {
+        return;
+    }
     let mut nodes: Vec<_> = group.iter().collect();
     group.iter().for_each(|node| descendants(node, &mut nodes));
-    nodes.retain(|node| is_split_table(w, *node) && is_compared(w, *node));
+    nodes.retain(|node| kind(*node) == NodeKind::Table && has_unread_comment(w, *node));
     if nodes.is_empty() {
         return;
     }
@@ -104,8 +116,8 @@ pub(in crate::write) fn report_split_tables(w: &mut Writer<'_>, group: Arr<'_>, 
     }
 }
 
-/// Whether a comparison has met the comments of `table`.
-fn is_compared(w: &Writer<'_>, table: N<'_>) -> bool {
+/// Whether a comparison has met the comments of `table` in front of it.
+fn has_unread_comment(w: &Writer<'_>, table: N<'_>) -> bool {
     comments_in_front(table).any(|comment| w.sources.unread.contains_key(&id(comment)))
 }
 
@@ -115,9 +127,11 @@ fn loses_more(w: &Writer<'_>, table: N<'_>, comments: &AddrSet<usize>) -> bool {
     let mut nodes = Vec::new();
     descendants(table, &mut nodes);
     w.sp.lost.holds_field(id(table))
+        || w.sp.lost_keys.contains_key(&id(table))
         || nodes.into_iter().any(|node| {
             if comments.contains(&id(node)) {
-                w.sp.lost.holds_field(id(node))
+                let is_changed = matches!(w.sources.unread.get(&id(node)), Some(Some(_)));
+                is_changed || w.sp.lost.holds_field(id(node))
             } else {
                 w.is_lost(node) || w.sources.unread.contains_key(&id(node))
             }
