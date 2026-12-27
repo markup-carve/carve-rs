@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 use super::Target;
-use super::common::{children, list, sv, ty};
+use super::common::{children, each_node, list, sv, ty};
 use super::kinds::{is_block_type, is_container_kind, is_structural, is_unwritten};
 use super::list_table::list_table_title;
-use super::notes::{live_notes, written_losses};
+use super::notes::{written_losses, written_notes};
 use super::order::{Kind, Order, Reached};
 use super::places::Around;
 
@@ -75,6 +75,8 @@ struct Filter<'a> {
     live: HashSet<String>,
     /// Each note definition the profile keeps: its key and the keys its references name.
     notes: Vec<(String, Vec<String>)>,
+    /// The key of each reference that the profile removes, with the index in `notes` of the definition that holds it.
+    gone: Vec<(Option<usize>, String)>,
     /// The index in `notes` of the definition being filtered.
     owner: Option<usize>,
     /// Set for the tree that `render_diff` compares.
@@ -164,6 +166,7 @@ pub fn apply(
         around: Around::default(),
         live: HashSet::new(),
         notes: Vec::new(),
+        gone: Vec::new(),
         owner: None,
         view: match scope {
             Scope::View(view) => Some(view),
@@ -175,7 +178,11 @@ pub fn apply(
     };
     filter.node(document, 0);
     let keys = filter.notes.iter().map(|(key, _)| key.clone()).collect();
-    let live = live_notes(filter.live, filter.notes);
+    let mut live = written_notes(filter.live, filter.notes, filter.gone);
+    if filter.labeled {
+        // A definition without a label is not written.
+        live.remove("");
+    }
     Applied {
         losses: written_losses(filter.losses, keys, &live),
         live_notes: Some(live),
@@ -244,10 +251,12 @@ impl Filter<'_> {
                 Step::Flag => self.report(node, block, depth),
                 Step::Report => {
                     self.report(node, block, depth);
+                    self.remove_references(node);
                     replaced.push((index, Vec::new()));
                 }
                 Step::Degrade => {
                     self.report(node, block, depth);
+                    self.remove_references(node);
                     replaced.push((index, self.degraded(node, block)));
                 }
             }
@@ -307,11 +316,16 @@ impl Filter<'_> {
         match kind {
             "text" => Step::Keep,
             "footnote_ref" => {
-                self.reference(node);
+                if let Some(key) = self.note_key(node) {
+                    self.reference(key);
+                }
                 Step::Keep
             }
             // A refused link is written as text, so nothing inside it degrades. In a view it is text by now.
-            "link" if self.is_text_link(node) => Step::Keep,
+            "link" if self.is_text_link(node) => {
+                self.remove_references(node);
+                Step::Keep
+            }
             _ => Step::Walk,
         }
     }
@@ -329,11 +343,22 @@ impl Filter<'_> {
         self.owner = outer;
     }
 
-    fn reference(&mut self, node: &Value) {
-        if ty(node) != "footnote_ref" || (self.labeled && node.get("number").is_none()) {
-            return;
-        }
-        let key = sv(node, "key").unwrap_or("").to_string();
+    /// The key of the note that `node` refers to.
+    fn note_key<T: JsonTree>(&self, node: &T) -> Option<String> {
+        let text = |key| node.field(key).and_then(T::string);
+        let refers = text("type") == Some("footnote_ref")
+            && !(self.labeled && node.field("number").is_none());
+        refers.then(|| text("key").unwrap_or("").to_string())
+    }
+
+    fn remove_references(&mut self, node: &Value) {
+        let mut keys = Vec::new();
+        each_node(node, &mut |inner| keys.extend(self.note_key(inner)));
+        self.gone
+            .extend(keys.into_iter().map(|key| (self.owner, key)));
+    }
+
+    fn reference(&mut self, key: String) {
         match self.owner.and_then(|at| self.notes.get_mut(at)) {
             Some((_, refs)) => refs.push(key),
             None => {
