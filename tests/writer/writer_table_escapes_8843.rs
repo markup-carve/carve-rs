@@ -612,3 +612,39 @@ fn an_aligned_table_with_a_lost_row_keeps_its_columns() -> Result<(), Error> {
     assert_eq!(written.source, format!("{first}\n{second}\n"));
     Ok(())
 }
+
+/// A stray code span over the separator of two cells is found by the repair, and its texts are escaped.
+#[test]
+fn a_code_span_over_a_separator_takes_escapes_in_an_aligned_table() -> Result<(), Error> {
+    let upper = row(&[json!([text("`x`")]), json!([code("v")])]);
+    let mut table = row(&[json!([comment("braced", "q %} r")]), json!([text("x")])]);
+    let rows = "/children/0/children";
+    let upper = upper.pointer(rows).and_then(|rows| rows.get(0)).cloned();
+    if let Some(rows) = table.pointer_mut(rows).and_then(Value::as_array_mut) {
+        rows.splice(0..0, upper);
+    }
+    let doc = json!({"type": "document", "astVersion": "3.0", "children": [table]});
+    let tree = decode_tree(&doc.to_string(), &TreeReadOptions::default())?;
+    let mut options = WriteOptions::default();
+    options.align_tables = true;
+    let source = Carve::new().write_with_diagnostics(&tree, &options)?.source;
+    let expected = "| \\`x\\`        | `v` |\n| {% q %} r %} | x   |\n";
+    assert_eq!(source, expected);
+    Ok(())
+}
+
+/// An escape that keeps a text does not stand where it joins two cells.
+#[test]
+fn an_escape_that_joins_two_cells_does_not_stand() -> Result<(), Error> {
+    let cells = [json!([text("`x`"), link()]), json!([code("v")])];
+    let doc = json!({"type": "document", "astVersion": "3.0", "children": [row(&cells)]});
+    let tree = decode_tree(&doc.to_string(), &TreeReadOptions::default())?;
+    let written = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(written.source, "| \\`x`[x](a`b) | `v` |\n");
+    let mut paths = written
+        .diagnostics
+        .iter()
+        .filter_map(|entry| entry.path.as_deref());
+    assert!(!paths.any(|path| path.ends_with("/columns")));
+    Ok(())
+}

@@ -93,9 +93,10 @@ impl<'t> FormTable<'t> {
                 pair.is_none_or(|(row, other)| !row.is_held_by(other))
             });
         }
-        let has_padding = |at: &usize| self.rows.get(*at).is_some_and(FormRow::has_lost_padding);
-        let padded = (0..self.rows.len()).filter(has_padding);
-        let padded: Vec<_> = padded.filter(|at| !rows.contains(at)).collect();
+        let lossy: BTreeSet<_> = rows.iter().copied().collect();
+        let padded = self.rows.iter().enumerate();
+        let padded = padded.filter(|(at, row)| row.has_lost_padding() && !lossy.contains(at));
+        let padded = padded.map(|(at, _)| at);
         rows.extend(padded);
         rows
     }

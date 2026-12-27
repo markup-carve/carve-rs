@@ -387,7 +387,7 @@ pub(super) fn lost_texts(doc: V<'_>, written: &Written) -> usize {
 }
 
 /// The reports of nodes and of fields other than a value, which an escape must not add to.
-fn other_losses(entries: &[Entry]) -> usize {
+pub(super) fn other_losses(entries: &[Entry]) -> usize {
     let is_other = |entry: &&Entry| {
         let path = entry.path.as_deref();
         entry.code == STRUCTURE || !path.is_some_and(|path| path.ends_with("/value"))
