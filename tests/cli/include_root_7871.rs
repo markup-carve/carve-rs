@@ -96,3 +96,52 @@ fn a_missing_root_is_usage_and_a_directory_is_accepted() {
         (0, "<p>a</p>\n".to_string(), String::new())
     );
 }
+
+/// C2-N-010, C2-N-014: the includes of an entry outside the root resolve from the directory of
+/// the entry, and only a target inside the root is read.
+#[test]
+fn an_entry_outside_the_root_resolves_from_its_own_directory() {
+    let dir = dir("entry-outside");
+    for (path, text) in [
+        ("root/parts/i.crv", "root\n"),
+        ("out/parts/i.crv", "out\n"),
+        ("out/own.crv", "{{ parts/i.crv }}\n"),
+        ("out/up.crv", "{{ ../root/parts/i.crv }}\n"),
+        ("root/sub/in.crv", "{{ ../parts/i.crv }}\n"),
+    ] {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let refused = "out/own.crv:1:1: warning include-outside-root Include \"parts/i.crv\" was not \
+                   expanded: the path leads outside the include root.\n";
+    assert_eq!(
+        run(&dir, &["lint", "--include-root", "root", "out/own.crv"], ""),
+        (1, refused.to_string(), String::new())
+    );
+    let render = |entry: &str| run(&dir, &["render", "--include-root", "root", entry], "").1;
+    assert_eq!(render("out/own.crv"), "<p>{{ parts/i.crv }}</p>\n");
+    assert_eq!(render("out/up.crv"), "<p>root</p>\n");
+    for entry in ["out/up.crv", "root/sub/in.crv"] {
+        let args = ["render", "--include-root", "root", "--report-includes", "-"];
+        let (_, _, report) = run(&dir, &[&args[..], &[entry]].concat(), "");
+        assert_eq!(
+            report,
+            format!(
+                "{{\"files\":[{{\"dependencies\":[{{\"file\":\"parts/i.crv\",\"path\":\"../{}parts/i.crv\",\
+                 \"read\":true}}],\"file\":\"{entry}\"}}]}}\n",
+                if entry == "out/up.crv" { "root/" } else { "" }
+            )
+        );
+    }
+    #[cfg(unix)]
+    {
+        let link = dir.join("root/link.crv");
+        if !link.exists() {
+            std::os::unix::fs::symlink("../out/own.crv", link).unwrap();
+        }
+        assert_eq!(render("root/link.crv"), "<p>{{ parts/i.crv }}</p>\n");
+    }
+    let stdin = ["render", "--include-root", "root"];
+    assert_eq!(run(&dir, &stdin, "{{ parts/i.crv }}\n").1, "<p>root</p>\n");
+}
