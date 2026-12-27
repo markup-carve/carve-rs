@@ -28,15 +28,17 @@ fn ordinary_prose_takes_no_lint_pass() {
 #[test]
 fn text_that_a_rule_reads_keeps_its_lint_pass() {
     for (src, written) in [
-        (r"\:::x", r"\:::x"),
+        (":::[x]", r"\:::[x]"),
         ("{*:::x*}", "*:::x*"),
         (r"a \<b> c", r"a \<b> c"),
         (r"\{.a b", r"\{.a b"),
+        ("*a*{.b", "*a*{.b"),
         (r"\| a", r"\| a"),
+        (r"\~~~ a", r"\~~~ a"),
         (r"a \*b c", r"a \*b c"),
     ] {
         let (out, passes) = format(&format!("{src}\n"));
-        println!("{src} -> {out:?} {passes}");
         assert_eq!(out, format!("{written}\n"), "{src}");
+        assert!(passes > 0, "{src}");
     }
 }
