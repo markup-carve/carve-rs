@@ -479,7 +479,8 @@ impl Cx {
         })
     }
 
-    /// C2-M-069: a paragraph, heading or term with no content is dropped.
+    /// C2-M-069: a paragraph, heading or term with no content is dropped. A Markdown or GFM
+    /// heading is reported (carve-js#6958): its author wrote one, where empty HTML tags carry nothing.
     fn with_content(&mut self, v: Value, element: Id) -> Vec<Value> {
         if v.get("children")
             .and_then(Value::as_array)
@@ -494,6 +495,10 @@ impl Cx {
                 Code::StructureRepaired,
                 format!("Empty HTML {tag} with attributes dropped"),
             );
+        } else if self.edges == super::Edges::Markdown
+            && v.get("type").and_then(Value::as_str) == Some("heading")
+        {
+            self.report(element, Code::StructureRepaired, "Empty heading dropped");
         }
         Vec::new()
     }

@@ -270,3 +270,64 @@ pub(super) fn mark_djot_list(
         }
     }
 }
+
+/// The losses of [`parenthesized_marker`] in source order. A note defined again keeps only the
+/// definition that ends last, as the renderer does, so the lists of the others are not written.
+pub(super) fn parenthesized_markers(
+    events: &[crate::jotdown::Event<'_>],
+) -> Vec<crate::api::Entry> {
+    use crate::jotdown::{Container, Event};
+    type Found = Vec<(usize, crate::api::Entry)>;
+    let mut body = Found::new();
+    let mut open: Vec<Found> = Vec::new();
+    let mut notes: std::collections::HashMap<&str, Found> = std::collections::HashMap::new();
+    for (at, event) in events.iter().enumerate() {
+        match event {
+            Event::Start(Container::Footnote { .. }, _) => open.push(Found::new()),
+            Event::End(Container::Footnote { label }) => {
+                notes.insert(label, open.pop().unwrap_or_default());
+            }
+            Event::Start(Container::List { kind, .. }, _) => {
+                let found = open.last_mut().unwrap_or(&mut body);
+                found.extend(parenthesized_marker(*kind).map(|entry| (at, entry)));
+            }
+            _ => {}
+        }
+    }
+    body.extend(notes.into_values().flatten());
+    body.sort_unstable_by_key(|&(at, _)| at);
+    body.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// Carve has the delimiters `.` and `)`; the third one of Djot is written as `.` (carve-js#6958).
+fn parenthesized_marker(kind: crate::jotdown::ListKind) -> Option<crate::api::Entry> {
+    use crate::jotdown::{ListKind, OrderedListNumbering, OrderedListStyle};
+    let ListKind::Ordered {
+        numbering,
+        style: OrderedListStyle::ParenParen,
+        ..
+    } = kind
+    else {
+        return None;
+    };
+    let style = match numbering {
+        OrderedListNumbering::Decimal => '1',
+        OrderedListNumbering::AlphaLower => 'a',
+        OrderedListNumbering::AlphaUpper => 'A',
+        OrderedListNumbering::RomanLower => 'i',
+        OrderedListNumbering::RomanUpper => 'I',
+    };
+    Some(crate::api::Entry {
+        code: "import-element-mapped".into(),
+        severity: "warning".into(),
+        channel: "render-loss".into(),
+        message: format!("Djot list delimiter ({style}) has no counterpart in Carve"),
+        path: None,
+        range: None,
+        file: None,
+        foreign_type: Some("djot".into()),
+        included_by: Vec::new(),
+        holds_fallback: false,
+        assessment: None,
+    })
+}

@@ -72,7 +72,8 @@ use destinations::{Destinations, markdown_body_options};
 pub(super) use destinations::{authored_destination, balanced_parentheses};
 use djot::{alert, djot_events, djot_html};
 use djot_losses::{
-    heading_section, mark_djot_list, record_djot_whitespace_losses, wrap_empty_heading,
+    heading_section, mark_djot_list, parenthesized_markers, record_djot_whitespace_losses,
+    wrap_empty_heading,
 };
 use djot_refs::{
     correct_djot_email, djot_note_depth, djot_terminated, encode_djot_destinations,
@@ -166,6 +167,8 @@ pub(crate) struct Sink {
     pub(super) djot_notes: djot_notes::Notes,
     pub(super) djot_whitespace_losses: Vec<super::Entry>,
     pub(super) djot_unresolved_losses: Vec<super::Entry>,
+    /// carve-js#6958: the lists whose `(1)` delimiter is written as `.`.
+    pub(super) djot_marker_losses: Vec<super::Entry>,
     /// The marker of a Djot note placeholder (carve#7576).
     djot_note_marker: String,
     /// The CRLFs of the Djot input, read as LF.
