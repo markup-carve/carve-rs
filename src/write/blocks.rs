@@ -17,6 +17,7 @@ use super::node::{
     N, caption, children, classes, has, id, int, list, marker, marker_start, s, task, task_mark,
     text,
 };
+use super::raw_text;
 use super::read_form::lose_unread_entries;
 use super::state::{Below, Writer, emit, emit_lines, lose, lose_to_fallback, note_place};
 use super::table::{table_attribute, write_table};
@@ -208,8 +209,19 @@ fn body_prefix(w: &Writer<'_>, prefix: &str, lines: &[&str]) -> String {
 fn code_block(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     attribute_line(w, node, prefix, &BlockParts::default());
     let lines = value_lines(w, node);
-    let run = grammar::CODE_FENCE.around(lines.iter().copied());
     let mut info = fence_info(w, node);
+    // The lines of a format below its first one read as lines of the block.
+    let body = info.split('\n').skip(1).chain(lines.iter().copied());
+    let run = grammar::CODE_FENCE.around(body);
+    if raw_text::is_text(node) {
+        let opener = format!("{run}{info}");
+        let source = [&[opener.as_str()], lines.as_slice(), &[run.as_str()]].concat();
+        let is_in_item = prefix.ends_with("  ");
+        for line in raw_text::text_lines(&source.join("\n"), is_in_item) {
+            emit(w, prefix, &line);
+        }
+        return;
+    }
     if kind(node) == NodeKind::CodeBlock {
         let title = code_title(w, node);
         let spelled = title.as_deref().map_or(String::new(), |t| {
@@ -219,7 +231,7 @@ fn code_block(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
         info.push_str(&opener_tail(w, node, title.as_deref(), &spelled));
     }
     let inner = body_prefix(w, prefix, &lines);
-    emit(w, prefix, &(run.clone() + &info));
+    emit_lines(w, prefix, "", &(run.clone() + &info));
     for line in lines {
         emit(w, &inner, line);
     }
@@ -1204,7 +1216,7 @@ fn lazy_container(kind: NodeKind) -> bool {
 /// Whether a comment-only line directly below `node` would be read into it.
 fn takes_line_below(w: &Writer<'_>, node: V<'_>) -> bool {
     let t = kind(node);
-    if grammar::comment_below(t) || has_caption(node) {
+    if grammar::comment_below(t) || has_caption(node) || raw_text::is_text(node) {
         return true;
     }
     if !lazy_container(t) || is_fenced(w, node) {
@@ -1241,7 +1253,7 @@ fn last_fence<'t>(
         at = children(at).last()?;
     }
     // A caption line stands below the closer, so the fence is not the last line.
-    if has_caption(at) {
+    if has_caption(at) || raw_text::is_text(at) {
         return None;
     }
     (matches!(kind(at), NodeKind::CodeBlock | NodeKind::RawBlock)
@@ -1430,6 +1442,7 @@ fn blank_among_end_comments(w: &Writer<'_>, node: V<'_>) -> bool {
 fn takes_lazy_line(w: &Writer<'_>, node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Paragraph => true,
+        NodeKind::RawBlock => raw_text::is_text(node),
         _ if is_open_container(w, node)
             || (kind(node) == NodeKind::BlockQuote && !is_fenced(w, node)) =>
         {

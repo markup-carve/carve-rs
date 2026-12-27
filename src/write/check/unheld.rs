@@ -1,6 +1,7 @@
 //! The written text map, unheld openers and the line visits that escape them.
 
 use super::super::node::{N, caption, children, has, id, is_break, is_inline_parent, span, text};
+use super::super::raw_text;
 use super::super::state::{PLACE_COLUMNS, Writer};
 use super::across::interrupts_paragraph;
 use super::opened_line::repair_opened_line;
@@ -755,7 +756,7 @@ fn compare_aligned<'t>(
             return resume_leaf_line(w, c, e, as_, at);
         }
         resume_ended_leaf(w, c, e, as_, at);
-        at += 1;
+        at += 1 + raw_text::further_paragraphs(e);
         if c.losses.len() > losses && splits(e) {
             // The parse holds an unknown count of parts, so the blocks behind the last split one align at its end.
             let mut splitting = es.iter().enumerate().filter(|(_, e)| splits(*e));
