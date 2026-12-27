@@ -80,7 +80,7 @@ fn configs(html: &str) -> Vec<Value> {
 fn the_cases_of_the_specification() {
     let data: Value = serde_json::from_str(include_str!("../data/table_chart_cases.json")).unwrap();
     let cases = data["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 17);
+    assert_eq!(cases.len(), 19);
     for case in cases {
         let more = options(|o| {
             if case["mode"] == "static" {
@@ -336,6 +336,18 @@ fn a_kept_table_is_the_core_table_with_the_reason_and_the_place() {
             "row 1, column 3 is a second data column of a pie chart",
             "= c",
         ),
+        (
+            format!("{{chart=bar body-rows=0 body-header-rows=1}}\n{two}| x | 1 |\n"),
+            "the table has more than one header row",
+            "| x | 1 |",
+        ),
+        (
+            format!(
+                "{{chart=pie header-rows=0 body-rows=\"1,1\" body-header-rows=\"0,1\"}}\n| x | 1 | 2 |\n{three}"
+            ),
+            "row 2, column 3 is a second data column of a pie chart",
+            "= c",
+        ),
     ];
     for (source, reason, place) in cases {
         let result = run(&source);
@@ -349,6 +361,40 @@ fn a_kept_table_is_the_core_table_with_the_reason_and_the_place() {
         let at = &source[range.start_offset..range.end_offset];
         assert!(at.starts_with(place), "{source}: {at}");
     }
+}
+
+#[test]
+fn an_image_in_the_caption_keeps_its_own_caption() {
+    let json = |source: &str| -> Value {
+        let tree = api::parse(source, &api::ParseOptions::default()).unwrap();
+        serde_json::from_str(&api::encode_tree(&tree)).unwrap()
+    };
+    let mut outer = json(SALES);
+    outer["children"][0]["caption"]["children"] =
+        json("![alt](a.png)\n^ inner\n")["children"].take();
+    let tree = api::decode_tree(&outer.to_string(), &api::TreeReadOptions::default()).unwrap();
+    let html = host(TableChartOptions::default())
+        .render_tree(&tree, &RenderOptions::default())
+        .unwrap();
+    assert!(html.contains("<figcaption>inner</figcaption>"), "{html}");
+}
+
+#[test]
+fn a_chart_table_in_a_cell_of_another_one_stays_a_table() {
+    let json = |source: &str| -> Value {
+        let tree = api::parse(source, &api::ParseOptions::default()).unwrap();
+        serde_json::from_str(&api::encode_tree(&tree)).unwrap()
+    };
+    let mut outer = json(&table("chart=bar", "1"));
+    outer["children"][0]["children"][1]["children"][0]["children"][1]["children"] =
+        json(&table("chart=pie", "1"))["children"].take();
+    let tree = api::decode_tree(&outer.to_string(), &api::TreeReadOptions::default()).unwrap();
+    let options = RenderOptions::default();
+    let result = host(TableChartOptions::default())
+        .render_tree_with_diagnostics(&tree, &options)
+        .unwrap();
+    assert_eq!(result.html, api::render_tree(&tree, &options).unwrap());
+    assert_eq!(codes(&result), [LOSS.as_str()]);
 }
 
 #[test]

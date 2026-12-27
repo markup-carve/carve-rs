@@ -1,5 +1,5 @@
 {
- "source": "markup-carve/carve cee0273 spec/0.2/conformance/extensions.json",
+ "source": "markup-carve/carve 0a9d326a6 spec/0.2/conformance/extensions.json",
  "cases": [
   {
    "id": "EXT-188",
@@ -113,12 +113,29 @@
   },
   {
    "id": "EXT-204",
-   "input": "{#s chart=bar}\n|= a |= b |\n| x | 1 |\n^ T\n",
-   "mode": "static",
-   "html": "<table id=\"s\" chart=\"bar\">\n  <caption>T</caption>\n  <thead>\n    <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>x</td><td>1</td></tr>\n  </tbody>\n</table>",
+   "input": "> {chart=bar}\n> |= a |= b |\n> | x | no |\n\n- a\n\n  {chart=bar}\n  |= a |= b |\n  | y | no |\n",
+   "html": "<blockquote>\n  <table chart=\"bar\">\n    <thead>\n      <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n    </thead>\n    <tbody>\n      <tr><td>x</td><td>no</td></tr>\n    </tbody>\n  </table>\n</blockquote>\n<ul>\n  <li>a\n    <table chart=\"bar\">\n      <thead>\n        <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n      </thead>\n      <tbody>\n        <tr><td>y</td><td>no</td></tr>\n      </tbody>\n    </table>\n  </li>\n</ul>",
+   "diagnostics": [
+    "extension-fallback-rendered",
+    "extension-fallback-rendered"
+   ]
+  },
+  {
+   "id": "EXT-205",
+   "input": "{chart=bar body-rows=0 body-header-rows=1}\n|= a |= b |\n| x | 1 |\n",
+   "html": "<table chart=\"bar\">\n  <thead>\n    <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n  </thead>\n  <tbody>\n    <tr><th scope=\"row\">x</th><th scope=\"row\">1</th></tr>\n  </tbody>\n</table>",
    "diagnostics": [
     "extension-fallback-rendered"
    ]
+  },
+  {
+   "id": "EXT-206",
+   "input": "{#s chart=bar}\n|= a |= b |\n| x | 1 |\n^ T\n",
+   "html": "<table id=\"s\" chart=\"bar\">\n  <caption>T</caption>\n  <thead>\n    <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>x</td><td>1</td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [
+    "extension-fallback-rendered"
+   ],
+   "mode": "static"
   }
  ]
 }

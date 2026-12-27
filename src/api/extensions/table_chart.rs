@@ -182,6 +182,12 @@ fn rows<'n, 'a>(table: &'n ast::Table<'a>) -> Vec<Row<'n, 'a>> {
         };
         for (at, row) in node.children().into_iter().flatten().enumerate() {
             if let Node::TableRow(row) = row {
+                // `body-header-rows` makes header rows that stand in a body.
+                let is_header = |cell: &Node| matches!(cell, Node::TableCell(cell) if cell.header);
+                let part = match part {
+                    Part::Body if row.children.iter().all(is_header) => Part::Head,
+                    part => part,
+                };
                 rows.push(Row {
                     part,
                     group,
@@ -489,7 +495,7 @@ impl<'n, 'a> Figure<'_, 'n, 'a> {
             return Vec::new();
         }
         let body = match self.caption() {
-            [Node::Paragraph(p)] => vec![self.places.inlines(p.children)],
+            [Node::Paragraph(p)] if p.caption.is_none() => vec![self.places.inlines(p.children)],
             blocks => vec![
                 Output::text("\n"),
                 self.places.blocks(blocks, Some(self.cx.block_depth() + 2)),
