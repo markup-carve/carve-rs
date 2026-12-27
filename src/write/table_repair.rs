@@ -4,9 +4,9 @@
 
 use super::independent_losses::node_key;
 use super::node::{id, kind, places, trees_equal};
-use super::stray_code::{Written, write_escaped};
+use super::stray_code::Written;
 use super::{
-    CodeReadback, Entry, Pool, Settings, facts, has_loss, in_document_order, table,
+    CodeReadback, Entry, JsonFacts, Pool, Settings, facts, in_document_order, table,
     without_live_text,
 };
 use crate::ast::NodeKind;
@@ -28,6 +28,7 @@ use form_tables::{
     FormRow, FormTable, Part, cell_table, cells_of, keys_of, loses_field, missing_content,
 };
 use kept::Kept;
+pub(super) use plain::needs_repair;
 use recorded::Recorded;
 use reports::{FIELD, Named, STRUCTURE, Trees, entry_of, node_at};
 use row_lines::RowLines;
@@ -50,15 +51,11 @@ struct CellSource<'t> {
 
 /// `source`, the written `doc`, with the table rows that now read back and a backslash at each text that a loss turned
 /// into markup, and `entries` with what the tables still lose.
-pub(crate) fn finish_losses(
+pub(super) fn repair_tables(
     doc: V<'_>,
     settings: &Settings,
-    source: String,
-    entries: Vec<Entry>,
+    (source, entries): Written,
 ) -> Written {
-    if !plain::needs_repair(doc, settings, &entries) {
-        return (without_live_text(doc, source, &entries), entries);
-    }
     let pool = Pool::new();
     let tree = V::Json(pool.json(doc.to_value()));
     let trees = Trees::of(&pool, tree, settings.layout.as_deref());
@@ -311,7 +308,7 @@ impl<'t> TableRepair<'t> {
             layout: (!layout.is_empty()).then_some(layout),
             ..self.settings.clone()
         };
-        write_escaped(&doc, &settings)
+        super::entry::write_value_with(&doc, &settings, JsonFacts::of(&doc)).0
     }
 
     /// The source of `tables`, written on their own, and the tables it reads as.

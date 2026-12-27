@@ -399,11 +399,7 @@ impl super::Carve {
         let (tree, mut entries) = if repair {
             let tree = decode_import(imported.tree, imported.from)?;
             written = self.repair_imported_code(&tree, written);
-            if !written.diagnostics.is_empty() {
-                written = super::CarveWriter::finish(&tree, &self.import_settings(), written);
-                written =
-                    super::CarveWriter::without_stray_code(&tree, &self.import_options(), written);
-            }
+            written = super::CarveWriter::finish_losses(&tree, &self.import_options(), written);
             diagnostics.extend(written.diagnostics);
             let entries = if assessed.is_empty() {
                 Vec::new()
@@ -419,14 +415,7 @@ impl super::Carve {
             };
             (tree, entries)
         } else {
-            let doc = crate::view::V::Imp(&imported.tree);
-            (written.output, written.diagnostics) = crate::write::finish_losses(
-                doc,
-                &self.import_settings(),
-                written.output,
-                written.diagnostics,
-            );
-            written = self.without_stray_code(&imported.tree, written);
+            written = self.finish_losses(&imported.tree, written);
             diagnostics.extend(written.diagnostics);
             let entries = super::hub::assess::finish(
                 assessed,
@@ -469,8 +458,8 @@ impl super::Carve {
         options
     }
 
-    /// `written`, the write of `tree`, without the code spans that two backticks of its texts form.
-    fn without_stray_code(
+    /// `written`, the write of `tree`, finished as [`super::CarveWriter::finish_losses`] does.
+    fn finish_losses(
         &self,
         tree: &crate::shared_value::Value,
         written: super::WriterResult,
@@ -479,9 +468,10 @@ impl super::Carve {
             return written;
         }
         let first = (written.output, written.diagnostics);
+        let settings = self.import_settings();
         let (output, diagnostics) =
-            crate::write::without_stray_code(crate::view::V::Imp(tree), first, |escaped| {
-                Some(escaped.write_finished(tree.to_json(), &self.import_settings()))
+            crate::write::finish_losses(crate::view::V::Imp(tree), &settings, first, |escaped| {
+                Some(escaped.write_json(tree.to_json(), &settings))
             });
         super::WriterResult {
             output,

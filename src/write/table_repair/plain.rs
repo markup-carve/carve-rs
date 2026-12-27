@@ -11,7 +11,7 @@ use crate::write::{Entry, Settings, children, has_loss};
 use std::collections::HashSet;
 
 /// Whether a loss of `entries`, the reports of a write of `doc`, can hide one in a table.
-pub(super) fn needs_repair(doc: V<'_>, settings: &Settings, entries: &[Entry]) -> bool {
+pub(crate) fn needs_repair(doc: V<'_>, settings: &Settings, entries: &[Entry]) -> bool {
     has_loss(entries)
         && !entries.iter().any(|entry| entry.code == "writer-refused")
         && loses_beside_table(doc, entries)
