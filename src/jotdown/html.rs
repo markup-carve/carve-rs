@@ -51,7 +51,7 @@ where
     let mut renderer = Renderer::default();
     renderer.nested_marker = nested_marker.to_string();
     renderer.carve_footnote_labels = true;
-    renderer.carve_div_class_first = true;
+    renderer.carve_own_class_first = true;
     renderer.footnotes.keep_unreferenced = true;
     renderer.push_events(events, &mut s).unwrap();
     (s, renderer.note_like)
@@ -327,8 +327,8 @@ pub struct Renderer<'s> {
     ignore: bool,
     footnotes: Footnotes<'s>,
     carve_footnote_labels: bool,
-    /// The Djot import bridge puts a named div's class before authored classes.
-    carve_div_class_first: bool,
+    /// The Djot import bridge puts the class of the element itself before authored classes.
+    carve_own_class_first: bool,
     /// Per open link, whether it is written as a span (carve#7237).
     link_spans: Vec<bool>,
     /// The attribute that writes a nested link as a span.
@@ -383,7 +383,7 @@ impl<'s> Renderer<'s> {
             ignore: false,
             footnotes: Footnotes::default(),
             carve_footnote_labels: false,
-            carve_div_class_first: false,
+            carve_own_class_first: false,
             link_spans: Vec::new(),
             nested_marker: String::new(),
             superscripts: 0,
@@ -605,11 +605,9 @@ impl<'s> Renderer<'s> {
                         a
                     };
                     write!(out, r#" {name}=""#)?;
-                    let div_name_first = a == "class"
-                        && self.carve_div_class_first
-                        && matches!(&c, Container::Div { class } if !class.is_empty());
-                    if div_name_first {
-                        write_class(&c, false, out)?;
+                    let own = if a == "class" { own_class(&c) } else { "" };
+                    if self.carve_own_class_first && !own.is_empty() {
+                        out.write_str(own)?;
                         if v.parts().any(|part| !part.is_empty()) {
                             out.write_char(' ')?;
                         }
@@ -618,8 +616,9 @@ impl<'s> Renderer<'s> {
                     match a {
                         "class" => {
                             class_written = true;
-                            if !div_name_first {
-                                write_class(&c, true, out)?;
+                            if !self.carve_own_class_first && !own.is_empty() {
+                                out.write_char(' ')?;
+                                out.write_str(own)?;
                             }
                         }
                         "id" => id_written = true,
@@ -652,7 +651,7 @@ impl<'s> Renderer<'s> {
                     && !class_written
                 {
                     out.write_str(r#" class=""#)?;
-                    write_class(&c, false, out)?;
+                    out.write_str(own_class(&c))?;
                     out.write_char('"')?;
                 }
 
@@ -929,31 +928,18 @@ impl<'s> Renderer<'s> {
     }
 }
 
-fn write_class<W>(c: &Container, mut first_written: bool, out: &mut W) -> std::fmt::Result
-where
-    W: std::fmt::Write,
-{
-    if let Some(cls) = match c {
+/// The class that the element itself brings, besides the authored ones.
+fn own_class<'c>(c: &'c Container) -> &'c str {
+    match c {
         Container::List {
             kind: ListKind::Task(..),
             ..
-        } => Some("task-list"),
-        Container::Math { display: false } => Some("math inline"),
-        Container::Math { display: true } => Some("math display"),
-        _ => None,
-    } {
-        first_written = true;
-        out.write_str(cls)?;
+        } => "task-list",
+        Container::Math { display: false } => "math inline",
+        Container::Math { display: true } => "math display",
+        Container::Div { class } => class,
+        _ => "",
     }
-    if let Container::Div { class } = c {
-        if !class.is_empty() {
-            if first_written {
-                out.write_char(' ')?;
-            }
-            out.write_str(class)?;
-        }
-    }
-    Ok(())
 }
 
 fn write_text<W>(s: &str, out: &mut W) -> std::fmt::Result
