@@ -212,8 +212,8 @@ impl ListColumn {
     }
 
     /// Whether `line`, measured in the item's lines, keeps the list open.
-    fn holds(&self, line: &str, whitespace: usize, next: &Kind) -> bool {
-        whitespace > self.indent
+    fn holds(&self, line: &str, at: usize, whitespace: usize, next: &Kind) -> bool {
+        at + whitespace > self.indent
             || match next {
                 Kind::Atom(Blankline) => true,
                 Kind::ListItem { ty, .. } => self.admits(*ty),
@@ -264,9 +264,6 @@ struct TreeParser<'s> {
     /// Buffer queue for next events. Events are buffered until no modifications due to future
     /// characters are needed.
     events: Vec<Event<'s>>,
-    /// carve-rs: how far right of a container's later lines its first line starts, for the
-    /// block that line opens.
-    first_line_shift: usize,
 }
 
 impl<'s> TreeParser<'s> {
@@ -282,7 +279,6 @@ impl<'s> TreeParser<'s> {
             open_sections: Vec::new(),
             open: Vec::new(),
             events: Vec::new(),
-            first_line_shift: 0,
         }
     }
 
@@ -363,10 +359,9 @@ impl<'s> TreeParser<'s> {
             mut line_count,
             mut raw_line,
         }) = MeteredBlock::new(
-            lines.iter().map(|sp| &self.src[sp.clone()]),
+            lines.iter().map(|sp| (&self.src[sp.clone()], utf16_column(self.src, sp.start))),
             list_marker,
             open_list,
-            std::mem::take(&mut self.first_line_shift),
         )
         {
             // carve-rs: a later line of an attribute block stands right of its brace in the source,
@@ -745,23 +740,6 @@ impl<'s> TreeParser<'s> {
         let task_opens_fence = lines
             .first()
             .is_some_and(|line| code_fence_line(&self.src[line.clone()]).is_some());
-        // djot.js measures every line from the same column, but a task's later lines strip less
-        // than its box: blocks its first line opens, at any depth, sit that much further right.
-        let first_line_shift = match k {
-            Kind::ListItem { ty: Task(..), indent, col, code_fence: None, .. } if !task_opens_fence => {
-                col - indent + outer_width.saturating_sub(indent + 2)
-            }
-            Kind::ListItem { indent, col, .. } => col - indent,
-            _ => 0,
-        };
-        // carve#7508: djot.js measures what a task's first line opens from its column there, so a
-        // heading up to the last marker on that line leaves it.
-        let first_line = lines.first().cloned().unwrap_or_default();
-        let last_marker = std::cell::LazyCell::new(|| {
-            let shift = if let Kind::ListItem { indent, col, .. } = k { col - indent } else { 0 };
-            let start = shift + outer_len + first_line.start.saturating_sub(span_start.end);
-            last_marker_offset(&self.src[first_line.clone()]).map(|at| start + at)
-        });
         // update spans, remove indentation / container prefix
         let mut wrapped_attribute_indent = None;
         let mut nested_note_indent = None;
@@ -772,9 +750,10 @@ impl<'s> TreeParser<'s> {
             let column = indent + outer_len + (first.start + lead).saturating_sub(span_start.end);
             (text, column)
         }));
-        lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
+        lines.iter_mut().skip(1).for_each(|sp| {
             let src = &self.src[sp.clone()];
             let src_t = src.trim_matches(is_space);
+            let at = utf16_column(self.src, sp.start);
             // A blank line trims to an empty slice at its start, so measure from the left.
             let whitespace = src.len() - src.trim_start_matches(is_space).len();
             let attribute_indent = wrapped_attribute_indent;
@@ -791,10 +770,8 @@ impl<'s> TreeParser<'s> {
                 }
             }
             let skip = match k {
-                Kind::Blockquote { literal, .. } => {
-                    if literal.contains(&index) {
-                        0
-                    } else if src_t == ">" {
+                Kind::Blockquote { .. } => {
+                    if src_t == ">" {
                         // The space after the marker is part of the prefix on a blank quote line too.
                         whitespace + 1 + usize::from(src[whitespace + 1..].starts_with([' ', '\t']))
                     } else if src_t.starts_with('>')
@@ -819,12 +796,6 @@ impl<'s> TreeParser<'s> {
                 {
                     whitespace.min(attribute_indent.unwrap_or(outer_width))
                 }
-                Kind::ListItem { ty: Task(..), .. }
-                    if matches!(IdentifiedBlock::new(src).kind, Kind::Heading { .. })
-                        && last_marker.is_some_and(|column| whitespace <= column) =>
-                {
-                    whitespace.min(outer_width)
-                }
                 Kind::ListItem { ty: Task(..), indent, .. } => {
                     whitespace.min(indent.saturating_add(2))
                 }
@@ -838,9 +809,9 @@ impl<'s> TreeParser<'s> {
                 // carve-rs: djot.js compares absolute columns. Blocks opened after the marker
                 // sit at its width; otherwise a note strips the same amount from every line it
                 // continues, keeping later nested blocks in their order.
-                Kind::Definition { indent, .. } if first_is_text => whitespace.min(indent + 1),
+                Kind::Definition { indent, .. } if first_is_text => whitespace.min((indent + 1).saturating_sub(at)),
                 Kind::Definition { .. } => whitespace.min(nested_note_indent.unwrap_or(outer_width)),
-                Kind::Fenced { indent, .. } => whitespace.min(*indent),
+                Kind::Fenced { indent, .. } => whitespace.min(indent.saturating_sub(at)),
                 _ => panic!("non-container {k:?}"),
             };
             let skip = if matches!(k, Kind::ListItem { .. }) {
@@ -862,7 +833,7 @@ impl<'s> TreeParser<'s> {
             }
         });
 
-        if let Kind::ListItem { ty, indent, .. } = k {
+        if let Kind::ListItem { ty, col, .. } = k {
             let same_depth = self
                 .open_lists
                 .last()
@@ -878,7 +849,7 @@ impl<'s> TreeParser<'s> {
                     ty_alt: ty.ambiguity(),
                     depth: self.open.len().try_into().unwrap(),
                     event,
-                    indent: *indent,
+                    indent: *col,
                 });
             }
         }
@@ -901,7 +872,6 @@ impl<'s> TreeParser<'s> {
                     .first()
                     .is_some_and(|line| self.src[line.clone()].trim_matches(is_space).is_empty()),
         );
-        self.first_line_shift = if l == 0 { first_line_shift } else { 0 };
         while l < lines.len() {
             l += self.parse_block(&mut lines[l..], false);
         }
@@ -1201,13 +1171,12 @@ struct MeteredBlock<'s> {
 
 impl<'s> MeteredBlock<'s> {
     /// Identify and measure the line length of a single block.
-    fn new<I: Iterator<Item = &'s str> + Clone>(
+    fn new<I: Iterator<Item = (&'s str, usize)> + Clone>(
         mut lines: I,
         list_marker: Option<u8>,
         open_list: Option<ListColumn>,
-        shift: usize,
     ) -> Option<Self> {
-        lines.next().map(|l| {
+        lines.next().map(|(l, at)| {
             let IdentifiedBlock { mut kind, mut span } = IdentifiedBlock::new(l);
             if let Some(marker) = list_marker
                 && matches!(kind, Kind::Atom(ThematicBreak))
@@ -1225,27 +1194,31 @@ impl<'s> MeteredBlock<'s> {
                 };
                 span.end = span.start + 1;
             }
-            let base = if matches!(kind, Kind::Blockquote { .. }) { 0 } else { span.end.min(l.len()) };
+            let end = span.end.min(l.len());
+            let base = if matches!(kind, Kind::Blockquote { .. }) { 0 } else { at + end };
             let list_item = matches!(kind, Kind::ListItem { .. });
             if let Kind::Blockquote { lazy, .. }
             | Kind::ListItem { lazy, .. }
             | Kind::Definition { lazy, .. } = &mut kind
             {
-                lazy.step_at(&l[span.end.min(l.len())..], base);
+                lazy.step_at(&l[end..], base);
                 if list_item {
-                    lazy.content_col = base + 1;
+                    lazy.content_col = end + 1;
                 }
             }
             if let Kind::ListItem { col, code_fence, ty, list, .. } = &mut kind {
-                *col = span.start + shift;
+                *col = at + span.start;
                 *code_fence = code_fence_opener(&l[span.end.min(l.len())..]);
                 *list = open_list.filter(|o| o.admits(*ty));
             }
-            if let Kind::Fenced { indent, .. } = &mut kind {
-                *indent += shift;
+            if let Kind::Fenced { indent, .. }
+            | Kind::Definition { indent, .. }
+            | Kind::Blockquote { marker_col: indent, .. } = &mut kind
+            {
+                *indent += at;
             }
             let rest = lines.clone();
-            let mut line_count = 1 + lines.take_while(|l| kind.continues(l)).count();
+            let mut line_count = 1 + lines.take_while(|(l, at)| kind.continues(l, *at)).count();
             let mut raw_line = None;
             // carve-rs: an attribute block that does not end in `}` and a line end is a paragraph.
             if let Kind::AttributeLines {
@@ -1260,9 +1233,9 @@ impl<'s> MeteredBlock<'s> {
                     // djot.js rereads a line the block refused (not one it failed on) from its start.
                     if (state != attr::State::Invalid || dangling) && next_line {
                         raw_line = Some(line_count);
-                        line_count = Kind::paragraph_after(rest, line_count);
+                        line_count = Kind::paragraph_after(rest.map(|(l, _)| l), line_count);
                     } else {
-                        line_count = 1 + rest.take_while(|l| kind.continues(l)).count();
+                        line_count = 1 + rest.take_while(|(l, at)| kind.continues(l, *at)).count();
                     }
                 }
             }
@@ -1308,14 +1281,11 @@ enum Kind<'s> {
     Blockquote {
         lazy: Lazy,
         marker_col: usize,
-        /// Indented quote-looking lines reparsed as literal content of a rejected attribute.
-        literal: Vec<usize>,
-        lines_seen: usize,
     },
     ListItem {
         indent: usize,
-        /// carve-rs: the column of the marker in the item's later lines, which a task's first line
-        /// places right of where they start; a later line stays in the item only right of it.
+        /// carve-rs: the column of the marker in the source; a later line stays in the item only
+        /// right of it, as in djot.js.
         col: usize,
         ty: ListType,
         last_blankline: bool,
@@ -1364,10 +1334,6 @@ impl Lazy {
     /// Nested markers read on one line; a cap keeps a line of many markers linear.
     const DEPTH: u8 = 16;
 
-    fn step(&mut self, content: &str) {
-        self.step_at(content, 0);
-    }
-
     /// A quote marker keeps an open fence in the quote even when the code
     /// line is left of a nested list item's content column.
     fn step_quoted(&mut self, content: &str, shifted: bool) {
@@ -1385,7 +1351,7 @@ impl Lazy {
                 self.open = Some(fence.path);
             }
         } else {
-            self.step(content);
+            self.step_at(content, 0);
         }
     }
 
@@ -1603,8 +1569,6 @@ impl<'s> IdentifiedBlock<'s> {
                         Kind::Blockquote {
                             lazy: Lazy::default(),
                             marker_col: indent,
-                            literal: Vec::new(),
-                            lines_seen: 1,
                         },
                         indent..(indent + 1),
                     ))
@@ -1887,11 +1851,11 @@ impl<'s> Kind<'s> {
     /// joins whatever it holds; `rest` starts at line 1.
     fn paragraph_after<I: Iterator<Item = &'s str>>(rest: I, raw: usize) -> usize {
         let mut para = Kind::Paragraph;
-        raw + 1 + rest.skip(raw).take_while(|l| para.continues(l)).count()
+        raw + 1 + rest.skip(raw).take_while(|l| para.continues(l, 0)).count()
     }
 
-    /// Determine if a line continues the block.
-    fn continues(&mut self, line: &'s str) -> bool {
+    /// Determine if a line, which starts at column `at` of the source, continues the block.
+    fn continues(&mut self, line: &'s str, at: usize) -> bool {
         match self {
             Self::AttributeLines {
                 indent,
@@ -1925,25 +1889,18 @@ impl<'s> Kind<'s> {
                 has_closing_fence: true,
                 ..
             } => false,
-            Self::Blockquote { lazy, marker_col, literal, lines_seen } => {
+            Self::Blockquote { lazy, marker_col } => {
                 let next = IdentifiedBlock::new(line);
-                let indented = line.starts_with([' ', '\t']);
-                if indented
-                    && lazy.unfinished_attributes
-                    && matches!(next.kind, Self::Blockquote { .. })
-                {
-                    literal.push(*lines_seen);
-                }
-                *lines_seen += 1;
                 match next.kind {
                     Self::Blockquote { .. } => {
-                        lazy.step_quoted(&line[next.span.end..], next.span.start > *marker_col);
+                        let shifted = at + next.span.start > *marker_col;
+                        lazy.step_quoted(&line[next.span.end..], shifted);
                         true
                     }
                     Self::Paragraph
                         if lazy.allows() && !table_candidate(line) && !caret_paragraph(line) =>
                     {
-                        lazy.step(line);
+                        lazy.step_at(line, 0);
                         true
                     }
                     _ => false,
@@ -1969,8 +1926,8 @@ impl<'s> Kind<'s> {
                 let line_t = line.trim_start_matches(is_space);
                 let whitespace = line.len() - line_t.len();
                 let next = IdentifiedBlock::new(line).kind;
-                let list_holds = list.is_none_or(|l| l.holds(line, whitespace, &next));
-                let right_of_marker = whitespace > *col;
+                let list_holds = list.is_none_or(|l| l.holds(line, at, whitespace, &next));
+                let right_of_marker = at + whitespace > *col;
                 if let Some((marker, width)) = *code_fence {
                     let inside = list_holds
                         && (right_of_marker || matches!(next, Self::Atom(Blankline)));
@@ -1978,7 +1935,7 @@ impl<'s> Kind<'s> {
                         return false;
                     }
                     // Keeps the lazy reader's own fence in step, so it closes with this one.
-                    lazy.step(line);
+                    lazy.step_at(line, at);
                     if code_fence_line(line).is_some_and(|(ch, len, empty)| {
                         ch == marker && len >= width && empty
                     }) {
@@ -2001,7 +1958,7 @@ impl<'s> Kind<'s> {
                     });
                 let fence_before = lazy.fence;
                 if !under_width_attribute {
-                    lazy.step(line);
+                    lazy.step_at(line, at);
                 }
                 *last_blankline = matches!(next, Self::Atom(Blankline));
                 let inside = *last_blankline || (right_of_marker && list_holds) || para;
@@ -2026,9 +1983,9 @@ impl<'s> Kind<'s> {
                 let whitespace = line.len() - line_t.len();
                 let cont_para =
                     !*last_blankline && lazy.allows() && matches!(next, Self::Paragraph);
-                lazy.step(line);
+                lazy.step_at(line, at);
                 *last_blankline = matches!(next, Self::Atom(Blankline));
-                whitespace > *indent || *last_blankline || cont_para
+                at + whitespace > *indent || *last_blankline || cont_para
             }
             // carve-rs: a destination line continues only right of the definition's `[` (djot.js).
             Self::Definition { indent, .. } => {
@@ -2036,7 +1993,7 @@ impl<'s> Kind<'s> {
                     .trim_matches(is_space)
                     .is_empty();
                 let whitespace = line.len() - line.trim_start_matches([' ', '\t']).len();
-                whitespace > *indent
+                at + whitespace > *indent
                     && !blankline
                     && IdentifiedBlock::link_definition_line("", line)
             }
@@ -2093,21 +2050,6 @@ fn code_fence_line(line: &str) -> Option<(u8, usize, bool)> {
             ..
         } => Some((marker, fence_length, spec.is_empty())),
         _ => None,
-    }
-}
-
-/// Where in `line` its last container marker starts, as the last `-` in `1. - - a`.
-fn last_marker_offset(line: &str) -> Option<usize> {
-    let mut at = 0;
-    let mut last = None;
-    loop {
-        let rest = &line[at..];
-        let block = IdentifiedBlock::new(rest);
-        let (Kind::ListItem { .. } | Kind::Definition { .. } | Kind::Blockquote { .. }) = block.kind else {
-            return last;
-        };
-        last = Some(at + rest.len() - rest.trim_start_matches(is_space).len());
-        at += block.span.end;
     }
 }
 
