@@ -72,6 +72,28 @@ fn encode_fragment(value: &str) -> String {
     result
 }
 
+/// The parser percent-encodes a non-ASCII destination; the report names the characters the author wrote.
+fn authored_fragment(raw: &str) -> String {
+    let mut parts = raw.split('%');
+    let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        match part
+            .get(..2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        {
+            Some(byte) if !byte.is_ascii() => {
+                bytes.push(byte);
+                bytes.extend_from_slice(&part.as_bytes()[2..]);
+            }
+            _ => {
+                bytes.push(b'%');
+                bytes.extend_from_slice(part.as_bytes());
+            }
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| raw.to_string())
+}
+
 /// A fragment rewritten to its heading id's case: the fragment as written, and as rewritten.
 type Recased = Option<(String, String)>;
 
@@ -154,7 +176,7 @@ fn inspect_link(
     let recased = raw_fragment
         .zip(resolved)
         .filter(|(_, id)| !fragment.is_empty() && *id != fragment)
-        .map(|(raw, id)| (raw.to_string(), encode_fragment(id)));
+        .map(|(raw, id)| (authored_fragment(raw), encode_fragment(id)));
     let href = format!(
         "{new_path}{query}{}",
         raw_fragment.map_or(String::new(), |raw| format!(
@@ -271,11 +293,27 @@ fn check_links(
             targets: &targets,
             links: Vec::new(),
             changed: false,
+            recased: false,
         };
         for node in &mut document.children {
             pass.visit(node);
         }
-        let LinkPass { links, changed, .. } = pass;
+        let LinkPass {
+            links,
+            changed,
+            recased,
+            ..
+        } = pass;
+        if recased && let Some(diagnostics) = file["diagnostics"].as_array_mut() {
+            let value =
+                crate::api::deep_json(&crate::api::encode_tree(tree)).map_err(|e| e.to_string())?;
+            let mut pass = FragmentPass {
+                source: &source,
+                targets: &targets,
+                diagnostics,
+            };
+            pass.visit(&value, &mut String::new());
+        }
         if links.iter().any(|link| link["status"] == "unresolved") {
             broken.insert(source);
         }
@@ -319,6 +357,8 @@ struct LinkPass<'a> {
     targets: &'a Targets,
     links: Vec<Value>,
     changed: bool,
+    /// Whether a reported destination got the case of its heading id.
+    recased: bool,
 }
 
 impl LinkPass<'_> {
@@ -363,7 +403,8 @@ impl LinkPass<'_> {
         if destination.is_empty() {
             return;
         }
-        let Some((href, check, _)) = inspect_link(destination, self.source, self.targets) else {
+        let Some((href, check, recased)) = inspect_link(destination, self.source, self.targets)
+        else {
             return;
         };
         if href != **destination {
@@ -372,6 +413,7 @@ impl LinkPass<'_> {
         }
         if reported {
             self.links.push(check);
+            self.recased |= recased.is_some();
         }
     }
 
@@ -388,6 +430,68 @@ impl LinkPass<'_> {
                 }
                 self.links.push(check);
             }
+        }
+    }
+}
+
+/// Reports each fragment that [`LinkPass`] rewrites. It reads the encoded tree, since a typed node holds no path.
+struct FragmentPass<'a> {
+    source: &'a str,
+    targets: &'a Targets,
+    diagnostics: &'a mut Vec<Value>,
+}
+
+impl FragmentPass<'_> {
+    fn visit(&mut self, value: &Value, path: &mut String) {
+        match value {
+            Value::Array(items) => {
+                for (at, item) in items.iter().enumerate() {
+                    self.step(&at.to_string(), item, path);
+                }
+            }
+            Value::Object(node) => {
+                self.report(node, path);
+                for (name, child) in node {
+                    if !matches!(
+                        name.as_str(),
+                        "pos" | "segments" | "attrs" | "data" | "metadata"
+                    ) {
+                        self.step(&name.replace('~', "~0").replace('/', "~1"), child, path);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn step(&mut self, name: &str, child: &Value, path: &mut String) {
+        let parent = path.len();
+        path.push('/');
+        path.push_str(name);
+        self.visit(child, path);
+        path.truncate(parent);
+    }
+
+    fn report(&mut self, node: &serde_json::Map<String, Value>, path: &str) {
+        let text = |name: &str| node.get(name).and_then(Value::as_str);
+        let destination = match text("type") {
+            Some("link_reference_definition") => text("href"),
+            Some("link") if text("key").is_none() => text("href"),
+            Some("image") if text("key").is_none() => text("src"),
+            _ => None,
+        };
+        if text("targetKind").is_none_or(|kind| kind == "url")
+            && let Some((_, _, Some((from, to)))) = destination
+                .filter(|destination| !destination.is_empty())
+                .and_then(|destination| inspect_link(destination, self.source, self.targets))
+        {
+            self.diagnostics.push(json!({
+                "code": "link-fragment-case-rewritten",
+                "severity": "hint",
+                "channel": "parse",
+                "path": path,
+                "message": format!("Rewrote link fragment #{from} to #{to}, the one heading id it matches without regard to case."),
+            }));
         }
     }
 }

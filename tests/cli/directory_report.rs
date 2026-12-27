@@ -28,3 +28,67 @@ fn report(name: &str, files: &[(&str, &str)]) -> Value {
 fn the_report_names_the_format_given_with_from() {
     assert_eq!(report("format", &[("a.md", "x\n")])["sourceFormat"], "gfm");
 }
+
+/// The path and message of each `link-fragment-case-rewritten` entry of a file.
+fn rewritten(file: &Value) -> Vec<(&str, &str)> {
+    file["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["code"] == "link-fragment-case-rewritten")
+        .map(|entry| {
+            assert_eq!(entry["severity"], "hint");
+            assert_eq!(entry["channel"], "parse");
+            (
+                entry["path"].as_str().unwrap(),
+                entry["message"].as_str().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_rewritten_fragment_has_a_diagnostic() {
+    let intro = "Rewrote link fragment #intro to #Intro, the one heading id it matches without regard to case.";
+    let report = report(
+        "fragment",
+        &[
+            (
+                "a.md",
+                "# Intro\n\n[a](#intro) [b](b.md#intro) [c](#Intro) [d](b.md)\n\n\
+                 | ![e](#intro) |\n|---|\n\n[f][k] [k]\n\n[k]: #intro\n",
+            ),
+            ("b.md", "# Intro\n\n# \u{c9}a\n\n[z](#\u{e9}a)\n"),
+        ],
+    );
+    assert_eq!(
+        rewritten(&report["files"][0]),
+        [
+            ("/children/1/children/0", intro),
+            ("/children/1/children/2", intro),
+            (
+                "/children/2/children/0/children/0/children/0/children/0/children/0",
+                intro
+            ),
+            ("/children/4", intro),
+        ]
+    );
+    assert_eq!(
+        rewritten(&report["files"][1]),
+        [(
+            "/children/2/children/0",
+            "Rewrote link fragment #\u{e9}a to #\u{c9}a, the one heading id it matches without regard to case."
+        )]
+    );
+    assert_eq!(report["review"], serde_json::json!([]));
+}
+
+#[test]
+fn a_rewritten_fragment_in_a_deep_document_has_a_diagnostic() {
+    let text = format!("# Intro\n\n[x](#intro)\n\n{}deep\n", "> ".repeat(64));
+    let report = report("deep", &[("a.md", &text)]);
+    let [(path, _)] = rewritten(&report["files"][0])[..] else {
+        panic!("{report}");
+    };
+    assert_eq!(path, "/children/1/children/0");
+}
