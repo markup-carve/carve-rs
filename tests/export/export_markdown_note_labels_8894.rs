@@ -144,7 +144,7 @@ fn a_reference_without_a_note_uses_no_replaced_label_under_a_profile() {
     let mut options = ExportOptions::default();
     options.profile = Profile::Article;
     let written = export::export_to(Target::Markdown, &tree, &options).unwrap();
-    assert_eq!(written.output, "A\\[^note_1\\]\n");
+    assert_eq!(written.output, "A\\[^note_1\\]\n\n[^note_1]: Hi\n");
 }
 
 #[test]

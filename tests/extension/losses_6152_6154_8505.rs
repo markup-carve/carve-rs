@@ -236,6 +236,7 @@ fn the_markdown_export_reports_notes_where_it_writes_them() {
             "/children/3/children/2",
             "/children/1/children/0/children/1",
             "/children/1/children/0/children/3",
+            "/children/2/children/0/children/0",
         ],
         "{losses:?}"
     );

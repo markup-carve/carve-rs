@@ -296,11 +296,56 @@ fn note_reference_in_a_degraded_block_leaves_no_text() {
 }
 
 #[test]
-fn profile_writes_only_notes_with_a_live_reference() {
-    let [_, plain, _] = exported("x\n\n[^n]: note x\n", Profile::Article);
+fn a_profile_keeps_a_note_that_lost_no_reference() {
+    for source in [
+        "x\n\n[^n]: note x\n",
+        "x\n\n[^a]: one [^b]\n[^b]: two\n",
+        "x\n\n[^a]: one [^b]\n[^b]: two [^a]\n",
+        "x[^a]\n\n[^a]: one\n[^b]: two\n",
+    ] {
+        let written = exported(source, Profile::Article);
+        assert_eq!(written[0], source);
+        assert_eq!(written, exported(source, Profile::Full));
+    }
+    let [_, plain, _] = exported("x\n\n[^n]: note x\n", Profile::Comment);
     assert_eq!(plain, "x\n");
-    let [_, plain, _] = exported("x\n\n[^n]: note x\n", Profile::Full);
-    assert_eq!(plain, "x\n\n[^n]: note x\n");
+}
+
+#[test]
+fn a_kept_note_reports_what_the_profile_degrades_in_it() {
+    let tree = api::parse("x\n\n[^n]: a `<b>`{=html}\n", &ParseOptions::default()).unwrap();
+    let article = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Article;
+        value
+    };
+    let plain = export::to_plain_text(&tree, &article).unwrap();
+    assert_eq!(plain.output, "x\n\n[^n]: a <b>\n");
+    let paths: Vec<_> = plain
+        .diagnostics
+        .iter()
+        .map(|entry| entry.path.as_deref())
+        .collect();
+    assert_eq!(paths, [Some("/children/1/children/0/children/1")]);
+}
+
+/// No export writes a named slot of an extension, so a reference there neither keeps a note nor drops it.
+#[test]
+fn a_profile_keeps_a_note_that_only_a_slot_refers_to() {
+    let tree = api::decode_tree(
+        r#"{"type":"document","astVersion":"3.0","extensions":[{"name":"x.y","version":"1.0.0","required":false,"slots":["s"]}],"children":[{"type":"block_extension","name":"x.y","version":"1.0.0","children":[],"slots":{"s":[{"type":"paragraph","children":[{"type":"footnote_ref","key":"a","namespace":"footnote"}]}]},"fallback":[{"type":"paragraph","children":[{"type":"text","value":"fb"}]}]},{"type":"footnote","key":"a","namespace":"footnote","children":[{"type":"paragraph","children":[{"type":"text","value":"note a"}]}]}]}"#,
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
+    let article = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Article;
+        value
+    };
+    assert_eq!(
+        export::to_markdown(&tree, &article).unwrap().output,
+        "fb\n\n[^a]: note a\n"
+    );
 }
 
 #[test]
