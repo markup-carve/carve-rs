@@ -292,8 +292,12 @@ pub(super) fn destination_text(url: &str) -> String {
     for (byte, ch) in value.char_indices() {
         match ch {
             '\\' if pipes => out.push_str("%5C"),
-            // A backslash before punctuation would escape it, so it is escaped itself there.
-            '\\' if value[byte + 1..].starts_with(|c: char| c.is_ascii_punctuation()) => {
+            // A backslash before punctuation, or before the parenthesis that closes the destination, is escaped itself.
+            '\\' if value[byte + 1..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_ascii_punctuation()) =>
+            {
                 out.push_str("\\\\");
             }
             '\\' => out.push('\\'),

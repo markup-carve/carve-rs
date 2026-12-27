@@ -10,6 +10,10 @@ use super::common::{
 };
 use super::list_table::list_table_title;
 use super::places::NodeId;
+use super::text_lines::{
+    NBSP_HOLD, collapse_blank_lines, hold_blank_lines, one_line, prefix_lines, release_holds, trim,
+    trim_end,
+};
 use crate::api::Error;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -44,15 +48,11 @@ const HEADING_COLORS: [&str; 6] = [
     FG_BRIGHT_WHITE,
 ];
 
-// U+0000 stands for a non-breaking space until the end, so the trims leave it alone.
-const NBSP_HOLD: char = '\0';
-
 type R = Result<String, Error>;
 
 struct State<'x, 'v> {
     x: &'x mut Exporter<'v>,
     ansi: bool,
-    use_colors: bool,
     list_depth: usize,
     /// The list depth whose indentation an enclosing continuation prefix already wrote.
     indent_base: usize,
@@ -72,7 +72,7 @@ struct State<'x, 'v> {
 
 impl State<'_, '_> {
     fn style(&self, text: &str, codes: &str) -> String {
-        if self.ansi && self.use_colors {
+        if self.ansi {
             format!("{codes}{text}{RESET}")
         } else {
             text.to_string()
@@ -119,65 +119,6 @@ pub fn strip_ansi(text: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
-}
-
-fn is_space(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\r')
-}
-
-/// Trims spaces, tabs and line breaks, keeping a held non-breaking space.
-fn trim(text: &str) -> &str {
-    text.trim_matches(is_space)
-}
-
-fn trim_end(text: &str) -> &str {
-    text.trim_end_matches(is_space)
-}
-
-fn prefix_lines(content: &str, prefix: &str) -> String {
-    content
-        .split('\n')
-        .map(|line| {
-            if line.is_empty() {
-                String::new()
-            } else {
-                format!("{prefix}{line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Folds every run of line breaks, with the spaces around it, into one space.
-fn fold_breaks(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut pending = String::new();
-    let mut folding = false;
-    for c in text.chars() {
-        match c {
-            ' ' | '\t' | '\r' => pending.push(c),
-            '\n' => {
-                pending.clear();
-                folding = true;
-            }
-            _ => {
-                if folding {
-                    out.push(' ');
-                    folding = false;
-                    pending.clear();
-                }
-                out.push_str(&pending);
-                pending.clear();
-                out.push(c);
-            }
-        }
-    }
-    if folding {
-        out.push(' ');
-    } else {
-        out.push_str(&pending);
-    }
     out
 }
 
@@ -251,7 +192,7 @@ fn slot_inlines<'v>(s: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
 
 /// A caption on one line: its blocks with their breaks folded into spaces.
 fn caption_line<'v>(s: &mut State<'_, 'v>, caption: &'v Value) -> R {
-    Ok(fold_breaks(trim(&blocks(s, children(caption))?)))
+    Ok(one_line(&blocks(s, children(caption))?))
 }
 
 fn caption_block<'v>(s: &mut State<'_, 'v>, caption: &'v Value) -> R {
@@ -566,7 +507,7 @@ fn code_block<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
         let _ = write!(out, "{}\n\n", s.style(&label, BOLD));
     }
     if !s.ansi {
-        return Ok(format!("{out}{content}\n"));
+        return Ok(format!("{out}{}\n", hold_blank_lines(&content)));
     }
     if let Some(syntax) = sv(node, "syntax").filter(|l| !l.is_empty()) {
         let text = format!("┌── {} ", s.clean(syntax));
@@ -697,7 +638,7 @@ fn cell_text<'v>(s: &mut State<'_, 'v>, cell: &'v Value) -> R {
             out.push('\n');
         }
     }
-    Ok(fold_breaks(trim(&out)))
+    Ok(one_line(&out))
 }
 
 fn row_cells<'v>(s: &mut State<'_, 'v>, row: &'v Value) -> Result<Vec<Cell>, Error> {
@@ -1233,27 +1174,9 @@ fn collect_keys(document: &Value) -> Keys<'_> {
     keys
 }
 
-fn collapse_blank_lines(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut run = 0;
-    for c in text.chars() {
-        if c == '\n' {
-            run += 1;
-            if run > 2 {
-                continue;
-            }
-        } else {
-            run = 0;
-        }
-        out.push(c);
-    }
-    out
-}
-
 fn run<'v>(
     x: &mut Exporter<'v>,
     ansi: bool,
-    use_colors: bool,
     keys: &Keys<'v>,
     before: &HashSet<(String, String)>,
 ) -> Result<(String, HashSet<(String, String)>), Error> {
@@ -1261,7 +1184,6 @@ fn run<'v>(
     let mut s = State {
         x,
         ansi,
-        use_colors,
         list_depth: 0,
         indent_base: 0,
         inline_level: 0,
@@ -1285,25 +1207,35 @@ fn run<'v>(
     } else {
         trim_end(body.trim_start_matches('\n'))
     };
-    let text = format!("{text}\n").replace(NBSP_HOLD, " ");
+    let text = release_holds(&format!("{text}\n"));
     Ok((strip_bidi(&text), s.expanded))
 }
 
 /// The text of a resolved tree: plain, or styled for a terminal.
 pub fn export_text(x: &mut Exporter<'_>, ansi: bool, use_colors: bool) -> R {
+    let text = expanded_text(x, ansi)?;
+    // `clean` keeps no escape character of the author, so every sequence is a style and the layout stays.
+    Ok(if ansi && !use_colors {
+        strip_ansi(&text)
+    } else {
+        text
+    })
+}
+
+fn expanded_text(x: &mut Exporter<'_>, ansi: bool) -> R {
     let keys = collect_keys(x.document);
     // A definition's line depends on whether the occurrences after it wrote its
     // expansion, so a document with one runs twice, the first time only to
     // learn that, with its losses and budget thrown away.
     if !keys.abbreviations {
-        return Ok(run(x, ansi, use_colors, &keys, &HashSet::new())?.0);
+        return Ok(run(x, ansi, &keys, &HashSet::new())?.0);
     }
     let entries = x.loss_count();
     let budget = x.derived_left;
     let reported = x.derived_reported;
-    let (_, expanded) = run(x, ansi, use_colors, &keys, &HashSet::new())?;
+    let (_, expanded) = run(x, ansi, &keys, &HashSet::new())?;
     x.truncate_losses(entries);
     x.derived_left = budget;
     x.derived_reported = reported;
-    Ok(run(x, ansi, use_colors, &keys, &expanded)?.0)
+    Ok(run(x, ansi, &keys, &expanded)?.0)
 }
