@@ -1254,13 +1254,18 @@ pub const fn is_inline_node(kind: NodeKind) -> bool {
 fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
     let start = out.len();
     write_node_into(w, node, flags, out);
+    if w.inline_spellings.is_some() {
+        keep_spelling(w, node, flags, out.get(start..).unwrap_or(""));
+    }
+}
+
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
+fn keep_spelling(w: &mut Writer<'_>, node: N<'_>, flags: u32, spelling: &str) {
     if let Some(spellings) = w.inline_spellings.as_mut()
         && w.spelling_ids.contains(&id(node))
     {
-        spellings.insert(
-            (id(node), flags),
-            out.get(start..).unwrap_or("").to_string(),
-        );
+        spellings.insert((id(node), flags), spelling.to_string());
     }
 }
 
@@ -1294,6 +1299,8 @@ fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut St
     append_inline_attributes(w, node, flags, out);
 }
 
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
 fn append_inline_attributes<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
     let no_attrs = match node {
         V::Node(n) => n.attrs().is_none(),
@@ -1433,7 +1440,14 @@ fn part_end(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize) -> usize {
 }
 
 /// C2-W-112: code spans with nothing between them are written as one span.
-fn code_run(w: &mut Writer<'_>, nodes: &[N<'_>], from: usize, end: usize) -> String {
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
+fn code_run_into(
+    w: &mut Writer<'_>,
+    nodes: &[N<'_>],
+    (from, end): (usize, usize),
+    out: &mut String,
+) {
     let run = nodes.get(from..end).unwrap_or(&[]);
     let spans = run.iter().filter(|n| kind(**n) == NodeKind::Code);
     let value: String = spans.map(|n| text(*n)).collect();
@@ -1442,7 +1456,8 @@ fn code_run(w: &mut Writer<'_>, nodes: &[N<'_>], from: usize, end: usize) -> Str
         None => value,
     };
     let last = run.last().map_or(String::new(), |n| plain_block(*n));
-    code_span(&value) + &last
+    out.push_str(&code_span(&value));
+    out.push_str(&last);
 }
 
 fn write_part_into<'t>(
@@ -1455,25 +1470,57 @@ fn write_part_into<'t>(
     let Some(&node) = nodes.get(at) else {
         return;
     };
-    let next = nodes.get(at + 1).copied();
-    if let Some(ended) = line_end_space(w, nodes, at, flags) {
-        out.push_str(&ended);
+    if part_is_line_end(w, nodes, at, flags, out) {
         return;
     }
-    // C2-W-117, C2-W-124: two line endings make a blank line, so each soft break behind a break is lost.
-    if kind(node) == NodeKind::SoftBreak && follows_break(nodes, at) {
-        lose(w, node, None);
-    }
-    enter_unmarked(w, nodes, at, flags);
     let start = out.len();
     if end > at + 1 {
-        out.push_str(&code_run(w, nodes, at, end));
+        code_run_into(w, nodes, (at, end), out);
     } else {
         write_inline_into(w, node, flags, out);
     }
-    // C2-W-022: no space or tab of text stands at the end of a line.
-    if super::node::is(next, NodeKind::SoftBreak)
-        && (kind(node) == NodeKind::Text || ends_with_fold(w, node))
+    trim_before_break(w, nodes, at, start, out);
+}
+
+/// Writes the part as the end of a line, or makes the writer ready for its node.
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
+fn part_is_line_end<'t>(
+    w: &mut Writer<'t>,
+    nodes: &[N<'t>],
+    at: usize,
+    flags: u32,
+    out: &mut String,
+) -> bool {
+    if let Some(ended) = line_end_space(w, nodes, at, flags) {
+        out.push_str(&ended);
+        return true;
+    }
+    // C2-W-117, C2-W-124: two line endings make a blank line, so each soft break behind a break is lost.
+    if let Some(&node) = nodes.get(at)
+        && kind(node) == NodeKind::SoftBreak
+        && follows_break(nodes, at)
+    {
+        lose(w, node, None);
+    }
+    enter_unmarked(w, nodes, at, flags);
+    false
+}
+
+/// C2-W-022: no space or tab of text stands at the end of a line.
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
+fn trim_before_break(
+    w: &mut Writer<'_>,
+    nodes: &[N<'_>],
+    at: usize,
+    start: usize,
+    out: &mut String,
+) {
+    if super::node::is(nodes.get(at + 1).copied(), NodeKind::SoftBreak)
+        && nodes
+            .get(at)
+            .is_some_and(|&node| kind(node) == NodeKind::Text || ends_with_fold(w, node))
     {
         let kept = trim_end(out.get(start..).unwrap_or("")).len();
         out.truncate(start + kept);
@@ -1511,6 +1558,29 @@ fn glued_part_into<'t>(
     let Some(&node) = nodes.get(at) else {
         return;
     };
+    let (mark, after) = flank_part(w, nodes, (at, end), (before, seen));
+    let start = out.len();
+    let place = w.sources.list_start;
+    write_part_into(w, nodes, (at, end), flags, out);
+    if mark.is_none() || !takes_braces(w, node, (mark, before, after), start, out) {
+        return;
+    }
+    w.sources.list_start = place;
+    write_part_into(w, nodes, (at, end), flags, out);
+}
+
+/// Settles the forms that the neighbors of the part ask for. Returns its bare mark and the character behind it.
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
+fn flank_part<'t>(
+    w: &mut Writer<'t>,
+    nodes: &[N<'t>],
+    (at, end): (usize, usize),
+    (before, seen): (Option<char>, Option<char>),
+) -> (Option<char>, Option<char>) {
+    let Some(&node) = nodes.get(at) else {
+        return (None, None);
+    };
     // paired_into emits no delimiter for an empty pair. Looking ahead
     // from every such node would scan a run of empty siblings repeatedly.
     let mark = grammar::bare_mark(kind(node)).filter(|_| !holds_nothing(node));
@@ -1538,16 +1608,26 @@ fn glued_part_into<'t>(
     ) {
         edges::flank_wrapper(w, node, (before, seen), rest);
     }
-    let start = out.len();
-    let place = w.sources.list_start;
-    write_part_into(w, nodes, (at, end), flags, out);
+    (mark, after)
+}
+
+/// Whether the part from `start` needs braces. It is then taken out again, to be written with them.
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
+fn takes_braces(
+    w: &mut Writer<'_>,
+    node: N<'_>,
+    (mark, before, after): (Option<char>, Option<char>, Option<char>),
+    start: usize,
+    out: &mut String,
+) -> bool {
     let part = out.get(start..).unwrap_or("");
-    if mark.is_none() || part.is_empty() {
-        return;
+    if part.is_empty() {
+        return false;
     }
     let strict = w.strict_pairs && !w.is_lost(node) && cannot_pair(part, mark, before, after);
     if part.chars().next() != before && !strict {
-        return;
+        return false;
     }
     out.truncate(start);
     // A strict pass is a one-off, so only a form the glue alone asked for is decided again (carve#6420).
@@ -1555,8 +1635,7 @@ fn glued_part_into<'t>(
         w.glued.insert(id(node));
     }
     w.brace(node);
-    w.sources.list_start = place;
-    write_part_into(w, nodes, (at, end), flags, out);
+    true
 }
 
 /// C2-W-069: the braced form of an emphasis or strong `node` whose bare mark cannot pair where it stands.
@@ -1865,72 +1944,134 @@ fn without_empty_pairs<'n, 't>(
     written.into()
 }
 
+/// The state of a list of inline nodes between two of its parts.
+struct ListRun {
+    base: usize,
+    line_start: bool,
+    last: Option<char>,
+    /// C2-I-026: the character a delimiter has before it, which a braced comment leaves as it was.
+    seen: Option<char>,
+    place: place::Place,
+    pending: Option<TrailingBackslash>,
+    trailing: Option<TrailingBackslash>,
+    fragments: super::boundaries::Fragments,
+    /// The nodes of the part, and where it starts in the output with and without what stands before it.
+    at: usize,
+    end: usize,
+    boundary: usize,
+    start: usize,
+}
+
+/// Each nested node comes through here, and the stack of a WASM host is small. What does not write a nested node is
+/// a function of its own, so its values take no stack below.
 fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: &mut String) {
     let nodes = &*without_empty_pairs(w, nodes, flags);
     let above = w.sources.line_ends_behind.enter();
-    let base = out.len();
-    let mut line_start = true;
-    let mut last: Option<char> = None;
-    // C2-I-026: the character a delimiter has before it, which a braced comment leaves as it was.
-    let mut seen: Option<char> = None;
-    let mut place = std::mem::take(&mut w.sources.list_start);
-    let mut pending: Option<TrailingBackslash> = None;
-    let mut fragments = super::boundaries::Fragments::default();
-    let mut at = 0;
-    while at < nodes.len() {
-        let Some(&node) = nodes.get(at) else { break };
-        let boundary = out.len();
-        // C2-I-023: a line comment starts at the start of a line or after whitespace.
-        if is_line_comment(node) && !(line_start && (last.is_some() || place.starts_comment())) {
-            out.push(' ');
-            last = Some(' ');
-            seen = last;
-            place = place.spaced();
+    let mut run = ListRun {
+        base: out.len(),
+        line_start: true,
+        last: None,
+        seen: None,
+        place: std::mem::take(&mut w.sources.list_start),
+        pending: None,
+        trailing: None,
+        fragments: super::boundaries::Fragments::default(),
+        at: 0,
+        end: 0,
+        boundary: 0,
+        start: 0,
+    };
+    while run.at < nodes.len() {
+        open_part(w, nodes, flags, &mut run, out);
+        if !break_into(w, nodes, flags, &run, out) {
+            let around = (run.last, run.seen);
+            glued_part_into(w, nodes, (run.at, run.end), flags, around, out);
         }
-        // C2-L-021: a fragment of a continuation row starts at this node.
-        if wraps_at(w, node, flags) {
-            fragment_start(out, base);
-            line_start = true;
-            last = Some('\n');
-            seen = last;
-            place = place::Place::default();
-        }
-        let end = part_end(w, nodes, at);
-        let after_bang = last == Some(ch::LITERAL)
-            && !out
-                .get(base..out.len().saturating_sub(1))
-                .is_some_and(|o| o.ends_with('\\'));
-        place::settle(w, nodes, at, place);
-        let trailing = place_escapes(w, nodes, at, end, flags, after_bang);
-        place::enter(w, node, place);
-        let start = out.len();
-        inline_part_into(w, nodes, (at, end), flags, (line_start, last, seen), out);
-        after_line_end(out, start, flags, last, follows_soft_break(nodes, at));
-        let part = out.get(start..).unwrap_or("");
-        let len = part.len();
-        place = place.behind(w, node, part);
-        if let Some(c) = part.chars().last() {
-            last = Some(c);
-            match edges::behind_comment(node) {
-                None => seen = last,
-                // A comment inside the value can stand last.
-                Some(text) => seen = text.chars().next_back().or(seen),
-            }
-        }
-        line_start = last == Some('\n') || (line_start && part.is_empty());
-        if let Some(slash) = pending {
-            slash.finish(w, flags, out, boundary, start);
-        }
-        if let Some(edges) = &mut w.boundaries {
-            let part = out.get(out.len().saturating_sub(len)..).unwrap_or("");
-            fragments.record(edges, node, part, out.len().saturating_sub(base));
-        }
-        pending = trailing;
-        at = end;
+        close_part(w, nodes, flags, &mut run, out);
     }
-    fragments.finish(w.boundaries.as_deref_mut(), out, base);
-    w.sources.list_end = place;
+    run.fragments
+        .finish(w.boundaries.as_deref_mut(), out, run.base);
+    w.sources.list_end = run.place;
     w.sources.line_ends_behind = above;
+}
+
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
+fn open_part<'t>(
+    w: &mut Writer<'t>,
+    nodes: &[N<'t>],
+    flags: u32,
+    run: &mut ListRun,
+    out: &mut String,
+) {
+    let Some(&node) = nodes.get(run.at) else {
+        return;
+    };
+    run.boundary = out.len();
+    // C2-I-023: a line comment starts at the start of a line or after whitespace.
+    if is_line_comment(node)
+        && !(run.line_start && (run.last.is_some() || run.place.starts_comment()))
+    {
+        out.push(' ');
+        run.last = Some(' ');
+        run.seen = run.last;
+        run.place = run.place.spaced();
+    }
+    // C2-L-021: a fragment of a continuation row starts at this node.
+    if wraps_at(w, node, flags) {
+        fragment_start(out, run.base);
+        run.line_start = true;
+        run.last = Some('\n');
+        run.seen = run.last;
+        run.place = place::Place::default();
+    }
+    run.end = part_end(w, nodes, run.at);
+    let after_bang = run.last == Some(ch::LITERAL)
+        && !out
+            .get(run.base..out.len().saturating_sub(1))
+            .is_some_and(|o| o.ends_with('\\'));
+    place::settle(w, nodes, run.at, run.place);
+    run.trailing = place_escapes(w, nodes, run.at, run.end, flags, after_bang);
+    place::enter(w, node, run.place);
+    run.start = out.len();
+}
+
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
+fn close_part<'t>(
+    w: &mut Writer<'t>,
+    nodes: &[N<'t>],
+    flags: u32,
+    run: &mut ListRun,
+    out: &mut String,
+) {
+    let Some(&node) = nodes.get(run.at) else {
+        return;
+    };
+    let follows = follows_soft_break(nodes, run.at);
+    after_line_end(out, run.start, flags, run.last, follows);
+    let part = out.get(run.start..).unwrap_or("");
+    let len = part.len();
+    run.place = run.place.behind(w, node, part);
+    if let Some(c) = part.chars().last() {
+        run.last = Some(c);
+        match edges::behind_comment(node) {
+            None => run.seen = run.last,
+            // A comment inside the value can stand last.
+            Some(text) => run.seen = text.chars().next_back().or(run.seen),
+        }
+    }
+    run.line_start = run.last == Some('\n') || (run.line_start && part.is_empty());
+    if let Some(slash) = run.pending.take() {
+        slash.finish(w, flags, out, run.boundary, run.start);
+    }
+    if let Some(edges) = &mut w.boundaries {
+        let part = out.get(out.len().saturating_sub(len)..).unwrap_or("");
+        run.fragments
+            .record(edges, node, part, out.len().saturating_sub(run.base));
+    }
+    run.pending = run.trailing.take();
+    run.at = run.end;
 }
 
 /// C2-L-021: the joining space before a fragment is the line break; a hard break before it already ended the line.
@@ -1973,21 +2114,19 @@ fn wraps_at(w: &Writer<'_>, node: V<'_>, flags: u32) -> bool {
             .is_some_and(|s| s.contains(&id(node)))
 }
 
-fn inline_part_into<'t>(
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
+fn break_into<'t>(
     w: &mut Writer<'t>,
     nodes: &[N<'t>],
-    (at, end): (usize, usize),
     flags: u32,
-    (line_start, last, seen): (bool, Option<char>, Option<char>),
+    run: &ListRun,
     out: &mut String,
-) {
-    let Some(&node) = nodes.get(at) else {
-        return;
-    };
-    if let Some(form) = placed_break(w, nodes, at, flags, (line_start, last)) {
+) -> bool {
+    let placed = placed_break(w, nodes, run.at, flags, (run.line_start, run.last));
+    if let (Some(form), Some(&node)) = (placed, nodes.get(run.at)) {
         lose_atom_attributes(w, node);
         out.push_str(form);
-    } else {
-        glued_part_into(w, nodes, (at, end), flags, (last, seen), out);
     }
+    placed.is_some()
 }
