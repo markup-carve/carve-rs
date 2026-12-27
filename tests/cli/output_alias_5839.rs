@@ -44,3 +44,68 @@ fn hard_link_input_is_staged_before_output_is_truncated() {
         std::fs::hard_link(source, alias).unwrap();
     });
 }
+
+#[test]
+fn c2_t_053_a_run_leaves_an_input_that_it_has_no_result_for() {
+    let run = |command: &[&str], output: &str, inputs: &[&str]| {
+        let dir = std::env::temp_dir().join(format!(
+            "carve-output-8904-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        for (name, text) in [
+            ("a.crv", "a\n"),
+            ("z.crv", "z\n"),
+            ("lossy.crv", "[x](javascript:x)\n"),
+            ("include.crv", "{{ missing.crv }}\n"),
+            ("empty.crv", ""),
+            ("out", "KEEP\n"),
+        ] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let status = Command::new(env!("CARGO_BIN_EXE_carve"))
+            .args(command)
+            .args(["-o", output])
+            .args(inputs)
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+            .status;
+        let text = std::fs::read_to_string(dir.join(output)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        (status.code().unwrap(), text)
+    };
+    let expect = |status: i32, text: &str| (status, text.to_string());
+    assert_eq!(
+        run(&["fmt"], "z.crv", &["a.crv", "missing.crv", "./z.crv"]),
+        expect(2, "z\n")
+    );
+    assert_eq!(
+        run(&["fmt"], "z.crv", &["a.crv", "z.crv", "missing.crv"]),
+        expect(2, "a\nz\n")
+    );
+    assert_eq!(
+        run(&["fmt"], "out", &["a.crv", "missing.crv", "z.crv"]),
+        expect(2, "a\n")
+    );
+    assert_eq!(
+        run(&["fmt"], "z.crv", &["a.crv", "z.crv"]),
+        expect(0, "a\nz\n")
+    );
+    assert_eq!(
+        run(&["fmt"], "empty.crv", &["a.crv", "empty.crv"]),
+        expect(0, "a\n\n")
+    );
+    let lossy = run(
+        &["render", "--strict-losses"],
+        "lossy.crv",
+        &["a.crv", "lossy.crv"],
+    );
+    assert_eq!(lossy, expect(1, "[x](javascript:x)\n"));
+    let include = run(&["flatten"], "include.crv", &["a.crv", "include.crv"]);
+    assert_eq!(include, expect(1, "{{ missing.crv }}\n"));
+}

@@ -296,6 +296,8 @@ impl StandardExtensions {
 }
 #[derive(Default)]
 struct RunReports {
+    /// For each file read, whether it added to the product.
+    results: Vec<bool>,
     losses: Vec<Value>,
     includes: Vec<Value>,
     diagnostics: Vec<Value>,
