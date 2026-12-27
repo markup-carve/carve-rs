@@ -37,6 +37,7 @@ pub(super) fn write_document<'t>(w: &mut Writer<'t>, doc: N<'t>) -> String {
         .map(id);
     w.top_blocks = nodes.iter().map(id).collect();
     (w.below_list, w.indented) = blocks::below_list(w, nodes);
+    w.group_memo = memo::GroupMemo::of(nodes);
     let mut out: Vec<String> = Vec::new();
     let mut before: Option<N<'t>> = None;
     let mut list: Option<N<'t>> = None;
@@ -376,13 +377,14 @@ pub(super) fn group_end(w: &mut Writer<'_>, nodes: Arr<'_>, from: usize) -> usiz
     let mut prior = nodes.get(from).filter(|n| kind(*n) != NodeKind::Comment);
     let mut after = 0;
     while let (Some(before), Some(node)) = (nodes.get(end - 1), nodes.get(end)) {
-        if after <= end {
-            after = blocks::comment_lines_end(nodes, end);
-        }
-        let bridged = is_bridged(w, nodes, prior, end, nodes.get(after));
-        let hoisted = kind(node) == NodeKind::Comment && bridged;
-        let belongs = kind(before) == NodeKind::Comment && bridged;
-        if !hoisted && !belongs && !joins_group(w, before, node) {
+        // Only a comment bridges two blocks.
+        let bridged = [before, node].iter().any(|&n| kind(n) == NodeKind::Comment) && {
+            if after <= end {
+                after = blocks::comment_lines_end(nodes, end);
+            }
+            is_bridged(w, nodes, prior, end, nodes.get(after))
+        };
+        if !bridged && !joins_group(w, before, node) {
             break;
         }
         if kind(node) != NodeKind::Comment {
