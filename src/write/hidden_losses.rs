@@ -336,7 +336,7 @@ impl<'t> Scan<'t> {
         let mut open = None;
         for (at, child) in (0..kids.len()).rev().zip(kids.iter().rev()) {
             let opens = match kind(child) {
-                NodeKind::Comment => s(child, "form") == Some("line") && !self.is_lost(child),
+                NodeKind::Comment => is_line_comment(child) && !self.is_lost(child),
                 NodeKind::CitationGroup => {
                     let last_line = s(child, "raw").and_then(|raw| raw.rsplit('\n').next());
                     last_line
@@ -414,7 +414,10 @@ impl<'t> Scan<'t> {
             }
             NodeKind::CitationGroup => self.raw(w, s(node, "raw").unwrap_or(""), &before, line),
             NodeKind::Comment
-                if s(node, "form") == Some("line") && line.within != Within::LineBlock =>
+                // Between inline nodes a block comment is written as a line comment too.
+                if is_line_comment(node)
+                    && (line.inline || s(node, "form") == Some("line"))
+                    && line.within != Within::LineBlock =>
             {
                 if self.comment.is_some() {
                     self.take_node(w, node);

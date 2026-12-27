@@ -128,6 +128,7 @@ mod writer_line_block_comments_8731;
 mod writer_line_block_lines_7983;
 mod writer_line_block_span_8848;
 mod writer_line_comment_fence_6548;
+mod writer_line_comment_takes_text_8883;
 mod writer_line_context_6090;
 mod writer_line_end_space_6353;
 mod writer_line_end_spaces;
