@@ -23,6 +23,7 @@ use identity::stable_fragment_positions;
 use layout::indent_html;
 use old_identity::map_live_tags;
 
+use super::deep_view::{defines_snippet, on_deep_stack};
 use super::{Carve, Error, RenderOptions, Tree};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -69,6 +70,8 @@ struct Diff<'a> {
     next_admonition_ranks: HashMap<usize, usize>,
     /// Set while the text of a changed link renders.
     link_notes: std::cell::RefCell<Option<link::LinkNotes>>,
+    /// The nodes in the outermost changed pair of inline nodes, empty outside one.
+    fingerprints: std::cell::RefCell<compare::Fingerprints>,
     /// The headings each side degraded, `None` without a profile.
     old_hidden: Option<std::rc::Rc<HashSet<String>>>,
     next_hidden: Option<std::rc::Rc<HashSet<String>>>,
@@ -89,6 +92,20 @@ impl Carve {
     ///
     /// Returns the same render or tree errors as [`Self::render_tree`].
     pub fn render_diff(
+        &self,
+        before: &Tree,
+        after: &Tree,
+        opts: &RenderOptions,
+    ) -> Result<String, Error> {
+        let expands = |tree: &Tree| defines_snippet(&tree.document().children);
+        if expands(before) || expands(after) {
+            on_deep_stack(|| self.render_diff_inner(before, after, opts))
+        } else {
+            self.render_diff_inner(before, after, opts)
+        }
+    }
+
+    fn render_diff_inner(
         &self,
         before: &Tree,
         after: &Tree,
@@ -168,6 +185,7 @@ impl Carve {
             next_internal_positions,
             nested: std::cell::Cell::new(0),
             link_notes: std::cell::RefCell::default(),
+            fingerprints: std::cell::RefCell::default(),
             old_hidden: old_view.hidden,
             next_hidden: next_view.hidden,
         };
@@ -258,9 +276,19 @@ fn align<'a>(
     next: impl IntoIterator<Item = &'a Value>,
     can_pair: CanPair,
 ) -> Vec<Step<'a>> {
+    align_known(old, next, can_pair, &compare::Fingerprints::new())
+}
+
+fn align_known<'a>(
+    old: impl IntoIterator<Item = &'a Value>,
+    next: impl IntoIterator<Item = &'a Value>,
+    can_pair: CanPair,
+    known: &compare::Fingerprints,
+) -> Vec<Step<'a>> {
     let (old, next): (Vec<_>, Vec<_>) = (old.into_iter().collect(), next.into_iter().collect());
-    let old_keys = old.iter().copied().map(Authored::new).collect::<Vec<_>>();
-    let next_keys = next.iter().copied().map(Authored::new).collect::<Vec<_>>();
+    let key = |node| Authored::new(node, known);
+    let old_keys = old.iter().copied().map(key).collect::<Vec<_>>();
+    let next_keys = next.iter().copied().map(key).collect::<Vec<_>>();
     let found = if old.len().saturating_mul(next.len()) <= 4_096
         || lcs::middle_pairs(&old_keys, &next_keys) <= 4_096
     {

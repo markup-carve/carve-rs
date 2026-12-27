@@ -149,17 +149,11 @@ impl Diff<'_> {
     pub(super) fn paired_link(&self, pair: Pair<'_>) -> Result<String, Error> {
         let Pair { old: a, next: b } = pair;
         let outer = self.link_notes.take();
-        let html = self.inline_fragment(Source::Next, b)?;
-        let anchor = html.starts_with("<a ");
+        let html = self.shell(b)?;
         let nested = outer.is_some();
         self.link_notes.replace(outer);
-        if !anchor {
-            let html = if nested {
-                self.inline_fragment(Source::Next, b)?
-            } else {
-                html
-            };
-            return self.plain_link(pair, &html);
+        if !html.starts_with("<a ") {
+            return self.plain_link(pair, &self.inline_fragment(Source::Next, b)?);
         }
         if nested {
             return self.inlines(children(a), children(b));

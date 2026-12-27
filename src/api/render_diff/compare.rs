@@ -126,35 +126,60 @@ pub(super) struct Authored<'a, T> {
 }
 
 impl<'a, T: JsonTree> Authored<'a, T> {
-    pub(super) fn new(node: &'a T) -> Self {
+    /// `known` holds the fingerprints of nodes that were hashed with one around them.
+    pub(super) fn new(node: &'a T, known: &Fingerprints) -> Self {
+        let known = known.get(&address(node)).copied();
         Self {
             node,
-            differed: Cell::new(false),
-            fingerprint: OnceCell::new(),
+            differed: Cell::new(known.is_some()),
+            fingerprint: known.map_or_else(OnceCell::new, OnceCell::from),
         }
     }
 
     pub(super) fn fingerprint(&self) -> u64 {
         *self
             .fingerprint
-            .get_or_init(|| authored_fingerprint(self.node))
+            .get_or_init(|| authored_fingerprint(self.node, &mut |_, _| ()))
     }
 }
 
-/// Equal for equal nodes. Nodes with the same one are still compared.
-fn authored_fingerprint<T: JsonTree>(node: &T) -> u64 {
+/// The fingerprints of nodes by address, valid while the nodes are borrowed.
+pub(super) type Fingerprints = HashMap<usize, u64>;
+
+fn address<T>(node: &T) -> usize {
+    std::ptr::from_ref(node) as usize
+}
+
+/// The fingerprints of all nodes in `nodes`, each read once.
+pub(super) fn fingerprints<T: JsonTree>(nodes: [&T; 2]) -> Fingerprints {
+    let mut found = Fingerprints::new();
+    for node in nodes {
+        let whole = authored_fingerprint(node, &mut |inner, fingerprint| {
+            found.insert(address(inner), fingerprint);
+        });
+        found.insert(address(node), whole);
+    }
+    found
+}
+
+/// Equal for equal nodes. Nodes with the same one are still compared. `seen` gets that of each object below `node`.
+fn authored_fingerprint<T: JsonTree>(node: &T, seen: &mut dyn FnMut(&T, u64)) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    hash_authored(node, &mut hasher);
+    hash_authored(node, &mut hasher, seen);
     hasher.finish()
 }
 
-fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher) {
+fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher, seen: &mut dyn FnMut(&T, u64)) {
     if let Some(items) = node.items() {
         4u8.hash(hasher);
         for run in runs(items) {
             8u8.hash(hasher);
             match run {
-                [one] if !is_text(one) => hash_authored(one, hasher),
+                [one] if !is_text(one) => {
+                    let fingerprint = authored_fingerprint(one, seen);
+                    seen(one, fingerprint);
+                    fingerprint.hash(hasher);
+                }
                 [text] => run_text(std::slice::from_ref(text)).for_each(|value| value.hash(hasher)),
                 texts => run_text(texts).collect::<String>().hash(hasher),
             }
@@ -165,7 +190,7 @@ fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher) {
         for (key, value) in entries {
             if included(node, key, Compared::Authored) {
                 key.hash(hasher);
-                hash_authored(value, hasher);
+                hash_authored(value, hasher, seen);
             }
         }
     } else if let Some(value) = node.string() {

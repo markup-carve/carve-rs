@@ -268,3 +268,35 @@ fn the_glossary_and_the_index_reach_every_admitted_layer() -> Result<(), api::Er
     }
     Ok(())
 }
+
+/// C2-H-219: the diff compares the expanded trees, whatever the stack of its caller.
+#[test]
+fn a_diff_holds_every_admitted_layer() {
+    // A debug build needs most of the stack to parse 150 levels alone.
+    let depth = if cfg!(debug_assertions) { 25 } else { 150 };
+    let source = |leaf: &str, end: &str| chain(16, depth, leaf) + "\nSee {{ $s0 }}\n" + end;
+    let diff = |after: String| {
+        let before = source("X", "");
+        on_default_stack(move || {
+            let parsed = |source: &str| api::parse(source, &api::ParseOptions::default());
+            let (before, after) = (parsed(&before)?, parsed(&after)?);
+            api::render_diff(&before, &after, &RenderOptions::default())
+        })
+    };
+    let shown = |body: &str| format!("<p>See {}</p>", wrapped(16 * depth, body));
+    let added = diff(source("X", "\nq\n"));
+    let expected = shown("X") + "\n<ins class=\"carve-diff\">\n  <p>q</p>\n</ins>";
+    assert!(
+        matches!(&added, Ok(Ok(html)) if *html == expected),
+        "{added:?}"
+    );
+    let changed = diff(source("Y", ""));
+    let html = changed.ok().and_then(Result::ok).unwrap_or_default();
+    for (tag, body) in [("del", "X"), ("ins", "Y")] {
+        assert!(
+            html.contains(&format!("<{tag} class=\"carve-diff\">")),
+            "{html}"
+        );
+        assert!(html.contains(body), "{html}");
+    }
+}

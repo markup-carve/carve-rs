@@ -3,12 +3,29 @@
 use super::compare::is_text;
 use super::link::Pair;
 use super::{
-    Diff, Error, Kind, Source, Step, Value, align, children, compatible, kind, marker, with_inside,
+    Diff, Error, Kind, Source, Step, Value, align, align_known, children, compare, compatible,
+    kind, marker, with_inside,
 };
 use crate::view::JsonTree;
 use finl_unicode::categories::{CharacterCategories, MajorCategory};
 use serde_json::json;
 use std::borrow::Cow;
+
+/// The inline nodes whose tags do not depend on their content.
+const TAGS: [&str; 12] = [
+    "emphasis",
+    "strong",
+    "underline",
+    "strike",
+    "highlight",
+    "superscript",
+    "subscript",
+    "insert",
+    "delete",
+    "small_caps",
+    "span",
+    "link",
+];
 
 /// Whether the profile left two texts side by side, which read as one.
 fn has_joints<T: JsonTree>(nodes: &[&T]) -> bool {
@@ -70,7 +87,7 @@ impl Diff<'_> {
     /// Under a profile adjacent texts read as one, so what the profile left out between them is no change. They are
     /// joined between two equal nodes only, which keep their place.
     pub(super) fn inlines(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
-        let steps = align(old, next, Some(compatible));
+        let steps = align_known(old, next, Some(compatible), &self.fingerprints.borrow());
         let (old, next): (Vec<_>, Vec<_>) = (old.iter().collect(), next.iter().collect());
         if self.next_hidden.is_none()
             || unchanged(&steps)
@@ -122,7 +139,32 @@ impl Diff<'_> {
         Ok(out)
     }
 
+    /// The render of `node` for its opening and closing tag. A plain wrapper stands around a text there: the whole
+    /// content again at each level would cost the square of the nesting.
+    pub(super) fn shell(&self, node: &Value) -> Result<String, Error> {
+        let Some(fields) = node.as_object().filter(|_| TAGS.contains(&kind(node))) else {
+            return self.inline_fragment(Source::Next, node);
+        };
+        let mut shell = serde_json::Map::new();
+        for (key, value) in fields.iter().filter(|(key, _)| *key != "children") {
+            shell.insert(key.clone(), value.clone());
+        }
+        shell.insert("children".into(), json!([{ "type": "text", "value": "x" }]));
+        self.inline_fragment(Source::Next, &shell.into())
+    }
+
     fn paired_inline(&self, pair: Pair<'_>) -> Result<String, Error> {
+        if kind(pair.old) == "text" || !self.fingerprints.borrow().is_empty() {
+            return self.inline_pair(pair);
+        }
+        self.fingerprints
+            .replace(compare::fingerprints([pair.old, pair.next]));
+        let html = self.inline_pair(pair);
+        self.fingerprints.take();
+        html
+    }
+
+    fn inline_pair(&self, pair: Pair<'_>) -> Result<String, Error> {
         let Pair { old: a, next: b } = pair;
         if kind(a) == "text" {
             return self.text_diff(
@@ -144,7 +186,7 @@ impl Diff<'_> {
         if kind(b) == "link" {
             return self.paired_link(pair);
         }
-        let after = self.inline_fragment(Source::Next, b)?;
+        let after = self.shell(b)?;
         Ok(with_inside(
             &after,
             &self.inlines(children(a), children(b))?,
