@@ -298,3 +298,62 @@ fn a_row_span_that_the_repair_gives_back_has_no_report() -> Result<(), Error> {
         &[(NODE, "/2/0/0"), (FIELD, "/2/1/0/0/value"), (NODE, "/2/2")],
     )
 }
+
+/// Equal cells beside a mark that reads as a text, and beside a joined cell, keep their own marks.
+#[test]
+fn equal_cells_keep_their_own_marks() -> Result<(), Error> {
+    let [q, caret] = ["q", "^"].map(|value| cell(&text(value)));
+    let wide = over(caret.clone(), "colspan", 2);
+    written(
+        4,
+        &[
+            &[mark("rowspan"), caret, wide],
+            &[lost(), note(), q.clone(), q],
+        ],
+        &[&["^", r"\^", r"\^", "<"], &[LOST, r"\`c` ^[n]", "q", "q"]],
+        &[
+            (FIELD, "/0/0/span"),
+            (NODE, "/1/0/0"),
+            (FIELD, "/1/1/0/0/value"),
+            (NODE, "/1/3"),
+        ],
+    )?;
+    // The marks of the last cell stand below no cell, since the row has one cell less.
+    written(
+        4,
+        &[
+            &[lost(), note(), note(), over(note(), "rowspan", 2)],
+            &[note(), note(), note()],
+        ],
+        &[&[LOST, FULL, FULL, FULL], &[FULL, FULL, FULL, "^"]],
+        &[
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/3/rowspan"),
+            (FIELD, "/0/3/0/0/value"),
+        ],
+    )
+}
+
+/// Table 3037 of the random run: the last cell of the first row has its count, but by the mark of the cell that the link
+/// takes in. Its own mark reads as a text, so both marks are reported.
+#[test]
+fn a_mark_of_another_cell_holds_no_row_span() -> Result<(), Error> {
+    let short = |value: &str| cell(&text(value));
+    let over = |value: &str| over(short(value), "rowspan", 2);
+    written(
+        4,
+        &[
+            &[lost(), over("a"), short("^[n] `"), over("b")],
+            &[short("v"), mark("rowspan"), short("w"), mark("rowspan")],
+        ],
+        &[&[LOST, "a", r"\^[n] `", "b"], &["v", "^", "w", "^"]],
+        &[
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/1/0/0/value"),
+            (NODE, "/0/2"),
+            (FIELD, "/0/3/0/0/value"),
+            (FIELD, "/1/1/span"),
+            (FIELD, "/1/3/span"),
+        ],
+    )
+}

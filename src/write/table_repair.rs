@@ -184,7 +184,8 @@ impl<'t> TableRepair<'t> {
         let mut settled = self.settled(&failed, &kept, &now);
         self.read_columns(&now);
         self.report(&failed, &now);
-        self.report_spans(&failed, &now, &mut settled);
+        let spans = self.span_reads(&failed, &kept, &now);
+        self.report_spans(spans, &mut settled);
         Some(Repaired {
             source,
             settled,
