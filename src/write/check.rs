@@ -227,6 +227,8 @@ pub struct Check<'t> {
     pub forms: Vec<N<'t>>,
     pub respelled: AddrSet<usize>,
     pub misaligned: bool,
+    /// How many blocks of the group lost a field before this comparison, which does not name that loss again.
+    pub known_losses: usize,
     /// C2-B-067, C2-W-124: how many lost lists and split blocks are read back as other blocks, so that the texts alone
     /// tell what to repair.
     pub text_only: usize,

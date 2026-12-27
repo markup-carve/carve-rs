@@ -185,6 +185,7 @@ mod writer_ruby_owner_readback_7176;
 mod writer_ruby_pair_bracket_7170;
 mod writer_shortcut_tail_7534;
 mod writer_signs_6140;
+mod writer_silent_losses_8886;
 mod writer_smart_dash_4601;
 mod writer_smart_loss_4597;
 mod writer_snippet_definition_escape_7847;

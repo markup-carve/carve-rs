@@ -17,6 +17,9 @@ use crate::write::node::{for_each_slot, kind};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
+#[path = "hidden_losses_titles.rs"]
+mod titles;
+
 /// Reports each line comment that takes the content behind it into its value, each text that such a comment takes
 /// (C2-I-024), each text that holds a line feed, which reads back as two nodes, and each break that the written source
 /// holds as a space, as another line or not at all. `readback` gives the tree that the written source reads back as.
@@ -32,15 +35,9 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
             // The writer still writes the content of a definition list that does not read back, so the scan enters it.
             .filter(|node| !w.read_forms.unread.contains(node))
             .collect();
-    let lost_titles =
-        w.sp.losses
-            .iter()
-            .filter(|loss| loss.step.as_deref() == Some("/title"))
-            .filter_map(|loss| loss.node)
-            .collect();
     let mut scan = Scan {
         lost_nodes,
-        lost_titles,
+        lost_titles: titles::lost_in(w),
         comment: None,
         behind_comment: false,
         blanks: Vec::new(),
@@ -60,6 +57,7 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
                 let from = pending.len();
                 let line = scan.below(w, node, line);
                 scan.lose_crossed(w, node);
+                scan.lose_title_texts(w, node);
                 scan.push_content(node, line, &mut pending);
                 pending.get_mut(from..).unwrap_or_default().reverse();
             }

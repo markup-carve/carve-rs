@@ -39,6 +39,14 @@ pub(in crate::write) fn restore_attribute_quotes<'t>(
         }
     }
     let saved = SavedGroup::new(w, group);
+    // The new spelling reports what it leaves out itself.
+    for loss in &losses {
+        if let Some(node) = loss.node
+            && !is_atom_attribute(w, loss)
+        {
+            w.sp.lost.remove_place(node, loss.place());
+        }
+    }
     for node in quoted {
         let brace = text(node).len() - 1;
         if let Some(escapes) = w.sp.escapes.get_mut(&id(node)) {
@@ -56,7 +64,6 @@ pub(in crate::write) fn restore_attribute_quotes<'t>(
     };
     if kept {
         settle_kept(w, group, (first, reported), reads);
-        w.sp.losses.extend(attributes);
         return;
     }
     saved.restore(w, reported, group);

@@ -13,7 +13,7 @@ use super::{
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub(super) fn last_block<'t>(
@@ -301,16 +301,30 @@ fn node_changes(w: &mut Writer<'_>, group: Arr<'_>, source: String, reads: Group
 }
 
 /// C2-W-146: a step that reads back takes the losses of its group back and gets the pair rounds of any other form.
+/// C2-W-117: what its spelling still leaves out stays reported.
 pub(super) fn settle_kept<'t>(
     w: &mut Writer<'t>,
     group: Arr<'t>,
     (first, reported): (bool, usize),
     reads: GroupReads<'_>,
 ) {
-    w.sp.losses.truncate(reported);
+    keep_standing_losses(w, reported);
     report_terminal_cr(w, group, reported);
     report_line_ends(w, group, reported);
     super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
+}
+
+/// C2-W-117: drops the losses behind `reported` that the spelling of the group does not have.
+fn keep_standing_losses(w: &mut Writer<'_>, reported: usize) {
+    let mut kept = HashSet::new();
+    for loss in w.sp.losses.split_off(reported) {
+        let stands = loss.node.is_some_and(|node| {
+            w.sp.lost.contains_place(node, loss.place()) && kept.insert((node, loss.step.clone()))
+        });
+        if stands {
+            w.sp.losses.push(loss);
+        }
+    }
 }
 
 /// Whether `node` is written into one group with the block `before` above it.
