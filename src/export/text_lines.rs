@@ -77,9 +77,12 @@ fn is_held_blank(line: &str) -> bool {
     line.strip_prefix(BLANK_HOLD).is_some_and(str::is_empty)
 }
 
-/// Code with its empty lines marked. A single empty line between two others needs no mark: nothing takes it.
+/// Code with its empty lines marked. A single empty line with text on both sides needs no mark: nothing takes it.
 pub(super) fn hold_blank_lines(code: &str) -> Cow<'_, str> {
-    if !(code.starts_with('\n') || code.ends_with("\n\n") || code.contains("\n\n\n")) {
+    let head = &code[..code.len() - code.trim_start_matches(is_space).len()];
+    let tail = &code[trim_end(code).len()..];
+    let trimmed = head.starts_with('\n') || head.contains("\n\n") || tail.contains("\n\n");
+    if !(trimmed || code.contains("\n\n\n")) {
         return Cow::Borrowed(code);
     }
     let mut out = String::with_capacity(code.len());
