@@ -63,7 +63,7 @@ impl<'t> PlainFallback<'t> {
         self.run(w, (doc, group, first), &mut reads.round()) == Outcome::Kept
     }
 
-    /// A failed fallback leaves the group as it was.
+    /// A failed fallback leaves the group as it was. `take_nearest` can still take its spelling.
     pub(super) fn run(
         self,
         w: &mut Writer<'t>,
@@ -132,6 +132,7 @@ impl<'t> Steps<'t> {
         add_forms(w, earlier);
         let is_changed = earlier.iter().any(|node| !asked.contains(&id(*node)));
         self.attempt(w, round, is_changed)?;
+        w.waiting.nearest = Some(SavedGroup::new(w, group));
         let mut every = Vec::new();
         texts_below(group, &mut every);
         let is_changed = self.escape(w, every);

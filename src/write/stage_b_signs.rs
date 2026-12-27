@@ -116,7 +116,7 @@ pub(in crate::write) fn spell_joined_signs<'t>(
 
 /// A comparison that stops at another loss does not see every field, so a field reported before stays reported. The
 /// value of a text is left out: the lost sign itself can be what moved it.
-fn keep_field_losses(w: &mut Writer<'_>, before: &[Loss], reported: usize) {
+pub(super) fn keep_field_losses(w: &mut Writer<'_>, before: &[Loss], reported: usize) {
     let again: HashSet<_> =
         w.sp.losses
             .iter()
@@ -136,7 +136,7 @@ fn keep_field_losses(w: &mut Writer<'_>, before: &[Loss], reported: usize) {
 }
 
 /// Writes the group and reports its losses. Returns whether it reads back, or `None` where the budget is spent.
-fn escaped_form<'t>(
+pub(super) fn escaped_form<'t>(
     w: &mut Writer<'t>,
     (doc, group, first): (N<'t>, Arr<'t>, bool),
     reported: usize,
