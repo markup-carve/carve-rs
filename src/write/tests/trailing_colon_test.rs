@@ -24,16 +24,22 @@ fn a_fence_before_another_node_is_escaped() -> Result<(), crate::api::Error> {
         let paragraph = serde_json::json!({"type": "paragraph", "children": kids});
         serde_json::json!({"type": "document", "astVersion": "3.0", "children": [paragraph]})
     };
-    for (value, out) in [
-        (":::", "\\:::`c`\n"),
-        ("a:::", "a:::`c`\n"),
-        ("::", "::`c`\n"),
+    for (value, out, reads) in [
+        (":::", "\\:::`c`\n", 1),
+        ("a:::", "a:::`c`\n", 1),
+        ("::", "::`c`\n", 0),
     ] {
         let options = crate::api::TreeReadOptions::default();
         let tree = crate::api::decode_tree(&tree(value).to_string(), &options)?;
+        let before = LINT_READS.with(std::cell::Cell::get);
         let written =
             crate::api::Carve::new().write(&tree, &crate::api::WriteOptions::default())?;
         assert_eq!(written, out);
+        assert_eq!(
+            LINT_READS.with(std::cell::Cell::get) - before,
+            reads,
+            "{value}"
+        );
     }
     Ok(())
 }

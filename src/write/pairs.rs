@@ -377,16 +377,22 @@ fn delimiter_start(value: &str, at: usize) -> bool {
         .is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{'))
 }
 
-/// Colons at the end of the text do not count, see [`Marks::OpenColon`].
-fn possible_warning(w: &Writer<'_>, node: N<'_>) -> bool {
+fn text_marks(w: &Writer<'_>, node: N<'_>) -> Marks {
     let value = text(node);
     let colons = value.trim_end_matches(':').len();
-    value.bytes().enumerate().any(|(at, b)| {
+    let marks = value.bytes().enumerate().filter(|&(at, b)| {
         TEXT_STARTS.has(b)
-            && (b != b':' || at < colons)
             && text_start(value, at, b)
             && w.escapes_of(node).binary_search(&at).is_err()
-    })
+    });
+    let mut found = Marks::None;
+    for (at, _) in marks {
+        if at < colons {
+            return Marks::Possible;
+        }
+        found = Marks::OpenColon;
+    }
+    found
 }
 
 pub(super) fn source_form(source: N<'_>) -> Option<ExtensionForm> {
@@ -547,10 +553,8 @@ fn walk<'t>(
 ) {
     let host = kind(node);
     if host == NodeKind::Text {
-        if run.marks < Marks::Possible && possible_warning(w, node) {
-            run.marks = Marks::Possible;
-        } else if text(node).ends_with(':') {
-            run.marks = run.marks.max(Marks::OpenColon);
+        if run.marks < Marks::Possible {
+            run.marks = run.marks.max(text_marks(w, node));
         }
         return;
     }
