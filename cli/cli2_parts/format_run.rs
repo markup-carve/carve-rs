@@ -286,7 +286,7 @@ fn render_file(
         ));
     }
     if str_value(args, "report-includes").is_some() {
-        include_reports.push(include_report(path, resolved_tree.unwrap()));
+        include_reports.push(include_report(path, opts, resolved_tree.unwrap()));
     }
     let strict = opts.strict_losses && lost;
     if strict {

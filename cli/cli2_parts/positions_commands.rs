@@ -144,12 +144,14 @@ fn loss_report(
 ) -> Value {
     json!({"file":display(path),"diagnostics":located(entries,bytes,includes),"suppressed":suppressed})
 }
-fn include_report(path: &str, tree: &api::Tree) -> Value {
+/// A dependency of the entry itself names no including file.
+fn include_report(path: &str, opts: &RenderOptions, tree: &api::Tree) -> Value {
+    let entry = opts.includes.as_ref().and_then(|i| i.file.as_deref());
     let dependencies: Vec<Value> = api::include_dependencies(tree)
         .into_iter()
         .map(|d| {
             let mut row = json!({"path":d.path,"read":d.file.is_some()});
-            if let Some(from) = d.from.filter(|from| from != display(path)) {
+            if let Some(from) = d.from.filter(|from| Some(from.as_str()) != entry) {
                 row["from"] = json!(from);
             }
             if let Some(file) = d.file {
@@ -367,7 +369,7 @@ fn ast_file(
         output(&render_view_text(host, bytes, opts, positions).map_err(api_fail)?)?;
         if str_value(args, "report-includes").is_some() {
             let tree = host.parse(bytes, &opts.parse_options()).map_err(api_fail)?;
-            include_reports.push(include_report(path, &tree));
+            include_reports.push(include_report(path, opts, &tree));
         }
         return Ok(0);
     }
@@ -389,7 +391,7 @@ fn ast_file(
     };
     output(&format!("{encoded}\n"))?;
     if str_value(args, "report-includes").is_some() {
-        include_reports.push(include_report(path, &tree));
+        include_reports.push(include_report(path, opts, &tree));
     }
     Ok(0)
 }
@@ -439,7 +441,7 @@ fn diagnostics_file(
         )?;
     }
     if str_value(args, "report-includes").is_some() {
-        include_reports.push(include_report(path, &parsed.tree));
+        include_reports.push(include_report(path, opts, &parsed.tree));
     }
     Ok(0)
 }

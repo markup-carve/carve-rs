@@ -459,6 +459,24 @@ fn report(path: &str, entries: &[Value]) -> Result<(), i32> {
         std::fs::write(path, content).map_err(|e| fail("output-unwritable", format!("{path}: {e}")))
     }
 }
+/// The path of the entry file from the root, both canonical. It may lead out of the root:
+/// the includes of the entry still resolve from its own directory (C2-N-010).
+fn entry_id(root: &Path, entry: &Path) -> String {
+    let shared = root
+        .components()
+        .zip(entry.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    if shared == 0 {
+        // Another Windows drive: no relative path leads there.
+        return entry.to_string_lossy().into_owned();
+    }
+    let up = root.components().skip(shared).map(|_| "..".into());
+    let down = entry.components().skip(shared);
+    up.chain(down.map(|part| part.as_os_str().to_string_lossy()))
+        .collect::<Vec<_>>()
+        .join("/")
+}
 fn includes(path: &str, args: &Args, options: &mut RenderOptions) -> Result<(), i32> {
     if !bool_value(args, "includes", true) {
         return Ok(());
@@ -488,11 +506,9 @@ fn includes(path: &str, args: &Args, options: &mut RenderOptions) -> Result<(), 
     })?;
     let mut inc = crate::include::Includes::new(resolver);
     if path != "-" {
-        inc.file = std::fs::canonicalize(path).ok().and_then(|p| {
-            p.strip_prefix(&root)
-                .ok()
-                .map(|s| s.to_string_lossy().replace('\\', "/"))
-        });
+        inc.file = std::fs::canonicalize(path)
+            .ok()
+            .map(|entry| entry_id(&root, &entry));
     }
     options.includes = Some(inc);
     Ok(())
