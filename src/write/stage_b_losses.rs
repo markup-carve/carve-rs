@@ -5,7 +5,7 @@ use super::super::report_unread;
 use super::super::state::Writer;
 use super::Check;
 use crate::ast::NodeKind;
-use crate::hash::AddrSet;
+use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use std::cell::LazyCell;
 use std::collections::HashMap;
@@ -28,6 +28,7 @@ pub(super) fn report_losses<'t>(
     };
     let surviving = shifted_values(w, group);
     let mut above_lost = AddrSet::default();
+    let mut replaced = AddrMap::default();
     let read_back = LazyCell::new(|| marked_leaves_read_back(group, last));
     for (node, field) in &relevant.losses {
         if surviving.contains(&id(*node)) {
@@ -46,7 +47,7 @@ pub(super) fn report_losses<'t>(
             let stands = is_paragraph(*node) || (is_marked_leaf(*node) && *read_back);
             if is_above_lost(w, doc, (*node, stands)) {
                 above_lost.insert(id(*node));
-                lose_comments_in_front(w, *node);
+                lose_comments_in_front(w, *node, &mut replaced);
                 continue;
             }
         }
@@ -57,6 +58,7 @@ pub(super) fn report_losses<'t>(
             relevant.value_at.get(&id(*node)).copied(),
         );
     }
+    drop_replaced(w, before, &replaced);
     report_line_endings(w, group);
     super::backticks::report_backtick_losses(w, group, last);
     if only_line_ends_lost(w, group, before) {
@@ -65,25 +67,34 @@ pub(super) fn report_losses<'t>(
 }
 
 /// C2-W-117: a line comment in front of the rows of a table stands in front of the table in the source. A loss in the table
-/// does not explain that one, so each such comment is reported itself, without its fields.
-fn lose_comments_in_front(w: &mut Writer<'_>, node: V<'_>) {
+/// does not explain that one, so each such comment is reported itself, without its fields. `replaced` gets the comments
+/// that had losses, each with the count of the losses at its new report.
+fn lose_comments_in_front(w: &mut Writer<'_>, node: V<'_>, replaced: &mut AddrMap<usize, usize>) {
     if kind(node) != NodeKind::Table {
         return;
     }
-    let comments = comments_in_front(node);
-    let mut partly_lost = AddrSet::default();
-    for comment in &comments {
-        if w.sp.lost.remove(id(*comment)).is_some() {
-            partly_lost.insert(id(*comment));
+    for comment in comments_in_front(node) {
+        if w.sp.lost.remove(id(comment)).is_some() {
+            replaced.insert(id(comment), w.sp.losses.len());
         }
-    }
-    if !partly_lost.is_empty() {
-        let is_covered = |node: Option<usize>| node.is_some_and(|node| partly_lost.contains(&node));
-        w.sp.losses.retain(|loss| !is_covered(loss.node));
-    }
-    for comment in comments {
         super::super::state::lose(w, comment, None);
     }
+}
+
+/// Drops the losses that the later reports of the `replaced` comments cover, in one pass over the losses of the group,
+/// which start at `before`.
+fn drop_replaced(w: &mut Writer<'_>, before: usize, replaced: &AddrMap<usize, usize>) {
+    if replaced.is_empty() {
+        return;
+    }
+    let group = w.sp.losses.split_off(before);
+    let is_replaced = |at: usize, node: Option<usize>| {
+        let report = node.and_then(|node| replaced.get(&node));
+        report.is_some_and(|report| at < *report)
+    };
+    let kept = (before..).zip(group);
+    let kept = kept.filter(|(at, loss)| !is_replaced(*at, loss.node));
+    w.sp.losses.extend(kept.map(|(_, loss)| loss));
 }
 
 /// The comments of `table` before its first row, also those inside a group of rows.
