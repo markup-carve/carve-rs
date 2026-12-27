@@ -2,7 +2,9 @@
 
 use super::Settings;
 use super::live_text::without_live_text;
-use super::stray_code::{EscapedCode, Written, lost_texts, other_losses, without_stray_code};
+use super::stray_code::{
+    EscapedCode, Written, lost_texts, other_losses, without_found_strays, without_stray_code,
+};
 use super::table_repair::{needs_repair, repair_tables};
 use crate::api::Entry;
 use crate::view::V;
@@ -44,11 +46,5 @@ fn escaped_with(
     again: impl Fn(&EscapedCode) -> Option<Written>,
 ) -> Written {
     let source = without_live_text(doc, source, &entries);
-    let all = entries.iter().chain(found).cloned().collect();
-    let escaped = without_stray_code(doc, (source.clone(), all), again);
-    if escaped.0 == source {
-        (source, entries)
-    } else {
-        escaped
-    }
+    without_found_strays(doc, (source, entries), found, again)
 }

@@ -198,15 +198,16 @@ impl Leaves {
         all
     }
 
-    /// The spans that `written` reads as and the tree does not hold.
-    fn strays(&self, (source, entries): &Written) -> Option<Strays> {
+    /// The spans that `written` reads as and the tree does not hold. `found` are more reports of the same write.
+    fn strays(&self, (source, entries): &Written, found: &[Entry]) -> Option<Strays> {
         let arena = crate::Arena::for_input(source);
         let options = crate::RenderOptions::default();
         let (read, _, _) = crate::prepare(source, &options, &arena, &mut Vec::new()).ok()?;
         let read = Self::of(V::Doc(arena.alloc(read)));
         if read.list.len() != self.list.len() {
             // A loss can split a leaf or join two; then the leaves with a loss stand for those with a stray span.
-            let paths = entries.iter().filter_map(|entry| entry.path.as_deref());
+            let entries = entries.iter().chain(found);
+            let paths = entries.filter_map(|entry| entry.path.as_deref());
             return Some(Strays {
                 count: self.joined().strays(&read.joined(), source),
                 leaves: paths.flat_map(|path| self.places_at(path)).collect(),
@@ -383,7 +384,7 @@ pub(super) fn lost_texts(doc: V<'_>, written: &Written) -> usize {
         node.is_some_and(|node| kind(node) == NodeKind::Text)
     };
     let reported = written.1.iter().filter(is_text).count();
-    reported + leaves.strays(written).map_or(0, |strays| strays.count)
+    reported + leaves.strays(written, &[]).map_or(0, |strays| strays.count)
 }
 
 /// The reports of nodes and of fields other than a value, which an escape must not add to.
@@ -402,19 +403,29 @@ pub(crate) fn without_stray_code(
     first: Written,
     again: impl Fn(&EscapedCode) -> Option<Written>,
 ) -> Written {
-    if first.1.is_empty() || !first.0.contains('`') {
+    without_found_strays(doc, first, &[], again)
+}
+
+/// [`without_stray_code`] with `found`, more reports of `first`. They name leaves to escape and excuse no span.
+pub(super) fn without_found_strays(
+    doc: V<'_>,
+    first: Written,
+    found: &[Entry],
+    again: impl Fn(&EscapedCode) -> Option<Written>,
+) -> Written {
+    if (first.1.is_empty() && found.is_empty()) || !first.0.contains('`') {
         return first;
     }
     let mut leaves = Leaves::of(doc);
     leaves.add_lost_texts(doc, &first.1);
-    let Some(strays) = leaves.strays(&first) else {
+    let Some(strays) = leaves.strays(&first, found) else {
         return first;
     };
     let write = |chosen: &HashSet<usize>| {
         let escaped = EscapedCode::of(&leaves, chosen, &first.0)?;
         let (source, entries) = again(&escaped)?;
         let second = (escaped.spelled(&source), entries);
-        let left = leaves.strays(&second)?;
+        let left = leaves.strays(&second, &[])?;
         let stands = left.count < strays.count && other_losses(&second.1) <= other_losses(&first.1);
         stands.then_some((second, left))
     };
