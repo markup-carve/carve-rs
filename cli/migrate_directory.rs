@@ -576,7 +576,7 @@ fn perform_migration(
         state.review.len(),
         state.skipped.len(),
     );
-    let report = json!({"schemaVersion": 1, "sourceFormat": "markdown", "files": state.files, "assets": state.assets, "skipped": state.skipped, "review": state.review});
+    let report = json!({"schemaVersion": 1, "sourceFormat": "gfm", "files": state.files, "assets": state.assets, "skipped": state.skipped, "review": state.review});
     fs::write(
         temporary.join("migration-report.json"),
         format!(
