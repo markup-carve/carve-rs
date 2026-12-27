@@ -230,11 +230,8 @@ pub(super) fn compare_fields<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a:
     }
 }
 
-/// C2-W-117: the block `e` lost a field already, which hides none of its other fields. Its content is not compared again.
-fn compare_other_fields<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
-    if !same_type(e, a) || w.sp.lost.contains_place(id(e), None) {
-        return;
-    }
+/// C2-W-117: a field that the block `e` lost already hides none of its other fields.
+fn compare_block_fields<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
     for field in differing_fields(w, c, e, a) {
         if !w.sp.lost.contains_place(id(e), Some(&field)) {
             c.losses.push((e, Some(field)));
@@ -417,6 +414,7 @@ fn blank_text(node: V<'_>) -> bool {
 
 pub(super) fn compare_slots<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
     match (title(e), title(a)) {
+        _ if w.sp.lost.contains_place(id(e), Some("title")) => {}
         // C2-W-040: an omitted multiline title is already lost at its field.
         (Some(t), None) if t.iter().any(|n| super::super::node::is_break(Some(n))) => {}
         // C2-W-124: the text without content is what did not read back, not the block.
@@ -580,8 +578,14 @@ pub(super) fn compare_block_lines<'t>(
     (e, lines): (N<'t>, Option<&[N<'t>]>),
     a: V<'_>,
 ) -> bool {
-    if w.is_lost(e) {
-        compare_other_fields(w, c, e, a);
+    if w.sp.lost.contains_place(id(e), None) {
+        return true;
+    }
+    // The loss of a field alone leaves the content in the source, so it is compared like that of any other block. Where
+    // the block reads back as another one, its loss tells why, and the blocks behind it are compared.
+    let is_field_lost = w.is_lost(e);
+    c.known_losses += usize::from(is_field_lost);
+    if is_field_lost && !same_type(e, a) {
         return true;
     }
     if compare_source(w, c, e, a) {
@@ -601,7 +605,7 @@ pub(super) fn compare_block_lines<'t>(
     }
     let consumed = report_consumed_attribute_line(w, c, e, a);
     if !escape_task_box(w, c, e, a) {
-        compare_fields(w, c, e, a);
+        compare_block_fields(w, c, e, a);
     }
     // A content that ended early in another block keeps nothing of this one from being compared.
     c.cut = false;

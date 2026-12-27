@@ -110,8 +110,8 @@ impl<'t> OmittedTitles<'t> {
             return false;
         }
         let mut round = cache.round();
-        compare_group(w, self.doc, group, self.first, &mut round);
-        round.equal
+        let check = compare_group(w, self.doc, group, self.first, &mut round);
+        round.equal && check.known_losses == 0
     }
 
     fn reads_back(&self, w: &Writer<'_>, group: Arr<'_>, doc: V<'_>) -> bool {
