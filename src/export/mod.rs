@@ -20,6 +20,7 @@
 mod caption_slot;
 mod common;
 mod definitions;
+mod gfm_labels;
 mod kinds;
 mod list_table;
 mod markdown;

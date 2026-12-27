@@ -1,7 +1,7 @@
 //! C2-N-098: the labels of the notes in an export, whose notes share one name space over all included files. The keys of
 //! the arena copy change before the export reads it.
 
-use super::row_results;
+use super::{gfm_labels, row_results};
 use crate::ast::{BlockExtension, Document, Node};
 use crate::hash::{AddrMap, AddrSet};
 use crate::include::holds_blocks;
@@ -11,7 +11,8 @@ use crate::resolve::view::{LIST_TABLE, is_claimed_list_table, slot};
 use crate::resolve::walk::visit_mut;
 use std::collections::{HashMap, HashSet};
 
-/// Labels the notes of a document that holds an expanded include, and resolves the rows of its list tables for the
+/// Labels the notes of a document that holds an expanded include, or for the Markdown export a label that GFM does not
+/// read as one of its own, and resolves the rows of its list tables for the
 /// Markdown export. `notes` tells whether the profile admits a footnote. Returns the authored keys of the
 /// definitions it left without a label; then a reference is one of a note only with a number.
 pub(super) fn apply<'a>(
@@ -31,7 +32,7 @@ pub(super) fn apply<'a>(
             _ => true,
         });
     }
-    if !(notes && holds.include) {
+    if !(notes && (holds.include || (markdown && holds_unreadable(doc.children)))) {
         return None;
     }
     let mut unwritten = HashSet::new();
@@ -59,6 +60,16 @@ pub(super) fn apply<'a>(
         true
     });
     Some(unwritten)
+}
+
+/// Whether GFM does not read the label of a top-level note as one of its own; a later definition of a key is no note.
+fn holds_unreadable(blocks: &[Node<'_>]) -> bool {
+    let mut seen = HashSet::new();
+    let keys = blocks.iter().filter_map(|node| match node {
+        Node::Footnote(x) => Some(x.key),
+        _ => None,
+    });
+    gfm_labels::replaces(keys.filter(|key| seen.insert(*key)))
 }
 
 #[derive(Default)]
@@ -138,8 +149,8 @@ struct File<'r, 'a> {
 }
 
 struct Collector<'r, 'a> {
-    /// Whether the export writes the rows of a list table and not its fallback.
-    rows: bool,
+    /// Whether this is the Markdown export, which writes the rows of a list table and not its fallback.
+    markdown: bool,
     /// File 0 is the top-level document.
     files: Vec<File<'r, 'a>>,
     /// The file of each expanded include, by its address.
@@ -160,9 +171,9 @@ struct Collector<'r, 'a> {
 }
 
 impl<'r, 'a> Collector<'r, 'a> {
-    fn new(rows: bool) -> Self {
+    fn new(markdown: bool) -> Self {
         Self {
-            rows,
+            markdown,
             files: Vec::new(),
             included: AddrMap::default(),
             definitions: Vec::new(),
@@ -198,7 +209,12 @@ impl<'r, 'a> Collector<'r, 'a> {
             }
         }
         order.retain(|note| matches!(note, Node::Footnote(_)));
-        let mut labels = labels_of(&order);
+        let mut written = labels_of(&order);
+        if self.markdown {
+            gfm_labels::replace(&mut written);
+        }
+        let mut labels: AddrMap<usize, String> =
+            order.iter().map(|note| inner(note)).zip(written).collect();
         for (at, note) in self.duplicates.iter().chain(&self.targets) {
             if let Some(label) = labels.get(note).cloned() {
                 labels.insert(*at, label);
@@ -251,7 +267,7 @@ impl<'r, 'a> Collector<'r, 'a> {
     }
 
     fn push<T: Copy>(&self, pending: &mut Vec<(&'r Node<'a>, T)>, node: &'r Node<'a>, place: T) {
-        let lists = written(node, self.rows);
+        let lists = written(node, self.markdown);
         pending.extend(
             lists
                 .into_iter()
@@ -319,14 +335,14 @@ impl<'r, 'a> Collector<'r, 'a> {
 }
 
 /// The first note keeps its label; a later one takes the first of `-2`, `-3`, ... that no note has, written or generated.
-fn labels_of(order: &[&Node<'_>]) -> AddrMap<usize, String> {
+fn labels_of(order: &[&Node<'_>]) -> Vec<String> {
     let key = |note: &Node<'_>| match note {
         Node::Footnote(x) => x.key.to_string(),
         _ => String::new(),
     };
     let mut taken: HashSet<String> = order.iter().map(|note| key(note)).collect();
     let mut counts: HashMap<String, usize> = HashMap::new();
-    let mut labels = AddrMap::default();
+    let mut labels = Vec::with_capacity(order.len());
     for note in order {
         let key = key(note);
         let count = counts.entry(key.clone()).or_insert(0);
@@ -339,7 +355,7 @@ fn labels_of(order: &[&Node<'_>]) -> AddrMap<usize, String> {
                 label = format!("{key}-{count}");
             }
         }
-        labels.insert(inner(note), label);
+        labels.push(label);
     }
     labels
 }
