@@ -6,8 +6,6 @@ use html5ever::TokenizerResult;
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{Token, TokenSink, Tokenizer};
 
-const BOM: char = '\u{feff}';
-
 fn feed(tok: &Tokenizer<Located>, t: &Tracker, chunk: StrTendril) {
     t.queue.push_back(chunk);
     // It also stops behind a script and behind a `<meta>` that names an encoding.
@@ -77,11 +75,7 @@ pub(super) fn run(input: &str, tok: &Tokenizer<Located>, t: &Tracker) {
     // One shared buffer: each chunk is a view of it, not a copy.
     let whole = StrTendril::from_slice(input);
     let mut check = tok.sink.limit;
-    let mut at = if input.starts_with(BOM) {
-        BOM.len_utf8()
-    } else {
-        0
-    };
+    let mut at = 0;
     while at < input.len() {
         let mut next = next_tag(input, at + 1);
         let lt = input.as_bytes().get(at) == Some(&b'<');

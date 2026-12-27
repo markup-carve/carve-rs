@@ -95,15 +95,17 @@ fn a_range_behind_a_stop_is_the_one_of_its_element() {
 }
 
 #[test]
-fn a_byte_order_mark_is_dropped_only_at_the_start() {
+fn a_byte_order_mark_is_text() {
     for stop in STOPS {
         let html = format!("{BOM}<p>a{stop}{BOM}b</p>{stop}{BOM}c");
         assert_eq!(
             import(&html, ImportFormat::Html).source,
-            format!("a{BOM}b\n\n{BOM}c\n"),
+            format!("\n{BOM}\n\na{BOM}b\n\n{BOM}c\n"),
             "{html}"
         );
     }
+    let imported = import(&format!("{BOM}x\n"), ImportFormat::Html);
+    assert_eq!(imported.source, format!("\n{BOM}x\n"));
 }
 
 #[test]

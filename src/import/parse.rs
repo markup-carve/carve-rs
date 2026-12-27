@@ -700,7 +700,7 @@ fn tracker(input: &str) -> Rc<Tracker> {
     })
 }
 
-/// The tokenizer would drop a byte order mark at each `feed`, so also behind a script. `feed::run` drops the first one.
+/// The tokenizer would drop a byte order mark at each `feed`. Only decoding bytes drops one, and the input is text.
 pub(super) fn tokenizer_opts() -> TokenizerOpts {
     TokenizerOpts {
         discard_bom: false,
