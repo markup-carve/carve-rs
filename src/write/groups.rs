@@ -124,7 +124,11 @@ pub(super) fn write_group_rounds<'t>(
     let nodes = children(doc);
     w.beside_note.repair = NoteRepair::Unused;
     let at = repair_group(w, doc, from, first, reads);
-    let WaitingSteps { plain, late } = std::mem::take(&mut w.waiting);
+    let WaitingSteps {
+        plain,
+        late,
+        nearest,
+    } = std::mem::take(&mut w.waiting);
     let group = nodes.slice(from, at).unwrap_or_else(Arr::empty);
     report_line_ends(w, group, reported);
     // A refused verification already charged this group its diagnostic.
@@ -145,7 +149,11 @@ pub(super) fn write_group_rounds<'t>(
         repair_with_candidates(w, (doc, from, group), (first, reported), reads);
     }
     take_authored_blocks(w, (doc, group), (first, reported), reads);
-    let waiting = WaitingSteps { plain, late };
+    let waiting = WaitingSteps {
+        plain,
+        late,
+        nearest: None,
+    };
     take_waiting_steps(w, waiting, (doc, group), (first, reported), reads);
     if rows_lose && w.authored.is_some() {
         // The authored blocks have failed, so the steps leave nothing to them.
@@ -157,6 +165,9 @@ pub(super) fn write_group_rounds<'t>(
         && stage_b::keep_lost_pairs(w, (doc, group, first), reported, reads)
     {
         settle_kept(w, group, (first, reported), reads);
+    }
+    if let Some(nearest) = w.waiting.nearest.take().or(nearest) {
+        stage_b::take_nearest(w, (doc, group, first), reported, reads, nearest);
     }
     report_terminal_cr(w, group, reported);
     report_line_ends(w, group, reported);
@@ -173,7 +184,7 @@ fn take_waiting_steps<'t>(
     (first, reported): (bool, usize),
     reads: GroupReads<'_>,
 ) {
-    let WaitingSteps { plain, late } = waiting;
+    let WaitingSteps { plain, late, .. } = waiting;
     if let Some(plain) = plain.filter(|_| w.sp.losses.len() > reported)
         && plain.settle(w, (doc, group, first), reads)
     {

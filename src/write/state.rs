@@ -153,6 +153,8 @@ pub struct AuthoredLeaves {
 pub(super) struct WaitingSteps<'t> {
     pub plain: Option<super::stage_b::PlainFallback<'t>>,
     pub late: Option<super::stage_b::LateNote<'t>>,
+    /// The plain fallback that failed, with the escapes of the texts that do not read back alone.
+    pub nearest: Option<super::repair::SavedGroup<'t>>,
 }
 
 /// C2-W-125: how the group in repair treats a node beside a text `^[`.

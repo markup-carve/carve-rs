@@ -261,7 +261,9 @@ fn report_line_endings(w: &mut Writer<'_>, group: Arr<'_>) {
                         .get(index + 1)
                         .is_some_and(|next| kind(next) == NodeKind::SoftBreak))
             {
-                super::super::state::lose(w, child, Some("value"));
+                // The offset names the text of a joined run that holds the CR.
+                let at = text(child).len() - 1;
+                super::super::state::lose_at(w, child, Some("value"), Some(at));
             }
         }
     }

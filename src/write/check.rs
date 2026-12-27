@@ -236,6 +236,8 @@ pub struct Check<'t> {
     /// found by their text (`placed_lines`). None elsewhere.
     pub(super) places: Option<AddrMap<usize, usize>>,
     pub losses: Vec<(N<'t>, Option<String>)>,
+    /// C2-W-016: the last text of the group, whose CR `terminal_cr_loss` takes.
+    pub(super) group_end: Option<usize>,
     /// C2-W-088: like `Sources::unread`, for this comparison. These are lost in every spelling and end no comparison.
     pub(super) unread: Vec<(N<'t>, Option<usize>)>,
     /// For a text in `losses`: the offset in its value of the first character that does not read back.

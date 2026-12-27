@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) use attribute_quote::restore_attribute_quotes;
 pub(super) use late::{LateNote, late_note};
+pub(super) use nearest::take_nearest;
 pub(super) use note_carets::{bare_carets_beside_authored, keep_lost_pairs};
 pub(super) use plain::PlainFallback;
 pub(super) use signs::{joined_head, spell_joined_signs};
@@ -48,6 +49,8 @@ mod losses;
 #[path = "stage_b_restart.rs"]
 mod restart;
 use restart::Restart;
+#[path = "stage_b_nearest.rs"]
+mod nearest;
 #[path = "stage_b_note_carets.rs"]
 mod note_carets;
 #[path = "stage_b_note_form.rs"]
