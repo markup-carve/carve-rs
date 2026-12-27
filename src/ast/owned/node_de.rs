@@ -113,7 +113,7 @@ impl Visitor<'_> for Tag {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use crate::ast::owned::wire::De;
-    use crate::ast::owned::{Document, Node, from_value, to_value};
+    use crate::ast::owned::{Document, Node, document_from_value, from_value, to_value};
     use crate::shared_value::{Value, decode_document};
 
     fn node(json: &str) -> Result<Node, String> {
@@ -138,6 +138,23 @@ mod tests {
         let sorted = to_value(&text).unwrap();
         assert_eq!(from_value::<Document>(sorted.clone()).unwrap(), text);
         assert_eq!(decode_document(Value::from(sorted)).unwrap(), text);
+    }
+
+    #[test]
+    fn node_lists_read_apart_keep_their_place() {
+        let list = |name: &str| format!(r#"[{{"type":"text","value":"{name} 1"}},{{"type":"strong","children":[{{"type":"text","value":"{name} 2"}}]}}]"#);
+        let inline = format!(
+            r#"{{"type":"inline_extension","name":"ex.a","version":"1","children":{},"fallback":{},"slots":{{"b":{},"a":[],"c":{}}}}}"#,
+            list("children"), list("fallback"), list("b"), list("c")
+        );
+        let block = format!(
+            r#"{{"type":"block_extension","name":"ex.b","version":"1","children":[],"fallback":[{{"type":"paragraph","children":{}}}],"slots":{{"x":[{{"type":"include","path":"p","children":[]}},{{"type":"paragraph","children":[{inline}]}}]}}}}"#,
+            list("inner")
+        );
+        let json = format!(r#"{{"astVersion":"3.0","children":[{block},{block}]}}"#);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let whole = from_value::<Document>(value.clone());
+        assert_eq!(document_from_value(value).unwrap(), whole.unwrap());
     }
 
     #[test]

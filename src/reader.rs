@@ -407,8 +407,16 @@ fn read_tree_json_inner(
     read_tree_value_inner(value, Some(input.len()), extensions)
 }
 
-/// The JSON nesting the tree reader accepts.
-pub(crate) const JSON_DEPTH: usize = 32768;
+/// The JSON nesting the tree reader accepts. A chain of includes nests 17 files (C2-A-171). WASM reads on the stack
+/// of its host. The WASI bound is sized for the stack carve-go gives; Wasmtime needs a larger one than its default
+/// (docs/rust-engine-reference.md). The deepest tree known from one file has 816 levels, a table cell at both limits.
+pub(crate) const JSON_DEPTH: usize = if cfg!(target_os = "wasi") {
+    1350
+} else if cfg!(target_family = "wasm") {
+    1000
+} else {
+    32768
+};
 
 pub(crate) fn check_json_depth(input: &str) -> Result<(), TreeError> {
     match crate::tree_number::scan(input, JSON_DEPTH, |_| true) {
@@ -496,7 +504,7 @@ fn read_tree_value_inner(
     check_reader(&value, extensions, has_core_ids)?;
     value.as_object_mut().map(|m| m.remove("type"));
     let mut document: owned::Document =
-        crate::ast::owned::from_value(value)
+        crate::ast::owned::document_from_value(value)
             .map_err(|e| TreeError::new("", TreeErrorReason::InvalidValue, e.to_string()))?;
     if let (Some(bytes), Some(source)) = (json_bytes, document.src_byte_length.as_mut()) {
         *source = (*source).min(i64::try_from(bytes).unwrap_or(i64::MAX));
@@ -606,7 +614,7 @@ fn check_depth(root: &Value) -> Result<(), TreeError> {
     let mut pending = vec![(root, 0usize, 0usize, 0usize)];
     while let Some((value, blocks, inlines, json_depth)) = pending.pop() {
         let json_depth = json_depth + usize::from(value.is_object() || value.is_array());
-        if json_depth > 32768 {
+        if json_depth > JSON_DEPTH {
             return Err(refuse("", TreeErrorReason::TooDeep, "JSON value nesting exceeds the reader bound"));
         }
         match value {

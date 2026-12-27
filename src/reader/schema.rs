@@ -62,8 +62,12 @@ fn compiled() -> &'static Mutex<HashMap<String, Regex>> {
 pub(super) fn validate(value: &Value, root: &Value) -> Result<(), TreeError> {
     let mut regexes = compiled().lock().map(|m| m.clone()).unwrap_or_default();
     let known = regexes.len();
-    let result =
-        check(value, root, root, "", &mut regexes).map_err(|(path, reason)| schema(&path, reason));
+    let mut cx = Checker {
+        root,
+        regexes: &mut regexes,
+        later: None,
+    };
+    let result = cx.run(Pair { value, rule: root }).map_err(|(path, reason)| schema(&path, reason));
     if regexes.len() > known
         && let Ok(mut cache) = compiled().lock()
     {
@@ -74,32 +78,103 @@ pub(super) fn validate(value: &Value, root: &Value) -> Result<(), TreeError> {
 
 type Failure = (String, &'static str);
 
+struct Checker<'a, 'r> {
+    root: &'a Value,
+    regexes: &'r mut HashMap<String, Regex>,
+    /// The array items put off, `None` where the result of a check decides how the rest goes on.
+    later: Option<Vec<Step<'a>>>,
+}
+
+#[derive(Clone, Copy)]
+struct Pair<'a> {
+    value: &'a Value,
+    rule: &'a Value,
+}
+
+/// A step that is still to do. A failure keeps its place behind the items in front of it.
+enum Step<'a> {
+    Check(Pair<'a>, String),
+    Fail(Failure),
+}
+
+impl<'a> Checker<'a, '_> {
+    /// Checks the items of arrays from a list, so the nesting of nodes takes none of the stack.
+    fn run(&mut self, whole: Pair<'a>) -> Result<(), Failure> {
+        let mut steps = vec![Step::Check(whole, String::new())];
+        while let Some(step) = steps.pop() {
+            let (pair, path) = match step {
+                Step::Check(pair, path) => (pair, path),
+                Step::Fail(failure) => return Err(failure),
+            };
+            self.later = Some(Vec::new());
+            let result = check(pair.value, pair.rule, &path, self);
+            let mut later = self.later.take().unwrap_or_default();
+            later.extend(result.err().map(Step::Fail));
+            steps.extend(later.into_iter().rev());
+        }
+        Ok(())
+    }
+
+    /// Whether the value meets the rule, with everything in it.
+    fn meets(&mut self, pair: Pair<'a>, path: &str) -> Result<(), Failure> {
+        let later = self.later.take();
+        let result = check(pair.value, pair.rule, path, self);
+        self.later = later;
+        result
+    }
+}
+
 fn fail(path: &str, reason: &'static str) -> Failure {
     (path.to_string(), reason)
 }
 
-fn check(
-    value: &Value,
-    rule: &Value,
-    root: &Value,
+fn check<'a>(
+    value: &'a Value,
+    rule: &'a Value,
     path: &str,
-    regexes: &mut HashMap<String, Regex>,
+    cx: &mut Checker<'a, '_>,
 ) -> Result<(), Failure> {
     #[cfg(test)]
     CHECK_VISITS.with(|count| count.set(count.get() + 1));
-    if let Some(reference) = rule["$ref"].as_str() {
-        let Some(target) = reference.strip_prefix("#/") else {
-            return Err(fail(path, "external schema reference"));
-        };
-        let pointer = format!("/{target}");
-        let Some(referred) = root.pointer(&pointer) else {
-            return Err(fail(path, "missing schema reference"));
-        };
-        return check(value, referred, root, path, regexes);
-    }
+    let rule = resolve(Pair { value, rule }, cx.root, path)?;
     check_base(value, rule, path)?;
-    check_combinators(value, rule, root, path, regexes)?;
-    check_content(value, rule, root, path, regexes)
+    check_combinators(value, rule, path, cx)?;
+    check_content(value, rule, path, cx)
+}
+
+/// The rule that decides: a reference and a rule that only names alternatives take no level of the stack.
+fn resolve<'a>(
+    Pair { value, mut rule }: Pair<'a>,
+    root: &'a Value,
+    path: &str,
+) -> Result<&'a Value, Failure> {
+    loop {
+        if let Some(reference) = rule["$ref"].as_str() {
+            let Some(target) = reference.strip_prefix('#').filter(|t| t.starts_with('/')) else {
+                return Err(fail(path, "external schema reference"));
+            };
+            rule = root
+                .pointer(target)
+                .ok_or_else(|| fail(path, "missing schema reference"))?;
+        } else if let Some(branch) = rule
+            .as_object()
+            .filter(|rule| rule.len() == 1)
+            .and_then(|rule| rule.get("anyOf").or_else(|| rule.get("oneOf")))
+            .and_then(|branches| alternative(value, branches.as_array()?))
+        {
+            rule = branch;
+        } else {
+            return Ok(rule);
+        }
+    }
+}
+
+/// The branch the type or a constant of the value names.
+fn alternative<'a>(value: &Value, branches: &'a [Value]) -> Option<&'a Value> {
+    value["type"]
+        .as_str()
+        .and_then(|kind| typed_branch(branches, kind))
+        .or_else(|| constant_branch(branches, value))
 }
 
 fn check_base(value: &Value, rule: &Value, path: &str) -> Result<(), Failure> {
@@ -140,66 +215,59 @@ fn check_type(value: &Value, rule: &Value, path: &str) -> Result<(), Failure> {
     }
 }
 
-fn check_content(
-    value: &Value,
-    rule: &Value,
-    root: &Value,
+fn check_content<'a>(
+    value: &'a Value,
+    rule: &'a Value,
     path: &str,
-    regexes: &mut HashMap<String, Regex>,
+    cx: &mut Checker<'a, '_>,
 ) -> Result<(), Failure> {
     if let Some(s) = value.as_str() {
-        check_string(s, rule, path, regexes)?;
+        check_string(s, rule, path, cx)?;
     }
     if let Some(n) = value.as_f64() {
         check_number(n, rule, path)?;
     }
     if let Some(items) = value.as_array() {
-        check_array(items, rule, root, path, regexes)?;
+        check_array(items, rule, path, cx)?;
     }
     if let Some(object) = value.as_object() {
-        check_object(object, rule, root, path, regexes)?;
+        check_object(object, rule, path, cx)?;
     }
     Ok(())
 }
 
-fn check_combinators(
-    value: &Value,
-    rule: &Value,
-    root: &Value,
+fn check_combinators<'a>(
+    value: &'a Value,
+    rule: &'a Value,
     path: &str,
-    regexes: &mut HashMap<String, Regex>,
+    cx: &mut Checker<'a, '_>,
 ) -> Result<(), Failure> {
     for name in ["allOf", "anyOf", "oneOf"] {
         let Some(branches) = rule[name].as_array() else {
             continue;
         };
-        check_alternative(value, branches, name, root, path, regexes)?;
+        check_alternative(value, branches, name, path, cx)?;
     }
-    check_conditionals(value, rule, root, path, regexes)
+    check_conditionals(value, rule, path, cx)
 }
 
-fn check_alternative(
-    value: &Value,
-    branches: &[Value],
+fn check_alternative<'a>(
+    value: &'a Value,
+    branches: &'a [Value],
     name: &str,
-    root: &Value,
     path: &str,
-    regexes: &mut HashMap<String, Regex>,
+    cx: &mut Checker<'a, '_>,
 ) -> Result<(), Failure> {
-    if name != "allOf"
-        && let Some(kind) = value["type"].as_str()
-        && let Some(branch) = typed_branch(branches, kind)
-    {
-        return check(value, branch, root, path, regexes);
+    if name == "allOf" {
+        return branches
+            .iter()
+            .try_for_each(|branch| check(value, branch, path, cx));
     }
-    if name != "allOf"
-        && let Some(branch) = constant_branch(branches, value)
-    {
-        return check(value, branch, root, path, regexes);
+    if let Some(branch) = alternative(value, branches) {
+        return check(value, branch, path, cx);
     }
-    let (passed, failure) = matching_branches(value, branches, name, root, path, regexes);
-    if name == "allOf" && passed != branches.len()
-        || name == "anyOf" && passed == 0
+    let (passed, failure) = matching_branches(value, branches, name, path, cx);
+    if name == "anyOf" && passed == 0
         || name == "oneOf" && passed != 1
     {
         return Err(failure.unwrap_or_else(|| fail(path, "schema alternatives do not match")));
@@ -244,18 +312,17 @@ fn branch_constant<'a>(branch: &'a Value, key: &str) -> Option<&'a Value> {
     branch.get("properties")?.get(key)?.get("const")
 }
 
-fn matching_branches(
-    value: &Value,
-    branches: &[Value],
+fn matching_branches<'a>(
+    value: &'a Value,
+    branches: &'a [Value],
     name: &str,
-    root: &Value,
     path: &str,
-    regexes: &mut HashMap<String, Regex>,
+    cx: &mut Checker<'a, '_>,
 ) -> (usize, Option<Failure>) {
     let mut passed = 0;
     let mut failure = None;
     for branch in branches {
-        match check(value, branch, root, path, regexes) {
+        match cx.meets(Pair { value, rule: branch }, path) {
             Ok(()) => {
                 passed += 1;
                 if name == "anyOf" || name == "oneOf" && passed > 1 {
@@ -269,29 +336,28 @@ fn matching_branches(
     (passed, failure)
 }
 
-fn check_conditionals(
-    value: &Value,
-    rule: &Value,
-    root: &Value,
+fn check_conditionals<'a>(
+    value: &'a Value,
+    rule: &'a Value,
     path: &str,
-    regexes: &mut HashMap<String, Regex>,
+    cx: &mut Checker<'a, '_>,
 ) -> Result<(), Failure> {
     if let Some(negated) = rule.get("not")
-        && check(value, negated, root, path, regexes).is_ok()
+        && cx.meets(Pair { value, rule: negated }, path).is_ok()
     {
         return Err(fail(path, "forbidden value"));
     }
     if let Some(condition) = rule.get("if") {
-        if check(value, condition, root, path, regexes).is_ok() {
+        if cx.meets(Pair { value, rule: condition }, path).is_ok() {
             if let Some(consequence) = rule.get("then") {
-                check(value, consequence, root, path, regexes)
+                check(value, consequence, path, cx)
                     .map_err(|failure| {
                         let empty = value["slots"].as_object().is_some_and(serde_json::Map::is_empty);
                         missing_slot(failure, path, empty)
                     })?;
             }
         } else if let Some(otherwise) = rule.get("else") {
-            check(value, otherwise, root, path, regexes)?;
+            check(value, otherwise, path, cx)?;
         }
     }
     Ok(())
@@ -318,7 +384,7 @@ fn check_string(
     value: &str,
     rule: &Value,
     path: &str,
-    regexes: &mut HashMap<String, Regex>,
+    cx: &mut Checker<'_, '_>,
 ) -> Result<(), Failure> {
     let chars = value.chars().count();
     if rule["minLength"]
@@ -335,9 +401,9 @@ fn check_string(
             if value.eq_ignore_ascii_case("id") || value.eq_ignore_ascii_case("class") {
                 return Err(fail(path, "attribute key is reserved"));
             }
-            return pattern_match(value, "^[A-Za-z_][A-Za-z0-9_-]*$", path, regexes);
+            return pattern_match(value, "^[A-Za-z_][A-Za-z0-9_-]*$", path, cx);
         }
-        pattern_match(value, &without_lookahead(pattern), path, regexes)?;
+        pattern_match(value, &without_lookahead(pattern), path, cx)?;
     }
     Ok(())
 }
@@ -358,13 +424,13 @@ fn pattern_match(
     value: &str,
     pattern: &str,
     path: &str,
-    regexes: &mut HashMap<String, Regex>,
+    cx: &mut Checker<'_, '_>,
 ) -> Result<(), Failure> {
-    if !regexes.contains_key(pattern) {
+    if !cx.regexes.contains_key(pattern) {
         let compiled = Regex::new(pattern).map_err(|_| fail(path, "schema pattern is invalid"))?;
-        regexes.insert(pattern.to_string(), compiled);
+        cx.regexes.insert(pattern.to_string(), compiled);
     }
-    if !regexes.get(pattern).is_some_and(|re| re.is_match(value)) {
+    if !cx.regexes.get(pattern).is_some_and(|re| re.is_match(value)) {
         return Err(fail(path, "string does not match schema pattern"));
     }
     Ok(())
@@ -385,12 +451,11 @@ fn check_number(value: f64, rule: &Value, path: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-fn check_array(
-    items: &[Value],
-    rule: &Value,
-    root: &Value,
+fn check_array<'a>(
+    items: &'a [Value],
+    rule: &'a Value,
     path: &str,
-    regexes: &mut HashMap<String, Regex>,
+    cx: &mut Checker<'a, '_>,
 ) -> Result<(), Failure> {
     if rule["minItems"]
         .as_u64()
@@ -417,14 +482,20 @@ fn check_array(
             Some(Value::Bool(false)) => {
                 return Err(fail(&format!("{path}/{i}"), "extra array item"));
             }
-            Some(item_rule) => check(item, item_rule, root, &format!("{path}/{i}"), regexes)?,
+            Some(item_rule) => {
+                let place = format!("{path}/{i}");
+                match &mut cx.later {
+                    Some(later) => later.push(Step::Check(Pair { value: item, rule: item_rule }, place)),
+                    None => check(item, item_rule, &place, cx)?,
+                }
+            }
             None => {}
         }
     }
     if let Some(contains) = rule.get("contains") {
         let count = items
             .iter()
-            .filter(|item| check(item, contains, root, path, regexes).is_ok())
+            .filter(|item| cx.meets(Pair { value: item, rule: contains }, path).is_ok())
             .count();
         if count < usize::try_from(rule["minContains"].as_u64().unwrap_or(1)).unwrap_or(usize::MAX)
             || rule["maxContains"]
@@ -437,12 +508,11 @@ fn check_array(
     Ok(())
 }
 
-fn check_object(
-    object: &serde_json::Map<String, Value>,
-    rule: &Value,
-    root: &Value,
+fn check_object<'a>(
+    object: &'a serde_json::Map<String, Value>,
+    rule: &'a Value,
     path: &str,
-    regexes: &mut HashMap<String, Regex>,
+    cx: &mut Checker<'a, '_>,
 ) -> Result<(), Failure> {
     // A one-of over typed nodes must reject a wrong branch before descending
     // into its children. Otherwise every wrong branch recursively validates
@@ -480,7 +550,7 @@ fn check_object(
         }
     }
     for (key, value) in object {
-        check_property(key, value, rule, root, path, regexes)?;
+        check_property(key, value, rule, path, cx)?;
     }
     check_dependent_required(object, rule, path)
 }
@@ -490,32 +560,30 @@ thread_local! {
     static CHECK_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn check_property(
+fn check_property<'a>(
     key: &str,
-    value: &Value,
-    rule: &Value,
-    root: &Value,
+    value: &'a Value,
+    rule: &'a Value,
     path: &str,
-    regexes: &mut HashMap<String, Regex>,
+    cx: &mut Checker<'a, '_>,
 ) -> Result<(), Failure> {
     let place = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
     if let Some(names) = rule.get("propertyNames") {
-        check(
-            &Value::String(key.to_string()),
-            names,
-            root,
-            &place,
-            regexes,
-        )?;
+        let mut inner = Checker {
+            root: cx.root,
+            regexes: &mut *cx.regexes,
+            later: None,
+        };
+        check(&key.into(), names, &place, &mut inner)?;
     }
     if let Some(named) = rule["properties"].get(key) {
-        return check(value, named, root, &place, regexes);
+        return check(value, named, &place, cx);
     }
     let mut patterned = false;
     if let Some(patterns) = rule["patternProperties"].as_object() {
         for (pattern, subrule) in patterns {
-            if pattern_match(key, pattern, &place, regexes).is_ok() {
-                check(value, subrule, root, &place, regexes)?;
+            if pattern_match(key, pattern, &place, cx).is_ok() {
+                check(value, subrule, &place, cx)?;
                 patterned = true;
             }
         }
@@ -525,7 +593,7 @@ fn check_property(
     }
     match rule.get("additionalProperties") {
         Some(Value::Bool(false)) => Err(fail(&place, "unknown field")),
-        Some(subrule) if subrule.is_object() => check(value, subrule, root, &place, regexes),
+        Some(subrule) if subrule.is_object() => check(value, subrule, &place, cx),
         _ => Ok(()),
     }
 }
@@ -581,5 +649,52 @@ mod typed_branch_depth_test {
             visits < 1_000,
             "{visits} schema visits for one wrong root child"
         );
+    }
+
+    /// The host sizes the stack on WASM, so the nesting of nodes takes none of it here.
+    #[test]
+    fn nested_nodes_read_on_a_small_stack() {
+        fn on_small_stack<T: Send>(read: impl FnOnce() -> T + Send) -> Option<T> {
+            std::thread::scope(|scope| {
+                let thread = std::thread::Builder::new().stack_size(1 << 18);
+                thread.spawn_scoped(scope, read).ok()?.join().ok()
+            })
+        }
+        let section = |node| serde_json::json!({"type": "section", "children": [node]});
+        let include = |node| serde_json::json!({"type": "include", "path": "a", "file": "a", "children": [node]});
+        let wrappers: [&dyn Fn(Value) -> Value; 2] = [&section, &include];
+        for wrap in wrappers {
+            let text = serde_json::json!({"type": "paragraph", "children": []});
+            let node = (0..600).fold(text, |node, _| wrap(node));
+            let tree =
+                serde_json::json!({"type": "document", "astVersion": "3.0", "children": [node]});
+            let schema = super::super::definitions().unwrap_or(&Value::Null);
+            let checked = on_small_stack(|| validate(&tree, schema).is_ok());
+            assert_eq!(checked, Some(true));
+            let mut fields = tree;
+            fields.as_object_mut().map(|fields| fields.remove("type"));
+            let read = on_small_stack(|| crate::ast::owned::document_from_value(fields));
+            assert!(matches!(read, Some(Ok(_))));
+        }
+    }
+
+    #[test]
+    fn the_first_failure_in_the_tree_is_reported() {
+        let failure = |json: &str| {
+            let value = serde_json::from_str(json).unwrap_or_default();
+            let result = validate(&value, super::super::definitions().unwrap_or(&Value::Null));
+            result.err().map(|error| error.path)
+        };
+        let tree = |nodes: &str| {
+            format!(r#"{{"astVersion":"3.0","children":[{nodes}],"type":"document","zz":1}}"#)
+        };
+        let inner = r#"{"children":[{"type":"text"}],"type":"paragraph","zz":1}"#;
+        assert_eq!(
+            failure(&tree(inner)).as_deref(),
+            Some("/children/0/children/0/value")
+        );
+        let later = r#"{"children":[],"type":"paragraph","zz":1}, {"type":"text"}"#;
+        assert_eq!(failure(&tree(later)).as_deref(), Some("/children/0/zz"));
+        assert_eq!(failure(&tree("")).as_deref(), Some("/zz"));
     }
 }

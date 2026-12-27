@@ -1026,7 +1026,7 @@ fn migrate_document(
 /// [`Error::Tree`] for text that is no JSON document, an unknown AST version,
 /// or a result the reader refuses.
 pub fn migrate_tree(json: &str, opts: &MigrateOptions) -> Result<MigrationResult, Error> {
-    // Reading JSON text up to the reader bound of 32768 levels recurses past the default stack.
+    // Reading JSON text up to the reader bound recurses past the default stack.
     if cfg!(target_family = "wasm") {
         return migrate_tree_inner(json, opts);
     }

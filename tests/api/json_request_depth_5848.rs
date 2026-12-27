@@ -2,7 +2,7 @@
 
 use carve::api::json::{call, call_with_includes};
 use carve::api::{self, JsonPatch, MigrateOptions, SourceLayout, TreeReadOptions};
-use carve::include::{Cause, Includes};
+use carve::include::{Cause, Includes, Request};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -133,6 +133,64 @@ fn a_deep_valid_tree_still_renders_through_a_call() {
     assert_eq!(out, direct);
 }
 
+/// The nesting of a JSON text without brackets in its strings.
+fn levels(json: &str) -> usize {
+    let (mut depth, mut deepest) = (0, 0);
+    for byte in json.bytes() {
+        depth += usize::from(matches!(byte, b'[' | b'{'));
+        deepest = deepest.max(depth);
+        depth -= usize::from(matches!(byte, b']' | b'}'));
+    }
+    deepest
+}
+
+/// The nesting limits start again in each file.
+#[test]
+fn the_tree_of_a_chain_of_deep_files_reads_back() {
+    for (files, quotes, depth) in [(3, 170, 1030), (17, 30, 1058), (3, 199, 1204)] {
+        let source = move |file: usize| {
+            let quotes = "> ".repeat(quotes);
+            if file + 1 < files {
+                format!("{quotes}{{{{ {}.crv }}}}\n", file + 1)
+            } else {
+                format!("{quotes}a\n")
+            }
+        };
+        let includes = Includes::new(Arc::new(move |request: &Request<'_>| {
+            let file = request.path.trim_end_matches(".crv").parse();
+            let file = file.map_err(|_| Cause::NotFound)?;
+            Ok(api::IncludeAnswer::new(
+                source(file).into_bytes(),
+                request.path.to_string(),
+            ))
+        }));
+        let mut options = api::ParseOptions::default();
+        options.includes = Some(includes);
+        let tree = api::parse(source(0).as_str(), &options).unwrap();
+        let json = api::encode_tree(&tree);
+        assert_eq!(levels(&json), depth);
+        let read = api::decode_tree(&json, &TreeReadOptions::default()).unwrap();
+        assert_eq!(api::encode_tree(&read), json);
+    }
+}
+
+/// The deepest tree known from one file: a table cell at both nesting limits.
+#[test]
+fn the_tree_of_a_full_table_cell_reads_back() {
+    let quotes = "> ".repeat(200);
+    let cell = format!(
+        "{}`c`{{.x k=\"v\"}}{}",
+        "[".repeat(200),
+        "]{.x}".repeat(200)
+    );
+    let source = format!("{quotes}|= h |\n{quotes}| {cell} |\n");
+    let tree = api::parse(source.as_str(), &api::ParseOptions::default()).unwrap();
+    let json = api::encode_tree(&tree);
+    assert_eq!(levels(&json), 816);
+    let read = api::decode_tree(&json, &TreeReadOptions::default()).unwrap();
+    assert_eq!(api::encode_tree(&read), json);
+}
+
 #[test]
 fn the_other_json_text_entry_points_refuse_an_excess() {
     let deep = nested(100_000);
@@ -152,5 +210,45 @@ fn brackets_inside_strings_do_not_count() {
         let request = json!({"call": "parse", "source": source}).to_string();
         let out = call(&request);
         assert!(!is_too_deep(&out), "{}", &out[..out.len().min(200)]);
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_tree_text_past_the_bound_is_refused() {
+    let read = |json: &str| match api::decode_tree(json, &TreeReadOptions::default()) {
+        Err(api::Error::Tree(error)) => error.reason,
+        other => panic!("{:?}", other.is_ok()),
+    };
+    for (open, close) in [("[", "]"), ("{\"a\":", "}")] {
+        let text = |n: usize, m: usize| format!("{}1{}", open.repeat(n), close.repeat(m));
+        for n in [1_250, 10_000, 32_768] {
+            assert_ne!(read(&text(n, n)), api::TreeErrorReason::TooDeep, "{n}");
+        }
+        for n in [32_769, 100_000] {
+            assert_eq!(read(&text(n, n)), api::TreeErrorReason::TooDeep, "{n}");
+            assert_eq!(read(&text(n, 0)), api::TreeErrorReason::TooDeep, "{n}");
+        }
+    }
+}
+
+/// The inserted node stands two levels higher in the tree than in the request.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_tree_from_a_document_transform_has_the_same_bound() {
+    let request = json!({"call": "renderWithDiagnostics", "source": "x", "host": {"documentTransforms": [{
+        "name": "ex.a", "after": "/children/0",
+        "insert": {"type": "paragraph", "children": [], "data": {"ex.a": "PLACEHOLDER"}},
+    }]}});
+    for (n, refused) in [(32_764, false), (32_765, true)] {
+        let request = request.to_string().replace("\"PLACEHOLDER\"", &nested(n));
+        let out = call(&request);
+        assert_eq!(
+            out.contains("JSON nesting exceeds the reader bound"),
+            refused,
+            "{n}: {out}"
+        );
+        assert!(out.contains("extension-transform-failed"), "{n}: {out}");
+        assert!(out.contains("<p>x</p>"), "{n}: {out}");
     }
 }
