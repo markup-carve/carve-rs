@@ -20,6 +20,7 @@
 mod caption_slot;
 mod common;
 mod definitions;
+mod gfm_labels;
 mod kinds;
 mod list_table;
 mod markdown;
@@ -451,7 +452,10 @@ pub(crate) fn export_to_flat(
             heading_shift: 0,
         },
         &options.url_policy,
-        profile::Scope::Export(target),
+        profile::Scope::Export {
+            target,
+            labeled: labeled.is_some(),
+        },
         &targets,
     );
     let made = typed_arena::Arena::new();
