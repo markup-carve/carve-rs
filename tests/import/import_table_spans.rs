@@ -73,3 +73,12 @@ fn a_mark_in_a_supplied_tree_leaves_an_anonymous_tab_as_it_is()
     assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
     Ok(())
 }
+
+/// C2-M-039: an HTML integer may start with any ASCII whitespace, a form feed included.
+#[test]
+fn a_span_behind_a_form_feed_is_read() -> Result<(), Box<dyn std::error::Error>> {
+    let html = "<table><tr><td colspan=\"&#12;2\">x<td>y</tr></table>";
+    let imported = api::import_document(html, &ImportOptions::default())?;
+    assert_eq!(imported.source, "| x | < | y |\n");
+    Ok(())
+}

@@ -24,7 +24,7 @@ pub(crate) enum Reader {
 
 pub(super) fn html_integer(value: Option<&str>) -> Option<i64> {
     let v = value?;
-    let rest = v.trim_start_matches([' ', '\t', '\n', '\r']);
+    let rest = v.trim_start_matches([' ', '\t', '\n', '\u{c}', '\r']);
     let (sign, digits) = match rest.as_bytes().first() {
         Some(b'-') => (-1, rest.get(1..).unwrap_or("")),
         Some(b'+') => (1, rest.get(1..).unwrap_or("")),

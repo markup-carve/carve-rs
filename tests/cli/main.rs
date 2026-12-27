@@ -30,6 +30,7 @@ mod fix_snippet_heading_id_7619;
 #[path = "../support/holds.rs"]
 mod holds;
 mod id_prefix_7301;
+mod import_bbcode_bytes;
 mod include_root_7871;
 mod label_fix_8810;
 mod lint_included_from_7929;
