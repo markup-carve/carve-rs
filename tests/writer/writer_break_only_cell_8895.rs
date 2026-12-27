@@ -21,7 +21,7 @@ fn plain(value: &str) -> Value {
 
 /// The source of a table of `rows` behind `comments`, and the code and the path below the table of each loss.
 fn write(comments: &[&str], rows: &[Vec<Value>], align_tables: bool) -> (String, Vec<String>) {
-    let columns = vec![json!({ "type": "table_column" }); rows[0].len()];
+    let columns = rows[0].len();
     let comment = |value| json!({ "type": "comment", "form": "line", "value": value });
     let mut groups: Vec<_> = comments.iter().map(comment).collect();
     let rows: Vec<_> = rows
@@ -29,6 +29,11 @@ fn write(comments: &[&str], rows: &[Vec<Value>], align_tables: bool) -> (String,
         .map(|cells| json!({ "type": "table_row", "children": cells }))
         .collect();
     groups.push(json!({ "type": "table_body", "children": rows }));
+    write_groups(columns, &json!(groups), align_tables)
+}
+
+fn write_groups(columns: usize, groups: &Value, align_tables: bool) -> (String, Vec<String>) {
+    let columns = vec![json!({ "type": "table_column" }); columns];
     let tree = json!({ "type": "document", "astVersion": "3.0", "children": [
         { "type": "table", "columns": columns, "children": groups }
     ] });
@@ -114,6 +119,24 @@ fn a_comment_in_front_of_the_rows_is_reported_beside_a_break() {
         (
             "%% z\n%% y\n| |\n".into(),
             lost(&["/0", "/1", "/2/0/0/0/0"])
+        )
+    );
+}
+
+/// A comment inside the first group of rows stands in front of the table too, but one behind a row does not.
+#[test]
+fn a_comment_inside_the_first_group_of_rows_is_reported() {
+    let comment = |value: &str| json!({ "type": "comment", "form": "line", "value": value });
+    let row = json!({ "type": "table_row", "children": [cell(&breaks(1), false)] });
+    let groups = json!([
+        comment("z "),
+        { "type": "table_body", "children": [comment("y "), row, comment("x"), row] }
+    ]);
+    assert_eq!(
+        write_groups(1, &groups, false),
+        (
+            "%% z\n%% y\n| |\n%% x\n| |\n".into(),
+            lost(&["/0", "/1/0", "/1/1/0/0/0", "/1/3/0/0/0"])
         )
     );
 }

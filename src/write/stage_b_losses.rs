@@ -70,13 +70,38 @@ fn lose_comments_in_front(w: &mut Writer<'_>, node: V<'_>) {
     if kind(node) != NodeKind::Table {
         return;
     }
-    let is_comment = |child: &V<'_>| kind(*child) == NodeKind::Comment;
-    for comment in children(node).iter().take_while(is_comment) {
-        if w.sp.lost.remove(id(comment)).is_some() {
-            w.sp.losses.retain(|loss| loss.node != Some(id(comment)));
+    let comments = comments_in_front(node);
+    let mut partly_lost = AddrSet::default();
+    for comment in &comments {
+        if w.sp.lost.remove(id(*comment)).is_some() {
+            partly_lost.insert(id(*comment));
         }
+    }
+    if !partly_lost.is_empty() {
+        let is_covered = |node: Option<usize>| node.is_some_and(|node| partly_lost.contains(&node));
+        w.sp.losses.retain(|loss| !is_covered(loss.node));
+    }
+    for comment in comments {
         super::super::state::lose(w, comment, None);
     }
+}
+
+/// The comments of `table` before its first row, also those inside a group of rows.
+fn comments_in_front(table: V<'_>) -> Vec<V<'_>> {
+    let mut comments = Vec::new();
+    for child in children(table) {
+        if kind(child) == NodeKind::Comment {
+            comments.push(child);
+            continue;
+        }
+        for entry in children(child) {
+            if kind(entry) != NodeKind::Comment {
+                return comments;
+            }
+            comments.push(entry);
+        }
+    }
+    comments
 }
 
 /// Whether a loss below `node` explains the one of `node`: any where the node itself `stands` in the parse. Every group can
