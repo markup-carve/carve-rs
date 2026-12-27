@@ -9,6 +9,7 @@ impl Renderer<'_, '_> {
     /// are reported where the renderer places them, and its fallback only when the renderer fails.
     pub(super) fn reserved_attributes(&mut self, nodes: &[Node<'_>]) {
         let hook = self.hook;
+        let bare = self.bare_table;
         let block = self.profile_allows_type("block_extension", true);
         let inline = self.profile_allows_type("inline_extension", false);
         let hooked = |node: &Node<'_>| {
@@ -47,6 +48,8 @@ impl Renderer<'_, '_> {
                 match node {
                     // The core writes the fallback, not the children it stands for.
                     Node::InlineExtension(e) if e.fallback.is_some() => pending.extend(e.fallback.as_deref().unwrap_or_default()),
+                    // The renderer writes the caption apart, where it is reported.
+                    Node::Table(t) if bare == Some(crate::resolve::order::addr(node)) => pending.extend(t.children.iter()),
                     _ => node.for_each_child(&mut |child| pending.push(child)),
                 }
                 if let Some(children) = pending.get_mut(start..) {

@@ -7,8 +7,10 @@ use crate::hash::AddrMap;
 use crate::resolve::order::addr;
 use crate::resolve::table::{GroupKind, layout};
 
-/// The table attributes that are read and never written (C2-H-153).
-const READ_ONLY_KEYS: &[&str] = &[
+/// The keys that a table in a figure of a renderer leaves out: those of the figure, then the ones never written.
+const BARE_KEYS: &[&str] = &[
+    "lang",
+    "dir",
     "aligns",
     "valigns",
     "widths",
@@ -18,6 +20,9 @@ const READ_ONLY_KEYS: &[&str] = &[
     "body-header-rows",
     "body-header-cols",
 ];
+
+/// The table attributes that are read and never written (C2-H-153).
+const READ_ONLY_KEYS: &[&str] = BARE_KEYS.split_at(2).1;
 
 #[derive(Clone, Copy)]
 struct CellPlace {
@@ -48,12 +53,17 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let Node::Table(t) = n else { return };
         let mut el = self.el(t.attrs, t.lang, n);
         el.skip_keys = READ_ONLY_KEYS;
+        let bare = self.bare_table == Some(addr(n));
+        if bare {
+            (el.id, el.lang, el.dir) = (None, None, None);
+            el.skip_keys = BARE_KEYS;
+        }
         if panel {
             el.base.push("carve-figure-panel".into());
         }
         let open = format!("<table{}>", el.write(self.filter()));
         self.line(depth, &open);
-        if let Some(c) = &t.caption {
+        if let Some(c) = t.caption.as_deref().filter(|_| !bare) {
             self.caption(c, "caption", depth + 1);
         }
         self.colgroup(t, depth + 1);

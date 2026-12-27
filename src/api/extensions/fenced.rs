@@ -195,10 +195,7 @@ impl Look {
     fn interactive(&self, node: &Node, cx: &RenderContext<'_>) -> Output {
         let source = fence_source(payload(node));
         let body = match self.mode {
-            ContentMode::Json => Output::raw(format!(
-                r#"<script type="application/json">{}</script>"#,
-                guard_script(source)
-            )),
+            ContentMode::Json => json_script(source),
             ContentMode::Text => Output::raw(source.replace('&', "&amp;").replace('<', "&lt;")),
         };
         self.figure(
@@ -215,6 +212,14 @@ impl Look {
 /// keep the closing tag from closing it; both are rewritten as JSON escapes.
 fn guard_script(source: &str) -> String {
     source.replace("</", "<\\/").replace("<!--", "<\\u0021--")
+}
+
+/// The JSON for the library of the page.
+pub(super) fn json_script(json: &str) -> Output {
+    let json = guard_script(json);
+    Output::raw(format!(
+        r#"<script type="application/json">{json}</script>"#
+    ))
 }
 
 struct Interactive(Arc<Look>);

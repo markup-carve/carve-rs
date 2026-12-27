@@ -62,6 +62,7 @@ mod rsapi3_migrate;
 mod run_command_line_5634;
 mod stream_and_session;
 mod streaming_session;
+mod table_chart;
 mod tree_builders_8043;
 mod tree_call_conventions_5631;
 mod tree_from_document;

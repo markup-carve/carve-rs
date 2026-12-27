@@ -1,0 +1,141 @@
+{
+ "source": "markup-carve/carve 0a9d326a6 spec/0.2/conformance/extensions.json",
+ "cases": [
+  {
+   "id": "EXT-188",
+   "input": "{#sales chart=bar}\n|= Quarter |= North |= South |\n| Q1 | 120 | 98 |\n| Q2 | 135 | 104 |\n^ Sales by region\n",
+   "html": "<figure id=\"sales\" class=\"chart-figure\">\n  <figcaption>Sales by region</figcaption>\n  <div class=\"chart\" role=\"img\" aria-label=\"Sales by region\"><script type=\"application/json\">{\"type\":\"bar\",\"data\":{\"labels\":[\"Q1\",\"Q2\"],\"datasets\":[{\"label\":\"North\",\"data\":[120,135]},{\"label\":\"South\",\"data\":[98,104]}]}}</script></div>\n  <table chart=\"bar\">\n    <thead>\n      <tr><th scope=\"col\">Quarter</th><th scope=\"col\">North</th><th scope=\"col\">South</th></tr>\n    </thead>\n    <tbody>\n      <tr><td>Q1</td><td>120</td><td>98</td></tr>\n      <tr><td>Q2</td><td>135</td><td>104</td></tr>\n    </tbody>\n  </table>\n</figure>",
+   "diagnostics": []
+  },
+  {
+   "id": "EXT-189",
+   "input": "{chart=line}\n|= t |= v |\n| a | -3 |\n| b | 4.50 |\n",
+   "html": "<figure class=\"chart-figure\">\n  <div class=\"chart\" role=\"img\" aria-label=\"chart\"><script type=\"application/json\">{\"type\":\"line\",\"data\":{\"labels\":[\"a\",\"b\"],\"datasets\":[{\"label\":\"v\",\"data\":[-3,4.50]}]}}</script></div>\n  <table chart=\"line\">\n    <thead>\n      <tr><th scope=\"col\">t</th><th scope=\"col\">v</th></tr>\n    </thead>\n    <tbody>\n      <tr><td>a</td><td>-3</td></tr>\n      <tr><td>b</td><td>4.50</td></tr>\n    </tbody>\n  </table>\n</figure>",
+   "diagnostics": []
+  },
+  {
+   "id": "EXT-190",
+   "input": "{chart=pie}\n|= Part |= Share |\n| A | 60 |\n| B | 40 |\n",
+   "html": "<figure class=\"chart-figure\">\n  <div class=\"chart\" role=\"img\" aria-label=\"chart\"><script type=\"application/json\">{\"type\":\"pie\",\"data\":{\"labels\":[\"A\",\"B\"],\"datasets\":[{\"label\":\"Share\",\"data\":[60,40]}]}}</script></div>\n  <table chart=\"pie\">\n    <thead>\n      <tr><th scope=\"col\">Part</th><th scope=\"col\">Share</th></tr>\n    </thead>\n    <tbody>\n      <tr><td>A</td><td>60</td></tr>\n      <tr><td>B</td><td>40</td></tr>\n    </tbody>\n  </table>\n</figure>",
+   "diagnostics": []
+  },
+  {
+   "id": "EXT-191",
+   "input": "See </#t>.\n\n{#t .wide chart=bar lang=de}\n|= a |= b |\n| x | 1 |\n^ Table #: Parts /here/\n",
+   "html": "<p>See <a href=\"#t\">Table 1</a>.</p>\n<figure id=\"t\" class=\"chart-figure\" lang=\"de\">\n  <figcaption>Table 1: Parts <em>here</em></figcaption>\n  <div class=\"chart\" role=\"img\" aria-label=\"Table 1: Parts here\"><script type=\"application/json\">{\"type\":\"bar\",\"data\":{\"labels\":[\"x\"],\"datasets\":[{\"label\":\"b\",\"data\":[1]}]}}</script></div>\n  <table class=\"wide\" chart=\"bar\">\n    <thead>\n      <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n    </thead>\n    <tbody>\n      <tr><td>x</td><td>1</td></tr>\n    </tbody>\n  </table>\n</figure>",
+   "diagnostics": []
+  },
+  {
+   "id": "EXT-192",
+   "input": "- item\n\n  {chart=bar}\n  |= a |= b |\n  | x | 1 |\n\n> {chart=bar}\n> |= a |= b |\n> | x | 1 |\n",
+   "html": "<ul>\n  <li>item\n    <figure class=\"chart-figure\">\n      <div class=\"chart\" role=\"img\" aria-label=\"chart\"><script type=\"application/json\">{\"type\":\"bar\",\"data\":{\"labels\":[\"x\"],\"datasets\":[{\"label\":\"b\",\"data\":[1]}]}}</script></div>\n      <table chart=\"bar\">\n        <thead>\n          <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n        </thead>\n        <tbody>\n          <tr><td>x</td><td>1</td></tr>\n        </tbody>\n      </table>\n    </figure>\n  </li>\n</ul>\n<blockquote>\n  <figure class=\"chart-figure\">\n    <div class=\"chart\" role=\"img\" aria-label=\"chart\"><script type=\"application/json\">{\"type\":\"bar\",\"data\":{\"labels\":[\"x\"],\"datasets\":[{\"label\":\"b\",\"data\":[1]}]}}</script></div>\n    <table chart=\"bar\">\n      <thead>\n        <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n      </thead>\n      <tbody>\n        <tr><td>x</td><td>1</td></tr>\n      </tbody>\n    </table>\n  </figure>\n</blockquote>",
+   "diagnostics": []
+  },
+  {
+   "id": "EXT-193",
+   "input": "{chart=bar}\n|= a |= </script> \"q\" |\n| `<!--` \\\\ é | 1 |\n^ A \"b\" <c>\n",
+   "html": "<figure class=\"chart-figure\">\n  <figcaption>A “b” &lt;c&gt;</figcaption>\n  <div class=\"chart\" role=\"img\" aria-label=\"A “b” &lt;c&gt;\"><script type=\"application/json\">{\"type\":\"bar\",\"data\":{\"labels\":[\"<\\u0021-- \\\\ é\"],\"datasets\":[{\"label\":\"<\\/script> “q”\",\"data\":[1]}]}}</script></div>\n  <table chart=\"bar\">\n    <thead>\n      <tr><th scope=\"col\">a</th><th scope=\"col\">&lt;/script&gt; “q”</th></tr>\n    </thead>\n    <tbody>\n      <tr><td><code>&lt;!--</code> \\ é</td><td>1</td></tr>\n    </tbody>\n  </table>\n</figure>",
+   "diagnostics": []
+  },
+  {
+   "id": "EXT-194",
+   "input": "{chart=bar}\n|= a |= b |\n| x | 1,200 |\n",
+   "html": "<table chart=\"bar\">\n  <thead>\n    <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>x</td><td>1,200</td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [
+    "extension-fallback-rendered"
+   ]
+  },
+  {
+   "id": "EXT-195",
+   "input": "{chart=bar}\n|= a |= b |= c |\n| x | 1 |  |\n",
+   "html": "<table chart=\"bar\">\n  <thead>\n    <tr><th scope=\"col\">a</th><th scope=\"col\">b</th><th scope=\"col\">c</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>x</td><td>1</td><td></td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [
+    "extension-fallback-rendered"
+   ]
+  },
+  {
+   "id": "EXT-196",
+   "input": "{chart=bar}\n|= a |= b |= c |\n| x | 7 | < |\n",
+   "html": "<table chart=\"bar\">\n  <thead>\n    <tr><th scope=\"col\">a</th><th scope=\"col\">b</th><th scope=\"col\">c</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>x</td><td colspan=\"2\">7</td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [
+    "extension-fallback-rendered"
+   ]
+  },
+  {
+   "id": "EXT-197",
+   "input": "{chart=bar}\n| x | 1 |\n",
+   "html": "<table chart=\"bar\">\n  <tbody>\n    <tr><td>x</td><td>1</td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [
+    "extension-fallback-rendered"
+   ]
+  },
+  {
+   "id": "EXT-198",
+   "input": "{chart=pie}\n|= a |= b |= c |\n| x | 1 | 2 |\n",
+   "html": "<table chart=\"pie\">\n  <thead>\n    <tr><th scope=\"col\">a</th><th scope=\"col\">b</th><th scope=\"col\">c</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>x</td><td>1</td><td>2</td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [
+    "extension-fallback-rendered"
+   ]
+  },
+  {
+   "id": "EXT-199",
+   "input": "{chart=radar}\n|= a |= b |\n| x | 1 |\n",
+   "html": "<table chart=\"radar\">\n  <thead>\n    <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>x</td><td>1</td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [
+    "extension-fallback-rendered"
+   ]
+  },
+  {
+   "id": "EXT-200",
+   "input": "{chart=bar}\n|= a |= b |\n| :ny: | 1 |\n",
+   "html": "<table chart=\"bar\">\n  <thead>\n    <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>:ny:</td><td>1</td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [
+    "extension-fallback-rendered"
+   ]
+  },
+  {
+   "id": "EXT-201",
+   "input": "Text\n\n[^n]: Note\n\n  {chart=bar}\n  |= a |= b |\n  | x | no |\n",
+   "html": "<p>Text</p>",
+   "diagnostics": []
+  },
+  {
+   "id": "EXT-202",
+   "input": "::: figure\n{#p chart=bar}\n|= a |= b |\n| x | 1 |\n^ (a) P\n\n{chart=bar}\n|= a |= b |\n| x | 2 |\n^ (b) Q\n:::\n^ Figure #: G\n",
+   "html": "<figure class=\"carve-figure-group\">\n  <figure class=\"carve-figure-panel\">\n    <table id=\"p\" chart=\"bar\">\n      <caption>(a) P</caption>\n      <thead>\n        <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n      </thead>\n      <tbody>\n        <tr><td>x</td><td>1</td></tr>\n      </tbody>\n    </table>\n  </figure>\n  <figure class=\"carve-figure-panel\">\n    <table chart=\"bar\">\n      <caption>(b) Q</caption>\n      <thead>\n        <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n      </thead>\n      <tbody>\n        <tr><td>x</td><td>2</td></tr>\n      </tbody>\n    </table>\n  </figure>\n  <figcaption>Figure 1: G</figcaption>\n</figure>",
+   "diagnostics": []
+  },
+  {
+   "id": "EXT-203",
+   "input": "{$n}: 5\n\n{chart=bar}\n|= a |= b |\n| x | {{ $n }} |\n",
+   "html": "<figure class=\"chart-figure\">\n  <div class=\"chart\" role=\"img\" aria-label=\"chart\"><script type=\"application/json\">{\"type\":\"bar\",\"data\":{\"labels\":[\"x\"],\"datasets\":[{\"label\":\"b\",\"data\":[5]}]}}</script></div>\n  <table chart=\"bar\">\n    <thead>\n      <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n    </thead>\n    <tbody>\n      <tr><td>x</td><td>5</td></tr>\n    </tbody>\n  </table>\n</figure>",
+   "diagnostics": []
+  },
+  {
+   "id": "EXT-204",
+   "input": "> {chart=bar}\n> |= a |= b |\n> | x | no |\n\n- a\n\n  {chart=bar}\n  |= a |= b |\n  | y | no |\n",
+   "html": "<blockquote>\n  <table chart=\"bar\">\n    <thead>\n      <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n    </thead>\n    <tbody>\n      <tr><td>x</td><td>no</td></tr>\n    </tbody>\n  </table>\n</blockquote>\n<ul>\n  <li>a\n    <table chart=\"bar\">\n      <thead>\n        <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n      </thead>\n      <tbody>\n        <tr><td>y</td><td>no</td></tr>\n      </tbody>\n    </table>\n  </li>\n</ul>",
+   "diagnostics": [
+    "extension-fallback-rendered",
+    "extension-fallback-rendered"
+   ]
+  },
+  {
+   "id": "EXT-205",
+   "input": "{chart=bar body-rows=0 body-header-rows=1}\n|= a |= b |\n| x | 1 |\n",
+   "html": "<table chart=\"bar\">\n  <thead>\n    <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n  </thead>\n  <tbody>\n    <tr><th scope=\"row\">x</th><th scope=\"row\">1</th></tr>\n  </tbody>\n</table>",
+   "diagnostics": [
+    "extension-fallback-rendered"
+   ]
+  },
+  {
+   "id": "EXT-206",
+   "input": "{#s chart=bar}\n|= a |= b |\n| x | 1 |\n^ T\n",
+   "html": "<table id=\"s\" chart=\"bar\">\n  <caption>T</caption>\n  <thead>\n    <tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>x</td><td>1</td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [
+    "extension-fallback-rendered"
+   ],
+   "mode": "static"
+  }
+ ]
+}

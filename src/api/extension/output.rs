@@ -185,6 +185,34 @@ pub struct Content {
     pub(crate) depth: Option<usize>,
     /// The list in the tree that stands for `nodes`, in the places of the call.
     pub(crate) place: Option<usize>,
+    pub(crate) report: Option<CoreReport>,
+}
+
+/// Why a standard renderer keeps the core output of its node, reported before the content is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CoreReport {
+    pub slot: &'static str,
+    /// The way from the slot to the node the report stands at: an index in each list.
+    pub steps: Vec<usize>,
+    pub message: String,
+}
+
+impl CoreReport {
+    /// The node in the slot of `extension`, or `extension` where the way does not lead to one.
+    pub(crate) fn node<'n, 'a>(
+        &self,
+        extension: &'n crate::ast::Node<'a>,
+    ) -> &'n crate::ast::Node<'a> {
+        let mut nodes = super::places::slot(extension, self.slot);
+        let mut found = extension;
+        for step in &self.steps {
+            match nodes.and_then(|nodes| nodes.get(*step)) {
+                Some(node) => (found, nodes) = (node, node.children()),
+                None => return extension,
+            }
+        }
+        found
+    }
 }
 
 impl Content {
@@ -197,6 +225,7 @@ impl Content {
             block: true,
             depth,
             place: None,
+            report: None,
         }
     }
 
@@ -208,6 +237,7 @@ impl Content {
             block: false,
             depth: None,
             place: None,
+            report: None,
         }
     }
 
@@ -312,6 +342,7 @@ fn read_content(object: &Map<String, Value>) -> Result<Output, String> {
         block,
         depth: depth.filter(|_| block),
         place: None,
+        report: None,
     }))
 }
 

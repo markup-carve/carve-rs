@@ -7,6 +7,7 @@ use crate::api::extension::Returned;
 use crate::api::extension::places::Place;
 use crate::api::{AttributeValue, Content, Element, Output};
 use crate::ast::Node;
+use crate::resolve::order::addr;
 use crate::snippet::expand::Kept;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -155,6 +156,14 @@ impl<'o> Sink<'_, 'o, '_, '_> {
     }
 
     fn content(&mut self, content: &'o Content, out: &mut String) {
+        if let Some(report) = &content.report {
+            self.renderer.core_output_loss(self.node, report);
+            // The line of the node is indented already, and the core indents its first line too.
+            let indent = "  ".repeat(content.depth.unwrap_or(0));
+            if out.ends_with(&indent) {
+                out.truncate(out.len() - indent.len());
+            }
+        }
         if let Some(place) = content.place.and_then(|at| self.places.get(at)) {
             self.renderer.place(place, out);
             return;
@@ -299,12 +308,15 @@ impl<'r, 'a> Renderer<'r, 'a> {
         // The bounds of a profile and the state of a verse line start again in a slot.
         let (profile_depth, verse) = (self.profile_depth, self.verse.take());
         self.profile_depth = 0;
+        let bare = place.bare.then(|| place.nodes.first().map(addr)).flatten();
+        let bare = std::mem::replace(&mut self.bare_table, bare);
         self.reserved_attributes(place.nodes);
         if place.block {
             self.block_place(place, out);
         } else {
             self.inline_place(place, out);
         }
+        self.bare_table = bare;
         (self.profile_depth, self.verse) = (profile_depth, verse);
     }
 

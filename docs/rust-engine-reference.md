@@ -365,6 +365,21 @@ The same call enables the other standard extensions:
 - `sanitize_svg` is no extension but the standalone sanitizer the 0.1 crate exported: it takes SVG source and `SanitizeSvgOptions` (`allow_style`, `allow_links`, `allow_animation`, `allow_external_images`, `url_policy`) and returns the sanitized SVG with `ok` false when the input is not one well-formed `<svg>` root. Its output bytes equal carve-php `SvgSanitizer`.
 - `carve.tabNormalize` (tabs in code as two spaces; `TabNormalizeOptions::with_width` for another width) and `carve.inlineFootnotesToParentheses`: document transforms of the render view. `default_attributes` adds attributes per node type under the authored ones and has no JSON form.
 
+One more extension has a factory only. `Carve::enable_standard`, the JSON form and the command line take their names from the pinned specification, which does not list it yet:
+
+- `carve.tableChart` (`table_chart`): a document transform that draws a chart from each pipe table with the attribute `chart=bar`, `chart=line` or `chart=pie` (C2-X-091). It writes a `<figure class="chart-figure">` with the caption, the same Chart.js marker as the `chart` fence, and the table. The first column holds the labels, and each further column is a data series with its header cell as the name. `TableChartOptions` takes `table` (`ChartTable::Visible` or `ChartTable::Details`), the `summary` of the details element and `build`, which draws the chart in `static` mode. A table that cannot be drawn, such as one with a merged cell or a value that is no plain number, stays the core table and reports `extension-fallback-rendered` with the reason at the cell, row or table. A panel of a figure group and a table inside another chart table always stay tables.
+
+```rust
+use carve::api::{Carve, RenderOptions, extensions};
+
+let mut carve = Carve::new();
+carve.register(extensions::table_chart(extensions::TableChartOptions::default()))?;
+let source = "{chart=bar}\n|= Quarter |= Sales |\n| Q1 | 120 |\n| Q2 | 135 |\n";
+let html = carve.render(source, &RenderOptions::default())?;
+assert!(html.contains(r#"{"type":"bar","data":{"labels":["Q1","Q2"],"datasets":[{"label":"Sales","data":[120,135]}]}}"#));
+# Ok::<(), carve::api::Error>(())
+```
+
 These come from `api::extensions`, the matcher surface of C2-X-005 to C2-X-031 with the ported carve-js standard extensions. A factory returns a `Bundle` of extensions and matchers that `Carve::register` adds. Every factory takes one options struct by value (`code_callouts(CodeCalloutsOptions::default())`, `smart_quotes(SmartQuotesOptions::default())`), so an option added later is a new field, not a new function. The options carry what the JSON form cannot, such as a build-time renderer for `static` mode (`build`), a highlighter or the `aria` mode of `code_group`. Without a build-time renderer, `static` mode writes the fallback code block (C2-X-052). Two matchers of one source name fail at registration (C2-X-014).
 
 The host callbacks take one request struct. `Highlighter` and `UrlGenerator` return `Option<String>`, where `None` keeps the standard output; `DiagramBuilder` and `MathBuilder` return `Result<String, Error>`, where an error writes the fallback code block and reports `extension-renderer-failed` (C2-X-050).
