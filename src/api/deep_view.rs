@@ -1,5 +1,5 @@
-//! The stack of a call that hands out expanded snippets: to a document transform or as
-//! the render view. An owned copy and tree JSON convert and drop once per level, and
+//! The stack of a call that hands out expanded snippets: to a document transform, as
+//! the render view or to the comparison of a diff. An owned copy and tree JSON convert and drop once per level, and
 //! 16 nested snippet uses (C2-N-093) reach a multiple of the depth the parser admits.
 
 use super::{Carve, Error, RenderOptions, RenderResult, Tree};
