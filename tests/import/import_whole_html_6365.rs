@@ -95,14 +95,36 @@ fn a_range_behind_a_stop_is_the_one_of_its_element() {
 }
 
 #[test]
-fn a_byte_order_mark_is_dropped_only_at_the_start() {
+fn a_byte_order_mark_is_text() {
     for stop in STOPS {
         let html = format!("{BOM}<p>a{stop}{BOM}b</p>{stop}{BOM}c");
         assert_eq!(
             import(&html, ImportFormat::Html).source,
-            format!("a{BOM}b\n\n{BOM}c\n"),
+            format!("\n{BOM}\n\na{BOM}b\n\n{BOM}c\n"),
             "{html}"
         );
+    }
+    let imported = import(&format!("{BOM}x\n"), ImportFormat::Html);
+    assert_eq!(imported.source, format!("\n{BOM}x\n"));
+}
+
+#[test]
+fn a_range_behind_a_first_character_of_many_bytes_starts_at_the_tag() {
+    for first in ["", "x", "\u{e9}", "\u{feff}", "\u{1f600}"] {
+        for (tag, code) in [
+            ("<input title=\"x<y\">", "import-element-dropped"),
+            ("<b onclick=\"x<y\">z</b>", "import-attribute-dropped"),
+        ] {
+            let html = format!("{first}{tag}");
+            let imported = import(&html, ImportFormat::Html);
+            let starts: Vec<_> = imported
+                .diagnostics
+                .iter()
+                .filter(|entry| entry.code == code)
+                .map(|entry| entry.range.as_ref().unwrap().start_offset)
+                .collect();
+            assert_eq!(starts, [first.len()], "{html}");
+        }
     }
 }
 

@@ -91,11 +91,12 @@ impl WideTag {
     }
 }
 
-/// The next `<` from `from` on, or the end of the input.
+/// The next `<` from the byte `from` on, which can be inside a character, or the end of the input.
 pub(super) fn next_tag(input: &str, from: usize) -> usize {
     input
+        .as_bytes()
         .get(from..)
-        .and_then(|rest| rest.find('<'))
+        .and_then(|rest| memchr::memchr(b'<', rest))
         .map_or(input.len(), |i| from + i)
 }
 
