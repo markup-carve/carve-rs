@@ -217,6 +217,7 @@ fn is_transparent(w: &mut Writer<'_>, node: V<'_>) -> bool {
 }
 
 /// The nodes that `node` writes without a mark of its own.
+#[inline]
 pub(in crate::write) fn content<'a>(w: &mut Writer<'_>, node: V<'a>) -> Option<Arr<'a>> {
     match kind(node) {
         NodeKind::SmallCaps => Some(children(node)),
