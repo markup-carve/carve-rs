@@ -7,11 +7,19 @@ use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 use crate::write::node::{for_each_slot, has, id, is_inline_parent, kind, pointer, s};
 
-use crate::write::{Entry, children};
+use crate::write::{Entry, Settings, children, has_loss};
 use std::collections::HashSet;
 
+/// Whether a loss of `entries`, the reports of a write of `doc`, can hide one in a table.
+pub(super) fn needs_repair(doc: V<'_>, settings: &Settings, entries: &[Entry]) -> bool {
+    has_loss(entries)
+        && !entries.iter().any(|entry| entry.code == "writer-refused")
+        && loses_beside_table(doc, entries)
+        && (settings.scope.is_some() || !need_no_repair(doc, entries))
+}
+
 /// Whether a block of `doc` holds both a table and a loss.
-pub(super) fn loses_beside_table(doc: V<'_>, entries: &[Entry]) -> bool {
+fn loses_beside_table(doc: V<'_>, entries: &[Entry]) -> bool {
     let block_of = |entry: &Entry| {
         let mut steps = entry.path.as_deref()?.split('/').skip(1);
         (steps.next()? == "children").then_some(())?;
@@ -34,7 +42,7 @@ pub(super) fn loses_beside_table(doc: V<'_>, entries: &[Entry]) -> bool {
 }
 
 /// Whether each of `entries`, the losses of `doc`, is a soft break in a table that needs no repair.
-pub(super) fn need_no_repair(doc: V<'_>, entries: &[Entry]) -> bool {
+fn need_no_repair(doc: V<'_>, entries: &[Entry]) -> bool {
     let blocks = children(doc);
     // Another block may define a term that a plain text spells.
     let is_known = |block| {

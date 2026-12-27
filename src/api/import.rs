@@ -481,7 +481,7 @@ impl super::Carve {
         let first = (written.output, written.diagnostics);
         let (output, diagnostics) =
             crate::write::without_stray_code(crate::view::V::Imp(tree), first, |escaped| {
-                Some(escaped.write_json(tree.to_json(), &self.import_settings()))
+                Some(escaped.write_finished(tree.to_json(), &self.import_settings()))
             });
         super::WriterResult {
             output,

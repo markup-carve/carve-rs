@@ -588,3 +588,27 @@ fn a_repaired_row_keeps_its_recorded_lines() -> Result<(), Error> {
     }
     Ok(())
 }
+
+/// The rows of an aligned table come from one write, also where one of them cannot be repaired.
+#[test]
+fn an_aligned_table_with_a_lost_row_keeps_its_columns() -> Result<(), Error> {
+    let cells = [
+        json!([text("``[z](u)`c`"), comment("braced", "q %} r")]),
+        json!([text("x")]),
+    ];
+    let [mut table, below] = cells.map(|cell| row(&[cell]));
+    let rows = "/children/0/children";
+    let below = below.pointer(rows).and_then(|rows| rows.get(0)).cloned();
+    if let Some(rows) = table.pointer_mut(rows).and_then(Value::as_array_mut) {
+        rows.extend(below);
+    }
+    let doc = json!({"type": "document", "astVersion": "3.0", "children": [table]});
+    let tree = decode_tree(&doc.to_string(), &TreeReadOptions::default())?;
+    let mut options = WriteOptions::default();
+    options.align_tables = true;
+    let written = Carve::new().write_with_diagnostics(&tree, &options)?;
+    let first = r"| \`\`\[z](u)\`c\`{% q %} r %} |";
+    let second = format!("| x{} |", " ".repeat(first.len() - 5));
+    assert_eq!(written.source, format!("{first}\n{second}\n"));
+    Ok(())
+}

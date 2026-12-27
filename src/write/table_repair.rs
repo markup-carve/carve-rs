@@ -4,8 +4,9 @@
 
 use super::independent_losses::node_key;
 use super::node::{id, kind, places, trees_equal};
+use super::stray_code::{Written, write_escaped};
 use super::{
-    CodeReadback, Entry, JsonFacts, Pool, Settings, facts, has_loss, in_document_order, table,
+    CodeReadback, Entry, Pool, Settings, facts, has_loss, in_document_order, table,
     without_live_text,
 };
 use crate::ast::NodeKind;
@@ -23,7 +24,9 @@ mod reports;
 mod row_lines;
 mod written;
 use cell_forms::{CellForms, Item, NodeLoss, is_blank, same_cell};
-use form_tables::{FormRow, FormTable, Part, cell_table, cells_of, loses_field, missing_content};
+use form_tables::{
+    FormRow, FormTable, Part, cell_table, cells_of, keys_of, loses_field, missing_content,
+};
 use kept::Kept;
 use recorded::Recorded;
 use reports::{FIELD, Named, STRUCTURE, Trees, entry_of, node_at};
@@ -45,24 +48,15 @@ struct CellSource<'t> {
     line: Option<String>,
 }
 
-fn key_of(items: &[Item<'_>]) -> String {
-    let keys = items.iter().map(|item| node_key(item.node, false));
-    keys.collect::<Vec<_>>().join(",")
-}
-
 /// `source`, the written `doc`, with the table rows that now read back and a backslash at each text that a loss turned
 /// into markup, and `entries` with what the tables still lose.
-pub(crate) fn finish(
+pub(crate) fn finish_losses(
     doc: V<'_>,
     settings: &Settings,
     source: String,
     entries: Vec<Entry>,
-) -> (String, Vec<Entry>) {
-    if !has_loss(&entries)
-        || entries.iter().any(|entry| entry.code == "writer-refused")
-        || !plain::loses_beside_table(doc, &entries)
-        || settings.scope.is_none() && plain::need_no_repair(doc, &entries)
-    {
+) -> Written {
+    if !plain::needs_repair(doc, settings, &entries) {
         return (without_live_text(doc, source, &entries), entries);
     }
     let pool = Pool::new();
@@ -317,7 +311,7 @@ impl<'t> TableRepair<'t> {
             layout: (!layout.is_empty()).then_some(layout),
             ..self.settings.clone()
         };
-        super::entry::write_value_with(&doc, &settings, JsonFacts::of(&doc)).0
+        write_escaped(&doc, &settings)
     }
 
     /// The source of `tables`, written on their own, and the tables it reads as.
@@ -383,7 +377,7 @@ impl<'t> TableRepair<'t> {
         let cells = self.cell_sources(&forms);
         let mut joined = self.joined(&forms, &cells);
         for items in forms.values_mut().flat_map(|row| &mut row.cells) {
-            if let Some(cell) = cells.get(&key_of(items)) {
+            if let Some(cell) = cells.get(&keys_of(items)) {
                 items.clone_from(&cell.items);
             }
         }
@@ -490,7 +484,7 @@ impl<'t> TableRepair<'t> {
         cells.insert(String::new(), empty);
         let mut seen = HashSet::new();
         for items in rows.values().flat_map(|row| &row.cells) {
-            let key = key_of(items);
+            let key = keys_of(items);
             if !key.is_empty() && seen.insert(key.clone()) {
                 keys.push(key);
                 tables.push(cell_table(self.pool, items));
@@ -529,7 +523,7 @@ impl<'t> TableRepair<'t> {
         let mut lines = Vec::new();
         for (place, form) in rows {
             let sources = form.cells.iter().map(|items| {
-                let cell = cells.get(&key_of(items))?;
+                let cell = cells.get(&keys_of(items))?;
                 cell.line.as_deref()
             });
             if !self.settings.align_tables
@@ -565,9 +559,10 @@ impl<'t> TableRepair<'t> {
         found
     }
 
-    /// Those of `rows` that give back more than the first source, `read`, does.
+    /// Those of `rows` that give back more than `read` does. An aligned table takes all or none, to keep its padding.
     fn better(&mut self, rows: Rows<NewRow<'t>>, read: &[FormTable<'t>]) -> Rows<NewRow<'t>> {
         let mut kept = Rows::new();
+        let mut split = HashSet::new();
         for ((at, index), row) in rows {
             let wanted = self.wanted.get(at).and_then(|table| table.rows.get(index));
             let before = read.get(at).and_then(|table| table.rows.get(index));
@@ -578,8 +573,11 @@ impl<'t> TableRepair<'t> {
                 || self.missing(&wanted, &row.form) < self.missing(&wanted, before)
             {
                 kept.insert((at, index), row);
+            } else if self.settings.align_tables {
+                split.insert(at);
             }
         }
+        kept.retain(|(at, _), _| !split.contains(at));
         kept
     }
 

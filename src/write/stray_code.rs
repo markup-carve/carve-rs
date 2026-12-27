@@ -3,7 +3,7 @@
 
 use super::for_each_owned_node_mut;
 use super::grammar::content_label;
-use super::live_text::unescaped;
+use super::live_text::{unescaped, without_live_text};
 use super::node::{for_each_slot, is_inline_parent, kind, pointer, s, text, ty};
 use super::{Settings, finish_losses, write_value};
 use crate::api::{Entry, LayoutRecord};
@@ -298,15 +298,46 @@ impl EscapedCode {
         });
     }
 
-    /// The write of the JSON tree `doc` with these texts.
-    pub(crate) fn write_json(&self, mut doc: serde_json::Value, settings: &Settings) -> Written {
+    /// The write of the JSON tree `doc` with these texts, finished by [`finish_losses`].
+    pub(crate) fn write_finished(&self, doc: serde_json::Value, settings: &Settings) -> Written {
+        let (doc, source, entries) = self.write_json(doc, settings);
+        finish_losses(V::Json(&doc), settings, source, entries)
+    }
+
+    /// The write of the JSON tree `doc` with these texts, without a repair of its tables.
+    pub(super) fn write_plain(&self, doc: serde_json::Value, settings: &Settings) -> Written {
+        let (doc, source, entries) = self.write_json(doc, settings);
+        (without_live_text(V::Json(&doc), source, &entries), entries)
+    }
+
+    fn write_json(
+        &self,
+        mut doc: serde_json::Value,
+        settings: &Settings,
+    ) -> (serde_json::Value, String, Vec<Entry>) {
         for (path, value) in &self.values {
             if let Some(text) = doc.pointer_mut(&format!("{path}/value")) {
                 *text = value.as_str().into();
             }
         }
-        let (source, entries) = write_value(&doc, settings);
-        finish_losses(V::Json(&doc), settings, source, entries)
+        let mut settings = settings.clone();
+        let records = settings.layout.iter_mut().flatten();
+        for wrap in records
+            .filter_map(|record| record.facts.wraps.as_mut())
+            .flatten()
+        {
+            self.move_wrap(&wrap.path, &mut wrap.offset);
+        }
+        let (source, entries) = write_value(&doc, &settings);
+        (doc, source, entries)
+    }
+
+    /// Moves the wrap place `offset` in the text at `path` to the changed text.
+    fn move_wrap(&self, path: &str, offset: &mut usize) {
+        let value = self.values.get(path);
+        if let Some(moved) = value.and_then(|value| self.offset_in(value, *offset)) {
+            *offset = moved;
+        }
     }
 
     /// Moves the wrap places (C2-L-020) of a layout record to the changed texts.
@@ -317,10 +348,7 @@ impl EscapedCode {
             .filter_map(|node| node.wraps.as_mut())
             .flatten()
         {
-            let value = self.values.get(&wrap.path);
-            if let Some(moved) = value.and_then(|value| self.offset_in(value, wrap.offset)) {
-                wrap.offset = moved;
-            }
+            self.move_wrap(&wrap.path, &mut wrap.offset);
         }
     }
 
@@ -411,4 +439,11 @@ pub(crate) fn without_stray_code(
     // A leaf that keeps its stray spans keeps its spelling too.
     let improved = strays.improved(&left).and_then(|improved| write(&improved));
     improved.map_or(second, |(third, _)| third)
+}
+
+/// The source of `doc` without stray spans. Its tables are not repaired.
+pub(super) fn write_escaped(doc: &serde_json::Value, settings: &Settings) -> String {
+    let first = write_value(doc, settings);
+    let again = |escaped: &EscapedCode| Some(escaped.write_plain(doc.clone(), settings));
+    without_stray_code(V::Json(doc), first, again).0
 }

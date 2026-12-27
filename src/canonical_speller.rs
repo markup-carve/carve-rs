@@ -19,7 +19,7 @@ impl CanonicalSpeller for Standard {
         let view = crate::view::V::Json(&doc);
         let first = crate::write::finish_losses(view, &settings, source, entries);
         let (source, entries) = crate::write::without_stray_code(view, first, |escaped| {
-            Some(escaped.write_json(document(), &settings))
+            Some(escaped.write_finished(document(), &settings))
         });
         let losses = entries
             .into_iter()

@@ -406,6 +406,10 @@ fn key_of(item: &Item<'_>) -> String {
     node_key(item.node, false)
 }
 
+pub(super) fn keys_of(items: &[Item<'_>]) -> String {
+    items.iter().map(key_of).collect::<Vec<_>>().join(",")
+}
+
 fn missing_inside<'t>(
     forms: &mut CellForms<'t>,
     node: V<'t>,
