@@ -1,6 +1,5 @@
 //! C2-W-088: a comment in front of the first row of a table reads back in front of the table. The comparison takes the
-//! two apart as well, so that the cells and the caption are still compared. The comments never read back in the table, so
-//! they are among `Sources::unread`.
+//! two apart as well, so that the cells and the caption are still compared.
 
 use super::super::Pool;
 use super::super::node::{N, children, descendants, id, kind};
@@ -12,10 +11,7 @@ use crate::view::{Arr, Frame, V};
 
 /// Whether the source holds a comment in front of `node` that the tree has in it.
 pub(in crate::write) fn is_split_table(w: &Writer<'_>, node: N<'_>) -> bool {
-    kind(node) == NodeKind::Table
-        && !w.sources.delimited_tables.contains(&id(node))
-        && first_row(node).is_some_and(|(group, row)| group + row > 0)
-        && comments_in_front(node).next().is_some()
+    w.sources.split_tables.contains(&id(node))
 }
 
 fn is_row(node: N<'_>) -> bool {
@@ -80,7 +76,7 @@ pub(in crate::write) fn report_split_tables(w: &mut Writer<'_>, group: Arr<'_>, 
     }
     let mut nodes: Vec<_> = group.iter().collect();
     group.iter().for_each(|node| descendants(node, &mut nodes));
-    nodes.retain(|node| kind(*node) == NodeKind::Table && has_unread_comment(w, *node));
+    nodes.retain(|node| is_split_table(w, *node));
     if nodes.is_empty() {
         return;
     }
@@ -114,11 +110,6 @@ pub(in crate::write) fn report_split_tables(w: &mut Writer<'_>, group: Arr<'_>, 
     for node in lost {
         lose(w, node, None);
     }
-}
-
-/// Whether a comparison has met the comments of `table` in front of it.
-fn has_unread_comment(w: &Writer<'_>, table: N<'_>) -> bool {
-    comments_in_front(table).any(|comment| w.sources.unread.contains_key(&id(comment)))
 }
 
 /// Whether `table` loses more than its comments: a field of its own or of one of the `comments`, or anything in its other

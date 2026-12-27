@@ -195,5 +195,10 @@ fn the_comments_of_a_table_without_rows_are_reported() -> Result<(), Error> {
     if let Some(table) = table.as_object_mut() {
         table.remove("caption");
     }
-    check(&[table], "%% abc\n%% b\n", &[COMMENT, (NODE, "/0/1")])
+    // C2-L-036
+    check(
+        &[table],
+        "{table}\n```csv\n```\n",
+        &[(FIELD, "/0/columns"), COMMENT, (NODE, "/0/1")],
+    )
 }

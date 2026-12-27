@@ -183,7 +183,10 @@ pub(in crate::write) fn with_read_line_ends<'n, 't>(
 /// the blanks it lost are lost in every spelling, so they are reported again.
 pub(in crate::write) fn report_line_ends(w: &mut Writer<'_>, group: Arr<'_>, reported: usize) {
     let sources = &w.sources;
-    if sources.line_ends.is_empty() && sources.unread.is_empty() && sources.cell_blanks.is_empty() {
+    let has_unread_place = !sources.line_ends.is_empty()
+        || !sources.unread.is_empty()
+        || !sources.cell_blanks.is_empty();
+    if !has_unread_place && sources.split_tables.is_empty() {
         return;
     }
     let mut nodes = Vec::new();

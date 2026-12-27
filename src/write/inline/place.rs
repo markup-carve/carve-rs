@@ -44,6 +44,9 @@ pub struct Sources {
     pub held_breaks: AddrSet<usize>,
     /// C2-W-066: the tables written in a delimited form, where a cell keeps its line feeds in quotes.
     pub delimited_tables: AddrSet<usize>,
+    /// C2-W-088: the pipe tables written with a comment in front of their first row, which reads back in front of the
+    /// table. A comparison can stop before it meets them.
+    pub(in crate::write) split_tables: AddrSet<usize>,
     /// Where the next inline list starts.
     pub(super) list_start: Place,
     /// Where the last inline list ended.
