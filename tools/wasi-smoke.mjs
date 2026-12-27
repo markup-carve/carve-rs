@@ -67,7 +67,7 @@ if (round.status !== 0 || round.response.ok.tree.type !== "document") {
   console.error("FAIL decodeTree", JSON.stringify(round.response));
 }
 // The nesting bound of tree JSON on this target: a file at the nesting limits reads, a deeper text is refused.
-const bound = 1000; // JSON_DEPTH in src/reader.rs
+const bound = 1350; // JSON_DEPTH in src/reader.rs
 const wrap = (n, type, inner) => `{"type":"${type}","children":[`.repeat(n) + inner + "]}".repeat(n);
 const document = (inner) => `{"type":"document","astVersion":"3.0","children":[${inner}]}`;
 const full = wrap(200, "block_quote", wrap(1, "paragraph", wrap(200, "emphasis", '{"type":"text","value":"x"}')));
@@ -132,6 +132,20 @@ const included = await call(
 if (included.status !== 0 || included.response.ok?.html !== "<p><strong>inside</strong></p>") {
   failed++;
   console.error("FAIL include", JSON.stringify(included.response));
+}
+// The nesting limits start again in each included file, so the tree of a chain is deeper than that of one file.
+for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
+  const quoted = "> ".repeat(depth);
+  const source = (i) => `${quoted}${i + 1 < files ? `{{ chain-${i + 1}.crv }}` : "a"}\n`;
+  for (let i = 1; i < files; i++) await writeFile(join(root, `chain-${i}.crv`), source(i));
+  const options = { includes: { root: "/carve-root", file: "main.crv" } };
+  const { tree } = (await call({ call: "parse", source: source(0), options }, { "/carve-root": root })).response.ok ?? {};
+  const read = await call({ call: "decodeTree", json: JSON.stringify(tree ?? null) });
+  const html = (await call({ call: "render", tree: read.response.ok?.tree ?? null })).response.ok?.html ?? "";
+  if (html.split("<blockquote>").length - 1 !== files * depth) {
+    failed++;
+    console.error("FAIL chain", files, depth, JSON.stringify(read.response).slice(0, 300));
+  }
 }
 const outside = await call(
   { call: "render", source: "{{ ../x.crv }}", options: { includes: { root: "/carve-root" } } },

@@ -2,7 +2,7 @@
 
 use carve::api::json::{call, call_with_includes};
 use carve::api::{self, JsonPatch, MigrateOptions, SourceLayout, TreeReadOptions};
-use carve::include::{Cause, Includes};
+use carve::include::{Cause, Includes, Request};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -133,6 +133,47 @@ fn a_deep_valid_tree_still_renders_through_a_call() {
     assert_eq!(out, direct);
 }
 
+/// The nesting of a JSON text without brackets in its strings.
+fn levels(json: &str) -> usize {
+    let (mut depth, mut deepest) = (0, 0);
+    for byte in json.bytes() {
+        depth += usize::from(matches!(byte, b'[' | b'{'));
+        deepest = deepest.max(depth);
+        depth -= usize::from(matches!(byte, b']' | b'}'));
+    }
+    deepest
+}
+
+/// The nesting limits start again in each file.
+#[test]
+fn the_tree_of_a_chain_of_deep_files_reads_back() {
+    for (files, quotes, depth) in [(3, 170, 1030), (17, 30, 1058), (3, 199, 1204)] {
+        let source = move |file: usize| {
+            let quotes = "> ".repeat(quotes);
+            if file + 1 < files {
+                format!("{quotes}{{{{ {}.crv }}}}\n", file + 1)
+            } else {
+                format!("{quotes}a\n")
+            }
+        };
+        let includes = Includes::new(Arc::new(move |request: &Request<'_>| {
+            let file = request.path.trim_end_matches(".crv").parse();
+            let file = file.map_err(|_| Cause::NotFound)?;
+            Ok(api::IncludeAnswer::new(
+                source(file).into_bytes(),
+                request.path.to_string(),
+            ))
+        }));
+        let mut options = api::ParseOptions::default();
+        options.includes = Some(includes);
+        let tree = api::parse(source(0).as_str(), &options).unwrap();
+        let json = api::encode_tree(&tree);
+        assert_eq!(levels(&json), depth);
+        let read = api::decode_tree(&json, &TreeReadOptions::default()).unwrap();
+        assert_eq!(api::encode_tree(&read), json);
+    }
+}
+
 /// The deepest tree known from one file: a table cell at both nesting limits.
 #[test]
 fn the_tree_of_a_full_table_cell_reads_back() {
@@ -145,13 +186,7 @@ fn the_tree_of_a_full_table_cell_reads_back() {
     let source = format!("{quotes}|= h |\n{quotes}| {cell} |\n");
     let tree = api::parse(source.as_str(), &api::ParseOptions::default()).unwrap();
     let json = api::encode_tree(&tree);
-    let (mut depth, mut deepest) = (0, 0);
-    for byte in json.bytes() {
-        depth += i32::from(matches!(byte, b'[' | b'{'));
-        deepest = deepest.max(depth);
-        depth -= i32::from(matches!(byte, b']' | b'}'));
-    }
-    assert_eq!(deepest, 816);
+    assert_eq!(levels(&json), 816);
     let read = api::decode_tree(&json, &TreeReadOptions::default()).unwrap();
     assert_eq!(api::encode_tree(&read), json);
 }
