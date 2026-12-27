@@ -46,6 +46,7 @@ pub(super) fn report_losses<'t>(
             let stands = is_paragraph(*node) || (is_marked_leaf(*node) && *read_back);
             if is_above_lost(w, doc, (*node, stands)) {
                 above_lost.insert(id(*node));
+                lose_comments_in_front(w, *node);
                 continue;
             }
         }
@@ -60,6 +61,21 @@ pub(super) fn report_losses<'t>(
     super::backticks::report_backtick_losses(w, group, last);
     if only_line_ends_lost(w, group, before) {
         report_unread(w, group, last);
+    }
+}
+
+/// C2-W-117: a line comment in front of the rows of a table stands in front of the table in the source. A loss in the table
+/// does not explain that one, so each such comment is reported itself, without its fields.
+fn lose_comments_in_front(w: &mut Writer<'_>, node: V<'_>) {
+    if kind(node) != NodeKind::Table {
+        return;
+    }
+    let is_comment = |child: &V<'_>| kind(*child) == NodeKind::Comment;
+    for comment in children(node).iter().take_while(is_comment) {
+        if w.sp.lost.remove(id(comment)).is_some() {
+            w.sp.losses.retain(|loss| loss.node != Some(id(comment)));
+        }
+        super::super::state::lose(w, comment, None);
     }
 }
 

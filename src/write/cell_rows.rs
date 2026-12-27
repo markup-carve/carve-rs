@@ -279,8 +279,12 @@ fn terminal_break(cell: N<'_>, mut content: String) -> String {
 }
 
 /// C2-L-035, C2-I-102: the fragments of the rows that `parts`, the lines of a cell, take: a space joins two lines, but
-/// behind a line that ends in a hard break the next row starts.
+/// behind a line that ends in a hard break the next row starts. C2-W-067: a cell of soft breaks alone is an empty cell,
+/// so its breaks leave no space.
 pub(super) fn broken_rows(parts: &[String]) -> Vec<String> {
+    if parts.iter().all(String::is_empty) {
+        return vec![String::new()];
+    }
     let mut rows: Vec<String> = Vec::new();
     let mut row = String::new();
     for (at, part) in parts.iter().enumerate() {
