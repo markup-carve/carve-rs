@@ -3,6 +3,7 @@
 use super::Renderer;
 use super::block::visible;
 use super::esc;
+use super::inline::{LinePart, breaks_dropped};
 use crate::ast::Node;
 use crate::tables::ProfileRow;
 
@@ -45,17 +46,51 @@ impl<'r, 'a> Renderer<'r, 'a> {
         )
     }
 
+    /// Whether content that is not empty writes nothing: neither its nodes nor a break between them (C2-H-019).
     pub(super) fn empty_after_degrade(&self, nodes: &[Node]) -> bool {
         self.profile_row().is_some()
             && !nodes.is_empty()
-            && nodes.iter().all(|node| {
-                if self.profile_allows(node, false) {
-                    return false;
-                }
+            && nodes
+                .iter()
+                .map(|node| self.unwritten(node))
+                .collect::<Option<Vec<_>>>()
+                .is_some_and(breaks_dropped)
+    }
+
+    /// What `node` is to its line, `None` where it writes text or an element.
+    fn unwritten(&self, node: &Node) -> Option<LinePart> {
+        let allowed = self.profile_allows(node, false);
+        match node {
+            Node::Comment(_) => return Some(LinePart::Comment),
+            Node::CriticComment(_) if !allowed => return Some(LinePart::Comment),
+            Node::SoftBreak(_) | Node::HardBreak(_) if allowed => return Some(LinePart::Break),
+            _ => {}
+        }
+        let (text, part) = match node {
+            _ if !allowed => {
                 let mut text = String::new();
                 self.degrade_cx().inline_plain(node, &mut text);
-                text.is_empty()
-            })
+                (text, LinePart::Gone)
+            }
+            Node::Link(link) if link.href.is_some_and(|href| self.refuses(href)) => {
+                let xrefs = self.xref_labels();
+                let text = crate::resolve::plain::text_of_degraded_link(link.children, true, &xrefs);
+                (text, LinePart::Empty)
+            }
+            Node::Autolink(link) if self.refuses(link.href) => {
+                let text = link.text.unwrap_or(link.href);
+                return text.is_empty().then_some(LinePart::Empty);
+            }
+            _ => return None,
+        };
+        text.is_empty().then_some(part)
+    }
+
+    /// C2-H-019: whether `n` is a paragraph that writes nothing once the profile has degraded its content.
+    fn emptied(&self, n: &Node) -> bool {
+        matches!(n, Node::Paragraph(p) if !captioned(n)
+            && self.profile_allows(n, true)
+            && self.empty_after_degrade(p.children))
     }
 
     // C2-H-129, C2-H-165: a degraded node still reports when it leaves no text.
@@ -78,7 +113,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     // C2-H-165: containers omit empty degraded children, but still report them.
-    pub(super) fn report_suppressed(&mut self, children: &[Node]) {
+    pub(super) fn report_suppressed(&mut self, children: &'r [Node<'a>]) {
         // Without a profile row nothing is degraded, so nothing is reported.
         if self.profile.is_none() {
             return;
@@ -89,6 +124,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
             if matches!(child, Node::Paragraph(p) if self.only_comments(p.children)) {
                 self.report_empty_paragraph(child);
+            } else if self.emptied(child) {
+                self.paragraph(child, true);
             } else if visible(child) && self.degraded(child).is_some_and(|paras| paras.is_empty()) {
                 self.profile_loss(child, true);
             }
@@ -203,7 +240,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// The paragraphs a block leaves under the profile: 0 when it writes
     /// nothing, `None` when it is written as itself (C2-H-165).
     pub(super) fn paragraphs(&self, n: &Node) -> Option<usize> {
-        if !visible(n) || matches!(n, Node::Paragraph(p) if self.only_comments(p.children)) {
+        if !visible(n)
+            || matches!(n, Node::Paragraph(p) if self.only_comments(p.children))
+            || self.emptied(n)
+        {
             return Some(0);
         }
         self.degraded(n).map(|paras| paras.len())

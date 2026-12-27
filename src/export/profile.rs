@@ -222,9 +222,7 @@ impl Filter<'_> {
 
     /// Filters a list in place; it is rebuilt only when a node leaves or degrades.
     fn nodes(&mut self, items: &mut Vec<Value>, depth: usize, axis: Axis) {
-        if let Axis::Inline(place) = axis {
-            self.leaf(items, place);
-        }
+        let empties = matches!(axis, Axis::Inline(place) if self.leaf(items, place));
         let block = matches!(axis, Axis::Block);
         let mut replaced: Vec<(usize, Vec<Value>)> = Vec::new();
         for (index, node) in items.iter_mut().enumerate() {
@@ -255,6 +253,9 @@ impl Filter<'_> {
         }
         if !replaced.is_empty() {
             self.replace(items, replaced, block);
+        }
+        if empties && items.iter().all(leaf::is_break) {
+            *items = vec![leaf::nothing()];
         }
     }
 

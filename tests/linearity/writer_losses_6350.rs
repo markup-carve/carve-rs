@@ -44,6 +44,11 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
+/// The bytes that this thread has allocated.
+pub(super) fn allocated() -> usize {
+    BYTES.get()
+}
+
 /// The bytes that a write of `blocks` allocates, and its source and the paths of its losses.
 fn write(blocks: &[Value]) -> Result<(usize, String, Vec<String>), Error> {
     let tree = json!({"type": "document", "astVersion": "3.0", "children": blocks});

@@ -32,7 +32,7 @@ pub(crate) use task::blocks_text;
 pub(crate) use table::percent;
 pub mod url;
 pub(crate) use inline::CORE_SEMANTIC_KEYS;
-pub(crate) use inline::{bare_or_quoted, block_text};
+pub(crate) use inline::{LinePart, bare_or_quoted, block_text, breaks_dropped};
 
 use crate::ast::{Document, LinkReferenceDefinition, Node, XrefDisplay};
 use crate::hash::{AddrMap, AddrSet};
@@ -486,6 +486,9 @@ impl crate::resolve::plain::XrefText for XrefLabels<'_> {
                 .is_some_and(|budget| !budget.charge(text.len(), n, file_of))
             {
                 out.push_str(x.key);
+            } else if self.budget.is_none() {
+                // Measured text only has to be empty or not, however often a long label stands in it (C2-H-201).
+                out.extend(text.chars().next());
             } else {
                 esc::unescape_text(text, out);
             }

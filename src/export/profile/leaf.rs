@@ -4,6 +4,7 @@
 use super::text::{Part, XrefLabel};
 use super::{Filter, Parent, Place, Special, Text, comment_denied_link};
 use crate::export::common::is_skipped_break;
+use crate::html::{LinePart, breaks_dropped};
 use crate::view::JsonTree;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -35,7 +36,7 @@ pub(super) fn nothing() -> Value {
     json!({ "type": "comment", "form": "braced", "value": "" })
 }
 
-fn is_break<T: JsonTree>(node: &T) -> bool {
+pub(super) fn is_break<T: JsonTree>(node: &T) -> bool {
     matches!(ty(node), "soft_break" | "hard_break")
 }
 
@@ -116,39 +117,63 @@ impl Filter<'_> {
         }
     }
 
-    /// Rewrites an inline list of the view before its nodes degrade.
-    pub(super) fn leaf(&mut self, items: &mut Vec<Value>, place: Place) {
-        let Some(view) = self.view else { return };
-        for node in items.iter_mut() {
-            if let Some(text) = self.refused(node, view) {
-                self.lost
-                    .push(std::mem::replace(node, part(Part::Text(text))));
-            }
+    /// Rewrites an inline list of the view before its nodes degrade. True where it writes nothing if only breaks are left
+    /// of it then (C2-H-019).
+    pub(super) fn leaf(&mut self, items: &mut Vec<Value>, place: Place) -> bool {
+        let Some(view) = self.view else { return false };
+        if items.is_empty() {
+            return false;
         }
-        if matches!(place, Place::Paragraph) && self.only_comments(items) {
+        let paragraph = matches!(place, Place::Paragraph);
+        if paragraph && self.only_comments(items) {
             let gone = std::mem::replace(items, vec![nothing()]);
             self.lost
                 .extend(gone.into_iter().filter(|node| !is_break(node)));
-            return;
+            return false;
         }
-        if self.admits("comment") || !items.iter().any(|node| ty(node) == "comment") {
-            return;
-        }
-        let refs: Vec<_> = items.iter().collect();
-        let nested = matches!(place, Place::Nested);
-        let written: Vec<bool> = (0..refs.len())
-            .map(|at| {
-                refs.get(at).is_some_and(|&node| {
-                    ty(node) != "comment"
-                        && !(is_break(node) && is_skipped_break(&refs, at, nested))
-                })
-            })
-            .collect();
-        let mut written = written.into_iter();
-        let dropped = items.extract_if(.., |_| !written.next().unwrap_or(true));
-        self.lost.extend(dropped.filter(|node| !is_break(node)));
+        // A refused link stands on its line, so the lines are read before it leaves the list.
+        let empties = paragraph && breaks_dropped(items.iter().map(|node| self.line_part(node)));
+        let commented = !self.admits("comment") && items.iter().any(|node| ty(node) == "comment");
+        let hidden: Vec<bool> = if commented {
+            let nested = matches!(place, Place::Nested);
+            let refs: Vec<_> = items.iter().collect();
+            let hides = |(at, node): (usize, &&_)| {
+                ty(*node) == "comment" || is_break(*node) && is_skipped_break(&refs, at, nested)
+            };
+            refs.iter().enumerate().map(hides).collect()
+        } else {
+            Vec::new()
+        };
+        let mut hidden = hidden.into_iter();
+        items.retain_mut(|node| {
+            if hidden.next() == Some(true) {
+                if !is_break(node) {
+                    self.lost.push(std::mem::take(node));
+                }
+                return false;
+            }
+            let Some(text) = self.refused(node, view) else {
+                return true;
+            };
+            let written = !text.is_empty();
+            self.lost
+                .push(std::mem::replace(node, part(Part::Text(text))));
+            written
+        });
         if items.is_empty() {
             items.push(nothing());
+        }
+        empties
+    }
+
+    /// What `node` is to its line if it writes nothing.
+    fn line_part<T: JsonTree>(&self, node: &T) -> LinePart {
+        match ty(node) {
+            "soft_break" | "hard_break" => LinePart::Break,
+            "comment" => LinePart::Comment,
+            "critic_comment" if !self.admits("critic_comment") => LinePart::Comment,
+            kind if !self.admits(kind) => LinePart::Gone,
+            _ => LinePart::Empty,
         }
     }
 

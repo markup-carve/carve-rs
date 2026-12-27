@@ -109,3 +109,33 @@ pub(in crate::html) fn hide_comment_lines(nodes: &[Node], hidden: &mut AddrSet<u
         (comment, quiet) = (false, true);
     }
 }
+
+/// What a node of a paragraph that writes no text is to its line.
+pub(crate) enum LinePart {
+    Break,
+    Comment,
+    /// Leaves nothing behind.
+    Gone,
+    /// Written as empty text, so its line is no comment-only line.
+    Empty,
+}
+
+/// Whether each break is one that a comment-only line takes with it: the one behind it, or the one before it at the end
+/// (C2-H-069).
+pub(crate) fn breaks_dropped(parts: impl IntoIterator<Item = LinePart>) -> bool {
+    let (mut comment, mut quiet, mut kept) = (false, true, false);
+    for part in parts {
+        match part {
+            LinePart::Comment => comment = true,
+            LinePart::Gone => {}
+            LinePart::Empty => quiet = false,
+            // Only the last break can still go with the line behind it.
+            LinePart::Break if kept => return false,
+            LinePart::Break => {
+                kept = !(comment && quiet);
+                (comment, quiet) = (false, true);
+            }
+        }
+    }
+    !kept || comment && quiet
+}

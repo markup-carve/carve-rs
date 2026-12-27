@@ -285,7 +285,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return false;
         }
         if self.empty_after_degrade(p.children) {
-            self.profile_loss(n, true);
+            // The nodes still report what the profile takes out of them.
+            self.leaf_into(p.children, &mut String::new());
             return false;
         }
         if p.role == Some(ParagraphRole::Image) && self.image_block_bare(p.children) {
@@ -476,6 +477,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 self.losses.len(),
                 self.raw_losses.len(),
                 self.profile_losses.len(),
+                self.destination_losses.len(),
             );
             self.report_unwritten(head, depth);
             if let Some(line) = self.compact_quote(&open, only, paragraphs) {
@@ -486,6 +488,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             self.losses.truncate(saved.0);
             self.raw_losses.truncate(saved.1);
             self.profile_losses.truncate(saved.2);
+            self.destination_losses.truncate(saved.3);
         }
         self.container(&open, "</blockquote>", Vec::new(), children, depth);
     }
