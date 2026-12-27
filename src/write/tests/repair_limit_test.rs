@@ -76,3 +76,31 @@ fn a_spent_budget_compares_no_retried_spelling() {
     writer.work_cap = 4;
     assert!(groups::loses_less(&mut writer, group, better, worse, reads));
 }
+
+/// carve#8903: the report of a comment in front of the rows of a table takes no refusal back.
+#[test]
+fn a_refused_table_behind_a_comment_stays_refused() {
+    let text = |value: &str| serde_json::json!({"type": "text", "value": value});
+    let row = serde_json::json!({"type": "table_row", "children": [{"type": "table_cell", "header": false,
+        "children": [{"type": "cell_paragraph", "children": [text("*a* [k][] *b*")]}]}]});
+    let tree = serde_json::json!({"type": "document", "children": [
+        {"type": "table", "columns": [{"type": "table_column"}], "children": [
+            {"type": "comment", "form": "line", "value": "c"},
+            {"type": "table_body", "children": [row]}]},
+        {"type": "link_reference_definition", "namespace": "link", "key": "k", "href": "/u"}]});
+    let write = |limit: usize| {
+        let pool = Pool::new();
+        let mut writer = Writer::new(&pool, false);
+        writer.work_limit = limit;
+        writer.work_cap = limit;
+        write_document(&mut writer, V::Json(&tree));
+        let codes: Vec<_> = writer.sp.losses.iter().map(|loss| loss.code).collect();
+        (writer.work_chars, codes)
+    };
+    let (work, settled) = write(repair::WORK_FLOOR);
+    assert_eq!(settled, ["structure-unspellable"]);
+    for limit in 0..work {
+        let (_, codes) = write(limit);
+        assert!(codes.contains(&"writer-refused"), "{limit}: {codes:?}");
+    }
+}
