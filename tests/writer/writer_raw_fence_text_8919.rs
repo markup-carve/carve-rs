@@ -33,14 +33,14 @@ fn html(format: &str, value: &str) -> Result<String, Error> {
 
 #[test]
 fn the_blocks_behind_a_raw_block_written_as_text_read_back() -> Result<(), Error> {
-    let lost = [(FIELD, "/0/format")];
+    let lost = [(NODE, "/0")];
     let blocks = [raw("=1", "a\n"), paragraph("b"), code("a\n")];
     check(&blocks, &format!("{RAW}\nb\n\n{CODE}"), &lost)?;
     // C2-W-033: a value without a final line feed has a report of its own.
     check(
         &[raw("=1", "a\n"), paragraph("b"), code("a")],
         &format!("{RAW}\nb\n\n{CODE}"),
-        &[(FIELD, "/0/format"), (FIELD, "/2/value")],
+        &[(NODE, "/0"), (FIELD, "/2/value")],
     )?;
     check(
         &[
@@ -51,7 +51,7 @@ fn the_blocks_behind_a_raw_block_written_as_text_read_back() -> Result<(), Error
             code("a\n"),
         ],
         &format!("{CODE}\n{RAW}\nb\n\n\\```=1\n\\```\n\n{CODE}"),
-        &[(FIELD, "/1/format"), (FIELD, "/3/format")],
+        &[(NODE, "/1"), (NODE, "/3")],
     )?;
     for format in ["", "1\nb", "a`"] {
         let lines = format!("\\```={}\na\n\\```\n", format.replace('`', "\\`"));
@@ -74,12 +74,12 @@ fn they_do_in_a_container() -> Result<(), Error> {
     check(
         &[block("block_quote", &blocks)],
         "> \\```==1\n> a\n> \\```\n>\n> b\n>\n> ```\n> a\n> ```\n",
-        &[(FIELD, "/0/0/format")],
+        &[(NODE, "/0/0")],
     )?;
     check(
         &[item(&blocks)],
         "- \\```==1\n  a\n  \\```\n\n  b\n\n  ```\n  a\n  ```\n",
-        &[(FIELD, "/0/0/0/format")],
+        &[(NODE, "/0/0/0")],
     )
 }
 
@@ -89,18 +89,18 @@ fn a_comment_line_behind_it_stays_apart() -> Result<(), Error> {
     check(
         &[raw("=1", "a\n"), line.clone(), code("a\n")],
         &format!("{RAW}\n%% z\n\n{CODE}"),
-        &[(FIELD, "/0/format")],
+        &[(NODE, "/0")],
     )?;
     check(
         &[block("block_quote", &json!([raw("=1", "a\n"), line]))],
         "> \\```==1\n> a\n> \\```\n>\n> %% z\n",
-        &[(FIELD, "/0/0/format")],
+        &[(NODE, "/0/0")],
     )
 }
 
 #[test]
 fn the_openers_in_its_value_are_text() -> Result<(), Error> {
-    let lost = [(FIELD, "/0/format")];
+    let lost = [(NODE, "/0")];
     for (value, lines) in [
         (
             "```js\nx\n%%%\n  :::\n",
@@ -219,12 +219,12 @@ fn a_reference_beside_a_raw_block_with_its_target_stays() -> Result<(), Error> {
     check(
         &[raw.clone(), ok.clone(), definition("r", "x(y)")],
         &format!("{lines}\n[OK][r]\n\n[r]: x(y)\n"),
-        &[(FIELD, "/0/format")],
+        &[(NODE, "/0")],
     )?;
     check(
         &[ok, raw, definition("r", "x(y)")],
         &format!("[OK][r]\n\n{lines}\n[r]: x(y)\n"),
-        &[(FIELD, "/1/format")],
+        &[(NODE, "/1")],
     )
 }
 
@@ -276,7 +276,7 @@ fn the_blocks_behind_a_split_raw_block_are_not_reported() -> Result<(), Error> {
     let lines = "\\```==1\n\n\\- i\n\n\n\\```\n";
     let heading = json!({"type": "heading", "level": 2, "children": [text("h")]});
     let blocks = [raw("=1", "\n- i\n\n\n"), heading, code("a\n")];
-    let lost = [(FIELD, "/0/format")];
+    let lost = [(NODE, "/0")];
     check(&blocks, &format!("{lines}\n== h\n\n{CODE}"), &lost)?;
     let quoted = json!([
         raw("=1", "\n\n\n"),
@@ -286,7 +286,7 @@ fn the_blocks_behind_a_split_raw_block_are_not_reported() -> Result<(), Error> {
     check(
         &[block("block_quote", &quoted)],
         "> \\```==1\n>\n>\n>\n> \\```\n>\n> ***\n>\n> b\n",
-        &[(FIELD, "/0/0/format")],
+        &[(NODE, "/0/0")],
     )
 }
 
@@ -298,7 +298,7 @@ fn a_link_in_its_value_is_text_beside_an_equal_link() -> Result<(), Error> {
             "children": [text(value)]});
         block("paragraph", &json!([link]))
     };
-    let lost = [(FIELD, "/0/format")];
+    let lost = [(NODE, "/0")];
     for (label, key, value) in [
         ("R", "r", "Download"),
         ("a b", "ab", "Download"),
@@ -332,13 +332,13 @@ fn a_note_or_a_heading_reference_in_its_value_is_text() -> Result<(), Error> {
     check(
         &[raw("1", "```\n[^q]\n"), note],
         "\\`\\`\\`\\`=1\n\\```\n\\[^q]\n\\`\\`\\`\\`\n\n[^q]: n\n",
-        &[(FIELD, "/0/format")],
+        &[(NODE, "/0")],
     )?;
     let heading = json!({"type": "heading", "level": 1, "children": [text("Title")]});
     check(
         &[heading, raw("1", "[z][Title]")],
         "= Title\n\n\\```=1\n\\[z][Title]\n\\```\n",
-        &[(FIELD, "/1/value"), (FIELD, "/1/format")],
+        &[(NODE, "/1")],
     )
 }
 
@@ -348,6 +348,6 @@ fn crlf_lines_in_its_value_split_it_too() -> Result<(), Error> {
     check(
         &[block("block_quote", &blocks)],
         "> \\```=1\n> \r\n> \\```\n>\n> b\n>\n> ```\n> a\n> ```\n",
-        &[(FIELD, "/0/0/format")],
+        &[(NODE, "/0/0")],
     )
 }
