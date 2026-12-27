@@ -37,6 +37,9 @@ impl Renderer<'_, '_> {
                 }
                 walk.node(node);
                 if hooked(node) {
+                    if hook.is_some_and(|hook| hook.writes_tabs(node)) {
+                        walk.tabs(node);
+                    }
                     pending.extend(caption_of(node));
                     continue;
                 }
@@ -88,12 +91,19 @@ impl Reserved<'_, '_> {
         }
     }
 
-    fn file_of(&self, node: &Node<'_>) -> Option<String> {
-        super::file_name(self.files, self.arena, node.pos())
+    /// The carriers of each tab, whose panel takes its attributes (C2-X-047). The output of the
+    /// renderer reports a denied destination.
+    fn tabs(&mut self, node: &Node<'_>) {
+        for tab in crate::api::extension::places::slot(node, "tabs").unwrap_or_default() {
+            if let (Node::BlockExtension(_), Some(attrs)) = (tab, tab.attrs()) {
+                for (key, value) in attrs.key_values {
+                    self.carrier(tab, key, value);
+                }
+            }
+        }
     }
 
-    fn key_value(&mut self, node: &Node<'_>, index: usize, key: &str, value: &str) {
-        let site = crate::resolve::order::addr(node);
+    fn carrier(&mut self, node: &Node<'_>, key: &str, value: &str) {
         if attrs::RESERVED
             .iter()
             .any(|name| name.eq_ignore_ascii_case(key))
@@ -105,10 +115,19 @@ impl Reserved<'_, '_> {
                 value: value.to_string(),
                 own: OwnSource::of(node),
                 file: self.file_of(node),
-                site: Some(site),
+                site: Some(crate::resolve::order::addr(node)),
                 path: None,
             });
         }
+    }
+
+    fn file_of(&self, node: &Node<'_>) -> Option<String> {
+        super::file_name(self.files, self.arena, node.pos())
+    }
+
+    fn key_value(&mut self, node: &Node<'_>, index: usize, key: &str, value: &str) {
+        let site = crate::resolve::order::addr(node);
+        self.carrier(node, key, value);
         if !url::filter_value_in(key, value, None).is_empty()
             && url::filter_value_in(key, value, Some(self.policy)).is_empty()
         {
