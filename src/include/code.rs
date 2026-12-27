@@ -101,15 +101,16 @@ fn longest_backticks(s: &str) -> usize {
 }
 
 /// The block a fence with the include's attribute line, language and payload
-/// gives, and whether its quoting is malformed (C2-B-181).
+/// gives, and where in the payload an unclosed quote is (C2-B-181).
 fn fenced<'a>(
     node: &ast::Include<'_>,
     payload: &str,
     arena: &'a Arena,
-) -> Option<(Node<'a>, bool)> {
+) -> Option<(Node<'a>, Option<usize>)> {
     let fence = "`".repeat(3.max(longest_backticks(payload) + 1));
     let lang = option(node, "code").and_then(Value::as_str).unwrap_or("");
-    let source = format!("{}{fence}{lang}\n{payload}{fence}\n", brace(node));
+    let head = format!("{}{fence}{lang}\n", brace(node));
+    let source = format!("{head}{payload}{fence}\n");
     let (doc, scope) = parse_file(&source, &Scope::default(), arena, None, 0);
     let first = doc.children.first_mut()?;
     if !matches!(first, Node::CodeBlock(_) | Node::Table(_)) {
@@ -119,7 +120,35 @@ fn fenced<'a>(
         first,
         Node::SoftBreak(arena.alloc(ast::SoftBreak::default())),
     );
-    Some((node, !scope.findings.is_empty()))
+    let quote = scope
+        .findings
+        .iter()
+        .find(|f| f.code == "delimited-table-malformed")
+        .and_then(|f| f.start.checked_sub(head.len()));
+    Some((node, quote))
+}
+
+/// C2-N-063: the place in the file of the quote at `at` in the payload, whose lines are the file lines `read`.
+fn quote_pos(
+    lines: &FileLines,
+    mut read: impl Iterator<Item = usize>,
+    payload: &str,
+    at: usize,
+) -> Option<Pos> {
+    let before = payload.get(..at)?;
+    let line = read.nth(before.matches('\n').count())?;
+    let ahead = before.rsplit('\n').next()?;
+    let start = lines.starts.get(line)? + ahead.len();
+    let column = 1 + ahead.chars().count();
+    Some(Pos {
+        start_line: Pos::at(line + 1),
+        end_line: Pos::at(line + 1),
+        start_column: Pos::at(column),
+        end_column: Pos::at(column + 1),
+        start_offset: Pos::at(start),
+        end_offset: Pos::at(start + 1),
+        file: None,
+    })
 }
 
 fn strip_positions(n: &mut Node<'_>) {
@@ -159,14 +188,14 @@ fn payload_pos(text: &str, lines: &FileLines, range: LineRange) -> Pos {
     }
 }
 
-/// C2-N-042 to C2-N-047: the one child of a code include.
+/// C2-N-042 to C2-N-047: the one child of a code include, and the place of an unclosed quote.
 pub(super) fn child<'a>(
     node: &ast::Include<'a>,
     text: &str,
     lines: &FileLines,
     range: LineRange,
     arena: &'a Arena,
-) -> Result<Option<(Node<'a>, bool)>, Failure> {
+) -> Result<Option<(Node<'a>, Option<Pos>)>, Failure> {
     let table = is_table(node);
     let quoted = if table {
         quoted_lines(text, lines, node)
@@ -185,12 +214,13 @@ pub(super) fn child<'a>(
     } else {
         range
     };
+    let read = || (read.from..read.to).filter(|&i| !skip(i));
     let mut payload = String::new();
-    for i in (read.from..read.to).filter(|&i| !skip(i)) {
+    for i in read() {
         payload.push_str(lines.line(text, i));
         payload.push('\n');
     }
-    let Some((mut child, malformed)) = fenced(node, &payload, arena) else {
+    let Some((mut child, quote)) = fenced(node, &payload, arena) else {
         return Ok(None);
     };
     strip_positions(&mut child);
@@ -213,7 +243,8 @@ pub(super) fn child<'a>(
             _ => {}
         }
     }
-    Ok(Some((child, malformed)))
+    let quote = quote.and_then(|at| quote_pos(lines, read(), &payload, at));
+    Ok(Some((child, quote)))
 }
 
 fn take<'a>(n: &mut Node<'a>, arena: &'a Arena) -> Node<'a> {

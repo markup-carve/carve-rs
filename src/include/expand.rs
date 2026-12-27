@@ -545,17 +545,24 @@ fn select_code<'a>(
     range: LineRange,
 ) -> Result<Selected<'a>, Failure> {
     let children = match code::child(node, text, lines, range, exp.arena)? {
-        Some((child, malformed)) => {
-            if malformed {
-                let pos = child.pos().copied();
+        Some((child, quote)) => {
+            let children = exp.arena.one(child);
+            if quote.is_some() {
+                // The quote can stand outside the selected lines, and so outside the table's own range.
+                if exp.opts.parse_paths == crate::parse_paths::Mode::Keep
+                    && let Some(owners) = &mut exp.owners
+                    && let Some(table) = children.first()
+                {
+                    owners.node(table, exp.diags.len());
+                }
                 exp.diags.push(Diagnostic::new(
                     "delimited-table-malformed",
                     &[],
                     Some(id),
-                    pos,
+                    quote,
                 ));
             }
-            exp.arena.one(child)
+            children
         }
         None => &mut [],
     };
