@@ -118,11 +118,19 @@ impl Filter<'_> {
     /// Rewrites an inline list of the view before its nodes degrade.
     pub(super) fn leaf(&mut self, items: &mut Vec<Value>, place: Place) {
         let Some(view) = self.view else { return };
-        for node in items.iter_mut() {
-            if let Some(text) = self.refused(node, view) {
-                self.lost
-                    .push(std::mem::replace(node, part(Part::Text(text))));
-            }
+        let empty = items.is_empty();
+        items.retain_mut(|node| {
+            let Some(text) = self.refused(node, view) else {
+                return true;
+            };
+            let written = !text.is_empty();
+            self.lost
+                .push(std::mem::replace(node, part(Part::Text(text))));
+            written
+        });
+        if !empty && items.is_empty() {
+            items.push(nothing());
+            return;
         }
         if matches!(place, Place::Paragraph) && self.only_comments(items) {
             let gone = std::mem::replace(items, vec![nothing()]);

@@ -71,7 +71,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let Some(href) = href else {
             return self.anchor(n, l, "", out, work);
         };
-        if self.opts.profile == Profile::Comment && !url::allowed(href, &self.opts.url_policy) {
+        if self.refuses(href) {
             self.record_denied(href, n);
             esc::text(
                 &crate::resolve::plain::text_of_degraded_link(
@@ -85,6 +85,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         }
         self.anchor(n, l, href, out, work);
+    }
+
+    /// C2-H-163: whether a link or an autolink to `href` outside link text is written as its text.
+    pub(in crate::html) fn refuses(&self, href: &str) -> bool {
+        self.opts.profile == Profile::Comment && !url::allowed(href, &self.opts.url_policy)
     }
 
     /// C2-H-177: a profile may hide a heading after an extension froze its use as a direct link.
@@ -189,7 +194,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             esc::text(text, out);
             return;
         }
-        if self.opts.profile == Profile::Comment && !url::allowed(a.href, &self.opts.url_policy) {
+        if self.refuses(a.href) {
             self.record_denied(a.href, n);
             esc::text(text, out);
             return;

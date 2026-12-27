@@ -285,7 +285,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return false;
         }
         if self.empty_after_degrade(p.children) {
-            self.profile_loss(n, true);
+            // The nodes still report what the profile takes out of them.
+            self.leaf_into(p.children, &mut String::new());
             return false;
         }
         if p.role == Some(ParagraphRole::Image) && self.image_block_bare(p.children) {

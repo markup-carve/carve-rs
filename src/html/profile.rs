@@ -49,13 +49,27 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.profile_row().is_some()
             && !nodes.is_empty()
             && nodes.iter().all(|node| {
-                if self.profile_allows(node, false) {
-                    return false;
-                }
                 let mut text = String::new();
-                self.degrade_cx().inline_plain(node, &mut text);
+                match node {
+                    _ if !self.profile_allows(node, false) => {
+                        self.degrade_cx().inline_plain(node, &mut text);
+                    }
+                    Node::Link(link) if link.href.is_some_and(|href| self.refuses(href)) => {
+                        for child in link.children.iter() {
+                            self.degrade_cx().inline_plain(child, &mut text);
+                        }
+                    }
+                    _ => return false,
+                }
                 text.is_empty()
             })
+    }
+
+    /// C2-H-019: whether `n` is a paragraph that writes nothing once the profile has degraded its content.
+    fn emptied(&self, n: &Node) -> bool {
+        matches!(n, Node::Paragraph(p) if !captioned(n)
+            && self.profile_allows(n, true)
+            && self.empty_after_degrade(p.children))
     }
 
     // C2-H-129, C2-H-165: a degraded node still reports when it leaves no text.
@@ -78,7 +92,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     // C2-H-165: containers omit empty degraded children, but still report them.
-    pub(super) fn report_suppressed(&mut self, children: &[Node]) {
+    pub(super) fn report_suppressed(&mut self, children: &'r [Node<'a>]) {
         // Without a profile row nothing is degraded, so nothing is reported.
         if self.profile.is_none() {
             return;
@@ -89,6 +103,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
             if matches!(child, Node::Paragraph(p) if self.only_comments(p.children)) {
                 self.report_empty_paragraph(child);
+            } else if self.emptied(child) {
+                self.paragraph(child, true);
             } else if visible(child) && self.degraded(child).is_some_and(|paras| paras.is_empty()) {
                 self.profile_loss(child, true);
             }
@@ -203,7 +219,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// The paragraphs a block leaves under the profile: 0 when it writes
     /// nothing, `None` when it is written as itself (C2-H-165).
     pub(super) fn paragraphs(&self, n: &Node) -> Option<usize> {
-        if !visible(n) || matches!(n, Node::Paragraph(p) if self.only_comments(p.children)) {
+        if !visible(n)
+            || matches!(n, Node::Paragraph(p) if self.only_comments(p.children))
+            || self.emptied(n)
+        {
             return Some(0);
         }
         self.degraded(n).map(|paras| paras.len())
