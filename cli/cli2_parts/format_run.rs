@@ -564,32 +564,24 @@ pub fn run(arguments: &[String]) -> i32 {
     if let Some(source) = str_value(&args, "directory") {
         return run_directory(&args, source);
     }
-    // Before `-o` truncates its file.
     let standard = match StandardExtensions::from_args(&args) {
         Ok(standard) => standard,
         Err(code) => return code,
     };
-    let staged = match stage_output(&args) {
-        Ok(staged) => staged,
+    let mut reports = RunReports::default();
+    let ran = run_files(&args, &standard, &mut reports);
+    // A run without a result leaves the file as it was. The results before a failure are written, as on stdout.
+    let product = args.product.take().or_else(|| (ran == Ok(0)).then(String::new));
+    // In place: a renamed new file would lose links, the owner and the access list.
+    if let Some((path, text)) = str_value(&args, "output").zip(product)
+        && let Err(e) = std::fs::write(path, text)
+    {
+        return fail("output-unwritable", format!("{path}: {e}"));
+    }
+    let status = match ran {
+        Ok(status) => status,
         Err(code) => return code,
     };
-    let mut status = 0;
-    let mut reports = RunReports::default();
-    for (path, staged_bytes) in args.files.iter().zip(staged) {
-        let bytes = match read_run_input(&args, path, staged_bytes) {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) => {
-                status = status.max(2);
-                continue;
-            }
-            Err(code) => return code,
-        };
-        match one(&args, &standard, path, &bytes, &mut reports) {
-            Ok(code) => status = status.max(code),
-            Err(1) => status = status.max(1),
-            Err(code) => return code,
-        }
-    }
     finish_run_output(
         &args,
         status,
@@ -598,6 +590,23 @@ pub fn run(arguments: &[String]) -> i32 {
         &reports.diagnostics,
         &reports.llms,
     )
+}
+
+/// The status of all files, or that of the failure that ends the run.
+fn run_files(args: &Args, standard: &StandardExtensions, reports: &mut RunReports) -> Result<i32, i32> {
+    let mut status = 0;
+    for path in &args.files {
+        let Some(bytes) = read_run_input(args, path)? else {
+            status = status.max(2);
+            continue;
+        };
+        match one(args, standard, path, &bytes, reports) {
+            Ok(code) => status = status.max(code),
+            Err(1) => status = status.max(1),
+            Err(code) => return Err(code),
+        }
+    }
+    Ok(status)
 }
 
 fn run_merge(args: &Args) -> i32 {
@@ -683,12 +692,8 @@ fn output_bytes(bytes: &[u8]) -> Result<(), i32> {
         .map_err(|e| fail("output-unwritable", e))
 }
 
-fn read_run_input(
-    args: &Args,
-    path: &str,
-    staged: Option<Vec<u8>>,
-) -> Result<Option<Vec<u8>>, i32> {
-    match staged.map_or_else(|| read(path), Ok) {
+fn read_run_input(args: &Args, path: &str) -> Result<Option<Vec<u8>>, i32> {
+    match read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(_) if yes(args, "llms") => Ok(None),
         Err(code) => Err(code),

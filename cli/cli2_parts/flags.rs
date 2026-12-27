@@ -7,6 +7,8 @@ struct Args {
     values: BTreeMap<String, Value>,
     help: bool,
     version: bool,
+    /// The result for `--output`, held until the run is over. `None` until a file gives one.
+    product: std::cell::RefCell<Option<String>>,
 }
 
 fn fail(category: &str, message: impl std::fmt::Display) -> i32 {
@@ -433,13 +435,9 @@ fn strict_text<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str, i32> {
     })
 }
 fn product(args: &Args, text: &str) -> Result<(), i32> {
-    if let Some(path) = str_value(args, "output") {
-        use std::fs::OpenOptions;
-        OpenOptions::new()
-            .append(true)
-            .open(path)
-            .and_then(|mut file| file.write_all(text.as_bytes()))
-            .map_err(|e| fail("output-unwritable", format!("{path}: {e}")))
+    if args.values.contains_key("output") {
+        args.product.borrow_mut().get_or_insert_default().push_str(text);
+        Ok(())
     } else {
         output(text)
     }
