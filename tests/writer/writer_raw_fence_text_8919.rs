@@ -130,6 +130,7 @@ fn the_openers_in_its_value_are_text() -> Result<(), Error> {
             "```=1\n```js\n%% gone\nx %% gone\n```",
         ),
         ("a {% b %} c\n", "```=1\na {% b %} c\n```"),
+        ("```\nx\u{a0}%% kept\n", "````=1\n```\nx&nbsp;%% kept\n````"),
     ] {
         assert_eq!(html("1", value)?, format!("<p>{shown}</p>"));
     }
@@ -285,6 +286,68 @@ fn the_blocks_behind_a_split_raw_block_are_not_reported() -> Result<(), Error> {
     check(
         &[block("block_quote", &quoted)],
         "> \\```==1\n>\n>\n>\n> \\```\n>\n> ***\n>\n> b\n",
+        &[(FIELD, "/0/0/format")],
+    )
+}
+
+/// The writer knows which text is raw, so an equal link of the tree beside it stays.
+#[test]
+fn a_link_in_its_value_is_text_beside_an_equal_link() -> Result<(), Error> {
+    let link = |value: &str, key: &str| {
+        let link = json!({"type": "link", "key": key, "refForm": "full", "namespace": "link", "href": "x",
+            "children": [text(value)]});
+        block("paragraph", &json!([link]))
+    };
+    let lost = [(FIELD, "/0/format")];
+    for (label, key, value) in [
+        ("R", "r", "Download"),
+        ("a b", "ab", "Download"),
+        ("r", "r", "Download now"),
+        ("r", "r", "Download"),
+    ] {
+        let mut blocks = vec![
+            raw("1", &format!("[Download][{label}]\n")),
+            link(value, key),
+            definition(key, "x"),
+        ];
+        let mut lines =
+            format!("\\```=1\n\\[Download]\\[{label}]\n\\```\n\n[{value}][{key}]\n\n[{key}]: x\n");
+        if label != key {
+            blocks.push(definition(label, "y"));
+            lines += &format!("\n[{label}]: y\n");
+        }
+        check(&blocks, &lines, &lost)?;
+    }
+    check(
+        &[raw("1", "[r] [0]\n"), definition("r", "x")],
+        "\\```=1\n\\[r] [0]\n\\```\n\n[r]: x\n",
+        &lost,
+    )
+}
+
+#[test]
+fn a_note_or_a_heading_reference_in_its_value_is_text() -> Result<(), Error> {
+    let note = json!({"type": "footnote", "key": "q", "namespace": "footnote",
+        "children": [paragraph("n")]});
+    check(
+        &[raw("1", "```\n[^q]\n"), note],
+        "\\`\\`\\`\\`=1\n\\```\n\\[^q]\n\\`\\`\\`\\`\n\n[^q]: n\n",
+        &[(FIELD, "/0/format")],
+    )?;
+    let heading = json!({"type": "heading", "level": 1, "children": [text("Title")]});
+    check(
+        &[heading, raw("1", "[z][Title]")],
+        "= Title\n\n\\```=1\n\\[z][Title]\n\\```\n",
+        &[(FIELD, "/1/value"), (FIELD, "/1/format")],
+    )
+}
+
+#[test]
+fn crlf_lines_in_its_value_split_it_too() -> Result<(), Error> {
+    let blocks = json!([raw("1", "\r\n"), paragraph("b"), code("a\n")]);
+    check(
+        &[block("block_quote", &blocks)],
+        "> \\```=1\n> \r\n> \\```\n>\n> b\n>\n> ```\n> a\n> ```\n",
         &[(FIELD, "/0/0/format")],
     )
 }

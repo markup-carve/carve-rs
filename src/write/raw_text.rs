@@ -12,6 +12,11 @@ pub(super) fn is_text(node: V<'_>) -> bool {
     kind(node) == NodeKind::RawBlock && !opens_raw(s(node, "format").unwrap_or_default())
 }
 
+/// Whether `line` is blank. It can keep the CR of a CRLF line end.
+fn is_blank_line(line: &str) -> bool {
+    crate::chars::is_blank_line(line.strip_suffix('\r').unwrap_or(line))
+}
+
 fn opens_raw(format: &str) -> bool {
     let first = format.split('\n').next().unwrap_or_default();
     first.starts_with(|c: char| c.is_ascii_alphabetic()) && !first.contains('`')
@@ -28,16 +33,21 @@ pub(super) fn further_paragraphs(node: V<'_>) -> usize {
     let lines = last.split('\n').filter(|_| !value.is_empty());
     let mut was_blank = false;
     let starts_blank = |line: &&str| {
-        let is_blank = crate::chars::is_blank_line(line);
+        let is_blank = is_blank_line(line);
         std::mem::replace(&mut was_blank, is_blank) != is_blank && is_blank
     };
     let lines = format.split('\n').skip(1).chain(lines);
     lines.filter(starts_blank).count()
 }
 
-/// The lines of `source` with a backslash at each opener. `is_in_item` tells whether they stand in a list item, where a
-/// marker can end a paragraph.
-pub(super) fn text_lines(source: &str, is_in_item: bool) -> Vec<String> {
+/// `source` with a backslash at each opener. `is_in_item` tells whether it stands in a list item, where a marker can end
+/// a paragraph. `link_keys` are the keys of the link definitions.
+pub(super) fn spelled(source: &str, is_in_item: bool, link_keys: &HashSet<String>) -> String {
+    let lines = text_lines(source, is_in_item).join("\n");
+    super::live_text::all_text(lines, link_keys)
+}
+
+fn text_lines(source: &str, is_in_item: bool) -> Vec<String> {
     let lengths = RunLengths::of(source);
     // The fence in front takes a backslash of its own.
     let mut place = Place::Paragraph;
@@ -47,7 +57,7 @@ pub(super) fn text_lines(source: &str, is_in_item: bool) -> Vec<String> {
         if at > 0 {
             place.escape_block_opener(&mut line);
         }
-        place = match crate::chars::is_blank_line(&line) {
+        place = match is_blank_line(&line) {
             true => Place::Start,
             false if is_in_item => Place::ItemParagraph,
             false => Place::Paragraph,
@@ -78,10 +88,9 @@ impl RunLengths {
         let mut out = String::with_capacity(line.len() + 1);
         let (mut from, mut at, mut is_escaped) = (0, 0, false);
         while let Some(rest) = bytes.get(at..).filter(|rest| !rest.is_empty()) {
-            let is_behind_blank = at.checked_sub(1).is_none_or(|before| {
-                let before = bytes.get(before);
-                before.is_some_and(|b| is_blank(*b))
-            });
+            let before = bytes.get(..at).unwrap_or_default();
+            let is_behind_blank =
+                before.last().is_none_or(|b| is_blank(*b)) || before.ends_with(NO_BREAK_SPACE);
             let run = rest.iter().take_while(|b| **b == byte::TICK).count();
             let opens = run > 0
                 || rest.starts_with(b"{%")
@@ -107,6 +116,8 @@ impl RunLengths {
         out
     }
 }
+
+const NO_BREAK_SPACE: &[u8] = "\u{a0}".as_bytes();
 
 fn is_blank(b: u8) -> bool {
     matches!(b, b' ' | b'\t')

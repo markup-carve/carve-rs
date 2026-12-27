@@ -6,6 +6,7 @@ use super::node::{attrs, classes, for_each_slot, key_values, pointer, s, text, t
 use super::pairs::source_form;
 use crate::api::Entry;
 use crate::ast::ExtensionForm;
+use crate::chars::fold_label;
 use crate::view::{Arr, V};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -21,6 +22,8 @@ mod marks;
 mod order;
 #[path = "live_text_places.rs"]
 mod places;
+#[path = "live_text_raw.rs"]
+mod raw;
 #[path = "live_text_surplus.rs"]
 mod surplus;
 #[path = "live_text_taken.rs"]
@@ -30,6 +33,7 @@ use losses::{Host, Losses, is_flattened};
 use marks::Spot;
 use order::Order;
 use places::{Finder, LinkMark};
+pub(super) use raw::all_text;
 use surplus::pointer_of;
 use taken::TakenLines;
 
@@ -373,7 +377,7 @@ impl Constructs {
         let ty = ty(node);
         let attributes: Rc<[String]> = attribute_keys(node).into();
         let labeled = matches!(ty, "link" | "image" | "link_reference_definition");
-        let label = s(node, "key").filter(|_| labeled).map(str::to_lowercase);
+        let label = s(node, "key").filter(|_| labeled).map(fold_label);
         let mut add = |key: String, part: Part, active: bool| {
             self.found.push(Construct {
                 label: label.clone().filter(|_| part == Part::Node),
@@ -705,6 +709,11 @@ impl Reading {
         best
     }
 
+    fn repaired(self, expected: &Expected) -> Self {
+        let best = self.repeated(|reading| reading.next(expected));
+        best.repeated(|reading| reading.blanket(expected))
+    }
+
     /// The safest of the readings that `next` gives one after the other. An escaped construct can uncover another one, so
     /// a round that gains nothing is followed by one more.
     fn repeated(self, next: impl Fn(&Self) -> Option<Self>) -> Self {
@@ -759,6 +768,5 @@ pub(crate) fn without_live_text(doc: V<'_>, source: String, entries: &[Entry]) -
     let Some(first) = Reading::of(source.clone(), &expected) else {
         return source;
     };
-    let best = first.repeated(|reading| reading.next(&expected));
-    best.repeated(|reading| reading.blanket(&expected)).source
+    first.repaired(&expected).source
 }

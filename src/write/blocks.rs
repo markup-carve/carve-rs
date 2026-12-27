@@ -217,8 +217,9 @@ fn code_block(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
         let opener = format!("{run}{info}");
         let source = [&[opener.as_str()], lines.as_slice(), &[run.as_str()]].concat();
         let is_in_item = prefix.ends_with("  ");
-        for line in raw_text::text_lines(&source.join("\n"), is_in_item) {
-            emit(w, prefix, &line);
+        let source = raw_text::spelled(&source.join("\n"), is_in_item, &w.link_keys);
+        for line in source.split('\n') {
+            emit(w, prefix, line);
         }
         return;
     }

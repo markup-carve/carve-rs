@@ -1,7 +1,7 @@
 //! Which constructs of a source the tree does not hold. Of several equal ones, those stay that the tree holds.
 
 use super::order::OrderPair;
-use super::{Construct, Constructs, Expected, Mark, Part, verbatim_key};
+use super::{Construct, Constructs, Expected, Mark, Part};
 use std::collections::{HashMap, HashSet};
 
 /// How many letters behind a construct still tell it where a loss changes the later ones.
@@ -15,7 +15,7 @@ pub(super) fn pointer_of(construct: &Construct) -> Option<String> {
     match (construct.part, &construct.label) {
         (Part::Target, _) => Some(format!("{} {}", construct.ty, construct.key)),
         (Part::Node, Some(label)) if construct.is_reference() => {
-            Some(verbatim_key(&format!("{} to", construct.ty), label))
+            Some(format!("{} to {label}", construct.ty))
         }
         _ => None,
     }
