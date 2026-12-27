@@ -49,6 +49,11 @@ fn a_root_field_is_lost_at_its_path() -> Result<(), Failure> {
                 "/data/x.y",
             ],
         ),
+        (
+            json!({"attrs": {"id": "book", "classes": ["a b"], "keyValues": [["title", "a\nb"]]}, "lang": "de",
+                "resources": [{"id": "map", "mediaType": "image/png", "digest": format!("sha256:{}", "0".repeat(64))}]}),
+            vec!["/attrs", "/lang", "/resources"],
+        ),
         // C2-A-193: the standard namespaces are no content.
         (
             json!({"data": {"carve.style": {}, "x.y": 1}}),
