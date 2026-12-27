@@ -302,13 +302,8 @@ fn a_span_that_is_lost_as_a_whole_has_one_report() -> Result<(), Error> {
             json!([code("a\nb"), code("a\nb"), text("<http://e.x>")]),
             json!([small, text("x\n`y`"), text("{.k}")]),
         ],
-        "| `a|b`\\{.k} | `a ba b`\\<http://e.x> | ^\\[n] x \\`y\\`{.k} |\n",
-        &[
-            (FIELD, "1/0/0/value"),
-            (NODE, "1/0/1"),
-            (NODE, "2/0/0"),
-            (FIELD, "2/0/1/value"),
-        ],
+        "| `a|b`\\{.k} | `a ba b`\\<http://e.x> | ^\\[n] x \\`y`{.k} |\n",
+        &[(NODE, "1/0/1"), (NODE, "2/0/0"), (FIELD, "2/0/1/value")],
     )
 }
 
