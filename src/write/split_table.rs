@@ -114,9 +114,10 @@ pub(in crate::write) fn report_split_tables(w: &mut Writer<'_>, group: Arr<'_>, 
 
 /// Whether `comment` holds more than a line comment does, also where the comparison ended in front of it.
 fn is_no_line_comment(comment: N<'_>) -> bool {
-    has(comment, "attrs")
+    let mut fields = ["attrs", "lang", "dir"].iter();
+    fields.any(|field| has(comment, field))
         || s(comment, "form").is_some_and(|form| form != "line")
-        || text(comment).contains('\r')
+        || text(comment).ends_with('\r')
 }
 
 /// Whether `table` loses more than its comments: a field of its own or of one of the `comments`, or anything in its other

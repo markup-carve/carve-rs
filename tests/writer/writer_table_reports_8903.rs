@@ -99,8 +99,8 @@ fn a_table_without_rows_is_reported_behind_a_lost_block() -> Result<(), Error> {
     body["dir"] = json!("rtl");
     let losses = [
         (FIELD, "/0/columns"),
-        (FIELD, "/0/0/lang"),
         (FIELD, "/0/0/dir"),
+        (FIELD, "/0/0/lang"),
     ];
     let source = "{table body-rows=0}\n```csv\n```\n";
     check(&[table(&[body.clone()])], source, &losses)?;
@@ -110,8 +110,8 @@ fn a_table_without_rows_is_reported_behind_a_lost_block() -> Result<(), Error> {
         &[
             (NODE, "/0/0"),
             (FIELD, "/0/1/0/columns"),
-            (FIELD, "/0/1/0/0/lang"),
             (FIELD, "/0/1/0/0/dir"),
+            (FIELD, "/0/1/0/0/lang"),
         ],
     )
 }
@@ -152,7 +152,10 @@ fn the_bodies_behind_an_unwritten_group_keep_their_header_columns() -> Result<()
 fn a_changed_comment_is_reported_behind_a_lost_block() -> Result<(), Error> {
     let mut attributed = comment("line", "c");
     attributed["attrs"] = json!({"classes": ["x"]});
+    let mut in_french = comment("line", "c");
+    in_french["lang"] = json!("fr");
     let changed = [
+        (in_french, "%% c"),
         (comment("line", "c\r"), "%% c\r"),
         (comment("braced", "c"), "%% c"),
         (attributed, "%% c"),
@@ -173,4 +176,13 @@ fn a_changed_comment_is_reported_behind_a_lost_block() -> Result<(), Error> {
         )?;
     }
     Ok(())
+}
+
+/// Such a comment reads back as it is, in front of the table.
+#[test]
+fn a_table_is_reported_for_a_comment_with_a_carriage_return_in_it() -> Result<(), Error> {
+    let mut table = row(&[json!([text("a")])]);
+    let body = table["children"][0].take();
+    table["children"] = json!([comment("line", "a\rb"), body]);
+    check(&[table], "%% a\rb\n| a |\n", &[(NODE, "/0")])
 }

@@ -56,6 +56,15 @@ pub struct Sources {
 }
 
 impl Sources {
+    /// Whether the written source left nothing for `report_line_ends`.
+    pub(super) fn read_back_whole(&self) -> bool {
+        self.line_ends.is_empty()
+            && self.unread.is_empty()
+            && self.cell_blanks.is_empty()
+            && self.split_tables.is_empty()
+            && self.rowless_tables.is_empty()
+    }
+
     /// Whether the last write gave the fallback of the inline extension `node`. An unqualified one has none.
     pub fn gives_fallback(&self, node: V<'_>) -> bool {
         s(node, "name").is_some_and(|name| name.contains('.'))

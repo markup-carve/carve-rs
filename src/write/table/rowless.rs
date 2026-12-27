@@ -6,9 +6,16 @@ use crate::view::{Arr, V};
 use crate::write::node::{children, descendants, has, id, kind};
 use crate::write::state::{Writer, lose};
 
-pub(in crate::write) fn is_rowless(table: V<'_>) -> bool {
+pub(super) fn is_rowless(table: V<'_>) -> bool {
     let mut entries = children(table).iter().flat_map(children);
     !entries.any(|entry| kind(entry) == NodeKind::TableRow)
+}
+
+/// Whether an entry of `owner` is written: a table without rows is written with its bodies only, and
+/// [`lose_empty_groups`] reports its other entries.
+pub(in crate::write) fn written_entries(owner: V<'_>) -> impl Fn(V<'_>) -> bool + use<> {
+    let holds_bodies_only = kind(owner) == NodeKind::Table && is_rowless(owner);
+    move |entry| !holds_bodies_only || kind(entry) == NodeKind::TableBody
 }
 
 /// C2-W-117: the head, the foot and the comments, which this form cannot hold.
@@ -44,7 +51,7 @@ pub(in crate::write) fn report_rowless_tables(w: &mut Writer<'_>, group: Arr<'_>
             lose(w, table, Some("columns"));
         }
         for body in children(table) {
-            for field in ["attrs", "lang", "dir"] {
+            for field in ["attrs", "dir", "lang"] {
                 if kind(body) == NodeKind::TableBody && has(body, field) {
                     lose(w, body, Some(field));
                 }

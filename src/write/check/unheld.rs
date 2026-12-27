@@ -732,14 +732,12 @@ fn compare_aligned<'t>(
     let mut at = 0;
     let mut skipped = 0;
     let mut aligned = 0;
-    // C2-L-036: a table without rows is written with its bodies only, and the writer reports its other entries.
-    let holds_bodies_only =
-        kind(owner) == NodeKind::Table && super::super::table::is_rowless(owner);
+    let is_written = super::super::table::written_entries(owner);
     for (index, e) in es.iter().enumerate() {
         if index < aligned {
             continue;
         }
-        if holds_bodies_only && kind(e) != NodeKind::TableBody {
+        if !is_written(e) {
             skipped += 1;
             continue;
         }
