@@ -1,10 +1,11 @@
 //! C2-W-088: the rows of a table with spans, each written without the other rows that its spans reach into (carve#8863).
 
-use super::cell_forms::{Item, NodeLoss, list_of, same_cell};
+use super::cell_forms::{Item, list_of, same_cell};
 use super::form_tables::{FormRow, FormTable, NewRow, is_mark, keys_of};
 use super::reports::frame;
 use super::{CellSource, Rows, TableRepair};
 use crate::ast::NodeKind;
+use crate::hash::AddrMap;
 use crate::view::V;
 use crate::write::Pool;
 use crate::write::facts::Entry;
@@ -12,9 +13,9 @@ use crate::write::node::{flag, id, kind, s};
 use crate::write::spans::{RowSlot, table_slots};
 use crate::write::trim::moved_layout;
 use serde_json::json;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-const ROWSPAN: &str = "rowspan";
+pub(super) const ROWSPAN: &str = "rowspan";
 
 /// What stands between two pipes of a row: its cell at an index, or a mark that only the source has, with the cell that it
 /// belongs to.
@@ -26,9 +27,9 @@ pub(super) enum Slot<'t> {
 
 /// The slots of a row.
 pub(super) struct SpanRow<'t> {
-    slots: Vec<Slot<'t>>,
+    pub(super) slots: Vec<Slot<'t>>,
     /// No mark of the row joins a cell of the row above.
-    starts_group: bool,
+    pub(super) starts_group: bool,
 }
 
 /// A row on its own, with the row of empty cells above it that a `^` joins.
@@ -44,7 +45,7 @@ fn has_span(cell: V<'_>) -> bool {
 }
 
 /// The span that the slot of `row` marks.
-fn mark_of<'t>(row: V<'t>, slot: &Slot<'_>) -> Option<&'t str> {
+pub(super) fn mark_of<'t>(row: V<'t>, slot: &Slot<'_>) -> Option<&'t str> {
     match slot {
         Slot::Mark(span, _) => Some(span),
         Slot::Cell(at) => {
@@ -56,7 +57,7 @@ fn mark_of<'t>(row: V<'t>, slot: &Slot<'_>) -> Option<&'t str> {
 }
 
 /// The cell of the tree that a `^` below each column of a row joins; none below a cell of more than one column.
-type Columns = Vec<Option<usize>>;
+pub(super) type Columns = Vec<Option<usize>>;
 
 /// A row whose added `^` marks stand below the cells that they belong to.
 struct Placed<'t> {
@@ -64,8 +65,8 @@ struct Placed<'t> {
     /// The place that each slot had before.
     from: Vec<usize>,
     columns: Columns,
-    /// The marks that have no place yet.
-    open: Vec<(usize, Slot<'t>, usize)>,
+    /// The marks that have no place yet, by the cell that each belongs to. A cell has one in a row.
+    open: AddrMap<usize, (usize, V<'t>)>,
 }
 
 impl<'t> Placed<'t> {
@@ -76,12 +77,14 @@ impl<'t> Placed<'t> {
             slots: Vec::new(),
             from: Vec::new(),
             columns: Vec::new(),
-            open: Vec::new(),
+            open: AddrMap::default(),
         };
         let mut others = Vec::new();
         for (at, slot) in slots.iter().enumerate() {
             match slot {
-                Slot::Mark(ROWSPAN, cell) => placed.open.push((at, *slot, id(*cell))),
+                Slot::Mark(ROWSPAN, cell) => {
+                    placed.open.insert(id(*cell), (at, *cell));
+                }
                 _ => others.push((at, *slot)),
             }
         }
@@ -108,12 +111,11 @@ impl<'t> Placed<'t> {
     /// Adds the marks that belong to the cells above the next columns.
     fn take_marks(&mut self, above: &[Option<usize>]) {
         while let Some(Some(cell)) = above.get(self.columns.len())
-            && let Some(next) = self.open.iter().position(|(_, _, own)| own == cell)
+            && let Some((at, own)) = self.open.remove(cell)
         {
-            let (at, slot, own) = self.open.remove(next);
-            self.slots.push(slot);
+            self.slots.push(Slot::Mark(ROWSPAN, own));
             self.from.push(at);
-            self.columns.push(Some(own));
+            self.columns.push(Some(*cell));
         }
     }
 
@@ -122,15 +124,12 @@ impl<'t> Placed<'t> {
     }
 
     fn lost_cells(&self) -> impl Iterator<Item = V<'t>> {
-        self.open.iter().filter_map(|(_, slot, _)| match slot {
-            Slot::Mark(_, cell) => Some(*cell),
-            Slot::Cell(_) => None,
-        })
+        self.open.values().map(|(_, cell)| *cell)
     }
 }
 
 /// Adds a column to the last cell of `columns`.
-fn widen(columns: &mut Columns) {
+pub(super) fn widen(columns: &mut Columns) {
     if let Some(cell) = columns.last_mut() {
         *cell = None;
     }
@@ -287,7 +286,6 @@ impl<'t> TableRepair<'t> {
         read: &[FormTable<'t>],
     ) -> Rows<FormRow<'t>> {
         let mut open = Rows::new();
-        let mut lost = Vec::new();
         let changed: BTreeSet<_> = rows.keys().map(|(at, _)| *at).collect();
         for at in changed {
             let Some((table, read)) = self.wanted.get_mut(at).zip(read.get(at)) else {
@@ -314,18 +312,10 @@ impl<'t> TableRepair<'t> {
                 if placed.is_moved() {
                     rows.remove(&place);
                     open.insert(place, own.clone());
-                    lost.extend(placed.lost_cells());
+                    self.loose.extend(placed.lost_cells());
                 }
                 span.slots = placed.slots;
                 above = placed.columns;
-            }
-        }
-        for node in lost {
-            if !self.named.loses(node, "span") {
-                self.lose(NodeLoss {
-                    node,
-                    field: Some(ROWSPAN),
-                });
             }
         }
         open
@@ -420,14 +410,20 @@ impl Alone<'_, '_> {
         if slots.iter().all(|slot| matches!(slot, Slot::Cell(_))) {
             return layout;
         }
+        let own = slots.iter().enumerate();
+        let places: BTreeMap<_, _> = own
+            .filter_map(|(to, slot)| match slot {
+                Slot::Cell(at) => Some((*at, to)),
+                Slot::Mark(..) => None,
+            })
+            .collect();
         moved_layout(&layout, |path| {
             let Some(below) = path.strip_prefix(place)?.strip_prefix("/children/") else {
                 return Some(path.to_string());
             };
             let (cell, tail) = below.split_at(below.find('/').unwrap_or(below.len()));
             let cell = cell.parse::<usize>().ok()?;
-            let is_own = |slot: &Slot<'_>| matches!(slot, Slot::Cell(at) if *at == cell);
-            let to = slots.iter().position(is_own)?;
+            let to = places.get(&cell)?;
             Some(format!("{place}/children/{to}{tail}"))
         })
     }

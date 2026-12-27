@@ -260,3 +260,41 @@ fn a_mark_joins_no_first_row_that_reads_as_a_head() -> Result<(), Error> {
         ],
     )
 }
+
+/// The loss takes in the cell in front of a mark, so the mark stands below another cell, and it is reported although the
+/// cell that it belongs to keeps its content: as the count of that cell, or as the mark of the tree.
+#[test]
+fn a_shorter_row_span_is_reported() -> Result<(), Error> {
+    let first = [note(), note(), over(note(), "rowspan", 3)];
+    let short = |value: &str| cell(&text(value));
+    let second = [short("u"), short("v"), mark("rowspan")];
+    let third = [lost(), note(), mark("rowspan")];
+    for (count, report) in [(2, (FIELD, "/0/2/rowspan")), (3, (NODE, "/2/2"))] {
+        let mut losses = vec![(NODE, "/2/0/0"), (FIELD, "/2/1"), (NODE, "/2/1/0"), report];
+        losses.sort_by_key(|(_, path)| *path);
+        written(
+            3,
+            &[&first, &second[..count], &third[..count]],
+            &[&[FULL; 3], &["u", "v", "^"], &[LOST, TAKEN, "^"]],
+            &losses,
+        )?;
+    }
+    Ok(())
+}
+
+/// The first write loses the row span in the middle, and the repaired source holds it.
+#[test]
+fn a_row_span_that_the_repair_gives_back_has_no_report() -> Result<(), Error> {
+    let short = |value: &str| cell(&text(value));
+    let first = [note(), over(short("a"), "rowspan", 2), note()];
+    written(
+        3,
+        &[&first, &[note(), note()], &[lost(), note(), short("b")]],
+        &[
+            &[FULL, "a", FULL],
+            &[FULL, "^", FULL],
+            &[LOST, r"\`c` ^[n]", "b"],
+        ],
+        &[(NODE, "/2/0/0"), (FIELD, "/2/1/0/0/value"), (NODE, "/2/2")],
+    )
+}
