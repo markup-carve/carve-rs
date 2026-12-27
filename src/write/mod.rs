@@ -295,6 +295,10 @@ thread_local! {
 }
 
 #[cfg(test)]
+#[path = "tests/lint_pass_test.rs"]
+mod lint_pass_test;
+
+#[cfg(test)]
 #[path = "tests/verbatim_pass_settlement_test.rs"]
 mod verbatim_pass_settlement_test;
 

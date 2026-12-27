@@ -131,19 +131,21 @@ pub(super) enum Spelling {
     Children,
 }
 
-/// Whether the lint can find a mark in the text of a group.
+/// What the texts of a group can ask of the lint pass.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Marks {
+enum Warning {
     #[default]
-    None,
-    /// A text ends in a colon: a fence starts there if the written lines hold one.
-    OpenColon,
+    Never,
+    /// A text holds a brace, so an escape of a later round can change an attribute block.
+    WithLaterRounds,
     Possible,
 }
 
 #[derive(Default)]
 struct Run<'t> {
-    marks: Marks,
+    warning: Warning,
+    /// [`holds_fence`] of the lines of the group.
+    fences: std::cell::OnceCell<bool>,
     has_loss: bool,
     fallbacks: crate::hash::AddrSet<usize>,
     spellings: std::collections::VecDeque<Spelling>,
@@ -183,8 +185,8 @@ impl<'t> Run<'t> {
         } else {
             Spelling::Stored
         });
-        if writable {
-            self.marks = Marks::Possible;
+        if writable && title(node).is_none_or(title_marks) {
+            self.warning = Warning::Possible;
         }
     }
 
@@ -345,8 +347,13 @@ fn text_start(value: &str, at: usize, b: u8) -> bool {
             .as_bytes()
             .get(at + 1)
             .is_none_or(|b| b.is_ascii_alphabetic() || *b == b'/'),
-        b'~' => matches!(value.as_bytes().get(at + 1), None | Some(b'~' | b'{')),
-        b'{' | b'|' => true,
+        b'~' => match value.as_bytes().get(at + 1) {
+            None | Some(b'{') => true,
+            Some(b'~') => starts_line(value, at),
+            Some(_) => false,
+        },
+        b'{' => starts_line(value, at) || behind_mark(value, at),
+        b'|' => starts_line(value, at),
         b'/' | b'*' => delimiter_start(value, at),
         b':' => {
             if at > 0 && value.as_bytes().get(at - 1) == Some(&b':') {
@@ -355,12 +362,30 @@ fn text_start(value: &str, at: usize, b: u8) -> bool {
             let tail = value.as_bytes().get(at..).unwrap_or_default();
             match tail {
                 [b':'] | [b':', b':'] | [b':', b':', b':'] => true,
-                [b':', b':', b':', next, ..] => !matches!(next, b' ' | b'\t'),
+                [b':', b':', b':', next, ..] => {
+                    !matches!(next, b' ' | b'\t') && starts_line(value, at)
+                }
                 _ => false,
             }
         }
         _ => false,
     }
+}
+
+/// Whether only blanks and quote marks stand before `at` in its line. The start of a text counts: what stands
+/// before it is another node.
+fn starts_line(value: &str, at: usize) -> bool {
+    value
+        .as_bytes()
+        .get(..at)
+        .and_then(|s| s.iter().rfind(|b| !matches!(b, b' ' | b'\t' | b'>')))
+        .is_none_or(|b| matches!(b, b'\n' | b'\r'))
+}
+
+fn behind_mark(value: &str, at: usize) -> bool {
+    at.checked_sub(1)
+        .and_then(|before| value.as_bytes().get(before))
+        .is_some_and(|b| matches!(b, b'*' | b'/' | b'_' | b'~' | b'='))
 }
 
 fn delimiter_start(value: &str, at: usize) -> bool {
@@ -377,22 +402,33 @@ fn delimiter_start(value: &str, at: usize) -> bool {
         .is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{'))
 }
 
-fn text_marks(w: &Writer<'_>, node: N<'_>) -> Marks {
+fn warning(w: &Writer<'_>, node: N<'_>, run: &Run<'_>) -> Warning {
     let value = text(node);
-    let colons = value.trim_end_matches(':').len();
-    let marks = value.bytes().enumerate().filter(|&(at, b)| {
+    let possible = value.bytes().enumerate().any(|(at, b)| {
         TEXT_STARTS.has(b)
             && text_start(value, at, b)
             && w.escapes_of(node).binary_search(&at).is_err()
+            && (b != b':' || *run.fences.get_or_init(|| holds_fence(&w.lines)))
     });
-    let mut found = Marks::None;
-    for (at, _) in marks {
-        if at < colons {
-            return Marks::Possible;
-        }
-        found = Marks::OpenColon;
+    if possible {
+        Warning::Possible
+    } else if run.batch && holds_brace(w, node) {
+        Warning::WithLaterRounds
+    } else {
+        Warning::Never
     }
-    found
+}
+
+/// Whether an unescaped brace stands in the text.
+fn holds_brace(w: &Writer<'_>, node: N<'_>) -> bool {
+    text(node)
+        .match_indices(ch::LBRACE)
+        .any(|(at, _)| w.escapes_of(node).binary_search(&at).is_err())
+}
+
+/// Whether a line holds a colon run that can stand for a fence.
+fn holds_fence(lines: &[String]) -> bool {
+    lines.iter().any(|line| line.contains(":::"))
 }
 
 pub(super) fn source_form(source: N<'_>) -> Option<ExtensionForm> {
@@ -455,6 +491,15 @@ fn emitted_code_title(kids: Arr<'_>) -> bool {
             memchr::memchr2(super::grammar::CODE_FENCE.mark, b'\n', part.as_bytes()).is_none();
     });
     emitted
+}
+
+/// Whether a code title holds a byte that the lint pass can ask to escape.
+fn title_marks(kids: Arr<'_>) -> bool {
+    let mut marked = false;
+    super::node::plain_parts(kids, &mut |_, part| {
+        marked |= part.bytes().any(|b| is_mark_byte(b) || TEXT_STARTS.has(b));
+    });
+    marked
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -553,8 +598,8 @@ fn walk<'t>(
 ) {
     let host = kind(node);
     if host == NodeKind::Text {
-        if run.marks < Marks::Possible {
-            run.marks = run.marks.max(text_marks(w, node));
+        if run.warning != Warning::Possible {
+            run.warning = run.warning.max(warning(w, node, run));
         }
         return;
     }
@@ -596,7 +641,7 @@ pub(super) struct Requests<'t> {
     pub asked: Vec<(N<'t>, TextOffset)>,
     pub later: Vec<Scheduled<'t>>,
     pub(super) singles: Vec<SingleRun<'t>>,
-    pub marks: Marks,
+    pub possible: bool,
     pub has_loss: bool,
     pub fallbacks: crate::hash::AddrSet<usize>,
     pub spellings: std::collections::VecDeque<Spelling>,
@@ -644,11 +689,16 @@ pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> R
         walk(w, node, &mut run, &mut found, &mut carets, false);
     }
     found.extend(carets.into_iter().map(|node| (node, TextOffset(0))));
+    let possible = match run.warning {
+        Warning::Never => false,
+        Warning::WithLaterRounds => !run.later.is_empty() || !run.singles.is_empty(),
+        Warning::Possible => true,
+    };
     Requests {
         asked: found,
         later: run.later,
         singles: run.singles,
-        marks: run.marks,
+        possible,
         has_loss: run.has_loss,
         fallbacks: run.fallbacks,
         spellings: run.spellings,
