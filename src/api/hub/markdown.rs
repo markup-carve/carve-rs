@@ -584,18 +584,26 @@ pub(super) fn transform_markdown_nodes<'a>(
         }
         match value {
             NodeValue::List(list) => {
-                tight.push(super::note_spacing::settle(
-                    node,
-                    list.tight,
-                    notes,
-                    &input_lines,
-                ));
+                let spaced = super::note_spacing::settle(node, list.tight, notes, &input_lines);
+                tight.push(spaced || !holds_item_paragraph(node));
             }
             _ if gfm => rewrite_gfm_node(arena, node, &value, &source_lines),
             _ => {}
         }
     }
     tight
+}
+
+/// Whether an item of `list` holds a paragraph itself, which the spacing of the list shows on.
+fn holds_item_paragraph(list: comrak::nodes::Node<'_>) -> bool {
+    list.children()
+        .flat_map(comrak::arena_tree::Node::children)
+        .any(|block| {
+            matches!(
+                block.data.borrow().value,
+                comrak::nodes::NodeValue::Paragraph
+            )
+        })
 }
 
 /// GFM rewrites read source lines; `CommonMark` reads them only for a thematic break after a definition.

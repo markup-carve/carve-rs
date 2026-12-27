@@ -63,3 +63,21 @@ text
 fn a_nested_bullet_list_stays_tight() {
     assert_eq!(import("- one\n  - two\n"), "- one\n  - two\n");
 }
+
+/// Only a paragraph shows the spacing of a list, so one without an item paragraph is tight, as in carve-js.
+#[test]
+fn a_list_without_an_item_paragraph_is_tight() {
+    for (markdown, expected) in [
+        (
+            "- <!-- a -->\n\n- <!-- b -->\n\n  <!-- c -->\n",
+            "- %% a\n- %% b\n  %% c\n",
+        ),
+        (
+            "- ```\n  a\n  ```\n\n- ```\n  b\n  ```\n",
+            "- ```\n  a\n  ```\n- ```\n  b\n  ```\n",
+        ),
+        ("- <!-- a -->\n\n- b\n", "- %% a\n\n- b\n"),
+    ] {
+        assert_eq!(import(markdown), expected, "{markdown}");
+    }
+}
