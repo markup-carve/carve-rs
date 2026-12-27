@@ -134,7 +134,19 @@ fn import_file(
     let format = str_value(args, "from")
         .and_then(api::ImportFormat::from_name)
         .ok_or_else(|| usage("bad import format"))?;
-    let input = String::from_utf8_lossy(bytes);
+    // C2-T-078: malformed BBCode bytes are refused, the other formats replace them.
+    let input = if format == api::ImportFormat::Bbcode {
+        let text = std::str::from_utf8(bytes).map_err(|_| {
+            api_fail(api::Error::import_input(
+                format,
+                api::ImportInputReason::InvalidEncoding,
+                "BBCode input is not valid UTF-8",
+            ))
+        })?;
+        std::borrow::Cow::Borrowed(text)
+    } else {
+        String::from_utf8_lossy(bytes)
+    };
     let strict = bool_value(args, "strict-losses", false);
     let mut settings = ImportOptions::default();
     settings.from = format;

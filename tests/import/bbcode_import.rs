@@ -556,3 +556,25 @@ fn whitespace_of_the_written_html_is_not_reported() {
         imported.diagnostics
     );
 }
+
+/// C2-T-077: a bracket that opens no marker is text, and only its closer ends a protected tag.
+#[test]
+fn a_literal_bracket_does_not_hide_the_next_marker() {
+    for (input, source) in [
+        (
+            "[code]print(\"[\")[/code]\n[b]OK[/b]",
+            "```\nprint(\"[\")\n```\n\n*OK*\n",
+        ),
+        (
+            "[code]s = \"[a b\";[/code]\n\n[b]Next[/b]",
+            "```\ns = \"[a b\";\n```\n\n*Next*\n",
+        ),
+        ("[c][b=[/c] [i]y[/i]", "`[b=` /y/\n"),
+        ("a [ [b]x[/b] c", "a [ *x* c\n"),
+        ("see [1 [b]x[/b]", "see [1 *x*\n"),
+        ("[url http://x.org]t[/url]", "[t](http://x.org)\n"),
+        ("[c]x[/c ] y", "`x` y\n"),
+    ] {
+        assert_eq!(import(input).source, source, "{input}");
+    }
+}

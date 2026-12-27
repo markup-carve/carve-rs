@@ -223,19 +223,6 @@ impl Reader {
     }
 
     fn marker(&mut self, marker: &Marker<'_>, start: usize) -> Result<(), Error> {
-        if self
-            .stack
-            .last()
-            .is_some_and(|open| is_protected(&open.tag.name))
-            && !(marker.closing
-                && self
-                    .stack
-                    .last()
-                    .is_some_and(|open| open.tag.name == marker.name))
-        {
-            self.text(marker.spelling);
-            return Ok(());
-        }
         if !is_known(&marker.name) {
             self.unknown_tag(marker, start);
             return Ok(());
@@ -288,25 +275,37 @@ impl Reader {
         Ok(())
     }
 
+    /// Inside a protected tag only its own closer is a marker (C2-T-077).
+    fn reads(&self, marker: &Marker<'_>) -> bool {
+        self.stack
+            .last()
+            .map(|open| open.tag.name.as_str())
+            .filter(|name| is_protected(name))
+            .is_none_or(|name| marker.closing && marker.name == name)
+    }
+
     fn read(mut self, input: &str) -> Result<Self, Error> {
         let mut at = 0;
-        while let Some(found) = input.get(at..).and_then(|tail| tail.find('[')) {
-            let start = at + found;
-            let Some(end) = input
-                .get(start..)
-                .and_then(|tail| tail.find(']'))
-                .map(|n| start + n + 1)
-            else {
-                break;
-            };
-            self.text(&input[at..start]);
-            let spelling = &input[start..end];
-            if let Some(marker) = parse_marker(spelling) {
-                self.marker(&marker, start)?;
-            } else {
-                self.text(spelling);
+        let mut from = 0;
+        // The end of the next `]`, kept across the brackets before it so that the scan stays linear.
+        let mut end = 0;
+        while let Some(found) = input.get(from..).and_then(|tail| tail.find('[')) {
+            let start = from + found;
+            if end <= start {
+                let Some(close) = input.get(start..).and_then(|tail| tail.find(']')) else {
+                    break;
+                };
+                end = start + close + 1;
             }
-            at = end;
+            let marker = parse_marker(&input[start..end]).filter(|marker| self.reads(marker));
+            if let Some(marker) = marker {
+                self.text(&input[at..start]);
+                self.marker(&marker, start)?;
+                at = end;
+                from = end;
+            } else {
+                from = start + 1;
+            }
         }
         self.text(&input[at..]);
         self.unwind_unclosed(input);
@@ -324,6 +323,7 @@ struct Marker<'a> {
     closing: bool,
 }
 
+/// Reads `[name]`, `[name=value]` or `[name value]`, or a closer of one of these forms.
 fn parse_marker(spelling: &str) -> Option<Marker<'_>> {
     let body = spelling.strip_prefix('[')?.strip_suffix(']')?;
     let (closing, body) = if let Some(rest) = body.strip_prefix('/') {
@@ -331,19 +331,20 @@ fn parse_marker(spelling: &str) -> Option<Marker<'_>> {
     } else {
         (false, body)
     };
-    let (name, value) = body
-        .split_once('=')
-        .map_or((body, None), |(name, value)| (name, Some(value)));
-    if name.is_empty()
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphabetic() || byte == b'*')
-    {
+    let length = body
+        .bytes()
+        .take_while(|byte| byte.is_ascii_alphabetic() || *byte == b'*')
+        .count();
+    let (name, rest) = body.split_at(length);
+    if name.is_empty() {
         return None;
     }
-    if closing && value.is_some() {
-        return None;
-    }
+    let value = match rest.bytes().next() {
+        None => None,
+        Some(b'=') => rest.get(1..),
+        Some(b' ' | b'\t') => Some(rest.trim_start_matches([' ', '\t'])),
+        Some(_) => return None,
+    };
     let name = name.to_ascii_lowercase();
     // A quote reads its quotes itself (`quote::read_attribution`).
     let value = if name == "quote" {
