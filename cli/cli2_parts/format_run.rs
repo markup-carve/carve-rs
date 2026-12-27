@@ -542,9 +542,13 @@ fn top_level_help_requested(arguments: &[String]) -> bool {
 }
 
 /// C2-H-052: one line for the run, however many files it escaped.
-fn note_raw_html(reports: &RunReports) {
-    if reports.raw_html_escaped {
-        eprintln!("carve: raw HTML escaped; pass --raw-html to allow it");
+fn note_raw_html(reports: &mut RunReports) {
+    if std::mem::take(&mut reports.raw_html_escaped) {
+        // The output is already written, so a stderr that takes no more text must not end the run.
+        let _ = writeln!(
+            std::io::stderr(),
+            "carve: raw HTML escaped; pass --raw-html to allow it"
+        );
     }
 }
 
@@ -581,11 +585,17 @@ pub fn run(arguments: &[String]) -> i32 {
     };
     let mut reports = RunReports::default();
     let ran = run_files(&args, &standard, staged, &mut reports);
-    note_raw_html(&reports);
+    let status = write_run_output(&args, ran, &mut reports);
+    // C2-T-039: behind the line of a failure.
+    note_raw_html(&mut reports);
+    status
+}
+
+fn write_run_output(args: &Args, ran: Result<i32, i32>, reports: &mut RunReports) -> i32 {
     // A run without a result leaves the file as it was. The results before a failure are written, as on stdout.
     let product = args.product.take().or_else(|| (ran == Ok(0)).then(String::new));
     // In place: a renamed new file would lose links, the owner and the access list.
-    if let Some((path, text)) = str_value(&args, "output").zip(product)
+    if let Some((path, text)) = str_value(args, "output").zip(product)
         // C2-T-053: an input that the run has no result for stays.
         && !args.files.iter().enumerate().any(|(at, input)| {
             input != "-" && !reports.results.get(at).is_some_and(|had| *had) && same_output_file(input, path)
@@ -598,14 +608,7 @@ pub fn run(arguments: &[String]) -> i32 {
         Ok(status) => status,
         Err(code) => return code,
     };
-    finish_run_output(
-        &args,
-        status,
-        &reports.losses,
-        &reports.includes,
-        &reports.diagnostics,
-        &reports.llms,
-    )
+    finish_run_output(args, status, reports)
 }
 
 /// The bytes of each input that is the output file too. An unreadable one ends the run before the results of the

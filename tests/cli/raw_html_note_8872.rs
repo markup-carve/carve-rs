@@ -66,3 +66,47 @@ fn a_run_that_escaped_raw_html_prints_one_note() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_file_that_cannot_be_written_comes_first_and_a_report_last() {
+    let dir = std::env::temp_dir().join(format!("carve-8872-order-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("block.crv"), "``` =html\n<b>x</b>\n```\n").unwrap();
+    let stderr = |flag: &str, path: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_carve"))
+            .current_dir(&dir)
+            .args(["render", flag, path, "block.crv"])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stderr).unwrap()
+    };
+    for flag in ["--output", "--report-losses", "--report-includes"] {
+        let text = stderr(flag, "missing/file");
+        assert!(text.starts_with("carve[output-unwritable]: "), "{text}");
+        assert!(text.ends_with(&format!("\n{NOTE}\n")), "{text}");
+    }
+    for flag in ["--report-losses", "--report-includes"] {
+        let text = stderr(flag, "-");
+        assert!(text.starts_with(&format!("{NOTE}\n{{")), "{text}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_standard_error_does_not_end_the_run() {
+    let dir = std::env::temp_dir().join(format!("carve-8872-full-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("block.crv"), "``` =html\n<b>x</b>\n```\n").unwrap();
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .current_dir(&dir)
+        .args(["render", "block.crv"])
+        .stderr(full)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(!output.stdout.is_empty());
+}

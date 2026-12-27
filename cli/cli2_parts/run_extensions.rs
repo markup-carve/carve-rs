@@ -12,29 +12,33 @@ fn run_directory(args: &Args, source: &str) -> i32 {
 fn finish_run_output(
     args: &Args,
     status: i32,
-    losses: &[Value],
-    includes: &[Value],
-    diagnostics: &[Value],
-    llms: &[lint_llms::Finding],
+    reports: &mut RunReports,
 ) -> i32 {
     if yes(args, "llms")
-        && let Err(code) = output(&format!("{}\n", lint_llms::summary(llms)))
+        && let Err(code) = output(&format!("{}\n", lint_llms::summary(&reports.llms)))
     {
         return code;
     }
     if bool_value(args, "json", false)
         && matches!(args.command.as_str(), "lint" | "fix" | "diagnostics")
-        && let Err(code) = output(&format!("{}\n", json!({"files":diagnostics})))
+        && let Err(code) = output(&format!("{}\n", json!({"files":reports.diagnostics})))
     {
         return code;
+    }
+    // C2-T-015: a report on standard error ends it.
+    if str_value(args, "report-losses") == Some("-") {
+        note_raw_html(reports);
     }
     if let Some(path) = str_value(args, "report-losses")
-        && let Err(code) = report(path, losses)
+        && let Err(code) = report(path, &reports.losses)
     {
         return code;
     }
+    if str_value(args, "report-includes") == Some("-") {
+        note_raw_html(reports);
+    }
     if let Some(path) = str_value(args, "report-includes")
-        && let Err(code) = report(path, includes)
+        && let Err(code) = report(path, &reports.includes)
     {
         return code;
     }
