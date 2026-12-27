@@ -624,7 +624,7 @@ fn run_merge(args: &Args) -> i32 {
 
 fn run_merged_tree(tree: &api::Tree, json_mode: bool) -> i32 {
     if json_mode {
-        let encoded: Value = match serde_json::from_str(&api::encode_tree(tree)) {
+        let encoded: Value = match api::deep_json(&api::encode_tree(tree)) {
             Ok(value) => value,
             Err(error) => return fail("ast-json-invalid", error),
         };

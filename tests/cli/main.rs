@@ -23,6 +23,7 @@ mod cli_top_level_help_5101;
 #[path = "../support/common.rs"]
 mod common;
 mod content_kept_in_views;
+mod deep_tree_json;
 mod fix_keeps_lint_default_6523;
 mod fix_references_8817;
 mod fix_snippet_heading_id_7619;

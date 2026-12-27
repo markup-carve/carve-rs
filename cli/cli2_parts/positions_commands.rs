@@ -382,8 +382,10 @@ fn ast_file(
         if positions {
             api::encode_envelope(&tree)
         } else {
-            let mut envelope: Value = serde_json::from_str(&api::encode_envelope(&tree)).unwrap();
-            envelope["document"] = serde_json::from_str(&encoded_tree).unwrap();
+            let json_error = |e| fail("ast-json-invalid", e);
+            let mut envelope: Value =
+                api::deep_json(&api::encode_envelope(&tree)).map_err(json_error)?;
+            envelope["document"] = api::deep_json(&encoded_tree).map_err(json_error)?;
             envelope.to_string()
         }
     } else {
@@ -511,7 +513,7 @@ fn flatten_file(
         lines(path, bytes, &causes, true, opts.includes.as_ref())?;
         return Ok(1);
     }
-    let mut expanded: Value = serde_json::from_str(&api::encode_tree(&parsed.tree))
+    let mut expanded: Value = api::deep_json(&api::encode_tree(&parsed.tree))
         .map_err(|e| fail("ast-json-invalid", e))?;
     expand_include_nodes(&mut expanded);
     let flat_tree = api::decode_tree(&expanded.to_string(), &api::TreeReadOptions::default())
