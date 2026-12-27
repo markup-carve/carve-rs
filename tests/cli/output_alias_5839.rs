@@ -109,3 +109,32 @@ fn c2_t_053_a_run_leaves_an_input_that_it_has_no_result_for() {
     let include = run(&["flatten"], "include.crv", &["a.crv", "include.crv"]);
     assert_eq!(include, expect(1, "{{ missing.crv }}\n"));
 }
+
+#[cfg(unix)]
+#[test]
+fn an_input_behind_a_linked_directory_is_not_the_output() {
+    let dir = std::env::temp_dir().join(format!("carve-output-link-8904-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("sub/nested")).unwrap();
+    std::os::unix::fs::symlink("sub/nested", dir.join("link")).unwrap();
+    for (name, text) in [("a.crv", "a\n"), ("z.crv", "KEEP\n"), ("sub/z.crv", "z\n")] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args([
+            "fmt",
+            "-o",
+            "z.crv",
+            "a.crv",
+            "missing.crv",
+            "link/../z.crv",
+        ])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let text = std::fs::read_to_string(dir.join("z.crv")).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        (output.status.code().unwrap(), text),
+        (2, "a\n".to_string())
+    );
+}

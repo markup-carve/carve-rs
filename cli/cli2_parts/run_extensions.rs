@@ -276,11 +276,8 @@ fn platform_names(v: &Value) -> Result<Vec<api::Platform>, i32> {
 }
 
 fn same_output_file(input: &str, output: &str) -> bool {
-    if absolute(input) == absolute(output) {
-        return true;
-    }
     let (Ok(input_meta), Ok(output_meta)) = (std::fs::metadata(input), std::fs::metadata(output)) else {
-        return false;
+        return absolute(input) == absolute(output);
     };
     #[cfg(unix)]
     {

@@ -575,8 +575,7 @@ pub fn run(arguments: &[String]) -> i32 {
     let mut reports = RunReports::default();
     let ran = run_files(&args, &standard, staged, &mut reports);
     // A run without a result leaves the file as it was. The results before a failure are written, as on stdout.
-    let product = args.product.take();
-    let product = (ran == Ok(0) || !product.is_empty()).then(|| product.concat());
+    let product = args.product.take().or_else(|| (ran == Ok(0)).then(String::new));
     // In place: a renamed new file would lose links, the owner and the access list.
     if let Some((path, text)) = str_value(&args, "output").zip(product)
         // C2-T-053: an input that the run has no result for stays.
@@ -624,7 +623,7 @@ fn run_files(
 ) -> Result<i32, i32> {
     let mut status = 0;
     for (path, staged) in args.files.iter().zip(staged) {
-        let before = args.product.borrow().len();
+        let before = args.product_parts.get();
         let code = match read_run_input(args, path, staged)? {
             Some(bytes) => match one(args, standard, path, &bytes, reports) {
                 Ok(code) | Err(code @ 1) => code,
@@ -633,7 +632,7 @@ fn run_files(
             None => 2,
         };
         status = status.max(code);
-        reports.results.push(args.product.borrow().len() > before);
+        reports.results.push(args.product_parts.get() > before);
     }
     Ok(status)
 }
