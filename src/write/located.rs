@@ -159,7 +159,7 @@ pub(super) fn loss_entry(
     }
 }
 
-/// C2-A-193, C2-W-117: the fields of the document node, none of which has a spelling.
+/// C2-A-193, C2-W-117: the fields of the document node, none of which has a spelling (`resources`: C2-A-131).
 pub(super) fn root_metadata_losses(doc: V<'_>, out: &mut Vec<Entry>) {
     let mut lose = |path: String| {
         let name = path.replacen('/', ".", 1);
@@ -174,7 +174,7 @@ pub(super) fn root_metadata_losses(doc: V<'_>, out: &mut Vec<Entry>) {
     if let Some(metadata) = doc.get("metadata") {
         metadata.each(&mut |name, _| lose(format!("metadata/{name}")));
     }
-    for name in ["lang", "dir"] {
+    for name in ["attrs", "lang", "dir", "resources"] {
         if doc.get(name).is_some() {
             lose(name.to_string());
         }

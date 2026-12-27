@@ -270,7 +270,8 @@ fn is_enabled(node: V<'_>, extensions: &[String]) -> bool {
     has_source(node) && extensions.iter().any(|enabled| enabled == name)
 }
 
-/// The losses `values` in key values without those of an extension that is lost, or whose `attrs` are.
+/// The losses `values` in key values without those of an extension that is lost, or whose `attrs` are, and without
+/// those of the document, which has the empty path.
 pub(super) fn without_covered_values(
     doc: V<'_>,
     written: &[Entry],
@@ -289,7 +290,7 @@ pub(super) fn without_covered_values(
                 path.strip_suffix("/attrs")
             }
         })
-        .filter(|path| pointer(doc, path).is_some_and(is_extension))
+        .filter(|path| path.is_empty() || pointer(doc, path).is_some_and(is_extension))
         .collect();
     values.retain(|entry| {
         let owner = entry
