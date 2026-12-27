@@ -1254,10 +1254,13 @@ pub const fn is_inline_node(kind: NodeKind) -> bool {
 fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
     let start = out.len();
     write_node_into(w, node, flags, out);
-    keep_spelling(w, node, flags, out.get(start..).unwrap_or(""));
+    if w.inline_spellings.is_some() {
+        keep_spelling(w, node, flags, out.get(start..).unwrap_or(""));
+    }
 }
 
 #[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
 fn keep_spelling(w: &mut Writer<'_>, node: N<'_>, flags: u32, spelling: &str) {
     if let Some(spellings) = w.inline_spellings.as_mut()
         && w.spelling_ids.contains(&id(node))
@@ -1297,6 +1300,7 @@ fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut St
 }
 
 #[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
 fn append_inline_attributes<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
     let no_attrs = match node {
         V::Node(n) => n.attrs().is_none(),
@@ -1437,6 +1441,7 @@ fn part_end(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize) -> usize {
 
 /// C2-W-112: code spans with nothing between them are written as one span.
 #[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
 fn code_run_into(
     w: &mut Writer<'_>,
     nodes: &[N<'_>],
@@ -1479,6 +1484,7 @@ fn write_part_into<'t>(
 
 /// Writes the part as the end of a line, or makes the writer ready for its node.
 #[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
 fn part_is_line_end<'t>(
     w: &mut Writer<'t>,
     nodes: &[N<'t>],
@@ -1503,6 +1509,7 @@ fn part_is_line_end<'t>(
 
 /// C2-W-022: no space or tab of text stands at the end of a line.
 #[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
 fn trim_before_break(
     w: &mut Writer<'_>,
     nodes: &[N<'_>],
@@ -1564,6 +1571,7 @@ fn glued_part_into<'t>(
 
 /// Settles the forms that the neighbors of the part ask for. Returns its bare mark and the character behind it.
 #[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
 fn flank_part<'t>(
     w: &mut Writer<'t>,
     nodes: &[N<'t>],
@@ -1605,6 +1613,7 @@ fn flank_part<'t>(
 
 /// Whether the part from `start` needs braces. It is then taken out again, to be written with them.
 #[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
 fn takes_braces(
     w: &mut Writer<'_>,
     node: N<'_>,
@@ -1987,6 +1996,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
 }
 
 #[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
 fn open_part<'t>(
     w: &mut Writer<'t>,
     nodes: &[N<'t>],
@@ -2027,6 +2037,7 @@ fn open_part<'t>(
 }
 
 #[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
 fn close_part<'t>(
     w: &mut Writer<'t>,
     nodes: &[N<'t>],
@@ -2104,6 +2115,7 @@ fn wraps_at(w: &Writer<'_>, node: V<'_>, flags: u32) -> bool {
 }
 
 #[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline)]
 fn break_into<'t>(
     w: &mut Writer<'t>,
     nodes: &[N<'t>],
