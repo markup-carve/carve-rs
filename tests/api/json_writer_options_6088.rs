@@ -1,6 +1,7 @@
 //! JSON writer targets read the settings of their typed counterparts (#6088).
 use carve::api::json::call;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 const TREE: &str = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a"},{"type":"soft_break"},{"type":"text","value":"b"}]}]}"#;
 
@@ -222,4 +223,29 @@ fn table_assessment_never_reads_source_options() -> Result<(), serde_json::Error
         assert_eq!(refusal.error.reason, "invalid-value");
     }
     Ok(())
+}
+
+#[test]
+fn a_supplied_layout_keeps_the_authored_spelling() {
+    let call =
+        |request: &Value| -> Value { serde_json::from_str(&call(&request.to_string())).unwrap() };
+    for source in [
+        "1. a\n2. b\n",
+        "| a |\n+ b |\n",
+        "[a][Foo  Bar]\n\n[Foo Bar]: u\n",
+    ] {
+        let parsed = call(&json!({"call":"parseWithLayout","source":source}));
+        for name in ["write", "writeWithDiagnostics"] {
+            let written = call(
+                &json!({"call":name,"tree":parsed["ok"]["tree"],"layout":parsed["ok"]["layout"]}),
+            );
+            assert_eq!(written["ok"]["output"], source, "{name}");
+            assert_eq!(written["ok"]["diagnostics"], json!([]), "{name}");
+        }
+    }
+    let tree = json!({"type":"document","astVersion":"3.0","children":[]});
+    let refused = call(&json!({"call":"write","tree":tree,"layout":{"version":0}}));
+    assert_eq!(refused["error"]["name"], "CarveLayoutError", "{refused}");
+    let absent = call(&json!({"call":"write","tree":tree,"layout":null}));
+    assert_eq!(absent["ok"]["output"], "\n", "{absent}");
 }
