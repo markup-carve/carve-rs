@@ -139,7 +139,7 @@ fn import_file(
         let text = std::str::from_utf8(bytes).map_err(|_| {
             api_fail(api::Error::import_input(
                 format,
-                api::ImportInputReason::InvalidInput,
+                api::ImportInputReason::InvalidEncoding,
                 "BBCode input is not valid UTF-8",
             ))
         })?;
