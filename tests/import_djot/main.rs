@@ -2,6 +2,7 @@
 mod djot_attribute_import_5140_5143;
 mod djot_authored_class_6391;
 mod djot_blank_code_line_7835;
+mod djot_block_after_lazy_line;
 mod djot_block_attribute_owner_5304_5305;
 mod djot_block_attributes_7402;
 mod djot_bracket_spelling_5773;

@@ -1416,6 +1416,9 @@ impl Lazy {
                 kind => break kind,
             }
         };
+        if matches!(kind, Kind::Paragraph) && self.takes_lazily(depth, quotes, content) {
+            return;
+        }
         // djot.js has no lazy line for an unfinished attribute block either.
         self.unfinished_attributes = matches!(kind, Kind::AttributeLines { .. });
         self.attributes = matches!(kind, Kind::Atom(Attributes)) || self.unfinished_attributes;
@@ -1479,6 +1482,16 @@ impl Lazy {
     fn reaches(depth: u8, quotes: u64, d: u8, path: u64) -> bool {
         let all = |n: u8| if n >= 64 { u64::MAX } else { (1u64 << n) - 1 };
         depth <= d && quotes == all(depth) && path & all(depth) == quotes && path & all(d) & !all(depth) == 0
+    }
+
+    /// Whether the text `rest` behind `depth` markers goes on in the open paragraph or heading, which
+    /// stays where it is: the line opens no container, so the containers it leaves out stay open.
+    fn takes_lazily(&self, depth: u8, quotes: u64, rest: &str) -> bool {
+        let repeats = self.para.map_or(self.heading && depth == 0, |(d, path, _)| {
+            let repeated = (1u64 << depth) - 1;
+            depth <= d && quotes == repeated && path & repeated == repeated
+        });
+        repeats && !table_candidate(rest) && !caret_paragraph(rest)
     }
 
     fn allows(&self) -> bool {
