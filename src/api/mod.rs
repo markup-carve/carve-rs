@@ -408,6 +408,8 @@ pub struct RenderResult {
     pub diagnostics: Vec<Entry>,
     /// The number of diagnostics omitted by the configured cap.
     pub suppressed_diagnostics: usize,
+    /// Raw HTML was written escaped (C2-H-052).
+    pub(crate) raw_html_escaped: bool,
 }
 
 /// A host: the registered writers and extensions. The free

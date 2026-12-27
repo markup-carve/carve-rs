@@ -98,6 +98,8 @@ pub(crate) struct TreeParts {
     pub paths: HashMap<usize, String>,
     /// The note marks of returned content in a link, which stand behind that link.
     pub pending: String,
+    /// Raw HTML was written escaped (C2-H-052).
+    pub raw_html_escaped: bool,
 }
 
 /// The included file of a position. A slot rendered apart is not in `files`, and its positions name their files.
@@ -178,6 +180,7 @@ pub(crate) fn render_body_parts<'a>(
         returned: r.returned_losses,
         paths: HashMap::new(),
         pending: r.pending,
+        raw_html_escaped: r.raw_html_escaped,
     };
     extension_loss::attributes_behind_extensions(&mut parts, doc.children, &notes, placing);
     parts
@@ -314,6 +317,8 @@ pub(crate) struct LossDetails {
     pub shift: Option<(Option<crate::ast::Pos>, Option<String>)>,
     /// C2-H-201: the first node past the derived-text budget.
     pub derived: Option<DerivedLoss>,
+    /// Raw HTML was written escaped, which is no loss (C2-H-052).
+    pub raw_html_escaped: bool,
 }
 
 /// C2-H-201: where the derived text of a render first did not fit, and the budget it had.
@@ -331,6 +336,7 @@ impl LossDetails {
         self.carriers.append(&mut renderer.carrier_losses);
         self.profiles.append(&mut renderer.profile_losses);
         self.includes.append(&mut renderer.include_losses);
+        self.raw_html_escaped |= renderer.raw_html_escaped;
         if self.shift.is_none() {
             self.shift = renderer.shift_loss.take();
         }
@@ -420,6 +426,7 @@ pub(crate) struct Renderer<'r, 'a> {
     extension_losses: Vec<ExtensionLoss>,
     destination_losses: Vec<DestinationLoss>,
     raw_losses: Vec<RawLoss>,
+    raw_html_escaped: bool,
     include_losses: Vec<Place>,
     carrier_losses: Vec<CarrierLoss>,
     spelling_losses: Vec<(usize, SpellingLoss)>,
@@ -610,6 +617,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             extension_losses: Vec::new(),
             destination_losses: Vec::new(),
             raw_losses: Vec::new(),
+            raw_html_escaped: false,
             include_losses: Vec::new(),
             carrier_losses: Vec::new(),
             spelling_losses: Vec::new(),

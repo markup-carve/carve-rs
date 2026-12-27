@@ -167,6 +167,7 @@ impl<'o> Sink<'_, 'o, '_, '_> {
         self.renderer
             .pending
             .push_str(&std::mem::take(&mut parts.pending));
+        self.renderer.raw_html_escaped |= parts.raw_html_escaped;
         if parts.losses.is_empty() {
             return;
         }

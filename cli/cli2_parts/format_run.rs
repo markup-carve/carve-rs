@@ -267,8 +267,7 @@ fn render_file(
     bytes: &[u8],
     standard: &StandardExtensions,
     opts: &RenderOptions,
-    loss_reports: &mut Vec<Value>,
-    include_reports: &mut Vec<Value>,
+    reports: &mut RunReports,
 ) -> Result<i32, i32> {
     let host = &standard.host;
     let full_losses = render_record_options(opts);
@@ -289,7 +288,7 @@ fn render_file(
                 .chain(written.iter().flat_map(|out| &out.diagnostics))
                 .any(|e| e.channel != "render-loss"));
     if str_value(args, "report-losses").is_some() {
-        loss_reports.push(loss_report(
+        reports.losses.push(loss_report(
             path,
             &retained,
             bytes,
@@ -298,7 +297,7 @@ fn render_file(
         ));
     }
     if str_value(args, "report-includes").is_some() {
-        include_reports.push(include_report(path, opts, resolved_tree.unwrap()));
+        reports.includes.push(include_report(path, opts, resolved_tree.unwrap()));
     }
     let strict = opts.strict_losses && lost;
     if strict {
@@ -315,6 +314,7 @@ fn render_file(
     if let Some(out) = written {
         product(args, &out.output)?;
     } else {
+        reports.raw_html_escaped |= rendered.raw_html_escaped;
         product(args, &format!("{}\n", rendered.html))?;
     }
     Ok(i32::from(strict_entry))
@@ -541,6 +541,13 @@ fn top_level_help_requested(arguments: &[String]) -> bool {
         || arguments.is_empty() && std::io::stdin().is_terminal()
 }
 
+/// C2-H-052: one line for the run, however many files it escaped.
+fn note_raw_html(reports: &RunReports) {
+    if reports.raw_html_escaped {
+        eprintln!("carve: raw HTML escaped; pass --raw-html to allow it");
+    }
+}
+
 pub fn run(arguments: &[String]) -> i32 {
     if top_level_help_requested(arguments) {
         print!("{}", top_level_help());
@@ -574,6 +581,7 @@ pub fn run(arguments: &[String]) -> i32 {
     };
     let mut reports = RunReports::default();
     let ran = run_files(&args, &standard, staged, &mut reports);
+    note_raw_html(&reports);
     // A run without a result leaves the file as it was. The results before a failure are written, as on stdout.
     let product = args.product.take().or_else(|| (ran == Ok(0)).then(String::new));
     // In place: a renamed new file would lose links, the owner and the access list.

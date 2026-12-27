@@ -201,6 +201,7 @@ pub fn render_tree_with_diagnostics(
         },
         diagnostics,
         dropped_losses,
+        raw_html_escaped: parts.raw_html_escaped,
     })
 }
 
@@ -352,6 +353,7 @@ pub(crate) fn render_arena_hooked<'a>(
         html,
         diagnostics,
         dropped_losses,
+        raw_html_escaped: parts.raw_html_escaped,
     }
 }
 
@@ -1097,6 +1099,8 @@ pub struct Rendered {
     pub diagnostics: Vec<diagnostic::Diagnostic>,
     /// C2-H-205: the codes of the render losses past `max_losses`, in order.
     pub dropped_losses: Vec<&'static str>,
+    /// Raw HTML was written escaped (C2-H-052).
+    pub(crate) raw_html_escaped: bool,
 }
 
 impl Rendered {
@@ -1135,6 +1139,7 @@ pub fn render_with_diagnostics(input: &str, opts: &RenderOptions) -> Rendered {
         html,
         diagnostics: diags,
         dropped_losses,
+        raw_html_escaped: details.losses.raw_html_escaped,
     }
 }
 

@@ -618,6 +618,7 @@ impl Carve {
             },
             diagnostics,
             suppressed_diagnostics: suppressed + dropped,
+            raw_html_escaped: rendered.raw_html_escaped,
         })
     }
 }
