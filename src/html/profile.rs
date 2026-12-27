@@ -441,9 +441,13 @@ impl Degrade<'_> {
                 }
                 Node::Abbreviation(a) => out.push_str(a.key),
                 Node::CriticComment(_) => {}
-                Node::CitationGroup(c) => out.push_str(c.raw),
-                Node::CaptionNumber(c) => {
-                    out.push_str(&c.n.map_or_else(|| "#".to_string(), |n| n.to_string()));
+                // These write the text that they write in a refused link.
+                Node::Ruby(_) | Node::CitationGroup(_) | Node::CaptionNumber(_) => {
+                    out.push_str(&crate::resolve::plain::text_of_degraded_link(
+                        std::slice::from_ref(n),
+                        self.smart,
+                        &self.xrefs,
+                    ));
                 }
                 other => {
                     let shown = crate::resolve::plain::shown_children(other);
