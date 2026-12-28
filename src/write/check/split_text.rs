@@ -26,6 +26,25 @@ pub(super) fn blank_line_left(t: N<'_>, es: &[N<'_>], at: &Cursor, owner: N<'_>)
         && is_leaf_block(owner)
 }
 
+/// Whether `e` was reported lost, or its inlines hold a lost soft break whose blank line split it (C2-W-124).
+/// No spelling repairs either, and the loss is already reported at the node.
+pub(super) fn lost_or_split(w: &Writer<'_>, e: V<'_>) -> bool {
+    w.is_lost(e) || holds_lost_break(w, e)
+}
+
+/// `lost_or_split`, but not for a code span: one that lost its value (C2-W-016) or its place in a joined run (C2-W-112)
+/// still stands in the source, where the text behind it can turn it into a raw inline.
+pub(super) fn is_unrepairable(w: &Writer<'_>, node: V<'_>) -> bool {
+    kind(node) != NodeKind::Code && lost_or_split(w, node)
+}
+
+fn holds_lost_break(w: &Writer<'_>, e: V<'_>) -> bool {
+    is_inline_parent(e)
+        && children(e)
+            .iter()
+            .any(|n| (kind(n) == NodeKind::SoftBreak && w.is_lost(n)) || holds_lost_break(w, n))
+}
+
 /// How many times blank lines part `value`.
 fn blank_lines(value: &str) -> usize {
     let mut lines = value.split('\n').skip(1).peekable();
@@ -52,14 +71,15 @@ fn blank_lines_in(node: N<'_>) -> usize {
 }
 
 /// Reports each node of the block `e` that a text over a blank line splits, and each one behind the first such text that
-/// the paragraphs `behind` do not hold. The losses of `c` from `from` on are those of `e`.
+/// the paragraphs `behind` do not hold. The losses of `c` from `from` on are those of `e`. Returns how many paragraphs
+/// `e` reads back as behind the first one.
 pub(super) fn lose_behind<'t>(
     w: &Writer<'t>,
     c: &mut Check<'t>,
     e: N<'t>,
     behind: Arr<'_>,
     from: usize,
-) {
+) -> usize {
     let losses = c.losses.get(from..).unwrap_or_default();
     let split = losses.iter().find(|(node, field)| {
         field.as_deref() == Some("value")
@@ -67,13 +87,13 @@ pub(super) fn lose_behind<'t>(
             && blank_lines_in(*node) > 0
     });
     let Some(&(split, _)) = split else {
-        return;
+        return 0;
     };
     let nodes = children(e);
     let Some(at) = nodes.iter().position(|node| id(node) == id(split)) else {
-        return;
+        return 0;
     };
-    let count = nodes.from(at).iter().map(blank_lines_in).sum();
+    let count = nodes.iter().map(blank_lines_in).sum();
     let paragraphs = behind.iter().take(count);
     let read = paragraphs.filter(|block| is_inline_parent(*block));
     let mut held: HashMap<String, usize> = HashMap::new();
@@ -90,7 +110,11 @@ pub(super) fn lose_behind<'t>(
             && !w.is_lost(node)
             && (blank_lines_in(node) > 0 || (index > at && !is_held(node)))
     });
-    c.losses.extend(lost.map(|(_, node)| (node, None)));
+    c.losses.extend(lost.map(|(_, node)| {
+        let is_comment = kind(node) == NodeKind::Comment;
+        (node, is_comment.then(|| "value".to_string()))
+    }));
+    count
 }
 
 /// Whether `node` has marks of its own and reads back as itself or not at all. The writer joins verbatim spans and copies

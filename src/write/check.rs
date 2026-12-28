@@ -92,10 +92,9 @@ use resync::{
     compare_inlines, drop_lost_content, repair_comment_closer, resync, resync_next_line,
     resync_repeated_line, set_anchor, step_over_lost_text, written_newlines,
 };
+use split_text::is_unrepairable;
 pub use unheld::{compare_blocks, escape_openers};
-use unheld::{
-    escape_nested_openers, escape_run_opener, escape_run_opener_at, is_unrepairable, report_unheld,
-};
+use unheld::{escape_nested_openers, escape_run_opener, escape_run_opener_at, report_unheld};
 
 fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
     nodes.iter().collect()

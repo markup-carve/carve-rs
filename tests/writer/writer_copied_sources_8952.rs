@@ -101,7 +101,7 @@ fn a_copied_source_over_two_lines_of_a_quote_stays() {
 fn a_copied_citation_takes_no_backslash() {
     let copy = || citation("[@k, *m*]");
     let blocks = [paragraph(&[split(), text(" "), copy(), text(" *m*")])];
-    let losses = [LOST, (NODE, "/0/2/0")];
+    let losses = [LOST, (NODE, "/0/2")];
     check(&blocks, "a\n\nb [@k, *m*] \\*m*\n", &losses).expect("the tree is written");
     let linked = [
         text("a\n\nb [OK](ka) "),
@@ -131,6 +131,26 @@ fn a_text_that_spells_the_whole_source_takes_the_backslashes() {
     check(&[paragraph(&inlines)], source, &[LOST]).expect("the tree is written");
 }
 
+/// The loss stands behind the text and the copy, so the comparison reads both.
+#[test]
+fn an_extension_between_the_text_that_spells_it_and_a_loss_keeps_its_source() {
+    for (body, spelled) in [
+        ("*m*", "\\:wiki[\\*m*]"),
+        ("[OK](ka)", "\\:wiki\\[\\[OK](ka)]"),
+        ("[m]{.x}", "\\:wiki[\\[m]\\{.x}]"),
+    ] {
+        let inlines = [
+            text(&format!(":wiki[{body}] ")),
+            sourced(body),
+            text(" "),
+            split(),
+        ];
+        let source = format!("{spelled} :wiki[{body}] a\n\nb\n");
+        let losses = [(FIELD, "/0/3/value")];
+        check(&[paragraph(&inlines)], &source, &losses).expect("the tree is written");
+    }
+}
+
 #[test]
 fn a_text_over_a_blank_line_is_reported_at_its_value() {
     let heading = json!({"type": "heading", "level": 1, "children": [split()]});
@@ -138,7 +158,7 @@ fn a_text_over_a_blank_line_is_reported_at_its_value() {
     let second = (FIELD, "/0/2/value");
     for (tree, source, losses) in [
         (paragraph(&[split()]), "a\n\nb\n", vec![LOST]),
-        (paragraph(&[text("a \n \n\nb")]), "a\n\nb\n", vec![LOST]),
+        (paragraph(&[text("a \n \n\nb")]), "a\n\n\nb\n", vec![LOST]),
         (heading, "= a\n\n  b\n", vec![LOST]),
         (quote, "> a\n>\n> b\n", vec![(FIELD, "/0/0/0/value")]),
         (
@@ -172,12 +192,12 @@ fn a_node_behind_a_text_over_a_blank_line_is_reported_where_it_is_lost() {
         (
             vec![comment],
             "a\n\nb{% c %} d %}\n",
-            vec![LOST, (NODE, "/0/1")],
+            vec![LOST, (FIELD, "/0/1/value")],
         ),
         (
             vec![text(" "), strong("m"), text(" "), strong("m\n\nn")],
             "a\n\nb *m* *m\n\nn*\n",
-            vec![LOST, (NODE, "/0/4"), (FIELD, "/0/4/0/value")],
+            vec![LOST, (NODE, "/0/4")],
         ),
         (
             vec![text(" "), core(&[text("m")]), core(&[split()])],
