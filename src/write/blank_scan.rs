@@ -15,15 +15,16 @@ pub(super) struct BlankScan {
     pub(super) refused: HashSet<String>,
 }
 
-/// Whether `node` is a footnote, an item, a description or a term that is left with no content, or that blank blocks open.
+/// Whether `node` is a footnote, an item, a description or a term that is left with no content, or that blank blocks open, or
+/// a footnote that an attribute line keeps.
 /// `crs`: whether a line of one CR is blank. Each body that is blank without it is blank with it.
 pub(super) fn is_blank_body(node: V<'_>, crs: bool) -> bool {
     let scan = BlankScan::new(crs, HashSet::new());
-    if scan.is_empty(node, "") || scan.is_empty_note(node, "") {
+    if scan.is_empty(node, "") || scan.is_empty_note(node, "") || scan.is_kept_by_line(node, "") {
         return true;
     }
     if kind(node) == NodeKind::Heading {
-        return !scan.heading_breaks(node, "", true).is_empty();
+        return !scan.opening_breaks(node, "", true).is_empty();
     }
     let leads = scan.leads(node, "");
     !leads.blocks.is_empty() || !leads.breaks.is_empty()
@@ -54,6 +55,16 @@ pub(super) struct Leads<'t> {
     pub(super) heading: Option<String>,
 }
 
+/// The line that the content of a block of a body stands behind.
+#[derive(Clone, Copy)]
+struct BlockLines {
+    paragraph: Line,
+    /// Behind the attribute line of a paragraph.
+    attributed: Line,
+    /// Behind the marker of a heading.
+    heading: Line,
+}
+
 /// Where the lines of some inline nodes start.
 #[derive(Clone, Copy)]
 struct Opening {
@@ -74,6 +85,11 @@ struct Start {
 
 pub(super) fn is_qualified(node: V<'_>) -> bool {
     kind(node) == NodeKind::BlockExtension || s(node, "name").is_some_and(|n| n.contains('.'))
+}
+
+/// Whether an attribute line stands in front of the paragraph `node`.
+pub(super) fn is_attributed(node: V<'_>) -> bool {
+    node.get("attrs").is_some() || node.get("lang").is_some()
 }
 
 /// The fallback of an extension, with the step to it.
@@ -117,7 +133,7 @@ impl BlankScan {
         match kind(node) {
             NodeKind::DefinitionTerm => self.are_blank(children(node), &slot, self.start),
             NodeKind::ListItem | NodeKind::DefinitionDescription => {
-                self.are_bare(children(node), &slot, self.start)
+                self.are_bare(children(node), &slot, self.block_lines(node, path))
             }
             _ => false,
         }
@@ -128,41 +144,60 @@ impl BlankScan {
             && self.are_bare(
                 children(node),
                 &|| format!("{path}/children"),
-                self.heading_line(node),
+                self.block_lines(node, path),
             )
     }
 
-    /// The line behind the marker of a heading in `node`. No comment stands in for the content of a note, so there the
-    /// marker is written in front of a CR.
-    fn heading_line(&self, node: V<'_>) -> Line {
-        if kind(node) == NodeKind::Footnote {
-            Line::Strict
-        } else {
-            self.start
-        }
+    /// Whether `node` is a footnote that only the attribute line in front of a CR keeps.
+    pub(super) fn is_kept_by_line(&self, node: V<'_>, path: &str) -> bool {
+        kind(node) == NodeKind::Footnote
+            && self.block_lines(node, path).attributed == Line::Attributed
+            && !self.is_empty_note(node, path)
     }
 
-    /// Whether each of the blocks at `slot` writes nothing. `heading`: the line behind the marker of a heading.
-    fn are_bare(&self, blocks: Arr<'_>, slot: &dyn Fn() -> String, heading: Line) -> bool {
+    /// The lines in the body `node`. No comment stands in for the content of a note (C2-W-057), so there the marker of a
+    /// heading is written in front of a CR, and an attribute line where nothing else keeps the note.
+    fn block_lines(&self, node: V<'_>, path: &str) -> BlockLines {
+        let mut lines = BlockLines {
+            paragraph: self.start,
+            attributed: self.start,
+            heading: self.start,
+        };
+        if kind(node) == NodeKind::Footnote && self.start != Line::Strict {
+            lines.heading = Line::Strict;
+            if self.are_bare(children(node), &|| format!("{path}/children"), lines) {
+                lines.attributed = Line::Attributed;
+            }
+        }
+        lines
+    }
+
+    /// Whether each of the blocks at `slot` writes nothing.
+    fn are_bare(&self, blocks: Arr<'_>, slot: &dyn Fn() -> String, lines: BlockLines) -> bool {
         (blocks.iter().enumerate())
-            .all(|(at, block)| self.is_bare(block, &|| format!("{}/{at}", slot()), heading))
+            .all(|(at, block)| self.is_bare(block, &|| format!("{}/{at}", slot()), lines))
     }
 
     /// Whether the block at `path` writes nothing.
-    fn is_bare(&self, block: V<'_>, path: &dyn Fn() -> String, heading: Line) -> bool {
+    fn is_bare(&self, block: V<'_>, path: &dyn Fn() -> String, lines: BlockLines) -> bool {
         let inner = || format!("{}/children", path());
         match kind(block) {
             NodeKind::Paragraph => {
-                caption(block).is_none() && self.are_blank(children(block), &inner, self.start)
+                let line = if is_attributed(block) {
+                    lines.attributed
+                } else {
+                    lines.paragraph
+                };
+                caption(block).is_none() && self.are_blank(children(block), &inner, line)
             }
-            NodeKind::Heading => self.are_blank(children(block), &inner, heading),
+            NodeKind::Heading => self.are_blank(children(block), &inner, lines.heading),
             NodeKind::List | NodeKind::DefinitionList => children(block).is_empty(),
-            NodeKind::Section => self.are_bare(children(block), &inner, heading),
+            NodeKind::Section => self.are_bare(children(block), &inner, lines),
             NodeKind::BlockExtension => {
                 let path = path();
                 self.is_unspelled(block, &path) && {
                     let (own, step) = fallback(block);
-                    self.are_bare(own, &|| format!("{path}/{step}"), heading)
+                    self.are_bare(own, &|| format!("{path}/{step}"), lines)
                 }
             }
             _ => false,
@@ -179,11 +214,11 @@ impl BlankScan {
         ) {
             return leads;
         }
-        let heading = self.heading_line(node);
+        let lines = self.block_lines(node, path);
         let (mut nodes, mut slot) = (children(node), format!("{path}/children"));
         loop {
             let first = (nodes.iter().enumerate())
-                .find(|(at, block)| !self.is_bare(*block, &|| format!("{slot}/{at}"), heading));
+                .find(|(at, block)| !self.is_bare(*block, &|| format!("{slot}/{at}"), lines));
             let Some((count, first)) = first else {
                 return Leads::default();
             };
@@ -195,16 +230,11 @@ impl BlankScan {
                 NodeKind::Section => (children(first), "children"),
                 NodeKind::BlockExtension if self.drops_source(first, &path) => fallback(first),
                 NodeKind::Paragraph => {
-                    self.find_breaks(
-                        children(first),
-                        &format!("{path}/children"),
-                        Opening::at(self.start),
-                        &mut leads.breaks,
-                    );
+                    leads.breaks = self.opening_breaks(first, &path, true);
                     break;
                 }
                 NodeKind::Heading => {
-                    leads.breaks = self.heading_breaks(first, &path, true);
+                    leads.breaks = self.opening_breaks(first, &path, true);
                     leads.heading = Some(path);
                     break;
                 }
@@ -215,9 +245,9 @@ impl BlankScan {
         leads
     }
 
-    /// The line breaks that open the heading `node`, whose marker stands in front of a line of one CR where it holds nothing
-    /// else. `opens_body`: whether it is the first content of a body.
-    pub(super) fn heading_breaks<'t>(
+    /// The line breaks that open the paragraph or heading `node`, whose attribute line or marker stands in front of a line of
+    /// one CR where it holds nothing else. `opens_body`: whether it is the first content of a body.
+    pub(super) fn opening_breaks<'t>(
         &self,
         node: V<'t>,
         path: &str,
@@ -227,6 +257,8 @@ impl BlankScan {
         let nodes = children(node);
         let line = if opens_body && !self.are_blank(nodes, &|| slot.clone(), self.start) {
             self.start
+        } else if kind(node) == NodeKind::Paragraph {
+            Line::Attributed
         } else {
             Line::Strict
         };

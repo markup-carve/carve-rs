@@ -4,7 +4,7 @@
 //! place behind the marker (C2-W-117). A line of one CR is blank too (C2-W-016), but not where `fmt` writes a source back.
 
 use super::blank_lines::Line;
-use super::blank_scan::{BlankScan, BreakLead, Lead, Leads, fallback, is_qualified};
+use super::blank_scan::{BlankScan, BreakLead, Lead, Leads, fallback, is_attributed, is_qualified};
 use super::flatten::may_hold_break;
 use super::grammar::delimiter;
 use super::lead_cuts::LeadCuts;
@@ -26,6 +26,8 @@ pub(crate) struct EmptyBodies {
     scan: BlankScan,
     /// The heading that opens the body around the node that is read.
     heading: Option<String>,
+    /// Whether an attribute line is all that keeps the footnote around the node that is read.
+    in_kept_note: bool,
     hosts: HashSet<String>,
     cuts: LeadCuts,
     /// The footnotes without content, whose marker alone reads back as text.
@@ -36,6 +38,8 @@ pub(crate) struct EmptyBodies {
     losses: Vec<Entry>,
     /// The losses of the values of the texts that lost a line break or a CR.
     values: Vec<Entry>,
+    /// The losses of the attribute lines in a footnote that such a line keeps.
+    lines: Vec<Entry>,
 }
 
 fn holds_cr(node: V<'_>) -> bool {
@@ -111,12 +115,14 @@ impl EmptyBodies {
         Self {
             scan: BlankScan::new(crs, refused),
             heading: None,
+            in_kept_note: false,
             hosts: HashSet::new(),
             cuts: LeadCuts::default(),
             notes: HashSet::new(),
             opened: HashMap::new(),
             losses: Vec::new(),
             values: Vec::new(),
+            lines: Vec::new(),
         }
     }
 
@@ -155,11 +161,16 @@ impl EmptyBodies {
             self.notes.insert(path.to_string());
             self.lose(node, path.to_string());
         }
+        let in_kept_note = self.in_kept_note;
+        self.in_kept_note = in_kept_note || self.scan.is_kept_by_line(node, path);
+        if in_kept_note {
+            self.lose_kept(node, path);
+        }
         // The breaks of a heading that opens a body are among those of the body.
         let is_lead = self.heading.take_if(|heading| heading == path).is_some();
         let leads = if kind(node) == NodeKind::Heading && !is_lead {
             Leads {
-                breaks: self.scan.heading_breaks(node, path, false),
+                breaks: self.scan.opening_breaks(node, path, false),
                 ..Leads::default()
             }
         } else {
@@ -187,6 +198,21 @@ impl EmptyBodies {
                 self.visit(child, &format!("{path}/{step}/{at}"), held);
             }
             self.scan.start = start;
+        }
+        self.in_kept_note = in_kept_note;
+    }
+
+    /// Loses what the line that keeps a footnote does not give back: it reads as text in front of the empty line of the CR,
+    /// and a section has no spelling.
+    fn lose_kept(&mut self, node: V<'_>, path: &str) {
+        match kind(node) {
+            NodeKind::Section => self.lose(node, path.to_string()),
+            NodeKind::Paragraph if is_attributed(node) => {
+                let mut fields = vec!["attrs", "lang"];
+                fields.retain(|field| node.get(field).is_some());
+                self.lines.extend(field_losses(node, path, &fields));
+            }
+            _ => {}
         }
     }
 
@@ -374,11 +400,17 @@ impl EmptyBodies {
     /// The losses `entries` of the copy, at the paths of the tree `doc`, with those of the blank content in place of any
     /// at it or at a comment, which `doc` does not have.
     fn with_losses(&self, doc: V<'_>, mut entries: Vec<Entry>) -> Vec<Entry> {
-        if !self.fills() && self.notes.is_empty() {
+        if !self.fills() && self.losses.is_empty() && self.lines.is_empty() {
             return entries;
         }
+        let lines = self.written_lines(&entries);
         let place = |entry: &Entry| (entry.code.as_str().to_string(), entry.path.clone());
-        let own = || self.losses.iter().chain(&self.values);
+        let own = || {
+            self.losses
+                .iter()
+                .chain(&self.values)
+                .chain(lines.iter().copied())
+        };
         let lost: HashSet<_> = own().map(place).collect();
         entries.retain(|entry| {
             let path = entry.path.as_deref().unwrap_or("");
@@ -387,6 +419,19 @@ impl EmptyBodies {
         });
         entries.extend(own().cloned());
         in_document_order(doc, entries)
+    }
+
+    /// The losses of the attribute lines that are written: the loss of a paragraph in `entries` covers its line.
+    fn written_lines(&self, entries: &[Entry]) -> Vec<&Entry> {
+        let lost: HashSet<_> = (entries.iter())
+            .filter(|entry| entry.code == "structure-unspellable")
+            .filter_map(|entry| entry.path.as_deref())
+            .collect();
+        let is_written = |line: &&Entry| {
+            let node = line.path.as_deref().and_then(|path| path.rsplit_once('/'));
+            node.is_some_and(|(node, _)| !lost.contains(node))
+        };
+        self.lines.iter().filter(is_written).collect()
     }
 
     /// Whether the marks around the extension at `path`, which gives way to its fallback, may be left without content.
@@ -408,12 +453,12 @@ impl EmptyBodies {
         !(self.hosts.is_empty() && self.cuts.is_empty() && self.opened.is_empty())
     }
 
-    /// Whether each blank body is one of `other`.
-    fn is_within(&self, other: &Self) -> bool {
-        self.hosts.is_subset(&other.hosts)
-            && self.notes.is_subset(&other.notes)
-            && (self.opened.iter()).all(|(path, end)| other.opened.get(path) == Some(end))
-            && self.cuts.removed().is_subset(&other.cuts.removed())
+    /// Whether the blank bodies are those of `other`. A paragraph that was cut may be all that keeps its note now.
+    fn has_places_of(&self, other: &Self) -> bool {
+        self.hosts == other.hosts
+            && self.notes == other.notes
+            && self.opened == other.opened
+            && self.cuts == other.cuts
     }
 }
 
@@ -475,10 +520,12 @@ pub(crate) fn with_filled_bodies<S>(
             let next = EmptyBodies::of(doc, crs, refused);
             let mut new = next.scan.refused.difference(&bodies.scan.refused);
             let empties = new.any(|path| next.may_empty_mark(doc, path));
-            if breaks || empties || !next.is_within(&bodies) {
+            if breaks || empties || !next.has_places_of(&bodies) {
                 bodies = next;
                 continue;
             }
+            // The fallback may hold the line that keeps a footnote.
+            bodies = next;
         }
         let known: HashSet<_> = entries.iter().map(|entry| entry.path.clone()).collect();
         given_way.retain(|entry| !known.contains(&entry.path));

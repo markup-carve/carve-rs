@@ -328,3 +328,131 @@ fn a_parsed_item_of_a_cr_is_filled_by_a_write_alone() -> Result<(), Error> {
     }
     Ok(())
 }
+
+fn named(content: &[Value]) -> Value {
+    json!({"type": "paragraph", "attrs": {"id": "x"}, "children": content})
+}
+
+const NAMED: &str = "[^n]: {#x}\n  \r\n";
+
+/// C2-W-057, C2-W-117 (carve#8959): nothing else keeps the note, so the attribute line is written in front of the CR.
+#[test]
+fn an_attribute_line_in_front_of_a_cr_keeps_the_note() -> Result<(), Error> {
+    let kept = |blocks: &[Value], losses: Losses<'_>| check(&[footnote(blocks)], NAMED, losses);
+    let second = [
+        (NODE, "/0/0"),
+        (NODE, "/0/0/0"),
+        (FIELD, "/0/1/attrs"),
+        (FIELD, "/0/1/0/value"),
+    ];
+    let alone = [(FIELD, "/0/0/attrs"), (FIELD, "/0/0/0/value")];
+    kept(&[named(&[cr()])], &alone)?;
+    kept(&[paragraph(&[soft()]), named(&[cr()])], &second)?;
+    kept(&[paragraph(&[cr()]), named(&[cr()])], &second)?;
+    kept(
+        &[named(&[soft(), cr()])],
+        &[
+            (FIELD, "/0/0/attrs"),
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/0/1/value"),
+        ],
+    )?;
+    kept(
+        &[block("section", &json!([named(&[cr()])]))],
+        &[
+            (NODE, "/0/0"),
+            (FIELD, "/0/0/0/attrs"),
+            (FIELD, "/0/0/0/0/value"),
+        ],
+    )?;
+    kept(
+        &[named(&[cr()]), paragraph(&[soft()])],
+        &[
+            (FIELD, "/0/0/attrs"),
+            (FIELD, "/0/0/0/value"),
+            (NODE, "/0/1/0"),
+        ],
+    )?;
+    check(
+        &[footnote(&[named(&[text("\r\n\r")])])],
+        "[^n]: {#x}\n  \r\n  \r\n",
+        &alone,
+    )?;
+    let both = json!({"type": "paragraph", "attrs": {"id": "x"}, "lang": "de", "children": [cr()]});
+    check(
+        &[footnote(&[both])],
+        "[^n]: {#x :de}\n  \r\n",
+        &[
+            (FIELD, "/0/0/attrs"),
+            (FIELD, "/0/0/lang"),
+            (FIELD, "/0/0/0/value"),
+        ],
+    )?;
+    let german = json!({"type": "paragraph", "lang": "de", "children": [cr()]});
+    check(
+        &[footnote(&[paragraph(&[soft()]), german])],
+        "[^n]: {:de}\n  \r\n",
+        &[
+            (NODE, "/0/0"),
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/1/lang"),
+            (FIELD, "/0/1/0/value"),
+        ],
+    )?;
+    let tree = Carve::new().parse(NAMED, &ParseOptions::default())?;
+    let tree: Value = serde_json::from_str(&carve::api::encode_tree(&tree)).unwrap_or_default();
+    assert_eq!(tree["children"][0]["type"], "footnote");
+    Ok(())
+}
+
+#[test]
+fn an_attribute_line_beside_other_content_of_a_note_is_left_out() -> Result<(), Error> {
+    let losses = [(NODE, "/0/0")];
+    check(&[footnote(&[named(&[cr()]), a()])], "[^n]: a\n", &losses)
+}
+
+/// The fallback of a refused source (C2-X-023) is blank, so the attribute line is all that keeps the note then.
+#[test]
+fn a_refused_source_leaves_the_attribute_line() -> Result<(), Error> {
+    let refused = json!({"type": "block_extension", "name": "x.y", "version": "1", "children": [],
+        "source": {"form": "fence", "name": "zz", "body": "q"}, "fallback": []});
+    check(
+        &[footnote(&[named(&[cr()]), refused])],
+        NAMED,
+        &[
+            (FIELD, "/0/0/attrs"),
+            (FIELD, "/0/0/0/value"),
+            (NODE, "/0/1"),
+        ],
+    )
+}
+
+/// The first write reads the source as content, so only the scan of the fallback finds the line that keeps the note.
+#[test]
+fn a_line_in_the_fallback_of_a_refused_source_is_reported() -> Result<(), Error> {
+    let refused = json!({"type": "block_extension", "name": "x.y", "version": "1", "children": [],
+        "source": {"form": "fence", "name": "zz", "body": "q"}, "fallback": [named(&[cr()])]});
+    check(
+        &[footnote(&[block("section", &json!([refused]))])],
+        NAMED,
+        &[
+            (NODE, "/0/0"),
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/0/0/fallback/0/attrs"),
+        ],
+    )
+}
+
+/// A paragraph that writes no line is lost itself, with its attributes.
+#[test]
+fn a_paragraph_without_a_line_is_reported_once() -> Result<(), Error> {
+    check(
+        &[footnote(&[named(&[cr()]), named(&[])])],
+        NAMED,
+        &[
+            (FIELD, "/0/0/attrs"),
+            (FIELD, "/0/0/0/value"),
+            (NODE, "/0/1"),
+        ],
+    )
+}

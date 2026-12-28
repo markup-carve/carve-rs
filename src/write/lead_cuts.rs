@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// How many nodes each list lost, by the path of the list in the supplied tree.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(super) struct LeadCuts(HashMap<String, usize>);
 
 impl LeadCuts {
