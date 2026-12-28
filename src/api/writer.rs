@@ -493,21 +493,28 @@ impl CarveWriter {
             let pool = crate::write::Pool::new();
             let (output, diagnostics) =
                 crate::write::write_view(crate::view::V::Doc(&document), &pool, &settings);
-            return Ok(WriterResult {
-                suppressed_diagnostics: 0,
-                output,
-                diagnostics,
-            });
+            // Each CR that a line ending takes is a loss, so only a tree with one is read for them.
+            if diagnostics.is_empty()
+                || !crate::write::JsonFacts::of_view(crate::view::V::Doc(&document))
+                    .has_empty_bodies(settings.fills_crs())
+            {
+                return Ok(WriterResult {
+                    suppressed_diagnostics: 0,
+                    output,
+                    diagnostics,
+                });
+            }
         }
         let (arena, pool) = (crate::Arena::new(), crate::write::Pool::new());
         let document = tree.document().in_arena(&arena);
         let view = crate::view::V::Doc(&document);
         let facts = crate::write::JsonFacts::of_view(view);
-        if !facts.may_fill() {
+        let crs = settings.fills_crs();
+        if !facts.may_fill(crs) {
             return Ok(Self::write_hosted(tree, (view, &pool), &settings, facts));
         }
         let (output, diagnostics) =
-            with_filled_bodies(view, facts.may_pass_row_limit(), |bodies| {
+            with_filled_bodies(view, crs, facts.may_pass_row_limit(), |bodies| {
                 let result = match bodies {
                     Some(bodies) => Self::write_filled(tree, bodies, &settings),
                     None => Self::write_hosted(tree, (view, &pool), &settings, facts),
