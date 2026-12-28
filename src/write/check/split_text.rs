@@ -160,6 +160,12 @@ fn copied_text(node: V<'_>) -> Option<&str> {
     body.or_else(|| s(node, "raw"))
 }
 
+/// The nodes that the writer gives for the extension `node` where it is lost.
+fn written_fallback<'k>(w: &Writer<'_>, node: V<'k>) -> Option<Arr<'k>> {
+    let is_written = w.is_lost(node) || w.sources.gives_fallback(node);
+    list(node, "fallback").filter(|_| is_written)
+}
+
 /// The nodes of a parsed content from its end on, and what is left of the text that the last one was.
 struct Rest<'k, I> {
     nodes: I,
@@ -245,13 +251,13 @@ struct Seen<'k> {
 
 impl<'k> Seen<'k> {
     /// The node with its place: the letters in front of it, or only the last ones where these are not `exact`.
-    fn placed(&self, exact: bool) -> Option<(Key<'k>, (usize, Before))> {
+    fn placed(&self, exact: bool) -> (Key<'k>, (usize, Before)) {
         let place = if exact {
             (self.count, Before::default())
         } else {
             (0, self.before)
         };
-        Some((key_of(self.node), place))
+        (key_of(self.node), place)
     }
 }
 
@@ -277,10 +283,7 @@ impl<'k> Walk<'k> {
             count: self.count,
             above,
         });
-        // A lost extension is written as its fallback.
-        if (w.is_lost(node) || w.sources.gives_fallback(node))
-            && let Some(fallback) = list(node, "fallback")
-        {
+        if let Some(fallback) = written_fallback(w, node) {
             for node in fallback {
                 self.add(w, node, Some(index));
             }
@@ -344,24 +347,27 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
     words.filter(|word| !word.is_empty())
 }
 
-/// Adds the texts of `nodes` to `joined`, with a blank where another node parts them. A lost comment can write its value
-/// as text, and the parse reads the nodes in a copied source.
-fn join_texts(nodes: Arr<'_>, joined: &mut String) {
-    for node in nodes {
-        if kind(node) == NodeKind::Text {
-            joined.push_str(text(node));
-        } else if !writes_nothing(node) {
-            joined.push(' ');
-            if kind(node) == NodeKind::Comment {
-                joined.push_str(text(node));
-            } else if let Some(copied) = copied_text(node) {
-                joined.push_str(copied);
-            } else if is_inline_parent(node) {
-                join_texts(children(node), joined);
-            }
-            joined.push(' ');
+/// Adds what a text can spell of `node` to `joined`, with a blank where a node parts two texts. A lost comment can write
+/// its value as text, and the parse reads the nodes in a copied source.
+fn join_text(w: &Writer<'_>, node: N<'_>, joined: &mut String) {
+    if kind(node) == NodeKind::Text {
+        return joined.push_str(text(node));
+    }
+    if writes_nothing(node) {
+        return;
+    }
+    joined.push(' ');
+    let nodes = written_fallback(w, node).map(|nodes| nodes.iter().collect());
+    if kind(node) == NodeKind::Comment {
+        joined.push_str(text(node));
+    } else if let Some(copied) = copied_text(node).filter(|_| nodes.is_none()) {
+        joined.push_str(copied);
+    } else {
+        for node in nodes.unwrap_or_else(|| written_inlines(node)) {
+            join_text(w, node, joined);
         }
     }
+    joined.push(' ');
 }
 
 /// Whether each node of `tree` stands in `read` too. The `lost` nodes hold none. Equal nodes behind equally many letters
@@ -375,8 +381,8 @@ fn held_in(
 ) -> Vec<bool> {
     let mut held = vec![false; tree.len()];
     hold(
-        &keys(tree, |seen| seen.placed(spelled.is_none())),
-        &keys(read, |seen| seen.placed(spelled.is_none())),
+        &keys(tree, |seen| Some(seen.placed(spelled.is_none()))),
+        &keys(read, |seen| Some(seen.placed(spelled.is_none()))),
         lost,
         &mut held,
     );
@@ -476,7 +482,9 @@ pub(super) fn lose_behind<'t>(
     }
     let mut joined = String::new();
     let spelled = (tree.count != read.count).then(|| {
-        join_texts(nodes, &mut joined);
+        for node in nodes {
+            join_text(w, node, &mut joined);
+        }
         Spelled::in_text(&joined)
     });
     lose_unheld(w, c, (&tree.seen, &read.seen), spelled.as_ref());

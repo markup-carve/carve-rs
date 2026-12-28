@@ -473,6 +473,10 @@ fn letters_that_the_parse_drops_change_no_choice() {
     let blocks = [paragraph(&[split, sourced("*m*"), text(" :wiki[*m*] e")])];
     let source = "t x\n\n12345\\. ab\n\nz :wiki[*m*] \\:wiki[\\*m*] e\n";
     check(&blocks, source, &[LOST]).expect("the tree is written");
+    // The copy shows as many letters as the list has numbers.
+    let inlines = [text("t\n\n1. ab "), sourced("*m*"), text(" :wiki[*m*] e")];
+    let source = "t\n\n1\\. ab :wiki[*m*] \\:wiki[\\*m*] e\n";
+    check(&[paragraph(&inlines)], source, &[LOST]).expect("the tree is written");
 }
 
 /// The number of the list is no letter of the parse, so nothing tells which of the two mentions is lost.
@@ -481,6 +485,18 @@ fn no_loss_among_equal_nodes_stays_unreported() {
     let first = text("a\n\n1. see the page for");
     let inlines = [first, mention(), text(" and the page for "), mention()];
     let source = "a\n\n1\\. see the page for@bob and the page for @bob\n";
+    let losses = [LOST, (NODE, "/0/1"), (NODE, "/0/3")];
+    check(&[paragraph(&inlines)], source, &losses).expect("the tree is written");
+}
+
+/// The number of the list is no letter of the parse, and the fallback of the lost extension spells the mention.
+#[test]
+fn a_fallback_that_spells_a_mention_does_not_stand_for_it() {
+    let lost = json!({"type": "inline_extension", "name": "x.y", "version": "1", "children": [],
+        "fallback": [text("@bob")]});
+    let first = text("a\n\n1. ab ");
+    let inlines = [first, lost, text(" x"), mention(), text(" e")];
+    let source = "a\n\n1\\. ab @bob x@bob e\n";
     let losses = [LOST, (NODE, "/0/1"), (NODE, "/0/3")];
     check(&[paragraph(&inlines)], source, &losses).expect("the tree is written");
 }
