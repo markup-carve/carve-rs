@@ -3,8 +3,11 @@
 
 use super::super::hidden_losses::is_marked;
 use super::super::inline::is_line_comment;
-use super::super::node::{N, children, has, id, is_break, is_inline_parent, list, s, text};
+use super::super::node::{
+    N, children, has, id, is_break, is_inline_parent, list, s, text, written_inlines,
+};
 use super::super::state::Writer;
+use super::super::written_letters::OwnLetters;
 use super::Check;
 use super::compare::is_leaf_block;
 use super::match_chars::Cursor;
@@ -227,6 +230,8 @@ fn add_letters(before: &mut Before, value: Option<&str>) {
 struct Seen<'k> {
     node: V<'k>,
     before: Before,
+    /// How many letters of the source stand in front of it.
+    count: usize,
     /// The index of the node around it.
     above: Option<usize>,
 }
@@ -235,23 +240,26 @@ struct Seen<'k> {
 #[derive(Default)]
 struct Walk<'k> {
     before: Before,
+    count: usize,
     seen: Vec<Seen<'k>>,
 }
 
 impl<'k> Walk<'k> {
     fn add(&mut self, w: &Writer<'_>, node: V<'k>, above: Option<usize>) {
+        let own = OwnLetters::of(node);
         if kind(node) == NodeKind::Text {
+            self.count += own.before;
             return add_letters(&mut self.before, Some(text(node)));
         }
         let index = self.seen.len();
         self.seen.push(Seen {
             node,
             before: self.before,
+            count: self.count,
             above,
         });
-        // A lost copy is written as its fallback.
-        if is_copied(node)
-            && w.is_lost(node)
+        // A lost extension is written as its fallback.
+        if (w.is_lost(node) || w.sources.gives_fallback(node))
             && let Some(fallback) = list(node, "fallback")
         {
             for node in fallback {
@@ -259,21 +267,22 @@ impl<'k> Walk<'k> {
             }
             return;
         }
+        self.count += own.before;
         let (_, [name, ..]) = key_of(node);
         add_letters(&mut self.before, name);
         let copied = node.get("source").and_then(|source| s(source, "body"));
         let copied = copied.or_else(|| s(node, "raw"));
-        if copied.is_some() || !is_inline_parent(node) {
-            add_letters(&mut self.before, copied.or_else(|| s(node, "target")));
-            add_letters(&mut self.before, s(node, "value"));
-        } else {
-            for child in children(node) {
+        add_letters(&mut self.before, copied.or_else(|| s(node, "target")));
+        add_letters(&mut self.before, s(node, "value"));
+        if copied.is_none() {
+            for child in written_inlines(node) {
                 self.add(w, child, Some(index));
             }
         }
         for field in ["href", "src"] {
             add_letters(&mut self.before, s(node, field));
         }
+        self.count += own.behind;
     }
 }
 
@@ -330,27 +339,35 @@ fn join_texts(nodes: Arr<'_>, joined: &mut String) {
     }
 }
 
-/// Whether each node of `tree` stands in `read` too. Of equal nodes, the ones behind the same letters go together. A node
-/// that a text can hold too needs the same letters: the one in `read` can be from that text. The `lost` nodes hold none.
+/// Whether each node of `tree` stands in `read` too. The `lost` nodes hold none. Equal nodes behind equally many letters
+/// are one, but where the parse gives other letters than the tree, only the last letters in front of them count. Then a
+/// node that no text can hold, as `spelled` tells, may also stand elsewhere.
 fn held_in(
     tree: &[Seen<'_>],
     read: &[Seen<'_>],
     lost: &[bool],
-    spelled: &Spelled<'_>,
+    spelled: Option<&Spelled<'_>>,
 ) -> Vec<bool> {
-    let mut placed: HashMap<(Key<'_>, Before), usize> = HashMap::new();
+    let place = |seen: &Seen<'_>| match spelled {
+        Some(_) => (0, seen.before),
+        None => (seen.count, Before::default()),
+    };
+    let mut placed: HashMap<(Key<'_>, (usize, Before)), usize> = HashMap::new();
     let mut left: HashMap<Key<'_>, usize> = HashMap::new();
-    for Seen { node, before, .. } in read {
-        let key = key_of(*node);
-        *placed.entry((key, *before)).or_default() += 1;
+    for seen in read {
+        let key = key_of(seen.node);
+        *placed.entry((key, place(seen))).or_default() += 1;
         *left.entry(key).or_default() += 1;
     }
     let mut held: Vec<bool> = Vec::with_capacity(tree.len());
-    for (Seen { node, before, .. }, is_lost) in tree.iter().zip(lost) {
-        let key = key_of(*node);
-        let is_placed = !is_lost && take(placed.get_mut(&(key, *before)));
+    for (seen, is_lost) in tree.iter().zip(lost) {
+        let key = key_of(seen.node);
+        let is_placed = !is_lost && take(placed.get_mut(&(key, place(seen))));
         held.push(is_placed && take(left.get_mut(&key)));
     }
+    let Some(spelled) = spelled else {
+        return held;
+    };
     for ((Seen { node, .. }, is_lost), held) in tree.iter().zip(lost).zip(&mut held) {
         *held = *held || !is_lost && !spelled.can_hold(*node) && take(left.get_mut(&key_of(*node)));
     }
@@ -415,18 +432,20 @@ pub(super) fn lose_behind<'t>(
     let mut in_front = Paragraphs::default();
     in_front.add_nodes(nodes.slice(0, at).unwrap_or_else(Arr::empty));
     for (index, block) in as_.iter().take(paragraphs.further + 1).enumerate() {
-        if is_inline_parent(block) {
-            children(block)
-                .iter()
-                .for_each(|node| read.add(w, node, None));
+        // A text can open a block that is none in the end.
+        for node in children(block) {
+            read.add(w, node, None);
         }
         if index == in_front.further {
             read.seen.clear();
         }
     }
     let mut joined = String::new();
-    join_texts(nodes, &mut joined);
-    lose_unheld(w, c, (&tree.seen, &read.seen), &Spelled::in_text(&joined));
+    let spelled = (tree.count != read.count).then(|| {
+        join_texts(nodes, &mut joined);
+        Spelled::in_text(&joined)
+    });
+    lose_unheld(w, c, (&tree.seen, &read.seen), spelled.as_ref());
     paragraphs.further
 }
 
@@ -435,7 +454,7 @@ fn lose_unheld<'t>(
     w: &Writer<'t>,
     c: &mut Check<'t>,
     (tree, read): (&[Seen<'t>], &[Seen<'_>]),
-    spelled: &Spelled<'_>,
+    spelled: Option<&Spelled<'_>>,
 ) {
     let held = held_in(tree, read, &lost_in(w, tree), spelled);
     let mut is_below_loss: Vec<bool> = Vec::with_capacity(tree.len());

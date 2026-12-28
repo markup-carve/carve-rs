@@ -26,6 +26,10 @@ fn citation(raw: &str) -> Value {
     json!({"type": "citation_group", "raw": raw, "children": [citation]})
 }
 
+fn mention() -> Value {
+    json!({"type": "mention", "kind": "user", "target": "bob"})
+}
+
 fn split() -> Value {
     text("a\n\nb")
 }
@@ -179,7 +183,7 @@ fn a_text_over_a_blank_line_is_reported_at_its_value() {
 /// The comparison ends at such a text, and what is lost behind it is still reported.
 #[test]
 fn a_node_behind_a_text_over_a_blank_line_is_reported_where_it_is_lost() {
-    let mention = json!({"type": "mention", "kind": "user", "target": "bob"});
+    let mention = mention();
     let comment = json!({"type": "comment", "form": "braced", "value": "c %} d"});
     let strong = |value| block("strong", &json!([text(value)]));
     for (behind, source, losses) in [
@@ -238,7 +242,6 @@ fn the_blocks_behind_a_split_text_keep_their_values() {
 /// Of two equal nodes, the one that reads as text is reported, also in a mark that reads back.
 #[test]
 fn the_glued_one_of_equal_nodes_behind_a_split_text_is_reported() {
-    let mention = || json!({"type": "mention", "kind": "user", "target": "bob"});
     let strong = |value| block("strong", &json!([text(value), mention()]));
     for (inlines, source, loss) in [
         (
@@ -271,7 +274,6 @@ fn the_glued_one_of_equal_nodes_behind_a_split_text_is_reported() {
 /// The last paragraph holds the end of the tree, but not each node behind the first split text.
 #[test]
 fn a_node_between_two_split_texts_or_behind_them_is_reported() {
-    let mention = || json!({"type": "mention", "kind": "user", "target": "bob"});
     let last = || text(" c\n\nd");
     for (inlines, source, losses) in [
         (
@@ -320,13 +322,13 @@ fn check_behind(behind: &[Value], source: &str, lost: &[&str]) {
 /// A text that spells the same node stands in front of other letters.
 #[test]
 fn a_node_that_a_text_spells_too_is_reported_where_it_is_lost() {
-    let mention = json!({"type": "mention", "kind": "user", "target": "bob"});
+    let mention = mention();
     let source = "a\n\nb @bob x@bob\n";
     check_behind(&[text(" @bob x"), mention], source, &["/0/2"]);
     let source = "a\n\nb :wiki[ab] x:wiki[ab]\n";
     let inlines = [text(" :wiki[ab] x"), core(&[text("ab")])];
     check_behind(&inlines, source, &["/0/2"]);
-    let mention = json!({"type": "mention", "kind": "user", "target": "bob"});
+    let mention = mention();
     let source = "a\n\nb see @bob or see@bob\n";
     check_behind(&[text(" see @bob or see"), mention], source, &["/0/2"]);
 }
@@ -334,7 +336,6 @@ fn a_node_that_a_text_spells_too_is_reported_where_it_is_lost() {
 /// The first reading of the text or the lost node has other letters than the tree.
 #[test]
 fn a_node_behind_a_text_or_a_loss_that_reads_differently_is_no_loss() {
-    let mention = || json!({"type": "mention", "kind": "user", "target": "bob"});
     for (value, source) in [
         (" [m]{.x} ", "a\n\nb \\[m]\\{.x} @bob\n"),
         (" ![a](i) ", "a\n\nb !\\[a](i) @bob\n"),
@@ -364,7 +365,6 @@ fn a_node_behind_a_lost_copy_of_its_name_is_no_loss() {
 /// The copy and the hard break start the first paragraph.
 #[test]
 fn a_node_in_the_last_paragraph_is_no_loss() {
-    let mention = || json!({"type": "mention", "kind": "user", "target": "bob"});
     let inlines = [sourced("hello"), text("\n\nb "), mention()];
     let source = ":wiki[hello]\n\nb @bob\n";
     check(&[paragraph(&inlines)], source, &[(FIELD, "/0/1/value")]).expect("the tree is written");
@@ -391,11 +391,73 @@ fn a_core_extension_beside_its_copy_takes_no_backslash() {
 /// The words of the texts beside a node are not one word.
 #[test]
 fn a_node_that_a_text_beside_another_node_spells_is_reported_where_it_is_lost() {
-    let mention = || json!({"type": "mention", "kind": "user", "target": "bob"});
     let strong = block("strong", &json!([text("x")]));
     let inlines = [text(" or @bob"), strong, text(" y"), mention()];
     check_behind(&inlines, "a\n\nb or @bob{*x*} y@bob\n", &["/0/4"]);
     let code = json!({"type": "code", "value": "q"});
     let inlines = [text(" @bob"), code, text("x y"), mention()];
     check_behind(&inlines, "a\n\nb @bob`q`x y@bob\n", &["/0/4"]);
+}
+
+/// A text in front of the copy or the node spells markup, whose letters count like those of a node.
+#[test]
+fn markup_in_a_text_in_front_moves_no_place() {
+    let copy = sourced("*abcde*");
+    let inlines = [text(" :other[z] "), copy, text(" :wiki[*abcde*] tail")];
+    let source = "a\n\nb \\:other[z] :wiki[*abcde*] \\:wiki[\\*abcde*] tail\n";
+    check_behind(&inlines, source, &[]);
+    let inlines = [text(" "), core(&[]), text(" :wiki[]")];
+    check_behind(&inlines, "a\n\nb :wiki[] \\:wiki[]\n", &[]);
+    let comment = |value| json!({"type": "comment", "form": "braced", "value": value});
+    for (inlines, source) in [
+        (
+            vec![text(" [m]{.x} bob "), mention()],
+            "a\n\nb \\[m]\\{.x} bob @bob\n",
+        ),
+        (
+            vec![text(" [m]{.x} "), comment("bob"), text(" "), mention()],
+            "a\n\nb \\[m]\\{.x} {% bob %} @bob\n",
+        ),
+    ] {
+        check_behind(&inlines, source, &[]);
+    }
+    let inlines = [text("a\n\n> b "), mention()];
+    check(&[paragraph(&inlines)], "a\n\n\\> b @bob\n", &[LOST]).expect("the tree is written");
+}
+
+/// What stands beside the lost mention gives another one, which is none of the tree.
+#[test]
+fn a_mention_that_another_node_spells_does_not_stand_for_a_lost_one() {
+    let small_caps = block("small_caps", &json!([text("o")]));
+    let lost = json!({"type": "inline_extension", "name": "x.y", "version": "1", "children": [],
+        "fallback": [text("@bob")]});
+    for (behind, source, lost) in [
+        (
+            vec![text(" "), sourced("@bob"), text(" x"), mention()],
+            "a\n\nb :wiki[@bob] x@bob\n",
+            vec!["/0/4"],
+        ),
+        (
+            vec![text(" @b"), small_caps, text("b x"), mention()],
+            "a\n\nb @bob x@bob\n",
+            vec!["/0/2", "/0/4"],
+        ),
+        (
+            vec![text(" "), lost, text(" x"), mention()],
+            "a\n\nb @bob x@bob\n",
+            vec!["/0/2", "/0/4"],
+        ),
+        (
+            vec![text(" "), citation("@bob"), text(" x"), mention()],
+            "a\n\nb @bob x@bob\n",
+            vec!["/0/2", "/0/4"],
+        ),
+        (
+            vec![text(" abcdefgh"), mention(), text(" abcdefgh "), mention()],
+            "a\n\nb abcdefgh@bob abcdefgh @bob\n",
+            vec!["/0/2"],
+        ),
+    ] {
+        check_behind(&behind, source, &lost);
+    }
 }

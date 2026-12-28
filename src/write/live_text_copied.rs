@@ -19,6 +19,8 @@ pub(super) struct CopiedSource {
     pub(super) is_lost: bool,
     /// How many letters of the tree stand up to its end.
     pub(super) end: usize,
+    /// How many letters of the source stand in front of it.
+    pub(super) place: usize,
 }
 
 /// An inline extension that is written from its children.
@@ -29,18 +31,27 @@ pub(super) struct Core {
     pub(super) above: Option<usize>,
     /// Where it starts in the source.
     start: Option<usize>,
+    /// How many letters of the source stand in front of it, those that a text spells markup with too.
+    place: usize,
     /// Its letters among those of the tree.
     pub(super) letters: std::ops::Range<usize>,
 }
 
 impl Core {
-    pub(super) fn of(node: V<'_>, above: Option<usize>, count: usize) -> Option<Self> {
+    /// `node` if it is one. `count` letters of the tree and `place` letters of the source stand in front of it.
+    pub(super) fn of(
+        node: V<'_>,
+        above: Option<usize>,
+        count: usize,
+        place: usize,
+    ) -> Option<Self> {
         let is_core = ty(node) == "inline_extension" && node.get("source").is_none();
         let name = s(node, "name").filter(|_| is_core)?;
         Some(Self {
             name: name.to_string(),
             above,
             start: node.offsets().map(|(start, _)| start),
+            place,
             letters: count..count,
         })
     }
@@ -121,9 +132,9 @@ pub(super) struct Copied {
     /// How often the copied sources hold each group.
     counts: HashMap<String, usize>,
     sizes: HashSet<usize>,
-    /// How many letters of the tree stand up to the end of each source that is one group.
-    ends: HashMap<String, HashSet<usize>>,
-    /// How many letters of the tree stand up to the end of each core extension, by its name and what it holds.
+    /// How many letters stand in front of each source that is one group.
+    places: HashMap<String, HashSet<usize>>,
+    /// How many letters stand in front of each core extension, by its name and what it holds.
     core: HashMap<(String, u64), HashSet<usize>>,
     /// How many extensions the core ones and the copied sources give at least.
     core_count: usize,
@@ -142,8 +153,7 @@ impl Copied {
         let mut copied = Self::default();
         for (core, content) in tree.core.iter().zip(core_contents(tree)) {
             let key = (core.name.clone(), content);
-            let ends = copied.core.entry(key).or_default();
-            ends.insert(core.letters.end);
+            copied.core.entry(key).or_default().insert(core.place);
         }
         let sources: Vec<_> = sources.iter().filter(|source| source.is_inline).collect();
         let standing = sources.iter().filter(|source| !source.is_lost);
@@ -159,10 +169,10 @@ impl Copied {
             for found in copied.found_in(&source.text) {
                 if (found.start, found.end) == (0, source.text.len()) {
                     copied
-                        .ends
+                        .places
                         .entry(found.key.clone())
                         .or_default()
-                        .insert(source.end);
+                        .insert(source.place);
                 }
                 *copied.counts.entry(found.key).or_default() += 1;
             }
@@ -261,8 +271,8 @@ impl Copied {
         let cores = read.core.iter().zip(core_contents(read));
         let held: HashSet<usize> = cores
             .filter(|(core, content)| {
-                let ends = self.core.get(&(core.name.clone(), *content));
-                ends.is_some_and(|ends| ends.contains(&core.letters.end))
+                let places = self.core.get(&(core.name.clone(), *content));
+                places.is_some_and(|places| places.contains(&core.place))
             })
             .filter_map(|(core, _)| core.start)
             .collect();
@@ -307,11 +317,11 @@ impl Copied {
             return found;
         }
         // Those of the tree stand behind as many letters there.
-        let copies = self.ends.get(key).into_iter().flatten();
-        let ends: HashSet<usize> = copies.chain(&core).copied().collect();
+        let copies = self.places.get(key).into_iter().flatten();
+        let places: HashSet<usize> = copies.chain(&core).copied().collect();
         found.retain(|(start, _)| {
-            let place = cores.0.get(start);
-            place.is_some_and(|(end, _)| ends.contains(end))
+            let core = cores.0.get(start);
+            core.is_some_and(|(place, _)| places.contains(place))
         });
         if found.len() != given + core.len() {
             found.clear();
@@ -325,14 +335,13 @@ fn name_of(key: &str) -> Option<&str> {
     key.strip_prefix(':')?.split('[').next()
 }
 
-/// For the start of each core extension of a source, how many letters stand up to its end, and what it holds.
+/// For the start of each core extension of a source, how many letters stand in front of it, and what it holds.
 struct ReadCores(HashMap<usize, (usize, u64)>);
 
 impl ReadCores {
     fn of(read: &Constructs) -> Self {
         let cores = read.core.iter().zip(core_contents(read));
-        let cores =
-            cores.filter_map(|(core, content)| Some((core.start?, (core.letters.end, content))));
+        let cores = cores.filter_map(|(core, content)| Some((core.start?, (core.place, content))));
         Self(cores.collect())
     }
 }

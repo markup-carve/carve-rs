@@ -4,6 +4,7 @@
 use super::extension::source_spelling;
 use super::node::{attrs, classes, for_each_slot, key_values, pointer, s, text, ty};
 use super::pairs::source_form;
+use super::written_letters::{LetterCount, OwnLetters};
 use crate::api::Entry;
 use crate::ast::ExtensionForm;
 use crate::chars::fold_label;
@@ -273,6 +274,7 @@ struct Place<'t> {
     slot_start: Option<usize>,
     /// The index of the nearest core extension above.
     core: Option<usize>,
+    is_in_citation: bool,
 }
 
 impl<'t> Place<'t> {
@@ -288,6 +290,7 @@ impl<'t> Place<'t> {
             is_reported: false,
             slot_start: None,
             core: None,
+            is_in_citation: false,
         }
     }
 
@@ -295,6 +298,15 @@ impl<'t> Place<'t> {
     fn reads_body(&self, is_source: bool, only: Option<&str>) -> (bool, Reads) {
         let is_body = is_source && ty(self.node) == "inline_extension" && only.is_none();
         (is_body, if is_body { Reads::Body } else { self.reads })
+    }
+
+    /// The letters that the source holds for the node. It holds none where the writer spells `only` one slot, and those of
+    /// a citation stand in the source of its group.
+    fn own_letters(&self, only: Option<&str>) -> OwnLetters {
+        if self.is_in_citation || only.is_some() {
+            return OwnLetters::default();
+        }
+        OwnLetters::of(self.node)
     }
 }
 
@@ -305,7 +317,7 @@ impl Constructs {
         let mut above: Vec<Option<usize>> = Vec::new();
         let (mut letters, mut starts) = (Letters::default(), Vec::new());
         let mut runs: Vec<String> = Vec::new();
-        let mut taken_lines = TakenLines::default();
+        let (mut taken_lines, mut written) = (TakenLines::default(), LetterCount::default());
         let mut pending = vec![Place::root(root)];
         while let Some(place) = pending.pop() {
             let node = place.node;
@@ -320,6 +332,7 @@ impl Constructs {
             let range = node.offsets().or(place.range);
             let mut spot = Spot::new(node, place.above, range, place.slot_start);
             let only = losses.only_slot(node);
+            let written_place = written.enter(index, place.above, place.own_letters(only));
             let is_source = !place.is_copied && constructs.add_source(node, place.above, losses);
             let is_copied = place.is_copied || is_source;
             let (is_body, reads) = place.reads_body(is_source, only);
@@ -331,12 +344,14 @@ impl Constructs {
             let own = (from..constructs.found.len(), constructs.found.as_slice());
             let taken = taken_lines.read(&place, losses);
             letters.enter(node, (index, place.slot), (reads, &runs), own, taken);
-            constructs.end_source(is_source, letters.order.len());
+            constructs.end_source(is_source, letters.order.len(), written_place);
             let first = pending.len();
             let is_reported = place.is_reported || losses.has(node);
             let is_inline = place.host != Host::Block;
             let host = place.host.below(ty(node));
-            let core = constructs.add_core(node, place.core, letters.order.len());
+            let core = Core::of(node, place.core, letters.order.len(), written_place);
+            let core = constructs.add_core(core, place.core);
+            let is_in_citation = place.is_in_citation || ty(node) == "citation_group";
             for_each_slot(node, is_inline, &mut |nodes, name, _| {
                 if nodes.is_empty() || is_body || only.is_some_and(|only| only != name) {
                     return;
@@ -358,6 +373,7 @@ impl Constructs {
                     is_reported,
                     slot_start,
                     core,
+                    is_in_citation,
                 }));
             });
             if let Some(below) = pending.get_mut(first..).filter(|below| !below.is_empty()) {
@@ -393,23 +409,24 @@ impl Constructs {
                 is_inline,
                 is_lost,
                 end: 0,
+                place: 0,
             }),
         }
         self.last_source = is_inline.then_some(above);
         true
     }
 
-    /// Notes that `count` letters stand up to the end of the last source, if the node there `is_source`.
-    fn end_source(&mut self, is_source: bool, count: usize) {
+    /// Notes that `count` letters stand up to the end of the last source, if the node there `is_source`, and its `place`.
+    fn end_source(&mut self, is_source: bool, count: usize, place: usize) {
         if let Some(source) = self.sources.last_mut().filter(|_| is_source) {
             source.end = count;
+            source.place = place;
         }
     }
 
-    /// Adds `node` if it is a core extension, and gives the index of the nearest one for the nodes below it. `count`
-    /// letters stand in front of what it holds.
-    fn add_core(&mut self, node: V<'_>, above: Option<usize>, count: usize) -> Option<usize> {
-        let Some(core) = Core::of(node, above, count) else {
+    /// Adds `core`, if the node is one, and gives the index of the nearest one for the nodes below it.
+    fn add_core(&mut self, core: Option<Core>, above: Option<usize>) -> Option<usize> {
+        let Some(core) = core else {
             return above;
         };
         self.core.push(core);
