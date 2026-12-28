@@ -434,23 +434,19 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         true
     }
 
-    /// Whether a backslash stands at `i` that escapes a punctuation character.
-    fn escapes_at(&self, i: usize) -> bool {
-        self.at(i) == Some(b'\\') && self.at(i + 1).is_some_and(|b| b.is_ascii_punctuation())
-    }
-
     /// The escapes from `i` on that touch are one text (C2-A-040): a long run costs one token.
     fn escapes(&mut self, i: usize) {
-        let mut end = i + 2;
-        while end < self.end && self.escapes_at(end) {
-            end += 2;
-        }
-        let val = if end == i + 2 {
+        let rest = self.b.get(i..self.end).unwrap_or_default();
+        let escaped = rest.chunks_exact(2).map_while(|pair| match pair {
+            [b'\\', mark] if mark.is_ascii_punctuation() => Some(char::from(*mark)),
+            _ => None,
+        });
+        let count = escaped.clone().count();
+        let end = i + 2 * count;
+        let val = if count == 1 {
             self.c.slice(i + 1, end)
         } else {
-            let run = self.b.get(i..end).unwrap_or_default().iter().skip(1).step_by(2);
-            let text: String = run.map(|&b| char::from(b)).collect();
-            self.c.arena().str(&text)
+            self.c.arena().str(&escaped.collect::<String>())
         };
         self.push(i, end, K::Text { val: Some(val), plain: false });
     }
