@@ -1,7 +1,7 @@
 //! C2-W-124: the losses of the rows that a source does not hold. Where it joins cells of a row, those behind the joined
 //! ones stand at another place, so the pipes in a joined cell tell the place of each cell.
 
-use super::cell_forms::{NodeLoss, list_of, same_cell};
+use super::cell_forms::{Item, NodeLoss, list_of, same_cell};
 use super::form_tables::{
     FormRow, FormTable, NewRow, cells_of, is_mark, loses_field, missing_content,
 };
@@ -42,6 +42,20 @@ fn pipes_in(value: V<'_>) -> usize {
     count
 }
 
+/// What stands between the pipes of the row `own`, written with the slots `slots`: its cells, or `None` for a mark.
+fn written_cells<'t>(own: &FormRow<'t>, slots: Option<&[Slot<'_>]>) -> Vec<Option<V<'t>>> {
+    let cells = list_of(own.row, "children");
+    let Some(slots) = slots else {
+        let cells = cells.iter();
+        return cells.map(|cell| (!is_mark(cell)).then_some(cell)).collect();
+    };
+    let slots = slots.iter().map(|slot| match slot {
+        Slot::Cell(at) if mark_of(own.row, slot).is_none() => cells.get(*at),
+        _ => None,
+    });
+    slots.collect()
+}
+
 /// The places of the cells of the row `own`, written with the slots `slots`, in its source `read`. `None` where the source
 /// joins no cells, or where the pipes do not add up, as beside a cell that lost a pipe of its own.
 fn places_of(
@@ -49,20 +63,7 @@ fn places_of(
     slots: Option<&[Slot<'_>]>,
     read: &FormRow<'_>,
 ) -> Option<Vec<Place>> {
-    let cells = list_of(own.row, "children");
-    let own: Vec<_> = match slots {
-        Some(slots) => slots
-            .iter()
-            .map(|slot| match slot {
-                Slot::Cell(at) if mark_of(own.row, slot).is_none() => cells.get(*at),
-                _ => None,
-            })
-            .collect(),
-        None => cells
-            .iter()
-            .map(|cell| (!is_mark(cell)).then_some(cell))
-            .collect(),
-    };
+    let own = written_cells(own, slots);
     let read = list_of(read.row, "children");
     // A mark that joins nothing reads as a text, which is a cell more.
     let has_more =
@@ -204,18 +205,7 @@ impl<'t> TableRepair<'t> {
         for loss in &self.forms.losses {
             known.entry(id(loss.node)).or_default().push(*loss);
         }
-        for at in places.keys().map(|(at, _)| *at).collect::<BTreeSet<_>>() {
-            if let Some((table, now)) = self.wanted.get(at).zip(now.get(at)) {
-                let (node, field) = (table.table, "columns");
-                let is_kept = list_of(node, field).len() == list_of(now.table, field).len();
-                if !is_kept && !self.named.loses(node, field) {
-                    self.lose(NodeLoss {
-                        node,
-                        field: Some(field),
-                    });
-                }
-            }
-        }
+        self.report_columns(now, places);
         for (&(at, index), wanted) in failed {
             let mut above = AddrMap::default();
             let nodes = placed_nodes(wanted.row, &self.named.whole, &mut above);
@@ -236,31 +226,60 @@ impl<'t> TableRepair<'t> {
             for (at, cell) in cells_of(wanted.row).enumerate() {
                 let place = places.map_or(Some(Place::Alone(at)), |places| places.get(at).copied());
                 let items = wanted.cells.get(at).map_or(&[][..], Vec::as_slice);
-                let read = match place {
-                    Some(Place::Alone(to) | Place::Joined(to)) => back.cells.get(to),
-                    Some(Place::Grown) => None,
-                    Some(Place::Taken) | None => continue,
-                };
-                let read = read.map_or(&[][..], Vec::as_slice);
-                if same_cell(items, read) {
-                    continue;
+                if let Some(place) = place {
+                    self.report_cell(cell, items, (place, back), &above);
                 }
-                let mut missing = missing_content(&mut self.read_forms, items, read, &self.named);
-                let mut nodes = items.iter().flat_map(|item| &item.from);
-                // The reports of the cells that a joined one takes in stand for what it holds beside its content.
-                if missing.is_empty()
-                    && !matches!(place, Some(Place::Joined(_)))
-                    && !nodes.any(|node| loses_field(*node, &self.named))
-                {
-                    // A cell that takes in more than its content does not read back itself.
-                    let node = cell.lookup("/children/0").unwrap_or(cell);
-                    missing.push(NodeLoss { node, field: None });
-                }
-                for loss in missing {
-                    if !self.named.holds(loss.node, &above) {
-                        self.lose(loss);
-                    }
-                }
+            }
+        }
+    }
+
+    /// Adds what the content `items` of `cell` loses at its place in the row `back` of the source. `above` leads to the nodes
+    /// around it.
+    fn report_cell(
+        &mut self,
+        cell: V<'t>,
+        items: &[Item<'t>],
+        (place, back): (Place, &FormRow<'t>),
+        above: &AddrMap<usize, usize>,
+    ) {
+        let read = match place {
+            Place::Alone(to) | Place::Joined(to) => back.cells.get(to),
+            Place::Grown => None,
+            Place::Taken => return,
+        };
+        let read = read.map_or(&[][..], Vec::as_slice);
+        if same_cell(items, read) {
+            return;
+        }
+        let mut missing = missing_content(&mut self.read_forms, items, read, &self.named);
+        let mut nodes = items.iter().flat_map(|item| &item.from);
+        // The reports of the cells that a joined one takes in stand for what it holds beside its content.
+        if missing.is_empty()
+            && !matches!(place, Place::Joined(_))
+            && !nodes.any(|node| loses_field(*node, &self.named))
+        {
+            // A cell that takes in more than its content does not read back itself.
+            let node = cell.lookup("/children/0").unwrap_or(cell);
+            missing.push(NodeLoss { node, field: None });
+        }
+        for loss in missing {
+            if !self.named.holds(loss.node, above) {
+                self.lose(loss);
+            }
+        }
+    }
+
+    /// Adds the lost columns of the tables with joined rows, where no other row has as many cells.
+    fn report_columns(&mut self, now: &[FormTable<'t>], places: &Rows<Vec<Place>>) {
+        for at in places.keys().map(|(at, _)| *at).collect::<BTreeSet<_>>() {
+            let Some((table, now)) = self.wanted.get(at).zip(now.get(at)) else {
+                continue;
+            };
+            let (node, field) = (table.table, "columns");
+            let is_kept = list_of(node, field).len() == list_of(now.table, field).len();
+            if !is_kept && !self.named.loses(node, field) {
+                let field = Some(field);
+                self.lose(NodeLoss { node, field });
             }
         }
     }
