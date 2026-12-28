@@ -4,7 +4,7 @@
 use super::super::hidden_losses::is_marked;
 use super::super::inline::is_line_comment;
 use super::super::node::{
-    N, children, has, id, is_break, is_inline_parent, list, s, text, written_inlines,
+    N, children, has, id, is_break, is_inline_parent, list, name_field, s, text, written_inlines,
 };
 use super::super::state::Writer;
 use super::super::written_letters::OwnLetters;
@@ -32,6 +32,12 @@ pub(super) fn blank_line_left(t: N<'_>, es: &[N<'_>], at: &Cursor, owner: N<'_>)
         && lines.next().is_some_and(is_blank_line)
         && !is_line_start
         && is_leaf_block(owner)
+}
+
+/// Whether the text `t` behind a line break makes a blank line with it, which ends the block.
+pub(super) fn ends_block_behind(before: Option<N<'_>>, t: N<'_>) -> bool {
+    let first = text(t).split_once('\n');
+    is_break(before) && first.is_some_and(|(line, _)| is_blank_line(line))
 }
 
 /// Whether `e` was reported lost, or its inlines hold a lost soft break whose blank line split it (C2-W-124).
@@ -499,17 +505,44 @@ fn lose_unheld<'t>(
     spelled: Option<&Spelled<'_>>,
 ) {
     let held = held_in(tree, read, &lost_in(w, tree), spelled);
+    let names = longer_names(read, spelled.is_none());
     let mut is_below_loss: Vec<bool> = Vec::with_capacity(tree.len());
-    for (Seen { node, above, .. }, is_held) in tree.iter().zip(held) {
+    for (seen, is_held) in tree.iter().zip(held) {
+        let Seen { node, above, .. } = seen;
         let is_below = above.is_some_and(|above| is_below_loss.get(above) == Some(&true));
         let is_lost = !is_below && may_be_lost(w, *node) && (!is_held || is_split(*node));
         if is_lost {
             let is_comment = kind(*node) == NodeKind::Comment;
-            let field = is_comment.then(|| "value".to_string());
+            let place = seen.placed(spelled.is_none()).1;
+            let longer = names.get(&(kind(*node), place)).copied();
+            let field = if is_comment {
+                Some("value")
+            } else {
+                name_field(*node).filter(|field| is_lengthened(s(*node, field), longer))
+            };
+            let field = field.map(str::to_string);
             c.losses.push((*node, field));
         }
         is_below_loss.push(is_below || is_lost || w.is_lost(*node));
     }
+}
+
+/// The mentions and tags of a parse by their places.
+fn longer_names<'k>(
+    read: &[Seen<'k>],
+    exact: bool,
+) -> HashMap<(NodeKind, (usize, Before)), &'k str> {
+    let names = read.iter().filter_map(|seen| {
+        let name = s(seen.node, name_field(seen.node)?)?;
+        Some(((kind(seen.node), seen.placed(exact).1), name))
+    });
+    names.collect()
+}
+
+/// Whether the text behind a node has made its `name` the `longer` one.
+fn is_lengthened(name: Option<&str>, longer: Option<&str>) -> bool {
+    let rest = name.and_then(|name| longer?.strip_prefix(name));
+    rest.is_some_and(|rest| !rest.is_empty())
 }
 
 fn is_split(node: N<'_>) -> bool {

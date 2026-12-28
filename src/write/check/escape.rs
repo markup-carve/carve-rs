@@ -6,6 +6,7 @@ use super::super::inline::{IN_CELL, first_from, invisible_text, is_line_comment,
 use super::super::node::{N, children, has, id, is_break, s, text};
 use super::super::state::{Attempt, Writer};
 use super::placed_lines::holds_blank_line;
+use super::split_text::ends_block_behind;
 use super::{
     Check, RepairProcedure, change_form, escape_across_closer, escape_closer,
     escape_content_construct, escape_content_line, escape_content_opener, escape_key_caret,
@@ -107,12 +108,13 @@ pub(super) fn escape_line_start<'t>(
         }
         at += 1;
     }
+    let before_first = from.checked_sub(1).and_then(|at| nodes.get(at)).copied();
     match first {
         Some(f) if has_other_form(w, c, f) => change_form(c, f),
         Some(f)
             if kind(f) == NodeKind::Text
-                && !invisible_text(f)
-                && in_cell_comment(c, nodes, from) =>
+                && (ends_block_behind(before_first, f)
+                    || !invisible_text(f) && in_cell_comment(c, nodes, from)) =>
         {
             lose_value(c, f, 0);
         }

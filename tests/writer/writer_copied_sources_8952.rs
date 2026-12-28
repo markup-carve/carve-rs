@@ -201,7 +201,7 @@ fn a_node_behind_a_text_over_a_blank_line_is_reported_where_it_is_lost() {
         (
             vec![text(" "), strong("m"), text(" "), strong("m\n\nn")],
             "a\n\nb *m* *m\n\nn*\n",
-            vec![LOST, (NODE, "/0/4")],
+            vec![LOST, (NODE, "/0/4"), (FIELD, "/0/4/0/value")],
         ),
         (
             vec![text(" "), core(&[text("m")]), core(&[split()])],
