@@ -333,26 +333,33 @@ impl<'t> Changes<'t, '_> {
     /// Reports the marks `lost` of one cell of `row`, once for those that its count gives. The report of a whole cell or
     /// mark counts for its span, but not that of a cell whose blocks are written as text.
     fn report(&mut self, row: &SpanRow<'t>, lost: &[&ColumnMark]) {
+        let Some(first) = lost.first() else {
+            return;
+        };
         let cells = list_of(row.row, "children");
-        let is_whole = |cell: V<'_>| {
+        let is_whole = cells.get(first.cell).is_some_and(|cell| {
             let block = list_of(cell, "children").single();
             block.is_some_and(|block| kind(block) == NodeKind::CellParagraph)
-        };
-        for (at, mark) in lost.iter().enumerate() {
-            let (place, field) = mark.own.map_or((mark.cell, COLSPAN), |own| (own, "span"));
+        });
+        let cell = format!("{}/children/{}", row.path, first.cell);
+        let is_cell_known = is_whole && self.known.contains(cell.as_str());
+        let mut is_count_lost = false;
+        for mark in lost {
             if mark.own.is_none() {
-                if lost.iter().take(at).any(|mark| mark.own.is_none()) {
+                if is_count_lost {
                     continue;
                 }
+                is_count_lost = true;
                 // The first write reports a mark that it adds at a `span` that the cell does not have.
                 self.drop_report(row, mark.cell, "span");
             }
+            if is_cell_known {
+                continue;
+            }
+            let (place, field) = mark.own.map_or((mark.cell, COLSPAN), |own| (own, "span"));
             let path = format!("{}/children/{place}", row.path);
-            let cell = format!("{}/children/{}", row.path, mark.cell);
             let is_known = self.known.contains(format!("{path}/{field}").as_str())
-                || (mark.own.is_some() && self.known.contains(path.as_str()))
-                || (cells.get(mark.cell).is_some_and(is_whole)
-                    && self.known.contains(cell.as_str()));
+                || (mark.own.is_some() && self.known.contains(path.as_str()));
             if let Some(node) = cells.get(place).filter(|_| !is_known) {
                 let field = Some(field);
                 self.lost.push((NodeLoss { node, field }, path));
@@ -379,7 +386,7 @@ pub(in crate::write) fn with_column_spans(
     };
     let scope = settings.scope.clone().unwrap_or_default();
     let readback = CodeReadback::new(scope, settings.extensions.clone());
-    readback.inspect(&source, |read| {
+    readback.inspect_typed(&source, |read| {
         let tables = tables_of(read).into_iter();
         let read: Vec<_> = tables.flat_map(|(table, _)| rows_in(table)).collect();
         // A loss can split a table or join two; then no row of the source is known to be one of the tree.
