@@ -55,7 +55,10 @@ fn written(
         .map(|cells| format!("| {} |\n", cells.join(" | ")));
     let losses: Vec<_> = losses
         .iter()
-        .map(|(code, at)| (*code, format!("/0/0{at}")))
+        .map(|(code, at)| {
+            let above = if *at == "/columns" { "/0" } else { "/0/0" };
+            (*code, format!("{above}{at}"))
+        })
         .collect();
     let losses: Vec<_> = losses.iter().map(|(code, at)| (*code, &**at)).collect();
     check(
@@ -112,13 +115,9 @@ fn a_row_span_below_a_wider_cell_adds_no_mark_to_a_repaired_row() -> Result<(), 
             &[FULL, FULL],
             &[FIRST, "<"],
             &[FULL, FULL],
-            &[LOST, r"\`c\` \^[n]", TAKEN],
+            &[LOST, FULL, FULL],
         ],
-        &[
-            (FIELD, "/0/1/span"),
-            (NODE, "/3/0/0"),
-            (FIELD, "/3/2/0/0/value"),
-        ],
+        &[(FIELD, "/columns"), (FIELD, "/0/1/rowspan"), (NODE, "/3/1")],
     )
 }
 
@@ -144,8 +143,8 @@ fn a_mark_that_joins_nothing_keeps_the_other_rows() -> Result<(), Error> {
         &[
             (FIELD, "/2/1/span"),
             (NODE, "/3/0/0"),
+            (NODE, "/3/1"),
             (FIELD, "/3/1/0/0/value"),
-            (NODE, "/3/2"),
         ],
     )
 }
@@ -164,11 +163,11 @@ fn a_mark_stands_below_its_own_cell() -> Result<(), Error> {
         4,
         &[&first, &second, &[x, u, y]],
         &[&["q"; 4], &["x", "<", "u", "y"], &["x", "u", "y", "^"]],
-        &[(FIELD, "/0/1/span")],
+        &[(FIELD, "/0/1/rowspan")],
     )
 }
 
-/// The first row takes in the cell with the span, so the next one has no mark, and the count is reported.
+/// The first row takes in the cell with the span, so the next one has no mark, and the report of the cell names both.
 #[test]
 fn a_mark_of_a_cell_that_a_loss_takes_in_is_reported() -> Result<(), Error> {
     let short = || cell(&text("q"));
@@ -180,10 +179,10 @@ fn a_mark_of_a_cell_that_a_loss_takes_in_is_reported() -> Result<(), Error> {
         ],
         &[&[LOST, r"\`c` ^[n]", "q"], &[FULL, FULL]],
         &[
+            (FIELD, "/columns"),
             (NODE, "/0/0/0"),
-            (FIELD, "/0/1/rowspan"),
+            (NODE, "/0/1"),
             (FIELD, "/0/1/0/0/value"),
-            (NODE, "/0/2"),
         ],
     )?;
     let twice = [lost(), note(), lost(), over(note(), "rowspan", 2)];
@@ -216,15 +215,13 @@ fn a_mark_joins_no_cell_of_another_group() -> Result<(), Error> {
         &format!("{{body-rows=1,3}}\n{}", rows.concat()),
         &[
             (FIELD, "/0/1/0/0/span"),
-            (FIELD, "/0/1/0/1/0/0/value"),
             (NODE, "/0/1/2/0/0"),
             (NODE, "/0/1/2/1"),
         ],
     )
 }
 
-/// Row 1 has no place for the mark of a cell that row 0 moves, so the marks of the row below it, which keeps its cells,
-/// move too.
+/// Each row below a cell that row 0 moves has its mark, and the count that is one row too high is reported.
 #[test]
 fn the_marks_below_a_moved_mark_move_with_it() -> Result<(), Error> {
     let short = |value: &str| cell(&text(value));
@@ -233,13 +230,8 @@ fn the_marks_below_a_moved_mark_move_with_it() -> Result<(), Error> {
     written(
         3,
         &[&first, &second, &[short("a")]],
-        &[&[LOST, r"\`c` ^[n]", "r"], &[FULL, FULL], &["a", "^"]],
-        &[
-            (NODE, "/0/0/0"),
-            (FIELD, "/0/1/0/0/value"),
-            (NODE, "/0/2"),
-            (FIELD, "/0/2/span"),
-        ],
+        &[&[LOST, FULL, "r"], &[FULL, FULL, "^"], &["a", "^", "^"]],
+        &[(NODE, "/0/1"), (FIELD, "/0/2/rowspan")],
     )
 }
 
@@ -251,13 +243,8 @@ fn a_mark_joins_no_first_row_that_reads_as_a_head() -> Result<(), Error> {
     let rows: &[&[Value]] = &[&[first, note()], &[note()], &[note(), note()]];
     check(
         &[table(2, &[rows])],
-        &format!("|= {LOST} | {TAKEN} |\n| {FULL} |\n| {FULL} | {FULL} |\n"),
-        &[
-            (NODE, "/0/0"),
-            (FIELD, "/0/0/0/0/rowspan"),
-            (NODE, "/0/0/0/0/0"),
-            (FIELD, "/0/0/0/1/0/0/value"),
-        ],
+        &format!("|= {LOST} | {FULL} |\n| {FULL} |\n| {FULL} | {FULL} |\n"),
+        &[(FIELD, "/0/0/0/0/rowspan"), (NODE, "/0/0/0/1")],
     )
 }
 
@@ -295,7 +282,7 @@ fn a_row_span_that_the_repair_gives_back_has_no_report() -> Result<(), Error> {
             &[FULL, "^", FULL],
             &[LOST, r"\`c` ^[n]", "b"],
         ],
-        &[(NODE, "/2/0/0"), (FIELD, "/2/1/0/0/value"), (NODE, "/2/2")],
+        &[(NODE, "/2/0/0"), (NODE, "/2/1"), (FIELD, "/2/1/0/0/value")],
     )
 }
 
@@ -314,8 +301,8 @@ fn equal_cells_keep_their_own_marks() -> Result<(), Error> {
         &[
             (FIELD, "/0/0/span"),
             (NODE, "/1/0/0"),
+            (NODE, "/1/1"),
             (FIELD, "/1/1/0/0/value"),
-            (NODE, "/1/3"),
         ],
     )?;
     // The marks of the last cell stand below no cell, since the row has one cell less.
@@ -351,14 +338,14 @@ fn a_mark_of_another_cell_holds_no_row_span() -> Result<(), Error> {
             (NODE, "/0/0/0"),
             (FIELD, "/0/1/0/0/value"),
             (NODE, "/0/2"),
-            (FIELD, "/0/3/0/0/value"),
             (FIELD, "/1/1/span"),
             (FIELD, "/1/3/span"),
         ],
     )
 }
 
-/// The link takes in the cell behind it, whose mark then gives the next cell its count. That cell loses only its text.
+/// The link takes in the cell behind it, whose mark then gives the next cell its count. The mark behind it gives the last cell
+/// a count that it does not have.
 #[test]
 fn a_count_that_reads_back_beside_a_joined_cell_has_no_report() -> Result<(), Error> {
     let short = |value: &str| cell(&text(value));
@@ -369,17 +356,8 @@ fn a_count_that_reads_back_beside_a_joined_cell_has_no_report() -> Result<(), Er
             &[lost(), over(short("^[n] ` k")), over(note()), short("b")],
             &[short("v"), short("w")],
         ],
-        &[
-            &[LOST, r"\^[n\] ` k", r"\`c` ^[n]", "b"],
-            &["v", "^", "^", "w"],
-        ],
-        &[
-            (NODE, "/0/0/0"),
-            (FIELD, "/0/1/rowspan"),
-            (FIELD, "/0/1/0/0/value"),
-            (FIELD, "/0/2/0/0/value"),
-            (NODE, "/0/3"),
-        ],
+        &[&[LOST, r"^\[n] \` k", FULL, "b"], &["v", "^", "^", "w"]],
+        &[(NODE, "/0/1"), (FIELD, "/0/3/0/0/value")],
     )
 }
 
@@ -395,17 +373,12 @@ fn a_count_of_the_cell_that_takes_in_another_is_not_its_own() -> Result<(), Erro
             &[cell(&link), over(lost()), over(note()), short("b")],
             &[short("v"), short("w")],
         ],
-        &[
-            &["[x](a b)", LOST, r"\`c` ^[n]", "b"],
-            &["v", "^", "^", "w"],
-        ],
+        &[&["[x](a b)", LOST, FULL, "b"], &["v", "^", "^", "w"]],
         &[
             (NODE, "/0/0/0/0"),
             (FIELD, "/0/1/rowspan"),
-            (NODE, "/0/1/0"),
-            (FIELD, "/0/2/rowspan"),
-            (FIELD, "/0/2/0/0/value"),
-            (NODE, "/0/3"),
+            (NODE, "/0/2"),
+            (FIELD, "/0/3/0/0/value"),
         ],
     )
 }
