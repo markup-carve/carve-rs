@@ -274,6 +274,22 @@ impl CodeReadback {
         self.read(source, &pool).map(inspect)
     }
 
+    /// [`Self::inspect`] of the parsed tree itself, where no scope and no claim need it as JSON.
+    pub(crate) fn inspect_typed<R>(
+        &self,
+        source: &str,
+        inspect: impl FnOnce(V<'_>) -> R,
+    ) -> Option<R> {
+        if !self.scope.is_empty() || !self.extensions.is_empty() {
+            return self.inspect(source, inspect);
+        }
+        let arena = crate::Arena::for_input(source);
+        let options = crate::RenderOptions::default();
+        let read = crate::prepare_with(source, &options, &arena, None, &mut |_| {});
+        let (doc, _, _) = read.ok()?;
+        Some(inspect(V::Doc(arena.alloc(doc))))
+    }
+
     /// The tree of `source`, held by `pool`.
     pub(crate) fn read<'p>(&self, source: &str, pool: &'p Pool) -> Option<V<'p>> {
         let mut parsed = parse_in_scope(source, &self.scope)?;
