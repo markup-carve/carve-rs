@@ -7,9 +7,10 @@ use serde_json::{Map, Value};
 use super::kit::{self, array, carve_attr, carve_of, clean, fields, str_of, type_of, typed};
 use super::node::{ast_from_map, ast_to_map, pm_from_map, pm_to_map};
 use super::render_helpers::{
-    attrs1, bare_spans, block_atom, code_block, code_like, declared, declared_attrs, inline_atom,
-    list, put, task_checked, with_marks,
+    attrs1, block_atom, code_block, code_like, declared, declared_attrs, inline_atom, list, put,
+    task_checked, with_marks,
 };
+use super::table_columns::{LoadedRow, LoadedTable, SpanKind, pad_rows};
 use super::{
     Callback, Context, Error, Mapping, MappingEntry, Placement, ProseMirrorOptions, sealed,
 };
@@ -410,6 +411,7 @@ impl Renderer {
     }
 
     fn table(&mut self, node: &Node) -> Result<Node> {
+        let spans = SpanKind::of(node);
         let mut sections = Vec::new();
         let mut rows: Vec<Node> = Vec::new();
         for (index, section) in list(node.get("children")).iter().enumerate() {
@@ -418,46 +420,21 @@ impl Renderer {
                 entry.insert("$node".into(), clean(&Value::Object(section.clone())));
                 sections.push(entry);
             } else {
-                sections.push(self.table_section(section, index, &mut rows)?);
+                sections.push(self.table_section(section, index, spans, &mut rows)?);
             }
         }
         if rows.is_empty() || rows.iter().any(|r| kit::nodes(r.get("content")).is_empty()) {
             return Ok(block_atom(node));
         }
-        // ProseMirror tables are rectangular: short rows get marked padding cells, which the way back drops while empty.
-        let grid: Vec<Vec<(i64, i64)>> = rows
-            .iter()
-            .map(|row| {
-                kit::nodes(row.get("content"))
-                    .iter()
-                    .map(|cell| {
-                        let attrs = kit::attrs_of(cell);
-                        (
-                            kit::span_count(attrs.get("colspan")),
-                            kit::span_count(attrs.get("rowspan")),
-                        )
-                    })
-                    .collect()
-            })
-            .collect();
-        let widths = kit::grid_widths(&grid);
-        let width = widths.iter().copied().max().unwrap_or(0);
-        let mut pad = typed("tableCell");
-        let mut pad_carve = Map::new();
-        pad_carve.insert("$pad".into(), Value::Bool(true));
-        pad.insert("attrs".into(), attrs1("carve", Value::Object(pad_carve)));
-        pad.insert("content".into(), array(vec![typed("paragraph")]));
-        for (row, row_width) in rows.iter_mut().zip(widths) {
-            let mut content = kit::nodes(row.get("content"));
-            for _ in row_width..width {
-                content.push(pad.clone());
-            }
-            row.insert("content".into(), array(content));
-        }
+        pad_rows(&mut rows);
         let mut carve = fields(node, &["children"]);
         carve.insert("$sections".into(), array(sections));
-        if bare_spans(node) {
-            carve.insert("$bareSpans".into(), Value::Bool(true));
+        match spans {
+            SpanKind::Bare => {
+                carve.insert("$bareSpans".into(), true.into());
+            }
+            SpanKind::WideMarks => kit::record(&mut carve, &LoadedTable::record(&rows)),
+            SpanKind::Plain => {}
         }
         let mut pm = typed("table");
         pm.insert("attrs".into(), attrs1("carve", Value::Object(carve)));
@@ -470,6 +447,7 @@ impl Renderer {
         &mut self,
         section: &Node,
         index: usize,
+        spans: SpanKind,
         rows: &mut Vec<Node>,
     ) -> Result<Node> {
         let mut entry = Map::new();
@@ -499,6 +477,12 @@ impl Renderer {
                 if !cell.contains_key("span") {
                     content.push(self.cell(&cell)?);
                 }
+            }
+            if spans == SpanKind::WideMarks {
+                kit::record(
+                    &mut carve,
+                    &LoadedRow::record(&row, rows.len(), &mut content),
+                );
             }
             let th = content.iter().all(|c| type_of(c) == "tableHeader");
             if section.get("type").and_then(Value::as_str) != Some("table_head")

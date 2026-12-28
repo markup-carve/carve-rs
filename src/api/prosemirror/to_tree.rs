@@ -11,10 +11,11 @@ use super::kit::{
 use super::legacy::Spelled;
 use super::node::{ast_from_map, ast_to_map, pm_from_map, pm_to_map};
 use super::pointer::{PointerOrigins, ast_children_with_paths_mut};
+use super::table_spans::TableSpans;
 use super::to_tree_helpers::{
-    POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content, covered,
-    filled, find, fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs, marker,
-    place, section_type, source_block, spanned, table_sections, tag, task_checked,
+    POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content, filled, find,
+    fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs, marker, place,
+    section_type, source_block, table_sections, tag, task_checked,
 };
 use super::{
     Callback, Context, Error, IgnoredAttribute, Mapping, MappingEntry, Placement,
@@ -39,6 +40,8 @@ pub(super) struct Saver {
     pub(super) ignored: Vec<IgnoredAttribute>,
     pub(super) defined: HashSet<String>,
     spelled: Spelled,
+    /// The pointers of the cells of more than one column whose row span the tree holds.
+    pub(super) kept_rowspans: HashSet<String>,
 }
 
 pub(super) fn invalid(pointer: &str, reason: String) -> Error {
@@ -53,6 +56,7 @@ impl Saver {
             ignored: Vec::new(),
             defined: HashSet::new(),
             spelled: Spelled::default(),
+            kept_rowspans: HashSet::new(),
             cell: false,
         }
     }
@@ -492,68 +496,39 @@ impl Saver {
             head,
         );
         let mut rows_of: Vec<Vec<Node>> = vec![Vec::new(); sections.len()];
-        let bare = carve.get("$bareSpans") == Some(&Value::Bool(true));
-        let width = self.span_rows(&rows, bare, &mut rows_of)?;
+        let bare = carve.get("$bareSpans") == Some(&true.into());
+        let mut spans = TableSpans::new(&rows, &carve, bare);
+        self.span_rows(&rows, &mut spans, &mut rows_of)?;
         let mut node = with(typed("table"), tree_fields(&carve));
         node.insert("children".into(), array(table_sections(&sections, rows_of)));
-        let mut columns: Vec<Value> = match node.get("columns") {
-            Some(Value::Array(c)) => c.iter().take(width).cloned().collect(),
-            Some(Value::Object(c)) => c.values().take(width).cloned().collect(),
+        let listed = match node.get("columns") {
+            Some(Value::Array(c)) => c.clone(),
+            Some(Value::Object(c)) => c.values().cloned().collect(),
             _ => Vec::new(),
         };
-        while columns.len() < width {
-            columns.push(Value::Object(typed("table_column")));
-        }
-        node.insert("columns".into(), Value::Array(columns));
+        node.insert("columns".into(), spans.columns(listed).into());
         Ok(node)
     }
 
-    /// Saves the rows into `rows_of`; returns the width of the widest row. A
-    /// span becomes the cell's counts and the mark cells it covers (C2-B-172
-    /// to C2-B-174).
+    /// Saves the rows into `rows_of`, their spans through `spans`.
     fn span_rows(
         &mut self,
         placed: &[Row],
-        bare: bool,
+        spans: &mut TableSpans<'_>,
         rows_of: &mut [Vec<Node>],
-    ) -> Result<usize> {
-        let mut below: BTreeMap<usize, i64> = BTreeMap::new();
-        let mut width = 0;
+    ) -> Result<()> {
         for (index, row) in placed.iter().enumerate() {
-            if index > 0
-                && placed
-                    .get(index - 1)
-                    .is_some_and(|p| p.section != row.section)
-            {
-                below.clear();
-            }
-            let left = placed
-                .iter()
-                .skip(index)
-                .take_while(|p| p.section == row.section)
-                .count();
-            let left = i64::try_from(left).unwrap_or(i64::MAX);
-            let mut cells: Vec<Node> = Vec::new();
-            let mut column = 0usize;
+            spans.start_row(index);
             for (at, pm_cell) in row.cells.iter().enumerate() {
-                covered(&below, &mut column, &mut cells, bare);
                 let cell_pointer = row.cell_pointers.get(at).cloned().unwrap_or_default();
                 let outer = std::mem::replace(&mut self.cell, true);
                 let cell = self.cell(pm_cell, &cell_pointer)?;
                 self.cell = outer;
-                let (colspan, rowspan) = spanned(cell, pm_cell, left, bare, &mut cells);
-                if rowspan > 1 {
-                    for offset in 0..colspan {
-                        below.insert(column + offset, rowspan);
-                    }
+                if spans.push(cell, pm_cell) {
+                    self.kept_rowspans.insert(cell_pointer);
                 }
-                column += colspan;
             }
-            covered(&below, &mut column, &mut cells, bare);
-            width = width.max(column);
-            for v in below.values_mut() {
-                *v = (*v - 1).max(0);
-            }
+            let cells = spans.end_row();
             let Some(out) = rows_of.get_mut(row.section) else {
                 continue;
             };
@@ -565,7 +540,7 @@ impl Saver {
             kit::or_insert(&mut table_row, POINTER, Value::String(row.pointer.clone()));
             out.push(table_row);
         }
-        Ok(width)
+        Ok(())
     }
 
     fn cell(&mut self, pm: &Node, pointer: &str) -> Result<Node> {

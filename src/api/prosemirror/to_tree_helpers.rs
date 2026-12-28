@@ -8,6 +8,7 @@ use super::kit::{
     self, array, attrs_of, carve_of, clean, str_of, tree_fields, type_of, typed, with,
 };
 use super::legacy::{self, Spelled};
+use super::table_columns::Size;
 use super::to_tree::Saver;
 use super::to_tree::invalid;
 use serde_json::{Map, Value};
@@ -302,53 +303,6 @@ pub(super) fn place(
         // A row whose section is -1 has no place; PHP appends it under key -1, which no section reads.
         row.section = usize::try_from(current).unwrap_or(usize::MAX);
     }
-}
-
-/// Steps `column` past the columns a row span from above covers, with a `^`
-/// mark cell for each.
-pub(super) fn covered(
-    below: &BTreeMap<usize, i64>,
-    column: &mut usize,
-    cells: &mut Vec<Node>,
-    bare: bool,
-) {
-    while below.get(column).copied().unwrap_or(0) > 0 {
-        if !bare {
-            cells.push(mark_cell("rowspan"));
-        }
-        *column += 1;
-    }
-}
-
-/// Pushes `cell` with its counts and, unless the spans are bare, the `<`
-/// mark cells it covers; returns its columns and the rows it spans.
-pub(super) fn spanned(
-    mut cell: Node,
-    pm_cell: &Node,
-    left: i64,
-    bare: bool,
-    cells: &mut Vec<Node>,
-) -> (usize, i64) {
-    let attrs = attrs_of(pm_cell);
-    let colspan = kit::span_count(attrs.get("colspan"));
-    let mut rowspan = kit::span_count(attrs.get("rowspan")).min(left);
-    if colspan > 1 && rowspan > 1 && !bare {
-        rowspan = 1;
-    }
-    if colspan > 1 {
-        cell.insert("colspan".into(), Value::from(colspan));
-    }
-    if rowspan > 1 {
-        cell.insert("rowspan".into(), Value::from(rowspan));
-    }
-    cells.push(cell);
-    let colspan = usize::try_from(colspan).unwrap_or(1);
-    if !bare {
-        for _ in 1..colspan {
-            cells.push(mark_cell("colspan"));
-        }
-    }
-    (colspan, rowspan)
 }
 
 pub(super) fn mark_cell(span: &str) -> Node {
@@ -707,8 +661,9 @@ impl Saver {
         }
         // A `^` below a cell of more than one column joins nothing (C2-B-172), so such a cell keeps only its columns.
         if (ty == "tableCell" || ty == "tableHeader")
-            && kit::span_count(attrs.get("colspan")) > 1
-            && kit::span_count(attrs.get("rowspan")) > 1
+            && Size::of(pm).columns > 1
+            && Size::of(pm).rows > 1
+            && !self.kept_rowspans.contains(path)
         {
             self.ignored.push(IgnoredAttribute {
                 path: path.to_string(),

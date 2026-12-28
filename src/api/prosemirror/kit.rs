@@ -88,43 +88,14 @@ pub(super) fn by_name(
         .map(|(t, _, o)| (*t, *o))
 }
 
-/// A span count of an editor attribute: an integer above 1, or 1.
-pub(super) fn span_count(value: Option<&Value>) -> i64 {
-    value
-        .and_then(Value::as_i64)
-        .filter(|n| *n > 1)
-        .unwrap_or(1)
-}
+/// The highest integer that a tree holds.
+const MAX_COUNT: u64 = (1 << 53) - 1;
 
-/// The width of each row (`(colspan, rowspan)` per cell), row spans from
-/// above included.
-pub(super) fn grid_widths(rows: &[Vec<(i64, i64)>]) -> Vec<i64> {
-    let mut below: std::collections::BTreeMap<i64, i64> = std::collections::BTreeMap::new();
-    let mut out = Vec::with_capacity(rows.len());
-    for cells in rows {
-        let mut taken: std::collections::BTreeMap<i64, bool> =
-            below.iter().map(|(k, v)| (*k, *v > 0)).collect();
-        let mut column = 0;
-        for &(colspan, rowspan) in cells {
-            while taken.get(&column).copied().unwrap_or(false) {
-                column += 1;
-            }
-            for offset in 0..colspan {
-                if rowspan > 1 {
-                    let at = below.entry(column + offset).or_insert(0);
-                    *at = (*at).max(rowspan);
-                }
-                taken.insert(column + offset, true);
-            }
-            column += colspan;
-        }
-        let last = taken.keys().next_back().map_or(0, |k| k + 1);
-        out.push(column.max(last));
-        for v in below.values_mut() {
-            *v = (*v - 1).max(0);
-        }
-    }
-    out
+/// A span count of an editor attribute: an integer above 1, or 1. A tree refuses a higher count as a whole.
+pub(super) fn span_count(value: Option<&Value>) -> u64 {
+    value
+        .and_then(Value::as_u64)
+        .map_or(1, |n| n.clamp(1, MAX_COUNT))
 }
 
 /// A copy of `value` without positions, at any depth.
@@ -251,6 +222,13 @@ pub(super) fn flag(node: &Map<String, Value>, key: &str) -> Option<bool> {
 pub(super) fn or_insert(node: &mut Map<String, Value>, key: &str, value: Value) {
     if !node.contains_key(key) {
         node.insert(key.into(), value);
+    }
+}
+
+/// Adds the kit's own keys of `record` to a `carve` attribute.
+pub(super) fn record(carve: &mut Map<String, Value>, record: &impl serde::Serialize) {
+    if let Ok(Value::Object(keys)) = serde_json::to_value(record) {
+        carve.extend(keys);
     }
 }
 

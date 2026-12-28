@@ -48,7 +48,7 @@ mod smart;
 mod snippet_lines;
 mod spans;
 mod stage_b;
-pub(crate) use spans::{RowSlot, table_slots};
+pub(crate) use spans::{RowSlot, WRITTEN_COLSPAN, table_slots};
 mod authored;
 mod authored_titles;
 mod coalesce;

@@ -30,7 +30,7 @@ pub(super) struct Spans {
 }
 
 /// The columns a supplied `colspan` is written with at most (`written_colspan` of the spec's `limits.json`).
-const WRITTEN_COLSPAN: usize = 1_000;
+pub(crate) const WRITTEN_COLSPAN: usize = 1_000;
 
 /// The paths of the cells whose counts the written table does not hold.
 #[derive(Default)]

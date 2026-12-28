@@ -32,6 +32,8 @@ mod references;
 mod render;
 mod render_helpers;
 mod roles;
+mod table_columns;
+mod table_spans;
 mod to_tree;
 mod to_tree_helpers;
 
