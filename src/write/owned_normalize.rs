@@ -4,7 +4,10 @@
 mod empty_pair;
 #[path = "owned_line_comments.rs"]
 mod line_comments;
+#[path = "owned_walks.rs"]
+mod walks;
 pub(crate) use line_comments::strip_line_comments;
+pub(crate) use walks::{for_each_owned_list_mut, for_each_owned_node_mut};
 
 use super::super::{
     Coalesced, Entry, JsonFacts, Value, facts, loss_entry, table,
@@ -30,46 +33,6 @@ trait Visit {
     fn node(&mut self, node: &mut Node, path: &str) {
         visit_fields(node, path, self);
     }
-}
-
-struct NodeWalk<'a> {
-    visit: &'a mut dyn FnMut(&mut Node, &str) -> bool,
-    done: bool,
-}
-
-impl Visit for NodeWalk<'_> {
-    fn attrs(&mut self, _: Option<&mut Attrs>, _: &str) {}
-
-    fn locator(&mut self, value: &mut CitationLocator, path: &str) {
-        self.list(&mut value.children, &format!("{path}/children"));
-    }
-
-    fn list(&mut self, nodes: &mut Children, path: &str) {
-        for (index, node) in nodes.iter_mut().enumerate() {
-            if self.done {
-                break;
-            }
-            self.node(node, &format!("{path}/{index}"));
-        }
-    }
-
-    fn node(&mut self, node: &mut Node, path: &str) {
-        if self.done {
-            return;
-        }
-        self.done = (self.visit)(node, path);
-        if !self.done {
-            visit_fields(node, path, self);
-        }
-    }
-}
-
-/// Visit every typed node-bearing slot in source order, stopping when requested.
-pub(crate) fn for_each_owned_node_mut(
-    doc: &mut Document,
-    visit: &mut dyn FnMut(&mut Node, &str) -> bool,
-) {
-    NodeWalk { visit, done: false }.list(&mut doc.children, "/children");
 }
 
 struct ReadWalk<'a> {

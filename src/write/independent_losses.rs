@@ -210,7 +210,7 @@ fn structural(entries: &[Entry]) -> HashSet<String> {
     lost.map(|entry| path_of(entry).to_string()).collect()
 }
 
-fn lost_node(node: V<'_>, path: &str) -> Entry {
+pub(super) fn lost_node(node: V<'_>, path: &str) -> Entry {
     let message = format!("Carve source cannot spell a {} node here", ty(node));
     loss_entry(STRUCTURE, message, path.to_string(), range_of(node))
 }

@@ -9,7 +9,7 @@ use crate::write::unhosted_fields::Unhosted;
 #[path = "owned_normalize.rs"]
 mod owned_normalize;
 pub(crate) use owned_normalize::{
-    for_each_owned_node, for_each_owned_node_mut, strip_line_comments,
+    for_each_owned_list_mut, for_each_owned_node, for_each_owned_node_mut, strip_line_comments,
 };
 
 /// Paths in the tree actually offered to the source writer after owned normalization.

@@ -473,6 +473,11 @@ impl super::Carve {
             crate::write::finish_losses(crate::view::V::Imp(tree), &settings, first, |escaped| {
                 Some(escaped.write_json(tree.to_json(), &settings))
             });
+        let (output, diagnostics) = crate::write::with_kept_links(
+            crate::view::V::Imp(tree),
+            (output, diagnostics),
+            |joined| Some(joined.write_json(crate::view::V::Imp(tree), &settings)),
+        );
         super::WriterResult {
             output,
             diagnostics,
