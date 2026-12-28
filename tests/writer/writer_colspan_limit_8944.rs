@@ -140,9 +140,8 @@ fn the_limit_of_a_row_counts_the_written_columns() -> Result<(), Error> {
     };
     let first = with(cell(&broken("a")), "colspan", 5_000);
     let blank = " |".repeat(999);
-    let mut source = row("a\\", 999, " b\\ |");
-    source.push_str(&format!("+ a\\ |{blank} b\\ |\n").repeat(9));
-    source.push_str(&format!("+ a |{blank} b |\n"));
+    let line = |end: &str| format!("+ a{end} |{blank} b{end} |\n");
+    let source = row("a\\", 999, " b\\ |") + &line("\\").repeat(9) + &line("");
     check(
         &[body(1001, &[&[first, cell(&broken("b"))]])],
         &source,

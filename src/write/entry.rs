@@ -14,10 +14,9 @@ use super::state::Writer;
 use super::unhosted_fields::Unhosted;
 use super::{
     Coalesced, JsonFacts, Pool, Settings, captions, coalesce_plain_text, controls, facts, flatten,
-    format_tree, has_loss, hidden_losses, in_document_order, joined_code_losses, located,
-    loss_entry, markers, node, pairs, parse_in_scope, parse_plain, read_abbreviations,
-    reference_href, repair_budget, replace_attribute_lines, spans, table, trim, write_document,
-    written_estimate,
+    format_tree, has_loss, hidden_losses, in_document_order, joined_code_losses, located, markers,
+    node, pairs, parse_in_scope, parse_plain, read_abbreviations, reference_href, repair_budget,
+    replace_attribute_lines, spans, table, trim, write_document, written_estimate,
 };
 use crate::api::Entry;
 use crate::ast::NodeKind;

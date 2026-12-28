@@ -161,7 +161,7 @@ struct WrittenRow<'t> {
     /// The cell of each slot, or `None` for an added mark.
     cells: Vec<Option<V<'t>>>,
     marks: Vec<ColumnMark>,
-    /// The cells whose count is above the limit of a write, which loses it also where every mark stands.
+    /// The cells, in order, whose count is above the limit of a write, which loses it also where every mark stands.
     limited: Vec<usize>,
 }
 
@@ -315,7 +315,7 @@ impl<'t> Changes<'t, '_> {
             }
             match marks.first() {
                 Some(mark) if lost.is_empty() => {
-                    if !row.written.limited.contains(&mark.cell) {
+                    if row.written.limited.binary_search(&mark.cell).is_err() {
                         self.drop_report(row, mark.cell, COLSPAN);
                     }
                 }
