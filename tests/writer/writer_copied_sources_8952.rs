@@ -387,3 +387,15 @@ fn a_core_extension_beside_its_copy_takes_no_backslash() {
     let inlines = [text(" "), ab(), text(" :wiki[ab]")];
     check_behind(&inlines, source, &[]);
 }
+
+/// The words of the texts beside a node are not one word.
+#[test]
+fn a_node_that_a_text_beside_another_node_spells_is_reported_where_it_is_lost() {
+    let mention = || json!({"type": "mention", "kind": "user", "target": "bob"});
+    let strong = block("strong", &json!([text("x")]));
+    let inlines = [text(" or @bob"), strong, text(" y"), mention()];
+    check_behind(&inlines, "a\n\nb or @bob{*x*} y@bob\n", &["/0/4"]);
+    let code = json!({"type": "code", "value": "q"});
+    let inlines = [text(" @bob"), code, text("x y"), mention()];
+    check_behind(&inlines, "a\n\nb @bob`q`x y@bob\n", &["/0/4"]);
+}

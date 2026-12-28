@@ -312,13 +312,20 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
     words.filter(|word| !word.is_empty())
 }
 
-/// Adds the texts of `nodes` to `joined`.
+/// Adds the texts of `nodes` to `joined`, with a blank where another node parts them. A lost comment can write its value
+/// as text.
 fn join_texts(nodes: Arr<'_>, joined: &mut String) {
     for node in nodes {
         if kind(node) == NodeKind::Text {
             joined.push_str(text(node));
-        } else if is_inline_parent(node) {
-            join_texts(children(node), joined);
+        } else if !writes_nothing(node) {
+            joined.push(' ');
+            if kind(node) == NodeKind::Comment {
+                joined.push_str(text(node));
+            } else if is_inline_parent(node) {
+                join_texts(children(node), joined);
+            }
+            joined.push(' ');
         }
     }
 }
