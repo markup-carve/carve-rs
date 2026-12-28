@@ -40,6 +40,7 @@ mod memo;
 pub(crate) mod node;
 mod note_pairs;
 mod pairs;
+mod raw_text;
 mod reference_href;
 mod scope;
 mod selected_edges;

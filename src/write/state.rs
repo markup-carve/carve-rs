@@ -64,6 +64,18 @@ pub struct Loss {
 }
 
 impl Loss {
+    /// The loss of the whole `node`.
+    pub fn of_node(node: V<'_>) -> Self {
+        Self {
+            code: "structure-unspellable",
+            message: format!("Carve source cannot spell a {} node here", ty(node)),
+            node: Some(id(node)),
+            step: None,
+            at: None,
+            holds_fallback: false,
+        }
+    }
+
     /// The field the loss stands at, or `None` where it stands at the node.
     pub fn place(&self) -> Option<&str> {
         self.step.as_deref()?.strip_prefix('/')
@@ -771,33 +783,23 @@ pub fn lose_at<'v>(
     if !w.sp.lost.insert(id(node), place) {
         return;
     }
-    let (code, message) = match field {
-        None => (
-            "structure-unspellable",
-            format!("Carve source cannot spell a {} node here", ty(node)),
-        ),
-        Some(f) => (
-            "field-unspellable",
-            if f.is_empty() {
-                format!(
-                    "Carve source cannot spell a field of a {} node here",
-                    ty(node)
-                )
-            } else {
-                format!(
-                    "Carve source cannot spell field {f} of a {} node here",
-                    ty(node)
-                )
-            },
-        ),
+    let whole = Loss::of_node(node);
+    let field_message = |f: &str| {
+        let field = if f.is_empty() {
+            "a field".into()
+        } else {
+            format!("field {f}")
+        };
+        format!(
+            "Carve source cannot spell {field} of a {} node here",
+            ty(node)
+        )
     };
-    let step = place.map(|f| format!("/{f}"));
     w.sp.losses.push(Loss {
-        code,
-        message,
-        node: Some(id(node)),
-        step,
+        code: field.map_or(whole.code, |_| "field-unspellable"),
+        message: field.map_or(whole.message.clone(), field_message),
+        step: place.map(|f| format!("/{f}")),
         at,
-        holds_fallback: false,
+        ..whole
     });
 }

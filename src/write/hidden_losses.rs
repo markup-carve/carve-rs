@@ -9,6 +9,7 @@ use super::hard_break_div::uses_hard_break_opener;
 use super::independent_losses::node_key;
 use super::inline::is_line_comment;
 use super::node::{children, has, id, s, text};
+use super::raw_text;
 use super::state::{Writer, lose, lose_at};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -27,16 +28,8 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
     if w.sp.losses.is_empty() {
         return;
     }
-    let lost_nodes =
-        w.sp.losses
-            .iter()
-            .filter(|loss| loss.code == "structure-unspellable")
-            .filter_map(|loss| loss.node)
-            // The writer still writes the content of a definition list that does not read back, so the scan enters it.
-            .filter(|node| !w.read_forms.unread.contains(node))
-            .collect();
     let mut scan = Scan {
-        lost_nodes,
+        lost_nodes: super::lost::lost_nodes(w),
         lost_titles: titles::lost_in(w),
         comment: None,
         behind_comment: false,
@@ -64,6 +57,9 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
             Step::Close(node) => scan.close(w, node),
         }
     }
+    raw_text::lose_unread_inlines(w, root, &|node, slot| {
+        !scan.is_source(node) && scan.is_written(node, slot)
+    });
     lose_unread(w, &scan.quoted, readback);
 }
 

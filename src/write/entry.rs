@@ -14,10 +14,9 @@ use super::state::Writer;
 use super::unhosted_fields::Unhosted;
 use super::{
     Coalesced, JsonFacts, Pool, Settings, captions, coalesce_plain_text, controls, facts, flatten,
-    format_tree, has_loss, hidden_losses, in_document_order, joined_code_losses, located,
-    loss_entry, markers, node, pairs, parse_in_scope, parse_plain, read_abbreviations,
-    reference_href, repair_budget, replace_attribute_lines, spans, table, trim, write_document,
-    written_estimate,
+    format_tree, has_loss, hidden_losses, in_document_order, joined_code_losses, located, markers,
+    node, pairs, parse_in_scope, parse_plain, read_abbreviations, reference_href, repair_budget,
+    replace_attribute_lines, spans, table, trim, write_document, written_estimate,
 };
 use crate::api::Entry;
 use crate::ast::NodeKind;
@@ -301,18 +300,9 @@ pub(super) fn write_sized<'t>(
             entry.path = Some(marks.remap(path));
         }
     }
-    for at in &marks.unspelled {
-        let path = format!("{at}/rowspan");
-        if !entries
-            .iter()
-            .any(|e| e.path.as_deref() == Some(path.as_str()))
-        {
-            let message =
-                "Carve source cannot spell field rowspan of a table_cell node here".to_string();
-            entries.push(loss_entry("field-unspellable", message, path, None));
-        }
-    }
-    if !marks.unspelled.is_empty() {
+    if !marks.lost.is_empty() {
+        let losses = marks.lost.losses(doc, &entries);
+        entries.extend(losses);
         entries = in_document_order(doc, entries);
     }
     result.entries = entries;

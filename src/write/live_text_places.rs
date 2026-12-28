@@ -112,7 +112,7 @@ pub(super) fn backtick_runs(text: &str) -> Vec<Range> {
 }
 
 /// The ranges of `source` outside its code spans, each with the content of the span before it.
-fn open_ranges(source: &str, (start, end): Range) -> Vec<(Range, Option<&str>)> {
+pub(super) fn open_ranges(source: &str, (start, end): Range) -> Vec<(Range, Option<&str>)> {
     let runs = backtick_runs(source.get(start..end).unwrap_or_default());
     let mut closers = vec![None; runs.len()];
     let mut next_of_length = HashMap::new();
@@ -319,32 +319,6 @@ impl<'s> Finder<'s> {
             marks.iter().any(|mark| rest.starts_with(mark.as_bytes()))
         })
     }
-}
-
-/// Each opener outside code in the paragraphs that hold `starts`.
-pub(super) fn openers(source: &str, starts: BTreeSet<usize>) -> BTreeSet<usize> {
-    let mut places = BTreeSet::new();
-    let mut end = 0;
-    for at in starts {
-        if at < end {
-            continue;
-        }
-        let before = source.get(end..at).unwrap_or_default();
-        let start = end + before.rfind("\n\n").unwrap_or_default();
-        let behind = source.get(at..).unwrap_or_default();
-        end = behind.find("\n\n").map_or(source.len(), |next| at + next);
-        for ((from, to), _) in open_ranges(source, (start, end)) {
-            let bytes = source.as_bytes().get(from..to).unwrap_or_default();
-            let mut is_escaped = false;
-            for (offset, byte) in bytes.iter().enumerate() {
-                if !is_escaped && matches!(byte, b'[' | b'{' | b'<') {
-                    places.insert(from + offset);
-                }
-                is_escaped = !is_escaped && *byte == b'\\';
-            }
-        }
-    }
-    places
 }
 
 /// `source` with a backslash at each of `places`, or `None` where there are none.
