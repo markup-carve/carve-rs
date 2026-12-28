@@ -5,6 +5,7 @@ use super::super::attrs::{BlockParts, brace_block};
 use super::super::inline::IN_CELL;
 use super::super::node::{N, attrs, children, id, is_break, text, written_inlines};
 use super::super::state::Writer;
+use super::split_text::blank_line_left;
 use super::{
     Check, ParsedInlines, RepairProcedure, change_form, closing_mark, ends_line_with_cr, escape_at,
     escape_end, escape_in_content, escape_line_start, has_lone_bracket, has_other_form,
@@ -363,7 +364,9 @@ pub(super) fn parse_ends_in_text<'t>(
         lose_value(c, t, past_blanks(text(t), at.vi));
         return false;
     }
-    if let Some(t) = cur.filter(|t| only_line_feeds_left(*t, es, at, owner)) {
+    if let Some(t) = cur
+        .filter(|t| only_line_feeds_left(*t, es, at, owner) || blank_line_left(*t, es, at, owner))
+    {
         lose_value(c, t, at.vi);
         return false;
     }

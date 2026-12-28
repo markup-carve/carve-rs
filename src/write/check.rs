@@ -42,6 +42,7 @@ mod respell;
 mod resume;
 mod resync;
 mod sign_runs;
+mod split_text;
 #[path = "check_stage_b.rs"]
 mod stage_b_table;
 mod unheld;

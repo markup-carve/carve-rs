@@ -755,7 +755,7 @@ fn compare_aligned<'t>(
             }
             return resume_leaf_line(w, c, e, as_, at);
         }
-        resume_ended_leaf(w, c, e, as_, at);
+        resume_ended_leaf(w, c, e, (as_, at), losses);
         at += 1 + raw_text::further_paragraphs(e);
         if c.losses.len() > losses && splits(e) {
             // The parse holds an unknown count of parts, so the blocks behind the last split one align at its end.
