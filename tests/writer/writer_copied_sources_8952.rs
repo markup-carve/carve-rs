@@ -308,3 +308,62 @@ fn a_copy_among_equal_letters_takes_no_backslash() {
     let source = ":wiki[ab]\n\na\n\nb \\:wiki[ab]\n";
     check(&blocks, source, &[(FIELD, "/1/0/value")]).expect("the tree is written");
 }
+
+/// Losses behind [`split`], each at a place of the paragraph.
+fn check_behind(behind: &[Value], source: &str, lost: &[&str]) {
+    let inlines = [&[split()], behind].concat();
+    let losses = std::iter::once(LOST).chain(lost.iter().map(|path| (NODE, *path)));
+    let losses: Vec<_> = losses.collect();
+    check(&[paragraph(&inlines)], source, &losses).expect("the tree is written");
+}
+
+/// A text that spells the same node stands in front of other letters.
+#[test]
+fn a_node_that_a_text_spells_too_is_reported_where_it_is_lost() {
+    let mention = json!({"type": "mention", "kind": "user", "target": "bob"});
+    let source = "a\n\nb @bob x@bob\n";
+    check_behind(&[text(" @bob x"), mention], source, &["/0/2"]);
+    let source = "a\n\nb :wiki[ab] x:wiki[ab]\n";
+    let inlines = [text(" :wiki[ab] x"), core(&[text("ab")])];
+    check_behind(&inlines, source, &["/0/2"]);
+}
+
+#[test]
+fn an_empty_extension_behind_a_split_text_is_reported_where_it_is_lost() {
+    check_behind(&[core(&[])], "a\n\nb:wiki[]\n", &["/0/1"]);
+    let strong = block("strong", &json!([text("x"), core(&[])]));
+    check_behind(&[text(" "), strong], "a\n\nb *x:wiki[]*\n", &["/0/2/1"]);
+}
+
+#[test]
+fn a_node_behind_a_lost_copy_of_its_name_is_no_loss() {
+    let inlines = [sourced("hello"), text(" "), core(&[text("z")])];
+    check_behind(&inlines, "a\n\nbq :wiki[z]\n", &["/0/1"]);
+}
+
+/// The copy and the hard break start the first paragraph.
+#[test]
+fn a_node_in_the_last_paragraph_is_no_loss() {
+    let mention = || json!({"type": "mention", "kind": "user", "target": "bob"});
+    let inlines = [sourced("hello"), text("\n\nb "), mention()];
+    let source = ":wiki[hello]\n\nb @bob\n";
+    check(&[paragraph(&inlines)], source, &[(FIELD, "/0/1/value")]).expect("the tree is written");
+    let hard_break = json!({"type": "hard_break"});
+    let inlines = [split(), text(" "), hard_break, text("\nc "), mention()];
+    let source = "a\n\nb \\\n\nc @bob\n";
+    let losses = [LOST, (FIELD, "/0/3/value")];
+    check(&[paragraph(&inlines)], source, &losses).expect("the tree is written");
+}
+
+#[test]
+fn a_core_extension_beside_its_copy_takes_no_backslash() {
+    let ab = || core(&[text("ab")]);
+    let source = "a\n\nb :wiki[ab] :wiki[ab] \\:wiki[ab]\n";
+    for [first, second] in [[sourced("ab"), ab()], [ab(), sourced("ab")]] {
+        let inlines = [text(" "), first, text(" "), second, text(" :wiki[ab]")];
+        check_behind(&inlines, source, &[]);
+    }
+    let source = "a\n\nb :wiki[ab] \\:wiki[ab]\n";
+    let inlines = [text(" "), ab(), text(" :wiki[ab]")];
+    check_behind(&inlines, source, &[]);
+}

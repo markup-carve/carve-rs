@@ -1,7 +1,7 @@
 //! The sources of inline extensions and citations, which the writer copies. Where they stand in the written source, no
 //! backslash goes into them: it would change what the tree holds.
 
-use super::{Constructs, Origin, Range, ty};
+use super::{Construct, Constructs, Origin, Range, ty};
 use crate::view::V;
 use crate::write::node::s;
 use std::borrow::Cow;
@@ -123,8 +123,10 @@ pub(super) struct Copied {
     sizes: HashSet<usize>,
     /// How many letters of the tree stand up to the end of each source that is one group.
     ends: HashMap<String, HashSet<usize>>,
-    /// How often the tree holds a core extension, by its name and what it holds.
-    core: HashMap<(String, u64), usize>,
+    /// How many letters of the tree stand up to the end of each core extension, by its name and what it holds.
+    core: HashMap<(String, u64), HashSet<usize>>,
+    /// How many extensions the core ones and the copied sources give at least.
+    core_count: usize,
 }
 
 /// A group of a source that has the spelling of a copied one.
@@ -138,7 +140,15 @@ impl Copied {
     /// `sources`, which the writer copies for the tree with the constructs `tree`.
     pub(super) fn of(sources: &[CopiedSource], tree: &Constructs) -> Self {
         let mut copied = Self::default();
+        for (core, content) in tree.core.iter().zip(core_contents(tree)) {
+            let key = (core.name.clone(), content);
+            let ends = copied.core.entry(key).or_default();
+            ends.insert(core.letters.end);
+        }
         let sources: Vec<_> = sources.iter().filter(|source| source.is_inline).collect();
+        let standing = sources.iter().filter(|source| !source.is_lost);
+        let extensions = standing.filter(|source| source.text.starts_with(':'));
+        copied.core_count = tree.core.len() + extensions.count();
         if sources.is_empty() {
             return copied;
         }
@@ -156,10 +166,6 @@ impl Copied {
                 }
                 *copied.counts.entry(found.key).or_default() += 1;
             }
-        }
-        for (core, content) in tree.core.iter().zip(core_contents(tree)) {
-            let key = (core.name.clone(), content);
-            *copied.core.entry(key).or_default() += 1;
         }
         copied
     }
@@ -217,9 +223,11 @@ impl Copied {
     }
 
     /// Marks the constructs of `source` that stand in a copied source, and gives where those stand. Where `source` holds a
-    /// group more often than the tree gives it, a text can have given one, and only those at their places count.
+    /// group more often than the tree gives it, a text can have given one, and only those at their places count. So do
+    /// the core extensions there.
     pub(super) fn mark(&self, read: &mut Constructs, source: &str) -> Vec<Range> {
-        if self.counts.is_empty() {
+        let has_other_cores = !self.core.is_empty() && read.core.len() > self.core_count;
+        if self.counts.is_empty() && !has_other_cores {
             return Vec::new();
         }
         let mut order: Vec<(Range, usize)> = (read.found.iter().enumerate())
@@ -233,7 +241,11 @@ impl Copied {
                 by_key.entry(key).or_default().push((start, end));
             }
         }
-        let standing = self.standing(by_key, read);
+        let mut standing = self.standing(by_key, read);
+        if has_other_cores {
+            standing.extend(self.cores_at_places(read));
+        }
+        let standing = joined(standing);
         for &(start, end) in &standing {
             for at in inside(&order, start, end) {
                 if let Some(construct) = read.found.get_mut(at) {
@@ -241,7 +253,23 @@ impl Copied {
                 }
             }
         }
-        joined(standing)
+        standing
+    }
+
+    /// The core extensions of `read` that stand behind as many letters as the same ones of the tree.
+    fn cores_at_places(&self, read: &Constructs) -> Vec<Range> {
+        let cores = read.core.iter().zip(core_contents(read));
+        let held: HashSet<usize> = cores
+            .filter(|(core, content)| {
+                let ends = self.core.get(&(core.name.clone(), *content));
+                ends.is_some_and(|ends| ends.contains(&core.letters.end))
+            })
+            .filter_map(|(core, _)| core.start)
+            .collect();
+        // A text can give one its attributes.
+        let is_bare = |c: &&Construct| c.ty == "inline_extension" && c.attributes.is_empty();
+        let ranges = read.found.iter().filter(is_bare).filter_map(|c| c.range);
+        ranges.filter(|(start, _)| held.contains(start)).collect()
     }
 
     /// Those of the groups `by_key` of the source `read` that a copied source gave.
@@ -271,20 +299,21 @@ impl Copied {
     ) -> Vec<Range> {
         let first = found.first().and_then(|(start, _)| cores.0.get(start));
         let core = first.zip(name_of(key));
-        let core = core.and_then(|((_, content), name)| {
-            let core = self.core.get(&(name.to_string(), *content));
-            core.copied()
-        });
-        if found.len() <= given + core.unwrap_or_default() {
+        let core =
+            core.and_then(|((_, content), name)| self.core.get(&(name.to_string(), *content)));
+        let core = core.into_iter().flatten().copied();
+        let core: HashSet<usize> = core.collect();
+        if found.len() <= given + core.len() {
             return found;
         }
-        // The copies stand behind as many letters as in the tree.
-        let ends = self.ends.get(key);
+        // Those of the tree stand behind as many letters there.
+        let copies = self.ends.get(key).into_iter().flatten();
+        let ends: HashSet<usize> = copies.chain(&core).copied().collect();
         found.retain(|(start, _)| {
-            let end = cores.0.get(start).map(|(end, _)| end);
-            end.zip(ends).is_some_and(|(end, ends)| ends.contains(end))
+            let place = cores.0.get(start);
+            place.is_some_and(|(end, _)| ends.contains(end))
         });
-        if found.len() != given {
+        if found.len() != given + core.len() {
             found.clear();
         }
         found

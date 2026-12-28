@@ -3,7 +3,7 @@
 
 use super::super::hidden_losses::is_marked;
 use super::super::inline::is_line_comment;
-use super::super::node::{N, children, has, id, is_break, is_inline_parent, s, text};
+use super::super::node::{N, children, has, id, is_break, is_inline_parent, list, s, text};
 use super::super::state::Writer;
 use super::Check;
 use super::compare::is_leaf_block;
@@ -89,6 +89,7 @@ impl Paragraphs {
             match kind(node) {
                 NodeKind::Text => text(node).chars().for_each(|c| self.add(c)),
                 NodeKind::SoftBreak => self.add('\n'),
+                NodeKind::HardBreak => ['*', '\n'].into_iter().for_each(|c| self.add(c)),
                 _ if writes_nothing(node) => {}
                 _ => {
                     self.add('*');
@@ -237,7 +238,7 @@ struct Walk<'k> {
 }
 
 impl<'k> Walk<'k> {
-    fn add(&mut self, node: V<'k>, above: Option<usize>) {
+    fn add(&mut self, w: &Writer<'_>, node: V<'k>, above: Option<usize>) {
         if kind(node) == NodeKind::Text {
             return add_letters(&mut self.before, Some(text(node)));
         }
@@ -247,6 +248,16 @@ impl<'k> Walk<'k> {
             before: self.before,
             above,
         });
+        // A lost copy is written as its fallback.
+        if is_copied(node)
+            && w.is_lost(node)
+            && let Some(fallback) = list(node, "fallback")
+        {
+            for node in fallback {
+                self.add(w, node, Some(index));
+            }
+            return;
+        }
         let (_, [name, ..]) = key_of(node);
         add_letters(&mut self.before, name);
         let copied = node.get("source").and_then(|source| s(source, "body"));
@@ -256,7 +267,7 @@ impl<'k> Walk<'k> {
             add_letters(&mut self.before, s(node, "value"));
         } else {
             for child in children(node) {
-                self.add(child, Some(index));
+                self.add(w, child, Some(index));
             }
         }
         for field in ["href", "src"] {
@@ -265,25 +276,43 @@ impl<'k> Walk<'k> {
     }
 }
 
-/// Whether each node of `tree` stands in `read` too. Of equal nodes, the ones behind the same letters go together.
-fn held_in(tree: &[Seen<'_>], read: &[Seen<'_>]) -> Vec<bool> {
+/// The last two of the letters in front of a node. A loss in front can change the others.
+fn near(before: Before) -> [char; 2] {
+    let [.., last, nearest] = before;
+    [last, nearest]
+}
+
+/// Whether each node of `tree` stands in `read` too, behind the same letters. A text that spells an equal node has it
+/// behind other ones. The `lost` nodes hold none.
+fn held_in(tree: &[Seen<'_>], read: &[Seen<'_>], lost: &[bool]) -> Vec<bool> {
     let mut placed: HashMap<(Key<'_>, Before), usize> = HashMap::new();
-    let mut left: HashMap<Key<'_>, usize> = HashMap::new();
-    for seen in read {
-        let key = key_of(seen.node);
-        *placed.entry((key, seen.before)).or_default() += 1;
-        *left.entry(key).or_default() += 1;
+    let mut left: HashMap<(Key<'_>, [char; 2]), usize> = HashMap::new();
+    for Seen { node, before, .. } in read {
+        let key = key_of(*node);
+        *placed.entry((key, *before)).or_default() += 1;
+        *left.entry((key, near(*before))).or_default() += 1;
     }
     let mut held: Vec<bool> = Vec::with_capacity(tree.len());
-    for seen in tree {
-        let key = key_of(seen.node);
-        let is_placed = take(placed.get_mut(&(key, seen.before)));
-        held.push(is_placed && take(left.get_mut(&key)));
+    for (Seen { node, before, .. }, is_lost) in tree.iter().zip(lost) {
+        let key = key_of(*node);
+        let is_placed = !is_lost && take(placed.get_mut(&(key, *before)));
+        held.push(is_placed && take(left.get_mut(&(key, near(*before)))));
     }
-    for (seen, held) in tree.iter().zip(&mut held) {
-        *held = *held || take(left.get_mut(&key_of(seen.node)));
+    for ((Seen { node, before, .. }, is_lost), held) in tree.iter().zip(lost).zip(&mut held) {
+        let mut take_near = || take(left.get_mut(&(key_of(*node), near(*before))));
+        *held = *held || !is_lost && take_near();
     }
     held
+}
+
+/// Whether each node of `tree` or one above it was reported lost.
+fn lost_in(w: &Writer<'_>, tree: &[Seen<'_>]) -> Vec<bool> {
+    let mut lost: Vec<bool> = Vec::with_capacity(tree.len());
+    for Seen { node, above, .. } in tree {
+        let is_below = above.is_some_and(|above| lost.get(above) == Some(&true));
+        lost.push(is_below || w.is_lost(*node));
+    }
+    lost
 }
 
 fn take(left: Option<&mut usize>) -> bool {
@@ -299,8 +328,8 @@ fn first_split(losses: &[(N<'_>, Option<String>)], nodes: Arr<'_>) -> Option<usi
     nodes.iter().position(|node| id(node) == id(*split))
 }
 
-/// Reports each node of the block `e` that a text over a blank line splits, and each one behind the first such text that
-/// the parse does not hold. That starts with the block for `e` in `as_`. The losses of `c` from `from` on are those of
+/// Reports each node of the block `e` behind the first text over a blank line that lost its value, if the parse does not
+/// hold it. That starts with the block for `e` in `as_`. The losses of `c` from `from` on are those of
 /// `e`. Returns how many paragraphs `e` reads back as behind the first one.
 pub(super) fn lose_behind<'t>(
     w: &Writer<'t>,
@@ -315,9 +344,6 @@ pub(super) fn lose_behind<'t>(
     };
     let mut paragraphs = Paragraphs::default();
     paragraphs.add_nodes(nodes);
-    let split = nodes.iter().take(at);
-    let split = split.filter(|node| is_split(*node) && may_be_lost(w, *node));
-    c.losses.extend(split.map(|node| (node, None)));
     let behind = nodes.from(at + 1);
     if !behind.iter().any(|node| holds_losable(w, node)) {
         return paragraphs.further;
@@ -329,7 +355,7 @@ pub(super) fn lose_behind<'t>(
     }
     let (mut tree, mut read) = (Walk::default(), Walk::default());
     for (index, node) in nodes.iter().enumerate() {
-        tree.add(node, None);
+        tree.add(w, node, None);
         if index == at {
             tree.seen.clear();
         }
@@ -338,7 +364,9 @@ pub(super) fn lose_behind<'t>(
     in_front.add_nodes(nodes.slice(0, at).unwrap_or_else(Arr::empty));
     for (index, block) in as_.iter().take(paragraphs.further + 1).enumerate() {
         if is_inline_parent(block) {
-            children(block).iter().for_each(|node| read.add(node, None));
+            children(block)
+                .iter()
+                .for_each(|node| read.add(w, node, None));
         }
         if index == in_front.further {
             read.seen.clear();
@@ -351,7 +379,9 @@ pub(super) fn lose_behind<'t>(
 /// Reports each of the nodes `tree` that `read` does not hold or that is split, but none below another loss.
 fn lose_unheld<'t>(w: &Writer<'t>, c: &mut Check<'t>, tree: &[Seen<'t>], read: &[Seen<'_>]) {
     let mut is_below_loss: Vec<bool> = Vec::with_capacity(tree.len());
-    for (Seen { node, above, .. }, is_held) in tree.iter().zip(held_in(tree, read)) {
+    for (Seen { node, above, .. }, is_held) in
+        tree.iter().zip(held_in(tree, read, &lost_in(w, tree)))
+    {
         let is_below = above.is_some_and(|above| is_below_loss.get(above) == Some(&true));
         let is_lost = !is_below && may_be_lost(w, *node) && (!is_held || is_split(*node));
         if is_lost {
@@ -406,5 +436,9 @@ fn reads_back_alone(node: N<'_>) -> bool {
 }
 
 fn writes_nothing(node: N<'_>) -> bool {
-    is_inline_parent(node) && children(node).is_empty()
+    let has_spelling = matches!(
+        kind(node),
+        NodeKind::Link | NodeKind::Span | NodeKind::InlineExtension | NodeKind::InlineFootnote
+    );
+    !has_spelling && is_inline_parent(node) && children(node).is_empty()
 }

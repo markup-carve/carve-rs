@@ -577,8 +577,8 @@ impl Expected {
         };
         let mut found = Constructs::of(doc, &Losses::of(doc, entries), &[], &mut expected);
         let mut copied = std::mem::take(&mut found.sources);
-        expected.order = std::mem::take(&mut found.order);
         expected.copied = Copied::of(&copied, &found);
+        expected.order = std::mem::take(&mut found.order);
         expected.add(found);
         if copied.iter().any(|copied| copied.is_lost) {
             let groups = expected.copied.groups_of(source);
