@@ -181,7 +181,9 @@ impl EmptyBodies {
             if step.starts_with("caption") {
                 self.scan.start = Line::Strict;
             }
-            for (at, child) in nodes.iter().enumerate() {
+            // What is taken out is lost already.
+            let cut = self.cuts.count(&format!("{path}/{step}"));
+            for (at, child) in nodes.iter().enumerate().skip(cut) {
                 self.visit(child, &format!("{path}/{step}/{at}"), held);
             }
             self.scan.start = start;

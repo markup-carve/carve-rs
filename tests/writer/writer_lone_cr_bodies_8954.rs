@@ -260,6 +260,40 @@ fn a_heading_that_starts_with_a_cr_is_opened_in_the_first_place_only() -> Result
     )
 }
 
+/// A heading that is taken out in front of the content reports what it held once.
+#[test]
+fn a_heading_that_is_taken_out_is_reported_once() -> Result<(), Error> {
+    let broken = extension(&json!([]), &json!([soft()]));
+    check_stable(
+        list(&[
+            vec![heading(&[broken, cr()]), paragraph(&[text("b")])],
+            vec![a()],
+        ]),
+        "- b\n- a\n",
+        &[
+            (NODE, "/0/0/0"),
+            (NODE, "/0/0/0/0"),
+            (NODE, "/0/0/0/0/fallback/0"),
+        ],
+    )
+}
+
+/// A ruby without pairs is not written, so it is no content behind a CR.
+#[test]
+fn a_ruby_without_pairs_leaves_the_body_empty() -> Result<(), Error> {
+    let ruby = || json!({"type": "ruby", "pairs": []});
+    check_stable(
+        beside_a(&[ruby()]),
+        "- %%\n- a\n",
+        &[(NODE, "/0/0"), (NODE, "/0/0/0/0")],
+    )?;
+    check_stable(
+        list(&[vec![heading(&[cr()]), paragraph(&[ruby()])], vec![a()]]),
+        "- %%\n- a\n",
+        &[(NODE, "/0/0"), (NODE, "/0/0/0"), (NODE, "/0/0/1/0")],
+    )
+}
+
 /// C2-W-012: a caption is one line, where the CR stays in front of the next block.
 #[test]
 fn a_cr_in_a_list_of_a_caption_is_kept() -> Result<(), Error> {

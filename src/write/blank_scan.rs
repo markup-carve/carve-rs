@@ -378,6 +378,7 @@ impl BlankScan {
                 let (own, step) = fallback(node);
                 self.line_behind_all(own, &|| format!("{path}/{step}"), line)
             }
+            NodeKind::Ruby if list(node, "pairs").is_none_or(Arr::is_empty) => line,
             _ if self.holds_nothing(node, path) => line,
             _ => Line::Content,
         }
