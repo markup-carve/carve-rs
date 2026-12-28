@@ -301,18 +301,18 @@ pub(super) fn write_sized<'t>(
             entry.path = Some(marks.remap(path));
         }
     }
-    for at in &marks.unspelled {
-        let path = format!("{at}/rowspan");
+    for (at, field) in marks.lost.fields() {
+        let path = format!("{at}/{field}");
         if !entries
             .iter()
             .any(|e| e.path.as_deref() == Some(path.as_str()))
         {
             let message =
-                "Carve source cannot spell field rowspan of a table_cell node here".to_string();
+                format!("Carve source cannot spell field {field} of a table_cell node here");
             entries.push(loss_entry("field-unspellable", message, path, None));
         }
     }
-    if !marks.unspelled.is_empty() {
+    if !marks.lost.is_empty() {
         entries = in_document_order(doc, entries);
     }
     result.entries = entries;

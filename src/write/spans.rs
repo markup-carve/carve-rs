@@ -21,8 +21,38 @@ pub(super) struct Spans {
     doc: Marked,
     /// For each changed row, by its path: the path in the supplied tree of each cell of the copy.
     rows: Vec<(String, Vec<String>)>,
-    /// The paths of the cells whose row span has no spelling.
-    pub(super) unspelled: Vec<String>,
+    pub(super) lost: LostCounts,
+}
+
+/// The columns a supplied `colspan` is written with at most (`written_colspan` of the spec's `limits.json`).
+const WRITTEN_COLSPAN: usize = 1_000;
+
+/// The paths of the cells whose counts the written table does not hold.
+#[derive(Default)]
+pub(super) struct LostCounts {
+    /// Those whose row span has no spelling.
+    rowspans: Vec<String>,
+    /// Those whose `colspan` is above the limit.
+    colspans: Vec<String>,
+}
+
+impl LostCounts {
+    fn add_rowspan(&mut self, at: &str) {
+        if !self.rowspans.iter().any(|known| known == at) {
+            self.rowspans.push(at.to_string());
+        }
+    }
+
+    pub(super) const fn is_empty(&self) -> bool {
+        self.rowspans.is_empty() && self.colspans.is_empty()
+    }
+
+    /// Each lost count: its cell and its field. The `colspan` of a cell stands in front.
+    pub(super) fn fields(&self) -> impl Iterator<Item = (&str, &'static str)> {
+        let rowspans = self.rowspans.iter().map(|at| (at.as_str(), "rowspan"));
+        let colspans = self.colspans.iter().map(|at| (at.as_str(), "colspan"));
+        colspans.chain(rowspans)
+    }
 }
 
 /// A row span from above that holds a column: its cell path, the rows it still takes, and its width.
@@ -97,7 +127,42 @@ struct GroupMarks {
 /// A cell of a row with its marks: a cell of the supplied row by index, or an added mark.
 enum Slot {
     Given(usize),
+    /// A cell of the supplied row whose `colspan` is written as this lower count.
+    Limited(usize, usize),
     Mark(&'static str),
+}
+
+/// The columns that a cell is written with.
+struct Columns {
+    written: usize,
+    /// Those that no mark of the tree gives.
+    missing: usize,
+    is_limited: bool,
+}
+
+impl Columns {
+    /// The columns of the cell at `k` of the row `given`. The limit holds back no mark that the tree has.
+    fn of(given: Arr<'_>, k: usize, cell: V<'_>) -> Self {
+        let colspan = usize::try_from(count(cell, "colspan").max(1)).unwrap_or(usize::MAX);
+        // The marks the tree holds behind the cell count toward its colspan; the rest are added.
+        let held = if has(cell, "span") {
+            colspan
+        } else {
+            let is_mark = |n: &usize| span_of(given.get(k + n)) == Some("colspan");
+            1 + (1..colspan).take_while(is_mark).count()
+        };
+        let written = colspan.min(held.max(WRITTEN_COLSPAN));
+        Self {
+            written,
+            missing: written - held,
+            is_limited: written < colspan,
+        }
+    }
+}
+
+/// The columns that the cell at `k` of the row `given` is written with.
+pub(super) fn written_columns(given: Arr<'_>, k: usize, cell: V<'_>) -> usize {
+    Columns::of(given, k, cell).written
 }
 
 struct RowOut {
@@ -113,7 +178,7 @@ impl GroupMarks {
         &mut self,
         row: V<'_>,
         path: &str,
-        unspelled: &mut Vec<String>,
+        lost: &mut LostCounts,
     ) -> Option<(Vec<Slot>, Vec<String>)> {
         let given = cells(row);
         let mut out = RowOut {
@@ -123,30 +188,26 @@ impl GroupMarks {
             added: false,
         };
         for (k, cell) in given.iter().enumerate() {
-            self.take(&mut out, Some(cell), unspelled);
+            self.take(&mut out, Some(cell), lost);
             let at = format!("{path}/children/{k}");
-            out.cells.push(Slot::Given(k));
+            let columns = Columns::of(given, k, cell);
+            if columns.is_limited {
+                lost.colspans.push(at.clone());
+                out.cells.push(Slot::Limited(k, columns.written));
+            } else {
+                out.cells.push(Slot::Given(k));
+            }
             out.from.push(at.clone());
             if span_of(Some(cell)) == Some("rowspan")
                 && let Some(Some(held)) = self.pending.get_mut(out.column)
             {
                 held.rows -= 1;
             }
-            let colspan = usize::try_from(count(cell, "colspan").max(1)).unwrap_or(1);
-            // The marks the tree holds behind the cell count toward its colspan; the rest are added.
-            let held = if has(cell, "span") {
-                colspan - 1
-            } else {
-                (1..colspan)
-                    .take_while(|n| span_of(given.get(k + n)) == Some("colspan"))
-                    .count()
-            };
-            let missing = colspan - 1 - held;
-            for _ in 0..missing {
+            for _ in 0..columns.missing {
                 out.cells.push(Slot::Mark("colspan"));
                 out.from.push(at.clone());
             }
-            out.added |= missing > 0;
+            out.added |= columns.missing > 0 || columns.is_limited;
             if count(cell, "rowspan") > 1 {
                 if self.pending.len() <= out.column {
                     self.pending.resize_with(out.column + 1, || None);
@@ -155,20 +216,18 @@ impl GroupMarks {
                     *slot = Some(Pending {
                         at,
                         rows: count(cell, "rowspan") - 1,
-                        width: colspan,
+                        width: columns.written,
                     });
                 }
             }
-            out.column += 1 + missing;
+            out.column += 1 + columns.missing;
         }
-        self.take(&mut out, None, unspelled);
+        self.take(&mut out, None, lost);
         // A row span that no cell of this row reaches has no place in it.
         for held in self.pending.iter_mut().skip(out.column).flatten() {
             if held.rows > 0 {
                 held.rows -= 1;
-                if !unspelled.contains(&held.at) {
-                    unspelled.push(held.at.clone());
-                }
+                lost.add_rowspan(&held.at);
             }
         }
         out.added.then_some((out.cells, out.from))
@@ -176,7 +235,7 @@ impl GroupMarks {
 
     /// The marks of the row spans from above at the column, before the cell `next` of the row.
     /// A `^` that the tree holds there is the mark of its row, so none is added.
-    fn take(&mut self, out: &mut RowOut, next: Option<V<'_>>, unspelled: &mut Vec<String>) {
+    fn take(&mut self, out: &mut RowOut, next: Option<V<'_>>, lost: &mut LostCounts) {
         while let Some(Some(held)) = self.pending.get_mut(out.column) {
             if held.rows <= 0 || span_of(next) == Some("rowspan") {
                 break;
@@ -186,19 +245,19 @@ impl GroupMarks {
                 out.cells.push(Slot::Mark("rowspan"));
                 out.from.push(held.at.clone());
                 out.added = true;
-            } else if !unspelled.contains(&held.at) {
-                unspelled.push(held.at.clone());
+            } else {
+                lost.add_rowspan(&held.at);
             }
             held.rows -= 1;
             out.column += held.width;
         }
     }
 
-    fn finish(&self, unspelled: &mut Vec<String>) {
+    fn finish(&self, lost: &mut LostCounts) {
         // A row span that reaches past the last row of its group has no row for its marks.
         for held in self.pending.iter().flatten() {
-            if held.rows > 0 && !unspelled.contains(&held.at) {
-                unspelled.push(held.at.clone());
+            if held.rows > 0 {
+                lost.add_rowspan(&held.at);
             }
         }
     }
@@ -221,11 +280,20 @@ fn copy_of(node: V<'_>) -> Value {
     }
 }
 
+/// The copy of `cell` with the `colspan` it is written with.
+fn limited(cell: V<'_>, columns: usize) -> Value {
+    let mut copy = copy_of(cell);
+    if let Value::Object(fields) = &mut copy {
+        fields.insert("colspan".into(), columns.into());
+    }
+    copy
+}
+
 fn mark_tables(
     node: &mut Value,
     path: &mut String,
     rows_out: &mut Vec<(String, Vec<String>)>,
-    unspelled: &mut Vec<String>,
+    lost: &mut LostCounts,
 ) {
     if kind(V::Imp(node)) == NodeKind::Table && has_counts(V::Imp(node)) {
         let mut changes = Vec::new();
@@ -233,19 +301,22 @@ fn mark_tables(
             let mut marks = GroupMarks::default();
             for (r, row) in rows(group) {
                 let row_path = format!("{path}/children/{g}/children/{r}");
-                if let Some((slots, from)) = marks.row(row, &row_path, unspelled) {
+                if let Some((slots, from)) = marks.row(row, &row_path, lost) {
                     let given = cells(row);
                     let cells: Vec<Value> = slots
                         .iter()
                         .map(|slot| match slot {
                             Slot::Given(k) => given.get(*k).map_or(Value::Null, copy_of),
+                            Slot::Limited(k, columns) => {
+                                given.get(*k).map_or(Value::Null, |c| limited(c, *columns))
+                            }
                             Slot::Mark(span) => mark(span),
                         })
                         .collect();
                     changes.push((g, r, cells, row_path, from));
                 }
             }
-            marks.finish(unspelled);
+            marks.finish(lost);
         }
         for (g, r, cells, row_path, from) in changes {
             if let Some(slot) = node.pointer_mut(&format!("/children/{g}/children/{r}/children")) {
@@ -263,7 +334,7 @@ fn mark_tables(
             for (key, value) in map.iter_mut().filter(|(_, value)| nests(value)) {
                 path.push('/');
                 path.push_str(key);
-                mark_tables(value, path, rows_out, unspelled);
+                mark_tables(value, path, rows_out, lost);
                 path.truncate(base);
             }
         }
@@ -271,7 +342,7 @@ fn mark_tables(
             for (k, value) in items.iter_mut().enumerate().filter(|(_, v)| nests(v)) {
                 path.push('/');
                 path.push_str(&k.to_string());
-                mark_tables(value, path, rows_out, unspelled);
+                mark_tables(value, path, rows_out, lost);
                 path.truncate(base);
             }
         }
@@ -292,17 +363,16 @@ pub(crate) type PlacedRow = (usize, usize, Vec<RowSlot>);
 /// and the pointers of the cells whose row span has no spelling.
 pub(crate) fn table_slots(table: V<'_>) -> (Vec<PlacedRow>, Vec<String>) {
     let mut out = Vec::new();
-    let mut unspelled = Vec::new();
+    let mut lost = LostCounts::default();
     for (g, group) in groups(table) {
         let mut marks = GroupMarks::default();
         for (r, row) in rows(group) {
-            let slots = match marks.row(row, &format!("/children/{g}/children/{r}"), &mut unspelled)
-            {
+            let slots = match marks.row(row, &format!("/children/{g}/children/{r}"), &mut lost) {
                 Some((slots, from)) => slots
                     .into_iter()
                     .zip(from)
                     .map(|(slot, at)| match slot {
-                        Slot::Given(k) => RowSlot::Cell(k),
+                        Slot::Given(k) | Slot::Limited(k, _) => RowSlot::Cell(k),
                         Slot::Mark(span) => RowSlot::Mark(span, at),
                     })
                     .collect(),
@@ -310,9 +380,9 @@ pub(crate) fn table_slots(table: V<'_>) -> (Vec<PlacedRow>, Vec<String>) {
             };
             out.push((g, r, slots));
         }
-        marks.finish(&mut unspelled);
+        marks.finish(&mut lost);
     }
-    (out, unspelled)
+    (out, lost.rowspans)
 }
 
 /// Whether a table of the tree gets a mark or has a row span without one: what [`mark_tables`]
@@ -340,17 +410,17 @@ fn needs_marks(node: V<'_>) -> bool {
 }
 
 fn table_needs_marks(table: V<'_>) -> bool {
-    let mut unspelled = Vec::new();
+    let mut lost = LostCounts::default();
     for (_, group) in groups(table) {
         let mut marks = GroupMarks::default();
         for (_, row) in rows(group) {
-            if marks.row(row, "", &mut unspelled).is_some() {
+            if marks.row(row, "", &mut lost).is_some() {
                 return true;
             }
         }
-        marks.finish(&mut unspelled);
+        marks.finish(&mut lost);
     }
-    !unspelled.is_empty()
+    !lost.is_empty()
 }
 
 /// The tree with the marks of C2-W-145, or `None` where no count lacks them. `counts` is
@@ -361,8 +431,8 @@ pub(super) fn add(doc: V<'_>, counts: Option<bool>) -> Option<Spans> {
     }
     let mut copy = copy_of(doc);
     let mut rows_out = Vec::new();
-    let mut unspelled = Vec::new();
-    mark_tables(&mut copy, &mut String::new(), &mut rows_out, &mut unspelled);
+    let mut lost = LostCounts::default();
+    mark_tables(&mut copy, &mut String::new(), &mut rows_out, &mut lost);
     let copy = if matches!(doc, V::Imp(_)) {
         copy.prepare_projection();
         Marked::Imported(copy)
@@ -370,10 +440,10 @@ pub(super) fn add(doc: V<'_>, counts: Option<bool>) -> Option<Spans> {
         Marked::Json(V::Imp(&copy).to_value())
     };
     rows_out.sort_by_key(|(row, _)| std::cmp::Reverse(row.len()));
-    (!rows_out.is_empty() || !unspelled.is_empty()).then_some(Spans {
+    (!rows_out.is_empty() || !lost.is_empty()).then_some(Spans {
         doc: copy,
         rows: rows_out,
-        unspelled,
+        lost,
     })
 }
 

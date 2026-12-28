@@ -12,6 +12,7 @@ use crate::write::Pool;
 use crate::write::facts::Entry;
 use crate::write::independent_losses::node_key;
 use crate::write::node::{id, is_inline_parent, kind, trees_equal};
+use crate::write::spans::written_columns;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -336,13 +337,13 @@ fn row_with<'t>(pool: &'t Pool, named: &Named<'_>, row: V<'t>, cells: &[Vec<Item
     named.copy_with(pool, row, &cells)
 }
 
-/// The columns of a row on its own. The marks of a colspan are counted at its cell.
+/// The columns of a row on its own, as it is written. The marks of a colspan are counted at its cell.
 fn columns_of(row: V<'_>) -> usize {
     let cells = list_of(row, "children");
-    let is_counted = |cell: &V<'_>| !is_mark(*cell) || cell.at("span") == "rowspan";
-    let count = |cell: V<'_>| cell.at("colspan").as_u64().unwrap_or(1);
-    let counted: u64 = cells.iter().filter(is_counted).map(count).sum();
-    cells.len().max(usize::try_from(counted).unwrap_or(0))
+    let is_counted = |cell: V<'_>| !is_mark(cell) || cell.at("span") == "rowspan";
+    let counted = cells.iter().enumerate().filter(|(_, c)| is_counted(*c));
+    let columns = counted.map(|(k, cell)| written_columns(cells, k, cell));
+    cells.len().max(columns.sum())
 }
 
 fn table_of<'t>(pool: &'t Pool, groups: &[V<'t>], columns: usize) -> V<'t> {
