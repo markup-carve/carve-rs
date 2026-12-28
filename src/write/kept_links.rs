@@ -14,9 +14,10 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// How many letters beside a node tell it from an equal one: `FAR` where equal ones have the same words around them,
-/// `NEAR` where a loss stands closer than that.
+/// `NEAR` and `CLOSE` where a loss stands closer than that.
 const FAR: usize = 64;
 const NEAR: usize = 8;
+const CLOSE: usize = 2;
 
 /// The fields whose loss takes the target of a node.
 const TARGETS: [&str; 3] = ["href", "src", "key"];
@@ -243,17 +244,20 @@ type Context<'p> = (&'p str, &'p str, Option<&'p str>, Option<&'p str>);
 
 impl Beside {
     /// The surest first.
-    const SIDES: [(usize, usize); 7] = [
+    const SIDES: [(usize, usize); 10] = [
         (FAR, FAR),
         (FAR, 0),
         (0, FAR),
         (NEAR, NEAR),
         (NEAR, 0),
         (0, NEAR),
+        (CLOSE, CLOSE),
+        (CLOSE, 0),
+        (0, CLOSE),
         (0, 0),
     ];
 
-    fn with_text(text: bool) -> [Self; 7] {
+    fn with_text(text: bool) -> [Self; 10] {
         Self::SIDES.map(|(before, behind)| Self {
             before,
             behind,
@@ -546,10 +550,11 @@ pub(crate) fn with_kept_links(
     let mut lost = LostLinks::of(doc, &written);
     let mut best = None;
     for with_breaks in [false, true] {
+        let first = best.as_ref().unwrap_or(&written);
         if lost.count > 0
-            && let Some(code) = JoinedCode::of(doc, &written, with_breaks)
+            && let Some(code) = JoinedCode::of(doc, first, with_breaks)
             && let Some(joined) = again(&code)
-            && let Some(joined) = code.with_losses(doc, &written, joined)
+            && let Some(joined) = code.with_losses(doc, first, joined)
         {
             let left = LostLinks::of(doc, &joined);
             if left.count < lost.count {

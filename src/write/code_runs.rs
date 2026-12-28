@@ -3,7 +3,7 @@
 //! loss, so its write has them all. A line feed in a text is such a loss too, and a letter stands in for it.
 
 use super::hidden_losses::is_written_slot;
-use super::independent_losses::{ancestors, lost_node};
+use super::independent_losses::lost_node;
 use super::inline::joins_next_code;
 use super::node::{for_each_slot, has, kind, pointer, text};
 use super::stray_code::{Written, unused_character};
@@ -43,8 +43,8 @@ struct Breaks {
     letter: char,
     /// The value of each text by its path.
     texts: HashMap<String, String>,
-    /// The paths of the values with one, and of the nodes above.
-    hidden: HashSet<String>,
+    /// Whether a joined span holds one.
+    in_run: bool,
 }
 
 impl Breaks {
@@ -54,33 +54,15 @@ impl Breaks {
         let values = texts.iter().map(|(_, value)| *value);
         let sources: Vec<&str> = values.chain([source]).collect();
         let letter = unused_character(0xE100, &sources)?;
-        let mut breaks = Self {
+        let texts = texts
+            .iter()
+            .map(|(path, value)| (path.clone(), value.replace('\n', &letter.to_string())))
+            .collect();
+        Some(Self {
             letter,
-            texts: HashMap::new(),
-            hidden: HashSet::new(),
-        };
-        for (path, value) in texts {
-            breaks.hide(&path);
-            let value = value.replace('\n', &letter.to_string());
-            breaks.texts.insert(path, value);
-        }
-        Some(breaks)
-    }
-
-    /// Notes that the write of the joined tree has no loss for the value at `path`, nor for a node above that ends with
-    /// one of its lines.
-    fn hide(&mut self, path: &str) {
-        self.hidden.insert(format!("{path}/value"));
-        for up in ancestors(path) {
-            if !self.hidden.insert(up.to_string()) {
-                break;
-            }
-        }
-    }
-
-    fn hides(&self, entry: &Entry) -> bool {
-        let path = entry.path.as_deref();
-        path.is_some_and(|path| self.hidden.contains(path))
+            texts,
+            in_run: false,
+        })
     }
 
     /// `source` with the line feeds of `first`, the write without the letters, and with the escapes of both. `None`
@@ -99,18 +81,22 @@ impl Breaks {
                 (Some(held), Some(c)) if held == c => merged.push(c),
                 (Some('\n'), Some(c)) if c == self.letter => {
                     merged.push('\n');
-                    // The marks of the containers around the text.
-                    let next = second.peek().copied();
-                    while let Some(mark) =
-                        first.next_if(|c| matches!(c, ' ' | '\t' | '>') && Some(*c) != next)
-                    {
-                        merged.push(mark);
+                    // The marks of the containers around the text, and its own blanks.
+                    let marks = take_marks(&mut first.clone());
+                    if marks.ends_with(&take_marks(&mut second.clone())) {
+                        take_marks(&mut second);
                     }
+                    merged.push_str(&take_marks(&mut first));
                 }
                 _ => return None,
             }
         }
     }
+}
+
+fn take_marks(source: &mut Peekable<Chars<'_>>) -> String {
+    let marks = std::iter::from_fn(|| source.next_if(|c| matches!(c, ' ' | '\t' | '>')));
+    marks.collect()
 }
 
 /// Adds each text below `node` that holds a line feed, with its path.
@@ -158,7 +144,7 @@ impl JoinedCode {
         };
         joined.read(doc, "");
         match &joined.breaks {
-            Some(breaks) => !breaks.hidden.is_empty(),
+            Some(breaks) => breaks.in_run || !breaks.texts.is_empty(),
             None => !with_breaks && !joined.lists.is_empty(),
         }
         .then_some(joined)
@@ -190,18 +176,14 @@ impl JoinedCode {
             return;
         }
         let mut dropped = HashSet::new();
+        if let Some(breaks) = &mut self.breaks {
+            breaks.in_run |= runs.iter().any(|run| run.value.contains(breaks.letter));
+        }
         for Run { range, .. } in &runs {
             for field in ["attrs", "lang"] {
                 let last = format!("{slot}/{}/{field}", range.end - 1);
                 self.moved
                     .insert(format!("{slot}/{}/{field}", range.start), last);
-            }
-            if let Some(breaks) = &mut self.breaks {
-                for at in range.clone() {
-                    if nodes.get(at).is_some_and(|n| text(n).contains('\n')) {
-                        breaks.hide(&format!("{slot}/{at}"));
-                    }
-                }
             }
             dropped.extend(range.clone().skip(1));
         }
@@ -303,28 +285,21 @@ impl JoinedCode {
         })
     }
 
-    /// The source and the losses of `doc`, whose joined tree is written as `written`. `first` is the write of `doc`.
+    /// The source and the losses of `doc`, whose joined tree is written as `written`. `first` is the write of `doc`. A
+    /// write with letters gives its escapes only, since the losses of the line feeds are not in its reports.
     pub(super) fn with_losses(
         &self,
         doc: V<'_>,
         first: &Written,
-        (mut source, mut entries): Written,
+        (source, mut entries): Written,
     ) -> Option<Written> {
+        if let Some(breaks) = &self.breaks {
+            return Some((breaks.put_back(&first.0, &source)?, first.1.clone()));
+        }
         for entry in &mut entries {
             if let Some(path) = &mut entry.path {
                 *path = self.moved_back(self.paths.remap(path));
             }
-        }
-        if let Some(breaks) = &self.breaks {
-            source = breaks.put_back(&first.0, &source)?;
-            // The write of the joined tree has none of the losses of the line feeds.
-            let known: HashSet<_> = entries.iter().map(|entry| &entry.path).collect();
-            let hidden = first
-                .1
-                .iter()
-                .filter(|entry| breaks.hides(entry) && !known.contains(&entry.path));
-            let hidden: Vec<_> = hidden.cloned().collect();
-            entries.extend(hidden);
         }
         let dropped = self.dropped.iter();
         entries.extend(dropped.filter_map(|path| Some(lost_node(pointer(doc, path)?, path))));

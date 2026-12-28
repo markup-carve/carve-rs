@@ -1,5 +1,5 @@
 //! C2-W-117: a link, an image, a reference or a definition beside another loss stays what it is, or has a report.
-use crate::tree_losses::{FIELD, NODE, block, check, text};
+use crate::tree_losses::{FIELD, NODE, block, check, soft, text};
 use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
 use serde_json::{Value, json};
 
@@ -215,6 +215,59 @@ fn a_link_stays_beside_a_line_feed_and_in_an_extension() -> Result<(), Error> {
         &[paragraph(&[text("[z][a]"), ok, text("a\n\n- b")])],
         "\\[z]\\[a][OK](legit)a\n\n\\- b\n",
         &[(NODE, "/0")],
+    )
+}
+
+/// The repair behind a line feed takes no report away, and works in a quote.
+#[test]
+fn the_other_losses_beside_a_line_feed_keep_their_reports() -> Result<(), Error> {
+    let ok = link("legit", &[text("OK")]);
+    check(
+        &[paragraph(&[
+            text("[z][a]"),
+            ok.clone(),
+            soft(),
+            text("\nb"),
+        ])],
+        "\\[z]\\[a][OK](legit)\n\nb\n",
+        &[(NODE, "/0/3")],
+    )?;
+    let nodes = [text("[z][a]"), ok.clone(), text("a\n\n"), text(" b")];
+    check(
+        &[lossy(&nodes)],
+        "`ab`\\[z]\\[a][OK](legit)a\n\n b\n",
+        &[(NODE, "/0/1"), (FIELD, "/0/4/value"), (FIELD, "/0/5/value")],
+    )?;
+    let quote = block("block_quote", &json!([paragraph(&[text("x\n y")])]));
+    check(
+        &[paragraph(&[text("[z][a]"), ok, text("a\n\nb")]), quote],
+        "\\[z]\\[a][OK](legit)a\n\nb\n\n> x\n>  y\n",
+        &[(NODE, "/0"), (FIELD, "/1/0/0/value")],
+    )
+}
+
+/// Of three equal links the one that stays has no report.
+#[test]
+fn the_lost_one_of_equal_links_has_the_report() -> Result<(), Error> {
+    let ok = link("legit", &[text("OK")]);
+    // No escape is found beside a joined span with a blank line.
+    let nodes = [
+        code("a"),
+        code("x\n\ny"),
+        text("[z][a]"),
+        ok.clone(),
+        text("c"),
+    ];
+    let lost = paragraph(&nodes);
+    check(
+        &[lost.clone(), paragraph(&[ok]), lost],
+        "`ax  y`\\[z][a][OK](legit)c\n\n[OK](legit)\n\n`ax  y`\\[z][a][OK](legit)c\n",
+        &[
+            (NODE, "/0/1"),
+            (NODE, "/0/3"),
+            (NODE, "/2/1"),
+            (NODE, "/2/3"),
+        ],
     )
 }
 
