@@ -321,7 +321,24 @@ fn a_loaded_table_keeps_marks_beside_plain_counts() -> Checked {
         json!([first, mark])
     };
     let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
-    let saved = tree_of(&load(&tree)?)?;
-    assert_eq!(value(&saved)["children"], value(&tree)["children"]);
+    let doc = load(&tree)?;
+    let saved = from_prosemirror(&Carve::new(), &doc, &ProseMirrorOptions::default())?;
+    assert_eq!(value(&saved.tree)["children"], value(&tree)["children"]);
+    assert!(saved.ignored.is_empty());
+    Ok(())
+}
+
+/// The report names the `rowspan` of a wide cell only where the tree does not hold it.
+#[test]
+fn a_row_span_that_is_kept_is_not_reported_as_ignored() -> Checked {
+    let ignored = |carve: &Value| {
+        let rows: [&[Value]; 2] = [&[sized("a", 2, 2), cell("b", 1)], &[cell("c", 1)]];
+        let doc = editor(&rows, carve);
+        let saved = from_prosemirror(&Carve::new(), &doc, &ProseMirrorOptions::default())?;
+        let ignored = saved.ignored.iter();
+        Ok::<_, Error>(ignored.map(|i| i.attribute.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(ignored(&json!({}))?, ["rowspan"]);
+    assert!(ignored(&json!({"$bareSpans": true}))?.is_empty());
     Ok(())
 }

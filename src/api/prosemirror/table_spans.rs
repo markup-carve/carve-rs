@@ -119,8 +119,8 @@ impl<'a> TableSpans<'a> {
         }
     }
 
-    /// Adds `cell`, saved from `pm_cell`, with its counts and marks.
-    pub(super) fn push(&mut self, mut cell: Node, pm_cell: &Node) {
+    /// Adds `cell`, saved from `pm_cell`, with its counts and marks. Returns whether it spans both ways in the tree.
+    pub(super) fn push(&mut self, mut cell: Node, pm_cell: &Node) -> bool {
         self.cover();
         let given = Size::of(pm_cell);
         let mut size = self.written(given, self.index, self.saved);
@@ -142,6 +142,7 @@ impl<'a> TableSpans<'a> {
         self.add_marks(Mark::Colspan, 1..size.columns);
         self.taken.take(self.column, size);
         self.column += size.columns;
+        size.columns > 1 && size.rows > 1
     }
 
     /// The cells of the row.

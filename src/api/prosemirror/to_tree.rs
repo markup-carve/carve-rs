@@ -40,6 +40,8 @@ pub(super) struct Saver {
     pub(super) ignored: Vec<IgnoredAttribute>,
     pub(super) defined: HashSet<String>,
     spelled: Spelled,
+    /// The pointers of the cells of more than one column whose row span the tree holds.
+    pub(super) kept_rowspans: HashSet<String>,
 }
 
 pub(super) fn invalid(pointer: &str, reason: String) -> Error {
@@ -54,6 +56,7 @@ impl Saver {
             ignored: Vec::new(),
             defined: HashSet::new(),
             spelled: Spelled::default(),
+            kept_rowspans: HashSet::new(),
             cell: false,
         }
     }
@@ -521,7 +524,9 @@ impl Saver {
                 let outer = std::mem::replace(&mut self.cell, true);
                 let cell = self.cell(pm_cell, &cell_pointer)?;
                 self.cell = outer;
-                spans.push(cell, pm_cell);
+                if spans.push(cell, pm_cell) {
+                    self.kept_rowspans.insert(cell_pointer);
+                }
             }
             let cells = spans.end_row();
             let Some(out) = rows_of.get_mut(row.section) else {

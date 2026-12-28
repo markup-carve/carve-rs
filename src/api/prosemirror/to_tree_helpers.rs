@@ -663,6 +663,7 @@ impl Saver {
         if (ty == "tableCell" || ty == "tableHeader")
             && Size::of(pm).columns > 1
             && Size::of(pm).rows > 1
+            && !self.kept_rowspans.contains(path)
         {
             self.ignored.push(IgnoredAttribute {
                 path: path.to_string(),
