@@ -403,3 +403,29 @@ fn a_pipe_in_attributes_that_the_source_holds_is_counted() -> Result<(), Error> 
     }
     Ok(())
 }
+
+/// The write names the last cell as a whole, since the row has one cell less. Its content reads back, but not its class.
+#[test]
+fn a_lost_field_of_the_last_cell_is_reported() -> Result<(), Error> {
+    let mut last = short("e");
+    last["attrs"] = json!({"classes": ["a b"]});
+    let source = r#"{class="a b"} e"#;
+    let table = json!({
+        "type": "table",
+        "columns": vec![json!({"type": "table_column"}); 4],
+        "children": [{"type": "table_body", "children": [
+            {"type": "table_row", "children": [link(), link(), short("w"), last]},
+            {"type": "table_row", "children": words("p q r s")},
+        ]}],
+    });
+    check(
+        &[table],
+        &format!("| {LINK} | {LINK} | w |{source} |\n| p | q | r | s |\n"),
+        &[
+            (NODE, "/0/0/0/0/0"),
+            (NODE, "/0/0/0/1"),
+            (NODE, "/0/0/0/1/0/0"),
+            (FIELD, "/0/0/0/3/attrs"),
+        ],
+    )
+}

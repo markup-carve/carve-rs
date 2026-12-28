@@ -6,7 +6,7 @@ use super::form_tables::{
     FormRow, FormTable, NewRow, cells_of, is_mark, loses_field, missing_content,
 };
 use super::reports::Named;
-use super::span_reports::{Marks, holds_fields, marks_of};
+use super::span_reports::{Marks, holds_fields, lost_fields, marks_of};
 use super::span_rows::{Slot, mark_of, span_rows};
 use super::written::{placed_nodes, written_nodes};
 use super::{Rows, TableRepair};
@@ -260,11 +260,28 @@ impl<'t> TableRepair<'t> {
                 self.lose(NodeLoss { node, field: None });
                 self.held_fields.insert(id(node));
             }
+            if let Some(places) = places {
+                self.report_fields(wanted, back, places);
+            }
             for (at, cell) in cells_of(wanted.row).enumerate() {
                 let place = places.map_or(Some(Place::Alone(at)), |places| places.get(at).copied());
                 let items = wanted.cells.get(at).map_or(&[][..], Vec::as_slice);
                 if let Some(place) = place {
                     self.report_cell(cell, items, (place, back), &above);
+                }
+            }
+        }
+    }
+
+    /// Adds the lost fields of the cells of the joined row `wanted` that a report names as a whole and whose content the row
+    /// `back` of the source holds, since that report goes.
+    fn report_fields(&mut self, wanted: &FormRow<'t>, back: &FormRow<'t>, places: &[Place]) {
+        for (cell, read) in held_cells(wanted, back, Some(places)) {
+            if self.named.whole.contains(&id(cell)) && !holds_fields(cell, read) {
+                self.named.whole.remove(&id(cell));
+                for field in lost_fields(cell, read) {
+                    let field = Some(field);
+                    self.lose(NodeLoss { node: cell, field });
                 }
             }
         }

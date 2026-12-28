@@ -207,8 +207,14 @@ impl<'t> FormTable<'t> {
 
 /// Whether the source holds the fields of `cell` beside its content and its spans.
 pub(super) fn holds_fields(cell: V<'_>, back: V<'_>) -> bool {
-    let mut fields = ["header", "align", "valign", "attrs"].iter();
-    fields.all(|field| trees_equal(cell.at(field), back.at(field)))
+    lost_fields(cell, back).is_empty()
+}
+
+/// The fields of `cell` beside its content and its spans that `back` has otherwise.
+pub(super) fn lost_fields(cell: V<'_>, back: V<'_>) -> Vec<&'static str> {
+    let mut fields = vec!["header", "align", "valign", "attrs"];
+    fields.retain(|field| !trees_equal(cell.at(field), back.at(field)));
+    fields
 }
 
 /// Whether a string of `cell` has a pipe, as the source of a cell that takes in another one does.
