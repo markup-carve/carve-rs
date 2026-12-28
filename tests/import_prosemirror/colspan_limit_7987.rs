@@ -100,7 +100,11 @@ fn a_save_writes_at_most_the_limit() -> Checked {
     check(&one(1_000), &wide(), &[])?;
     check(&one(1_001), &wide(), &[COUNT])?;
     check(&one(HUGE), &wide(), &[COUNT])?;
-    check(&one((1 << 53) - 1), &wide(), &[COUNT])
+    // A tree holds no count above 2^53 - 1.
+    for count in [(1 << 53) - 1, 1 << 53, u64::MAX] {
+        check(&one(count), &wide(), &[COUNT])?;
+    }
+    Ok(())
 }
 
 #[test]

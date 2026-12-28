@@ -88,9 +88,14 @@ pub(super) fn by_name(
         .map(|(t, _, o)| (*t, *o))
 }
 
-/// A span count of an editor attribute: an integer above 1, or 1.
+/// The highest integer that a tree holds.
+const MAX_COUNT: u64 = (1 << 53) - 1;
+
+/// A span count of an editor attribute: an integer above 1, or 1. A tree refuses a higher count as a whole.
 pub(super) fn span_count(value: Option<&Value>) -> u64 {
-    value.and_then(Value::as_u64).map_or(1, |n| n.max(1))
+    value
+        .and_then(Value::as_u64)
+        .map_or(1, |n| n.clamp(1, MAX_COUNT))
 }
 
 /// A copy of `value` without positions, at any depth.
