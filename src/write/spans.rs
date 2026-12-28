@@ -349,6 +349,18 @@ fn limited(cell: V<'_>, columns: usize) -> Value {
     copy
 }
 
+/// What the cells `slots` of a row stand for, by the paths `from` of their cells.
+fn origins_of(slots: &[Slot], from: Vec<String>) -> Vec<Origin> {
+    let origin = |(at, slot): (String, &Slot)| {
+        let count = match slot {
+            Slot::Mark(span) => Some(*span),
+            Slot::Given(_) | Slot::Limited(..) => None,
+        };
+        Origin { at, count }
+    };
+    from.into_iter().zip(slots).map(origin).collect()
+}
+
 fn mark_tables(
     node: &mut Value,
     path: &mut String,
@@ -373,14 +385,7 @@ fn mark_tables(
                             Slot::Mark(span) => mark(span),
                         })
                         .collect();
-                    let origins = from.into_iter().zip(&slots).map(|(at, slot)| Origin {
-                        at,
-                        count: match slot {
-                            Slot::Mark(span) => Some(*span),
-                            Slot::Given(_) | Slot::Limited(..) => None,
-                        },
-                    });
-                    changes.push((g, r, cells, row_path, origins.collect()));
+                    changes.push((g, r, cells, row_path, origins_of(&slots, from)));
                 }
             }
             marks.finish(lost);
