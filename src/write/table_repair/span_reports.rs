@@ -87,8 +87,9 @@ struct Aligned<'t, 'r> {
     /// The number of slots at the start of the row that keep their columns.
     fixed: usize,
     /// The cells behind the first one that takes in another, without those in `cells`: they are taken in or stand in
-    /// another column.
-    moved: Vec<V<'t>>,
+    /// another column. In a row with one cell less, only the next one is taken in, and the others have their cell of the
+    /// source.
+    moved: Vec<(V<'t>, Option<V<'r>>)>,
 }
 
 impl<'t, 'r> Aligned<'t, 'r> {
@@ -160,8 +161,13 @@ impl<'t, 'r> Aligned<'t, 'r> {
         let known: HashSet<_> = self.cells.iter().map(|(at, ..)| *at).collect();
         let others = slots.iter().enumerate().skip(self.fixed + 1);
         let others = others.filter(|(at, _)| !known.contains(at));
-        self.moved
-            .extend(others.filter_map(|(_, slot)| Some(slot.as_ref()?.0)));
+        let joined = self.fixed + 1;
+        let is_one_less = slots.len() == read.len() + 1;
+        self.moved.extend(others.filter_map(|(at, slot)| {
+            let place = at.checked_sub(1).filter(|_| is_one_less && at > joined);
+            let back = place.and_then(|place| read.get(place)).map(|read| read.0);
+            Some((slot.as_ref()?.0, back))
+        }));
     }
 }
 
@@ -169,6 +175,12 @@ impl<'t, 'r> Aligned<'t, 'r> {
 fn holds_fields(cell: V<'_>, back: V<'_>) -> bool {
     let mut fields = ["header", "align", "valign", "attrs"].iter();
     fields.all(|field| trees_equal(cell.at(field), back.at(field)))
+}
+
+/// Whether `cell` has a count `field` above one that `back` has too.
+fn holds_count(cell: V<'_>, back: V<'_>, field: &str) -> bool {
+    let count = cell.at(field).as_u64().filter(|count| *count > 1);
+    count.is_some() && count == back.at(field).as_u64()
 }
 
 /// What a source holds of the spans of the repaired tables.
@@ -205,10 +217,15 @@ impl<'t> SpanReads<'t> {
         let fixed: Vec<_> = rows.iter().map(|row| row.fixed).collect();
         for (at, (row, span)) in rows.iter().zip(&spans).enumerate() {
             let is_joined = row.fixed < span.slots.len();
-            for cell in &row.moved {
+            for (cell, back) in &row.moved {
+                let has_count = back.is_some_and(|back| holds_count(*cell, back, ROWSPAN));
+                if has_count {
+                    self.held.push(id(*cell));
+                }
                 let marks = marks.get(&id(*cell)).into_iter();
                 let marks = marks.flat_map(|marks| &marks.below);
                 let marks = marks.filter(|mark| is_fixed(&fixed, mark.place));
+                let marks = marks.filter(|mark| mark.node.is_some() || !has_count);
                 let lost = marks.map(|mark| mark.lost(*cell, ROWSPAN));
                 self.lost.extend(lost);
             }

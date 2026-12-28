@@ -357,3 +357,28 @@ fn a_mark_of_another_cell_holds_no_row_span() -> Result<(), Error> {
         ],
     )
 }
+
+/// The link takes in the cell behind it, whose mark then gives the next cell its count. That cell loses only its text.
+#[test]
+fn a_count_that_reads_back_beside_a_joined_cell_has_no_report() -> Result<(), Error> {
+    let short = |value: &str| cell(&text(value));
+    let over = |cell: Value| over(cell, "rowspan", 2);
+    written(
+        4,
+        &[
+            &[lost(), over(short("^[n] ` k")), over(note()), short("b")],
+            &[short("v"), short("w")],
+        ],
+        &[
+            &[LOST, r"\^[n\] ` k", r"\`c` ^[n]", "b"],
+            &["v", "^", "^", "w"],
+        ],
+        &[
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/1/rowspan"),
+            (FIELD, "/0/1/0/0/value"),
+            (FIELD, "/0/2/0/0/value"),
+            (NODE, "/0/3"),
+        ],
+    )
+}
