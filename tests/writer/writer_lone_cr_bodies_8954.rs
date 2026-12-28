@@ -426,3 +426,33 @@ fn a_refused_source_leaves_the_attribute_line() -> Result<(), Error> {
         ],
     )
 }
+
+/// The first write reads the source as content, so only the scan of the fallback finds the line that keeps the note.
+#[test]
+fn a_line_in_the_fallback_of_a_refused_source_is_reported() -> Result<(), Error> {
+    let refused = json!({"type": "block_extension", "name": "x.y", "version": "1", "children": [],
+        "source": {"form": "fence", "name": "zz", "body": "q"}, "fallback": [named(&[cr()])]});
+    check(
+        &[footnote(&[block("section", &json!([refused]))])],
+        NAMED,
+        &[
+            (NODE, "/0/0"),
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/0/0/fallback/0/attrs"),
+        ],
+    )
+}
+
+/// A paragraph that writes no line is lost itself, with its attributes.
+#[test]
+fn a_paragraph_without_a_line_is_reported_once() -> Result<(), Error> {
+    check(
+        &[footnote(&[named(&[cr()]), named(&[])])],
+        NAMED,
+        &[
+            (FIELD, "/0/0/attrs"),
+            (FIELD, "/0/0/0/value"),
+            (NODE, "/0/1"),
+        ],
+    )
+}

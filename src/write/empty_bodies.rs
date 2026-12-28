@@ -36,8 +36,10 @@ pub(crate) struct EmptyBodies {
     opened: HashMap<String, usize>,
     /// The losses of the bodies, of the blocks that are taken out, and of what they held.
     losses: Vec<Entry>,
-    /// The losses of the values of the texts that lost a line break or a CR, and of attribute lines.
+    /// The losses of the values of the texts that lost a line break or a CR.
     values: Vec<Entry>,
+    /// The losses of the attribute lines in a footnote that such a line keeps.
+    lines: Vec<Entry>,
 }
 
 fn holds_cr(node: V<'_>) -> bool {
@@ -120,6 +122,7 @@ impl EmptyBodies {
             opened: HashMap::new(),
             losses: Vec::new(),
             values: Vec::new(),
+            lines: Vec::new(),
         }
     }
 
@@ -207,7 +210,7 @@ impl EmptyBodies {
             NodeKind::Paragraph if is_attributed(node) => {
                 let mut fields = vec!["attrs", "lang"];
                 fields.retain(|field| node.get(field).is_some());
-                self.values.extend(field_losses(node, path, &fields));
+                self.lines.extend(field_losses(node, path, &fields));
             }
             _ => {}
         }
@@ -397,11 +400,17 @@ impl EmptyBodies {
     /// The losses `entries` of the copy, at the paths of the tree `doc`, with those of the blank content in place of any
     /// at it or at a comment, which `doc` does not have.
     fn with_losses(&self, doc: V<'_>, mut entries: Vec<Entry>) -> Vec<Entry> {
-        if !self.fills() && self.losses.is_empty() && self.values.is_empty() {
+        if !self.fills() && self.losses.is_empty() && self.lines.is_empty() {
             return entries;
         }
+        let lines = self.written_lines(&entries);
         let place = |entry: &Entry| (entry.code.as_str().to_string(), entry.path.clone());
-        let own = || self.losses.iter().chain(&self.values);
+        let own = || {
+            self.losses
+                .iter()
+                .chain(&self.values)
+                .chain(lines.iter().copied())
+        };
         let lost: HashSet<_> = own().map(place).collect();
         entries.retain(|entry| {
             let path = entry.path.as_deref().unwrap_or("");
@@ -410,6 +419,19 @@ impl EmptyBodies {
         });
         entries.extend(own().cloned());
         in_document_order(doc, entries)
+    }
+
+    /// The losses of the attribute lines that are written: the loss of a paragraph in `entries` covers its line.
+    fn written_lines(&self, entries: &[Entry]) -> Vec<&Entry> {
+        let lost: HashSet<_> = (entries.iter())
+            .filter(|entry| entry.code == "structure-unspellable")
+            .filter_map(|entry| entry.path.as_deref())
+            .collect();
+        let is_written = |line: &&Entry| {
+            let node = line.path.as_deref().and_then(|path| path.rsplit_once('/'));
+            node.is_some_and(|(node, _)| !lost.contains(node))
+        };
+        self.lines.iter().filter(is_written).collect()
     }
 
     /// Whether the marks around the extension at `path`, which gives way to its fallback, may be left without content.
@@ -502,6 +524,8 @@ pub(crate) fn with_filled_bodies<S>(
                 bodies = next;
                 continue;
             }
+            // The fallback may hold the line that keeps a footnote.
+            bodies = next;
         }
         let known: HashSet<_> = entries.iter().map(|entry| entry.path.clone()).collect();
         given_way.retain(|entry| !known.contains(&entry.path));
