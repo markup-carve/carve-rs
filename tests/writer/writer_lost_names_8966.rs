@@ -7,8 +7,12 @@ fn paragraph(inlines: &[Value]) -> Value {
     block("paragraph", &json!(inlines))
 }
 
+fn named(target: &str) -> Value {
+    json!({"type": "mention", "kind": "user", "target": target})
+}
+
 fn mention() -> Value {
-    json!({"type": "mention", "kind": "user", "target": "bob"})
+    named("bob")
 }
 
 fn tag() -> Value {
@@ -132,4 +136,91 @@ fn a_name_that_stands_beside_a_lost_one_is_not_reported() {
             (FIELD, "/0/2/attrs"),
         ],
     )]);
+}
+
+/// The copied source holds an equal name, which does not stand for the lost one.
+#[test]
+fn a_name_in_a_copied_source_does_not_hide_a_lost_one() {
+    let copied = json!({"type": "inline_extension", "name": "x.y", "version": "1", "children": [],
+        "fallback": [text("q")], "source": {"form": "inline", "name": "wiki", "body": "@bob"}});
+    check_all(&[(
+        &[text("a\n\nb "), copied, text(" x"), mention()],
+        "a\n\nb :wiki[@bob] x@bob\n",
+        &[(FIELD, "/0/0/value"), (NODE, "/0/3")],
+    )]);
+}
+
+#[test]
+fn a_longer_name_elsewhere_is_not_taken_for_the_lost_one() {
+    check_all(&[
+        (
+            &[
+                text("abcdefgh\n\nabcdefgh "),
+                named("bobby"),
+                text(" abcdefgh"),
+                mention(),
+            ],
+            "abcdefgh\n\nabcdefgh @bobby abcdefgh@bob\n",
+            &[(FIELD, "/0/0/value"), (NODE, "/0/3")],
+        ),
+        (
+            &[named("boba"), with_class(mention()), text("abcdefgh")],
+            "@boba@bobabcdefgh\n",
+            &[(NODE, "/0/1"), (FIELD, "/0/1/attrs")],
+        ),
+    ]);
+}
+
+/// The number of the list is no letter of the read tree, so only the letters behind the names tell where they stand.
+#[test]
+fn each_of_two_lengthened_names_loses_its_field() {
+    check_all(&[(
+        &[
+            text("1. q\n\n2. w "),
+            mention(),
+            text("a "),
+            mention(),
+            text("b"),
+        ],
+        "1\\. q\n\n2\\. w @boba @bobb\n",
+        &[
+            (FIELD, "/0/0/value"),
+            (FIELD, "/0/1/target"),
+            (FIELD, "/0/3/target"),
+        ],
+    )]);
+}
+
+/// The report of the title covers a name that would stand by itself (as carve-php reports it).
+#[test]
+fn only_a_name_glued_to_its_neighbor_is_reported_in_a_title_that_is_left_out() {
+    for (title, losses) in [
+        (
+            vec![text("a"), soft(), text("b "), mention(), text(" c")],
+            vec![],
+        ),
+        (vec![text("a "), mention(), text("-x"), soft()], vec![]),
+        (
+            vec![text("a"), mention(), soft()],
+            vec![(NODE, "/0/title/1")],
+        ),
+        (
+            vec![tag(), text("a"), soft()],
+            vec![(FIELD, "/0/title/0/name")],
+        ),
+        (vec![tag(), text("é"), soft()], vec![(NODE, "/0/title/0")]),
+        (
+            vec![named("boba"), mention(), soft()],
+            vec![(NODE, "/0/title/1")],
+        ),
+        (
+            vec![strong(&[text("a"), tag()]), soft()],
+            vec![(NODE, "/0/title/0/1")],
+        ),
+    ] {
+        let div = json!({"type": "div", "attrs": {"classes": ["note"]}, "title": title,
+            "children": [paragraph(&[mention()])]});
+        let losses = [vec![(FIELD, "/0/title")], losses].concat();
+        check(&[div], "{.note}\n:::\n@bob\n:::\n", &losses).expect("the tree is written");
+    }
 }

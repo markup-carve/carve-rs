@@ -68,6 +68,7 @@ mod kept_links;
 mod live_text;
 mod located;
 mod lost;
+mod lost_names;
 mod read_form;
 mod repair;
 mod source_places;

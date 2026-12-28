@@ -36,9 +36,14 @@ impl OwnLetters {
             NodeKind::Link => (0, target_letters(node)),
             _ => (0, 0),
         };
+        // No source holds the attributes of a name (C2-W-117).
+        let attributes = match kind(node) {
+            NodeKind::Mention | NodeKind::Tag => 0,
+            _ => attribute_letters(node),
+        };
         Self {
             before,
-            behind: behind + attribute_letters(node),
+            behind: behind + attributes,
         }
     }
 }
