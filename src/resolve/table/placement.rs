@@ -7,7 +7,7 @@ use crate::ast::{Node, TableCell, TableCellSpan};
 use std::collections::{BTreeMap, BinaryHeap};
 use std::ops::Range;
 
-/// A count reaches at most this column, and each cell behind it takes one slot.
+/// A count reaches at most this column, as in carve-js, and each cell behind it takes one slot: no column overflows.
 const LAST_COUNTED_COLUMN: usize = usize::MAX / 4;
 
 /// A row span that the next row decides: a `^` spells it, else it is imported.
@@ -15,7 +15,7 @@ const LAST_COUNTED_COLUMN: usize = usize::MAX / 4;
 struct PendingSpan {
     owner: usize,
     start: usize,
-    rows: usize,
+    rows: i64,
     width: usize,
 }
 
@@ -159,13 +159,13 @@ impl<'r, 'a, 'g> Placement<'r, 'a, 'g> {
 
     fn import_pending(&mut self, span: PendingSpan, col: usize, skip: usize) {
         if skip == 0 && let Some(owner) = self.placed.get_mut(span.owner) {
-            owner.rowspan = i64::try_from(span.rows).unwrap_or(1);
+            owner.rowspan = span.rows;
         }
         let columns = col + skip..col + span.width;
         if columns.is_empty() {
             return;
         }
-        let end_row = span.start.saturating_add(span.rows);
+        let end_row = span.start.saturating_add(slots(span.rows));
         self.covered.cover(&columns, end_row);
         self.reach(columns, end_row, span.owner);
     }
@@ -176,7 +176,7 @@ impl<'r, 'a, 'g> Placement<'r, 'a, 'g> {
         let colspan = if following_marks > 0 { 1 } else { count(x.colspan) };
         let owner = self.placed.len();
         let end = self.counted(Placed { colspan, ..base });
-        let rows = slots(count(x.rowspan));
+        let rows = count(x.rowspan);
         if rows > 1 {
             let width = end - base.col + following_marks;
             self.pending.insert(base.col, PendingSpan { owner, start: base.row, rows, width });
