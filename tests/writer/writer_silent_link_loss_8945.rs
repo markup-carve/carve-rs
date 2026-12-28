@@ -214,7 +214,7 @@ fn a_link_stays_beside_a_line_feed_and_in_an_extension() -> Result<(), Error> {
     check(
         &[paragraph(&[text("[z][a]"), ok, text("a\n\n- b")])],
         "\\[z]\\[a][OK](legit)a\n\n\\- b\n",
-        &[(NODE, "/0")],
+        &[(FIELD, "/0/2/value")],
     )
 }
 
@@ -242,7 +242,7 @@ fn the_other_losses_beside_a_line_feed_keep_their_reports() -> Result<(), Error>
     check(
         &[paragraph(&[text("[z][a]"), ok, text("a\n\nb")]), quote],
         "\\[z]\\[a][OK](legit)a\n\nb\n\n> x\n>  y\n",
-        &[(NODE, "/0"), (FIELD, "/1/0/0/value")],
+        &[(FIELD, "/0/2/value"), (FIELD, "/1/0/0/value")],
     )
 }
 

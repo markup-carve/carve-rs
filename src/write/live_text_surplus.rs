@@ -1,7 +1,7 @@
 //! Which constructs of a source the tree does not hold. Of several equal ones, those stay that the tree holds.
 
 use super::order::OrderPair;
-use super::{Construct, Constructs, Expected, Mark, Part};
+use super::{Construct, Constructs, Expected, Mark, Origin, Part};
 use std::collections::{HashMap, HashSet};
 
 /// How many letters behind a construct still tell it where a loss changes the later ones.
@@ -44,7 +44,7 @@ impl Expected {
             // Its target acts on the page, and that one is not counted.
             construct.active |= self.is_defined(&construct);
             if let Some(pointer) = pointer_of(&construct) {
-                pointing.push((pointer, construct.place, self.distance(&construct)));
+                pointing.push((pointer, construct.place, self.rank(&construct)));
             }
             by_key
                 .entry(construct.key.clone())
@@ -84,7 +84,7 @@ impl Expected {
     fn held(&self, pointing: Vec<(String, usize, usize)>, live: &HashSet<usize>) -> Held {
         let mut groups: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
         for (pointer, place, distance) in pointing {
-            let rank = if live.contains(&place) { 3 } else { distance };
+            let rank = if live.contains(&place) { 4 } else { distance };
             groups.entry(pointer).or_default().push((rank, place));
         }
         let mut held = Held::new();
@@ -95,6 +95,16 @@ impl Expected {
             held.extend(ranked.map(|(at, (_, place))| (place, at < wanted)));
         }
         held
+    }
+
+    /// Which of the constructs that point at one thing the tree holds first: those in a copied source, else the ones with
+    /// the least distance.
+    fn rank(&self, construct: &Construct) -> usize {
+        if construct.origin == Origin::Copied {
+            0
+        } else {
+            self.distance(construct) + 1
+        }
     }
 
     /// 0 where the tree holds `construct` before the same letters, 1 where only the first ones are the same, else 2.
@@ -125,7 +135,10 @@ impl Expected {
         orders: &OrderPair<'_>,
         held: &Held,
     ) -> Vec<Construct> {
-        let wanted = self.allowed(key);
+        let mut wanted = self.allowed(key);
+        let all = same.len();
+        same.retain(|c| c.origin != Origin::Copied);
+        wanted = wanted.saturating_sub(all - same.len());
         if wanted == 0 {
             return same;
         }

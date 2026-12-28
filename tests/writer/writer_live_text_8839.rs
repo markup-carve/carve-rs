@@ -145,7 +145,7 @@ fn text_beside_a_lost_include_stays_text() {
         include,
         block("paragraph", &json!([text("a\n\n{{ x.crv }}")])),
     ];
-    let losses = [(FIELD, "/0/path"), (NODE, "/1")];
+    let losses = [(FIELD, "/0/path"), (FIELD, "/1/0/value")];
     let source = "{{ a\nb }}\n\na\n\n\\{{ x.crv }}\n";
     check(&blocks, source, &losses).expect("the tree is written");
 }

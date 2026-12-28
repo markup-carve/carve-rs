@@ -82,6 +82,7 @@ pub(crate) mod unhosted_fields;
 mod unread;
 use unread::report_unread;
 mod width_data;
+mod written_letters;
 use authored::{read_abbreviations, take_authored_blocks, take_verbatim_references};
 pub(crate) use claim_lines::ClaimLines;
 #[cfg(test)]

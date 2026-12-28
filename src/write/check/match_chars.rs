@@ -5,6 +5,7 @@ use super::super::attrs::{BlockParts, brace_block};
 use super::super::inline::IN_CELL;
 use super::super::node::{N, attrs, children, id, is_break, text, written_inlines};
 use super::super::state::Writer;
+use super::split_text::blank_line_left;
 use super::{
     Check, ParsedInlines, RepairProcedure, change_form, closing_mark, ends_line_with_cr, escape_at,
     escape_end, escape_in_content, escape_line_start, has_lone_bracket, has_other_form,
@@ -346,6 +347,15 @@ pub(super) fn ends_in_blanks(
     })
 }
 
+/// Where the rest of the text `t` starts, if no source spells that rest.
+fn unspellable_from(t: N<'_>, es: &[N<'_>], at: &Cursor, owner: N<'_>) -> Option<usize> {
+    if kind(t) == NodeKind::Text && ends_line_with_cr(text(t), at.vi) {
+        return Some(past_blanks(text(t), at.vi));
+    }
+    let is_lost = only_line_feeds_left(t, es, at, owner) || blank_line_left(t, es, at, owner);
+    is_lost.then_some(at.vi)
+}
+
 pub(super) fn parse_ends_in_text<'t>(
     w: &Writer<'t>,
     c: &mut Check<'t>,
@@ -358,13 +368,10 @@ pub(super) fn parse_ends_in_text<'t>(
         return false;
     }
     let cur = es.get(at.i).copied();
-    if let Some(t) = cur.filter(|t| kind(t) == NodeKind::Text && ends_line_with_cr(text(t), at.vi))
+    if let Some(t) = cur
+        && let Some(from) = unspellable_from(t, es, at, owner)
     {
-        lose_value(c, t, past_blanks(text(t), at.vi));
-        return false;
-    }
-    if let Some(t) = cur.filter(|t| only_line_feeds_left(*t, es, at, owner)) {
-        lose_value(c, t, at.vi);
+        lose_value(c, t, from);
         return false;
     }
     let prev = at.i.checked_sub(1).and_then(|p| es.get(p)).copied();

@@ -4,14 +4,17 @@
 use super::extension::source_spelling;
 use super::node::{attrs, classes, for_each_slot, key_values, pointer, s, text, ty};
 use super::pairs::source_form;
+use super::written_letters::{LetterCount, OwnLetters};
 use crate::api::Entry;
 use crate::ast::ExtensionForm;
 use crate::chars::fold_label;
 use crate::view::{Arr, V};
 use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+#[path = "live_text_copied.rs"]
+mod copied;
 #[path = "live_text_letters.rs"]
 mod letters;
 #[path = "live_text_losses.rs"]
@@ -24,24 +27,24 @@ mod order;
 mod places;
 #[path = "live_text_raw.rs"]
 mod raw;
+#[path = "live_text_reading.rs"]
+mod reading;
 #[path = "live_text_surplus.rs"]
 mod surplus;
 #[path = "live_text_taken.rs"]
 mod taken;
+use copied::{Copied, CopiedSource, Core};
 use letters::{Letters, Reads, add_runs};
-use losses::{Host, Losses, is_flattened};
+use losses::{Beside, Host, Losses, beside_each, beside_on_line, is_flattened};
 use marks::Spot;
 use order::Order;
-use places::{Finder, LinkMark};
 pub(super) use raw::all_text;
+use reading::Reading;
 use surplus::pointer_of;
 use taken::TakenLines;
 
 const DIV_FENCE: &str = ":::";
 const CODE_FENCE: &str = "```";
-
-/// Each round reads the whole source once, so the cost stays linear.
-const ROUNDS: usize = 8;
 
 /// How many letters tell two equal constructs apart.
 const CONTEXT: usize = 8;
@@ -81,6 +84,17 @@ struct Construct {
     context: String,
     /// The last letters up to where the attributes of the node stand. They lead to the same place in the tree.
     trail: Rc<str>,
+    /// The index of the nearest core extension above the node.
+    core: Option<usize>,
+    origin: Origin,
+}
+
+/// Where the source of a construct comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Written,
+    /// The writer copied it, so it takes no backslash.
+    Copied,
 }
 
 impl Construct {
@@ -106,9 +120,14 @@ struct Constructs {
     /// For each node whether a cell holds it and a break below it can split it over two lines of the row (C2-W-098).
     split: Vec<bool>,
     /// The sources that the writer copies, where no node above has one.
-    sources: Vec<String>,
+    sources: Vec<CopiedSource>,
+    core: Vec<Core>,
+    /// The last one that the walk has not left.
+    open_core: Option<usize>,
     /// The index of the node above the inline node that gave the last source, if no other node follows it.
     last_source: Option<usize>,
+    /// How many letters the source holds for the nodes.
+    written: usize,
     order: Order,
 }
 
@@ -255,6 +274,9 @@ struct Place<'t> {
     is_reported: bool,
     /// Where the first of the nodes beside it starts.
     slot_start: Option<usize>,
+    /// The index of the nearest core extension above.
+    core: Option<usize>,
+    is_in_citation: bool,
 }
 
 impl<'t> Place<'t> {
@@ -269,22 +291,40 @@ impl<'t> Place<'t> {
             slot: None,
             is_reported: false,
             slot_start: None,
+            core: None,
+            is_in_citation: false,
         }
+    }
+
+    /// Whether the writer copies the body of the node, and none of its slots, and how the node reads.
+    fn reads_body(&self, is_source: bool, only: Option<&str>) -> (bool, Reads) {
+        let is_body = is_source && ty(self.node) == "inline_extension" && only.is_none();
+        (is_body, if is_body { Reads::Body } else { self.reads })
+    }
+
+    /// The letters that the source holds for the node. It holds none where the writer spells `only` one slot, and those of
+    /// a citation stand in the source of its group.
+    fn own_letters(&self, only: Option<&str>) -> OwnLetters {
+        if self.is_in_citation || only.is_some() {
+            return OwnLetters::default();
+        }
+        OwnLetters::of(self.node)
     }
 }
 
 impl Constructs {
-    /// The constructs below `root`, whose write reports `losses`.
-    fn of(root: V<'_>, losses: &Losses, watch: &mut dyn Watch) -> Self {
+    /// The constructs below `root`, whose write reports `losses`. The letters `behind` stand behind it.
+    fn of(root: V<'_>, losses: &Losses, behind: &[char], watch: &mut dyn Watch) -> Self {
         let mut constructs = Self::default();
         let mut above: Vec<Option<usize>> = Vec::new();
         let (mut letters, mut starts) = (Letters::default(), Vec::new());
         let mut runs: Vec<String> = Vec::new();
-        let mut taken_lines = TakenLines::default();
+        let (mut taken_lines, mut written) = (TakenLines::default(), LetterCount::default());
         let mut pending = vec![Place::root(root)];
         while let Some(place) = pending.pop() {
             let node = place.node;
             let index = above.len();
+            constructs.end_cores(place.core, letters.order.len());
             let in_cell = place.host == Host::Cell;
             above.push(in_cell.then_some(place.above));
             constructs.split.push(false);
@@ -293,22 +333,29 @@ impl Constructs {
             }
             let range = node.offsets().or(place.range);
             let mut spot = Spot::new(node, place.above, range, place.slot_start);
-            let is_copied = place.is_copied || constructs.add_source(node, place.above);
+            let only = losses.only_slot(node);
+            let written_place = written.enter(index, place.above, place.own_letters(only));
+            let is_source = !place.is_copied && constructs.add_source(node, place.above, losses);
+            let is_copied = place.is_copied || is_source;
+            let (is_body, reads) = place.reads_body(is_source, only);
             letters.leave(Some(place.above), &mut constructs.found);
             let from = constructs.found.len();
-            constructs.add(node, range, index, in_cell);
+            constructs.add(node, range, index, (in_cell, place.core));
             let start = letters.order.len();
             starts.resize(constructs.found.len(), start);
             let own = (from..constructs.found.len(), constructs.found.as_slice());
             let taken = taken_lines.read(&place, losses);
-            letters.enter(node, (index, place.slot), (place.reads, &runs), own, taken);
+            letters.enter(node, (index, place.slot), (reads, &runs), own, taken);
+            constructs.end_source(is_source, letters.order.len(), written_place);
             let first = pending.len();
             let is_reported = place.is_reported || losses.has(node);
             let is_inline = place.host != Host::Block;
             let host = place.host.below(ty(node));
-            let only = losses.only_slot(node);
+            let core = Core::of(node, place.core, letters.order.len(), written_place);
+            let core = constructs.add_core(core, place.core);
+            let is_in_citation = place.is_in_citation || ty(node) == "citation_group";
             for_each_slot(node, is_inline, &mut |nodes, name, _| {
-                if nodes.is_empty() || only.is_some_and(|only| only != name) {
+                if nodes.is_empty() || is_body || only.is_some_and(|only| only != name) {
                     return;
                 }
                 watch.list(nodes);
@@ -327,6 +374,8 @@ impl Constructs {
                     slot,
                     is_reported,
                     slot_start,
+                    core,
+                    is_in_citation,
                 }));
             });
             if let Some(below) = pending.get_mut(first..).filter(|below| !below.is_empty()) {
@@ -335,7 +384,10 @@ impl Constructs {
             }
             constructs.spots.push(spot);
         }
+        constructs.end_cores(None, letters.order.len());
+        constructs.written = written.total();
         letters.leave(None, &mut constructs.found);
+        letters.order.add(behind.iter().copied());
         for (construct, start) in constructs.found.iter_mut().zip(starts) {
             construct.context = letters.behind(start);
         }
@@ -344,18 +396,55 @@ impl Constructs {
     }
 
     /// Adds the source that the writer copies for `node`, if it has one. Those of inline neighbors read as one.
-    fn add_source(&mut self, node: V<'_>, above: usize) -> bool {
+    fn add_source(&mut self, node: V<'_>, above: usize, losses: &Losses) -> bool {
         let is_inline = ty(node) != "block_extension";
         let last = self.last_source.take();
-        let Some(source) = copied_source(node, ty(node)) else {
+        let Some(text) = copied_source(node, ty(node)) else {
             return false;
         };
+        let is_lost = ty(node) == "inline_extension" && losses.has(node);
         match self.sources.last_mut() {
-            Some(joined) if is_inline && last == Some(above) => joined.push_str(&source),
-            _ => self.sources.push(source),
+            Some(joined) if is_inline && last == Some(above) && joined.is_lost == is_lost => {
+                joined.text.push_str(&text);
+            }
+            _ => self.sources.push(CopiedSource {
+                text,
+                is_inline,
+                is_lost,
+                end: 0,
+                place: 0,
+            }),
         }
         self.last_source = is_inline.then_some(above);
         true
+    }
+
+    /// Notes that `count` letters stand up to the end of the last source, if the node there `is_source`, and its `place`.
+    fn end_source(&mut self, is_source: bool, count: usize, place: usize) {
+        if let Some(source) = self.sources.last_mut().filter(|_| is_source) {
+            source.end = count;
+            source.place = place;
+        }
+    }
+
+    /// Adds `core`, if the node is one, and gives the index of the nearest one for the nodes below it.
+    fn add_core(&mut self, core: Option<Core>, above: Option<usize>) -> Option<usize> {
+        let Some(core) = core else {
+            return above;
+        };
+        self.core.push(core);
+        self.open_core = Some(self.core.len() - 1);
+        self.open_core
+    }
+
+    /// Ends the open core extensions up to `above`, the nearest one above the next node, behind `count` letters.
+    fn end_cores(&mut self, above: Option<usize>, count: usize) {
+        while self.open_core != above
+            && let Some(core) = self.open_core.and_then(|at| self.core.get_mut(at))
+        {
+            core.letters.end = count;
+            self.open_core = core.above;
+        }
     }
 
     /// Marks the nodes of the cell above the break at `index`. `above` gives the node above each node in a cell.
@@ -373,7 +462,13 @@ impl Constructs {
     }
 
     /// Adds the constructs of `node` alone, which has the nearest range `range`.
-    fn add(&mut self, node: V<'_>, range: Option<Range>, place: usize, in_cell: bool) {
+    fn add(
+        &mut self,
+        node: V<'_>,
+        range: Option<Range>,
+        place: usize,
+        (in_cell, core): (bool, Option<usize>),
+    ) {
         let ty = ty(node);
         let attributes: Rc<[String]> = attribute_keys(node).into();
         let labeled = matches!(ty, "link" | "image" | "link_reference_definition");
@@ -392,6 +487,8 @@ impl Constructs {
                 in_cell,
                 context: String::new(),
                 trail: Rc::from(""),
+                core,
+                origin: Origin::Written,
             });
         };
         for key in attributes.iter() {
@@ -427,14 +524,15 @@ impl Constructs {
     }
 }
 
-/// The constructs that `source` gives, or `None` where it does not parse.
-fn read(source: &str, watch: &mut dyn Watch) -> Option<Constructs> {
+/// The constructs that `source` gives in front of the letters `behind`, or `None` where it does not parse.
+fn read(source: &str, behind: &[char], watch: &mut dyn Watch) -> Option<Constructs> {
     let arena = crate::Arena::for_input(source);
     let options = crate::RenderOptions::default();
     let (doc, _, _) = crate::prepare(source, &options, &arena, &mut Vec::new()).ok()?;
     Some(Constructs::of(
         V::Doc(arena.alloc(doc)),
         &Losses::default(),
+        behind,
         watch,
     ))
 }
@@ -463,6 +561,7 @@ struct Expected {
     /// The keys of its link definitions.
     definitions: HashSet<String>,
     order: Order,
+    copied: Copied,
     /// The last letters up to the end of each code span of the tree.
     code_ends: HashSet<Rc<str>>,
     /// The last brackets of each copied source that ends in brackets.
@@ -477,7 +576,7 @@ struct Expected {
     code_blocks: OnceCell<usize>,
     /// The values of the tree that the write reports. What they read as is part of that report.
     lost: String,
-    reported: RefCell<HashMap<String, bool>>,
+    reported: RefCell<HashMap<String, HashSet<Beside>>>,
 }
 
 impl Watch for Expected {
@@ -487,7 +586,8 @@ impl Watch for Expected {
 }
 
 impl Expected {
-    fn of(doc: V<'_>, entries: &[Entry]) -> Self {
+    /// What `doc` holds, whose write gave `source` and reports `entries`.
+    fn of(doc: V<'_>, source: &str, entries: &[Entry]) -> Self {
         let lost = entries
             .iter()
             .filter_map(|entry| lost_text(doc, entry.path.as_deref()?));
@@ -495,12 +595,27 @@ impl Expected {
             lost: lost.collect::<Vec<_>>().join("\n"),
             ..Self::default()
         };
-        let mut found = Constructs::of(doc, &Losses::of(doc, entries), &mut expected);
-        let copied = std::mem::take(&mut found.sources);
+        let mut found = Constructs::of(doc, &Losses::of(doc, entries), &[], &mut expected);
+        let mut copied = std::mem::take(&mut found.sources);
+        expected.copied = Copied::of(&copied, &found);
         expected.order = std::mem::take(&mut found.order);
         expected.add(found);
-        for source in copied {
-            if let Some(found) = read(&source, &mut expected) {
+        if copied.iter().any(|copied| copied.is_lost) {
+            let groups = expected.copied.groups_of(source);
+            copied.retain(|copied| {
+                !copied.is_lost || expected.copied.can_stand(&copied.text, &groups)
+            });
+        }
+        for CopiedSource {
+            text: source,
+            is_inline,
+            end,
+            ..
+        } in copied
+        {
+            let count = if is_inline { CONTEXT } else { 0 };
+            let behind = expected.order.letters_behind(end, count).to_vec();
+            if let Some(found) = read(&source, &behind, &mut expected) {
                 expected.add(found);
             }
             if source.ends_with(']')
@@ -611,130 +726,23 @@ impl Expected {
         {
             return true;
         }
-        let spelling = construct
-            .range
-            .and_then(|(start, end)| source.get(start..end));
-        spelling.map(unescaped).is_some_and(|text| {
-            let mut reported = self.reported.borrow_mut();
-            *reported
-                .entry(text)
-                .or_insert_with_key(|text| self.lost.contains(text.as_str()))
-        })
-    }
-}
-
-/// A source with the constructs it gives that the tree does not hold.
-#[derive(Debug, Clone)]
-struct Reading {
-    source: String,
-    live: Vec<Construct>,
-    /// How many of them act on the page.
-    active: usize,
-    /// How many constructs of the tree it does not give.
-    missing: usize,
-    spots: Rc<[Spot]>,
-}
-
-impl Reading {
-    fn of(source: String, expected: &Expected) -> Option<Self> {
-        let mut found = read(&source, &mut Unwatched)?;
-        let spots = std::mem::take(&mut found.spots).into();
-        let (live, missing) = expected.compare(found, &source);
-        let active = live.iter().filter(|c| c.active).count();
-        Some(Self {
-            source,
-            live,
-            active,
-            missing,
-            spots,
-        })
-    }
-
-    fn is_safer_than(&self, other: &Self) -> bool {
-        let rank = |r: &Self| (r.active, r.live.len(), r.missing);
-        rank(self) < rank(other)
-    }
-
-    /// Where its constructs take a backslash.
-    fn places(&self, expected: &Expected, only_active: bool, mark: LinkMark) -> BTreeSet<usize> {
-        let mut finder = Finder::new(&self.source, mark, &expected.copied_tails);
-        let chosen = self.live.iter().filter(|c| c.active || !only_active);
-        chosen
-            .flat_map(|c| finder.places(c, expected.count(&c.key)))
-            .collect()
-    }
-
-    /// The reading with a backslash at the constructs that `chosen` takes, or `None` where none of them takes one.
-    fn escaped(&self, expected: &Expected, only_active: bool, mark: LinkMark) -> Option<Self> {
-        let places = self.places(expected, only_active, mark);
-        Self::of(places::with_backslashes(&self.source, places)?, expected)
-    }
-
-    /// The reading with a backslash at each opener that a text holds in the paragraphs of its constructs: brackets that
-    /// nest deeper than a parse reads only show once those above them are escaped. What the tree holds stays.
-    fn blanket(&self, expected: &Expected) -> Option<Self> {
-        let starts = self.live.iter().filter_map(|c| Some(c.range?.0)).collect();
-        let live = self.live.iter().map(|c| c.place).collect();
-        let mut places = marks::text_openers(&self.source, &self.spots, &live, starts);
-        let own = self.places(expected, false, LinkMark::Open);
-        // The `[` behind an escaped `^` could still open a footnote reference.
-        let behind_caret = |at: usize| {
-            let rest = self.source.as_bytes().get(at..).unwrap_or_default();
-            at + usize::from(rest.starts_with(b"^["))
+        let Some((start, end)) = construct.range else {
+            return false;
         };
-        places.extend(own.into_iter().map(behind_caret));
-        Self::of(places::with_backslashes(&self.source, places)?, expected)
-    }
-
-    /// The safest of the ways to escape the reading.
-    fn next(&self, expected: &Expected) -> Option<Self> {
-        let marks: &[LinkMark] = if self.live.iter().any(|c| c.ty == "image") {
-            &[LinkMark::Open, LinkMark::Close, LinkMark::Bang]
-        } else {
-            &[LinkMark::Open, LinkMark::Close]
+        let Some(spelling) = source.get(start..end).map(unescaped) else {
+            return false;
         };
-        let mut best: Option<Self> = None;
-        for only_active in [false, true] {
-            if only_active && self.active == self.live.len() {
-                break;
-            }
-            for mark in marks {
-                if let Some(next) = self.escaped(expected, only_active, *mark)
-                    && best.as_ref().is_none_or(|best| next.is_safer_than(best))
-                {
-                    best = Some(next);
-                }
-            }
-        }
-        best
-    }
-
-    fn repaired(self, expected: &Expected) -> Self {
-        let best = self.repeated(|reading| reading.next(expected));
-        best.repeated(|reading| reading.blanket(expected))
-    }
-
-    /// The safest of the readings that `next` gives one after the other. An escaped construct can uncover another one, so
-    /// a round that gains nothing is followed by one more.
-    fn repeated(self, next: impl Fn(&Self) -> Option<Self>) -> Self {
-        let mut reading = self.clone();
-        let mut best = self;
-        let mut idle = 0;
-        for _ in 0..ROUNDS {
-            if idle == 2 || best.live.is_empty() {
-                break;
-            }
-            let Some(next) = next(&reading) else {
-                break;
-            };
-            idle += 1;
-            if next.is_safer_than(&best) {
-                best = next.clone();
-                idle = 0;
-            }
-            reading = next;
-        }
-        best
+        let mut reported = self.reported.borrow_mut();
+        let beside = reported
+            .entry(spelling)
+            .or_insert_with_key(|spelling| beside_each(&self.lost, spelling));
+        let (before, behind) = beside_on_line(source, start, end);
+        let is_same = |lost: Option<char>, read: Option<char>| {
+            lost.is_none() || read.is_none() || lost == read
+        };
+        beside
+            .iter()
+            .any(|(first, last)| is_same(*first, before) && is_same(*last, behind))
     }
 }
 
@@ -764,7 +772,7 @@ pub(crate) fn without_live_text(doc: V<'_>, source: String, entries: &[Entry]) -
     if entries.is_empty() {
         return source;
     }
-    let expected = Expected::of(doc, entries);
+    let expected = Expected::of(doc, &source, entries);
     let Some(first) = Reading::of(source.clone(), &expected) else {
         return source;
     };

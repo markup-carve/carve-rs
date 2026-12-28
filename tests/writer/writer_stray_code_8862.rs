@@ -112,7 +112,7 @@ fn the_pair_in_front_of_a_comment() {
 #[test]
 fn in_a_text_that_splits_its_paragraph() {
     let blocks = [paragraph(&[text(&format!("{FENCED}\n\ny"))])];
-    check(&blocks, &source("E\n\ny\n"), &[(NODE, "/0")]).expect("the tree is written");
+    check(&blocks, &source("E\n\ny\n"), &[(FIELD, "/0/0/value")]).expect("the tree is written");
 }
 
 #[test]

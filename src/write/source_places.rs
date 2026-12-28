@@ -68,6 +68,8 @@ struct Placed<'t> {
 struct Written<'t> {
     text: Cow<'t, str>,
     source: Option<Placed<'t>>,
+    /// Whether the writer copies the piece, so that a form in it opens. In a text it takes a backslash.
+    is_copied: bool,
 }
 
 impl Written<'_> {
@@ -112,11 +114,12 @@ fn written_sources<'t>(
     out: &mut Vec<Written<'t>>,
 ) {
     let k = kind(node);
-    let literal = |text: Option<&'t str>| {
+    let literal = |text: Option<&'t str>, is_copied: bool| {
         let text = text.filter(|text| text.contains(':'))?;
         Some(Written {
             text: text.into(),
             source: None,
+            is_copied,
         })
     };
     let qualified = matches!(k, NodeKind::InlineExtension | NodeKind::BlockExtension)
@@ -126,19 +129,20 @@ fn written_sources<'t>(
             out.push(Written {
                 text: placed_form(form, in_cell).into(),
                 source: Some(Placed { node, block }),
+                is_copied: true,
             });
         }
         return;
     }
     if k == NodeKind::BlockExtension && !w.sp.lost.contains(id(node)) {
         let body = node.get("source").and_then(|source| s(source, "body"));
-        out.extend(literal(body));
+        out.extend(literal(body, true));
         return;
     }
     out.extend(
         ["value", "raw", "href", "src"]
             .into_iter()
-            .filter_map(|field| literal(s(node, field))),
+            .filter_map(|field| literal(s(node, field), field == "raw")),
     );
     let block = if is_text_block(k) { id(node) } else { block };
     let in_cell = in_cell || k == NodeKind::TableCell;
@@ -204,31 +208,40 @@ fn open_places(w: &Writer<'_>, written: &[Written<'_>], found: &[V<'_>], text: &
     let keys = Keys::of(written);
     let mut places: HashMap<&str, Vec<usize>> = HashMap::new();
     keys.each_in(text, |key, at| places.entry(key).or_default().push(at));
-    // The number of each form among the occurrences of its key.
-    let mut seen: HashMap<&str, usize> = HashMap::new();
+    // The number of each form among the occurrences of its key, and among those that the writer copies.
+    let mut seen: HashMap<&str, (usize, usize)> = HashMap::new();
     let mut numbers = Vec::new();
     for piece in written {
         if let Some(key) = piece.key() {
-            numbers.push((piece, key, seen.get(key).copied().unwrap_or(0)));
+            numbers.push((piece, key, seen.get(key).copied().unwrap_or_default()));
         }
-        keys.each_in(&piece.text, |key, _| *seen.entry(key).or_default() += 1);
+        keys.each_in(&piece.text, |key, _| {
+            let (all, copied) = seen.entry(key).or_default();
+            *all += 1;
+            *copied += usize::from(piece.is_copied);
+        });
     }
     let starts = found
         .iter()
         .filter_map(|read| Some((span(*read)?.0, *read)));
     let starts: HashMap<usize, V<'_>> = starts.collect();
+    let is_open = |at: &usize| starts.contains_key(at);
+    let open: HashMap<&str, Vec<usize>> = (places.iter())
+        .map(|(key, at)| (*key, at.iter().copied().filter(is_open).collect()))
+        .collect();
     let holds = |piece: &Written<'_>, at: usize| {
         let source = piece.source.as_ref().zip(starts.get(&at));
         source.is_some_and(|(place, read)| extension::holds_source_content(w, place.node, *read))
     };
-    let opens = |(piece, key, number): (&Written<'_>, &str, usize)| {
+    let opens = |(piece, key, (number, copied)): (&Written<'_>, &str, (usize, usize))| {
         let at = places.get(key).map_or(&[][..], Vec::as_slice);
-        if seen.get(key) == Some(&at.len()) {
-            return at.get(number).is_some_and(|at| holds(piece, *at));
-        }
-        // Another text has the form too, so its place is not known. It is refused where fewer open than were written.
-        let open = at.iter().filter(|at| starts.contains_key(at)).nth(number);
-        open.is_some_and(|at| holds(piece, *at))
+        let place = if seen.get(key).is_some_and(|(all, _)| *all == at.len()) {
+            at.get(number)
+        } else {
+            // A text has the form too, so its place is not known. It is refused where fewer open than were copied.
+            open.get(key).and_then(|at| at.get(copied))
+        };
+        place.is_some_and(|at| holds(piece, *at))
     };
     numbers.into_iter().map(opens).collect()
 }
