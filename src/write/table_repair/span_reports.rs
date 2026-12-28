@@ -87,8 +87,8 @@ struct Aligned<'t, 'r> {
     /// The number of slots at the start of the row that keep their columns.
     fixed: usize,
     /// The cells behind the first one that takes in another, without those in `cells`: they are taken in or stand in
-    /// another column. In a row with one cell less, only the next one is taken in, and the others have their cell of the
-    /// source.
+    /// another column. Where the first one takes in all that the source has less, one cell, the others have their cell of
+    /// the source.
     moved: Vec<(V<'t>, Option<V<'r>>)>,
 }
 
@@ -162,7 +162,10 @@ impl<'t, 'r> Aligned<'t, 'r> {
         let others = slots.iter().enumerate().skip(self.fixed + 1);
         let others = others.filter(|(at, _)| !known.contains(at));
         let joined = self.fixed + 1;
-        let is_one_less = slots.len() == read.len() + 1;
+        let first = slots.get(self.fixed).and_then(Option::as_ref);
+        let first = first.zip(read.get(self.fixed));
+        let is_one_less = slots.len() == read.len() + 1
+            && first.is_some_and(|((cell, _), (back, _))| !has_pipe(*cell) && has_pipe(*back));
         self.moved.extend(others.filter_map(|(at, slot)| {
             let place = at.checked_sub(1).filter(|_| is_one_less && at > joined);
             let back = place.and_then(|place| read.get(place)).map(|read| read.0);
@@ -175,6 +178,19 @@ impl<'t, 'r> Aligned<'t, 'r> {
 fn holds_fields(cell: V<'_>, back: V<'_>) -> bool {
     let mut fields = ["header", "align", "valign", "attrs"].iter();
     fields.all(|field| trees_equal(cell.at(field), back.at(field)))
+}
+
+/// Whether a string of `cell` has a pipe, as the source of a cell that takes in another one does.
+fn has_pipe(cell: V<'_>) -> bool {
+    if let Some(text) = cell.as_str() {
+        return text.contains('|');
+    }
+    if let Some(items) = cell.as_array() {
+        return items.iter().any(has_pipe);
+    }
+    let mut found = false;
+    cell.each(&mut |_, field| found = found || has_pipe(field));
+    found
 }
 
 /// Whether `cell` has a count `field` above one that `back` has too.
