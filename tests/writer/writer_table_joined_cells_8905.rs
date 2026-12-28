@@ -254,8 +254,13 @@ fn a_pipe_in_the_attributes_of_a_joined_cell_moves_no_report() -> Result<(), Err
     };
     check(
         &[table(&[link(), second, short("end")])],
-        "| [x](a`b) |{k=\"\\|\"} w\\`v | end |\n",
-        &[(FIELD, "/0/columns"), (NODE, "/0/0/0/1")],
+        "| [x](a`b) |{k=\"\\|\"} w`v | end |\n",
+        &[
+            (FIELD, "/0/columns"),
+            (NODE, "/0/0/0/0/0"),
+            (NODE, "/0/0/0/1"),
+            (FIELD, "/0/0/0/1/0/0/value"),
+        ],
     )
 }
 
@@ -305,12 +310,11 @@ fn a_cell_with_the_row_of_another_one_is_reported_as_a_whole() -> Result<(), Err
         (NODE, "/0/0/0/0/0"),
         (FIELD, "/0/0/0/1/rowspan"),
         (FIELD, "/0/0/0/1/0/0/value"),
-        (NODE, "/0/0/0/2/0"),
         (NODE, "/0/0/0/3"),
     ];
     for (last, line, losses) in [
         (strong, r"^\[n] \` k | \`c\` ^\[n] | *b* |", &of_strong[..]),
-        (empty, r"\^[n\] ` k | \`c` ^[n] | |", &of_empty),
+        (empty, r"\^[n\] ` k | \`c` \^[n] | |", &of_empty),
     ] {
         let first = vec![
             link(),
