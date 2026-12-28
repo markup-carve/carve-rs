@@ -17,4 +17,5 @@ mod linearity;
 mod lint_attribute_runs_6488;
 mod lint_linearity;
 mod table_chart;
+mod table_span_counts_6431;
 mod writer_losses_6350;
