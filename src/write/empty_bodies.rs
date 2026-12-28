@@ -159,7 +159,7 @@ impl EmptyBodies {
         let is_lead = self.heading.take_if(|heading| heading == path).is_some();
         let leads = if kind(node) == NodeKind::Heading && !is_lead {
             Leads {
-                breaks: self.scan.heading_breaks(node, path, false),
+                breaks: self.scan.opening_breaks(node, path, false),
                 ..Leads::default()
             }
         } else {
@@ -408,12 +408,12 @@ impl EmptyBodies {
         !(self.hosts.is_empty() && self.cuts.is_empty() && self.opened.is_empty())
     }
 
-    /// Whether each blank body is one of `other`.
-    fn is_within(&self, other: &Self) -> bool {
-        self.hosts.is_subset(&other.hosts)
-            && self.notes.is_subset(&other.notes)
-            && (self.opened.iter()).all(|(path, end)| other.opened.get(path) == Some(end))
-            && self.cuts.removed().is_subset(&other.cuts.removed())
+    /// Whether the blank bodies are those of `other`. A paragraph that was cut may be all that keeps its note now.
+    fn has_places_of(&self, other: &Self) -> bool {
+        self.hosts == other.hosts
+            && self.notes == other.notes
+            && self.opened == other.opened
+            && self.cuts == other.cuts
     }
 }
 
@@ -475,7 +475,7 @@ pub(crate) fn with_filled_bodies<S>(
             let next = EmptyBodies::of(doc, crs, refused);
             let mut new = next.scan.refused.difference(&bodies.scan.refused);
             let empties = new.any(|path| next.may_empty_mark(doc, path));
-            if breaks || empties || !next.is_within(&bodies) {
+            if breaks || empties || !next.has_places_of(&bodies) {
                 bodies = next;
                 continue;
             }
