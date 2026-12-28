@@ -260,3 +260,152 @@ fn a_mark_joins_no_first_row_that_reads_as_a_head() -> Result<(), Error> {
         ],
     )
 }
+
+/// The loss takes in the cell in front of a mark, so the mark stands below another cell, and it is reported although the
+/// cell that it belongs to keeps its content: as the count of that cell, or as the mark of the tree.
+#[test]
+fn a_shorter_row_span_is_reported() -> Result<(), Error> {
+    let first = [note(), note(), over(note(), "rowspan", 3)];
+    let short = |value: &str| cell(&text(value));
+    let second = [short("u"), short("v"), mark("rowspan")];
+    let third = [lost(), note(), mark("rowspan")];
+    for (count, report) in [(2, (FIELD, "/0/2/rowspan")), (3, (NODE, "/2/2"))] {
+        let mut losses = vec![(NODE, "/2/0/0"), (FIELD, "/2/1"), (NODE, "/2/1/0"), report];
+        losses.sort_by_key(|(_, path)| *path);
+        written(
+            3,
+            &[&first, &second[..count], &third[..count]],
+            &[&[FULL; 3], &["u", "v", "^"], &[LOST, TAKEN, "^"]],
+            &losses,
+        )?;
+    }
+    Ok(())
+}
+
+/// The first write loses the row span in the middle, and the repaired source holds it.
+#[test]
+fn a_row_span_that_the_repair_gives_back_has_no_report() -> Result<(), Error> {
+    let short = |value: &str| cell(&text(value));
+    let first = [note(), over(short("a"), "rowspan", 2), note()];
+    written(
+        3,
+        &[&first, &[note(), note()], &[lost(), note(), short("b")]],
+        &[
+            &[FULL, "a", FULL],
+            &[FULL, "^", FULL],
+            &[LOST, r"\`c` ^[n]", "b"],
+        ],
+        &[(NODE, "/2/0/0"), (FIELD, "/2/1/0/0/value"), (NODE, "/2/2")],
+    )
+}
+
+/// Equal cells beside a mark that reads as a text, and beside a joined cell, keep their own marks.
+#[test]
+fn equal_cells_keep_their_own_marks() -> Result<(), Error> {
+    let [q, caret] = ["q", "^"].map(|value| cell(&text(value)));
+    let wide = over(caret.clone(), "colspan", 2);
+    written(
+        4,
+        &[
+            &[mark("rowspan"), caret, wide],
+            &[lost(), note(), q.clone(), q],
+        ],
+        &[&["^", r"\^", r"\^", "<"], &[LOST, r"\`c` ^[n]", "q", "q"]],
+        &[
+            (FIELD, "/0/0/span"),
+            (NODE, "/1/0/0"),
+            (FIELD, "/1/1/0/0/value"),
+            (NODE, "/1/3"),
+        ],
+    )?;
+    // The marks of the last cell stand below no cell, since the row has one cell less.
+    written(
+        4,
+        &[
+            &[lost(), note(), note(), over(note(), "rowspan", 2)],
+            &[note(), note(), note()],
+        ],
+        &[&[LOST, FULL, FULL, FULL], &[FULL, FULL, FULL, "^"]],
+        &[
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/3/rowspan"),
+            (FIELD, "/0/3/0/0/value"),
+        ],
+    )
+}
+
+/// Table 3037 of the random run: the last cell of the first row has its count, but by the mark of the cell that the link
+/// takes in. Its own mark reads as a text, so both marks are reported.
+#[test]
+fn a_mark_of_another_cell_holds_no_row_span() -> Result<(), Error> {
+    let short = |value: &str| cell(&text(value));
+    let over = |value: &str| over(short(value), "rowspan", 2);
+    written(
+        4,
+        &[
+            &[lost(), over("a"), short("^[n] `"), over("b")],
+            &[short("v"), mark("rowspan"), short("w"), mark("rowspan")],
+        ],
+        &[&[LOST, "a", r"\^[n] `", "b"], &["v", "^", "w", "^"]],
+        &[
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/1/0/0/value"),
+            (NODE, "/0/2"),
+            (FIELD, "/0/3/0/0/value"),
+            (FIELD, "/1/1/span"),
+            (FIELD, "/1/3/span"),
+        ],
+    )
+}
+
+/// The link takes in the cell behind it, whose mark then gives the next cell its count. That cell loses only its text.
+#[test]
+fn a_count_that_reads_back_beside_a_joined_cell_has_no_report() -> Result<(), Error> {
+    let short = |value: &str| cell(&text(value));
+    let over = |cell: Value| over(cell, "rowspan", 2);
+    written(
+        4,
+        &[
+            &[lost(), over(short("^[n] ` k")), over(note()), short("b")],
+            &[short("v"), short("w")],
+        ],
+        &[
+            &[LOST, r"\^[n\] ` k", r"\`c` ^[n]", "b"],
+            &["v", "^", "^", "w"],
+        ],
+        &[
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/1/rowspan"),
+            (FIELD, "/0/1/0/0/value"),
+            (FIELD, "/0/2/0/0/value"),
+            (NODE, "/0/3"),
+        ],
+    )
+}
+
+/// The second cell takes in the third one, so the count that stands there is not that of the third one.
+#[test]
+fn a_count_of_the_cell_that_takes_in_another_is_not_its_own() -> Result<(), Error> {
+    let over = |cell: Value| over(cell, "rowspan", 2);
+    let short = |value: &str| cell(&text(value));
+    let link = json!({"type": "link", "href": "a\nb", "children": [text("x")]});
+    written(
+        4,
+        &[
+            &[cell(&link), over(lost()), over(note()), short("b")],
+            &[short("v"), short("w")],
+        ],
+        &[
+            &["[x](a b)", LOST, r"\`c` ^[n]", "b"],
+            &["v", "^", "^", "w"],
+        ],
+        &[
+            (NODE, "/0/0/0/0"),
+            (FIELD, "/0/1/rowspan"),
+            (NODE, "/0/1/0"),
+            (FIELD, "/0/2/rowspan"),
+            (FIELD, "/0/2/0/0/value"),
+            (NODE, "/0/3"),
+        ],
+    )
+}

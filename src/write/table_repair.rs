@@ -23,6 +23,7 @@ mod plain;
 mod recorded;
 mod reports;
 mod row_lines;
+mod span_reports;
 mod span_rows;
 mod written;
 use cell_forms::{CellForms, Item, NodeLoss, is_blank, same_cell};
@@ -97,6 +98,8 @@ struct TableRepair<'t> {
     held_spans: AddrSet<usize>,
     /// The losses that this pass found, in the order it found them.
     added: Vec<NodeLoss<'t>>,
+    /// The cells whose added `^` has no place in a new row.
+    loose: Vec<V<'t>>,
 }
 
 impl<'t> TableRepair<'t> {
@@ -126,6 +129,7 @@ impl<'t> TableRepair<'t> {
             same_columns: AddrSet::default(),
             held_spans: AddrSet::default(),
             added: Vec::new(),
+            loose: Vec::new(),
         }
     }
 
@@ -179,9 +183,11 @@ impl<'t> TableRepair<'t> {
             .placed(source, &read, rows)
             .unwrap_or_else(|| (source.to_string(), read, Rows::new()));
         let (source, now, is_escaped) = self.escaped(source, now, &failed, entries);
-        let settled = self.settled(&failed, &kept, &now);
+        let mut settled = self.settled(&failed, &kept, &now);
         self.read_columns(&now);
         self.report(&failed, &now);
+        let spans = self.span_reads(&failed, &kept, &now);
+        self.report_spans(spans, &mut settled);
         Some(Repaired {
             source,
             settled,
