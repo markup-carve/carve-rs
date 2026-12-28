@@ -559,7 +559,10 @@ impl<'p> Names<'p> {
             let Target::Name(name) = target else { continue };
             for pointer in pointers {
                 let before = letters_before(&found.letters, pointer);
-                names.entry((*kind, before)).or_default().insert(name);
+                names
+                    .entry((*kind, before))
+                    .or_default()
+                    .insert(name.as_str());
             }
         }
         Self(names)
