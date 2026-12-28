@@ -256,9 +256,34 @@ fn the_glued_one_of_equal_nodes_behind_a_split_text_is_reported() {
             "a\n\nb\r\n\r\nc @bob\n",
             None,
         ),
+        (
+            vec![split(), core(&[mention()]), sourced("hello")],
+            "a\n\nb:wiki[@bob]:wiki[hello]\n",
+            Some("/0/1"),
+        ),
     ] {
         let losses = std::iter::once(LOST).chain(loss.map(|path| (NODE, path)));
         let losses: Vec<_> = losses.collect();
         check(&[paragraph(&inlines)], source, &losses).expect("the tree is written");
     }
+}
+
+/// The first text is reported for its blank, which says nothing about the marks in the last one.
+#[test]
+fn a_reported_text_takes_no_backslash_from_another_one() {
+    let inlines = [text(" *m* n"), split(), text(":wiki[*m*]")];
+    let source = " \\*m* na\n\nb:wiki[\\*m*]\n";
+    let losses = [LOST, (FIELD, "/0/1/value")];
+    check(&[paragraph(&inlines)], source, &losses).expect("the tree is written");
+}
+
+/// The letters in front of the last text equal those of the copy.
+#[test]
+fn a_copy_among_equal_letters_takes_no_backslash() {
+    let blocks = [
+        paragraph(&[sourced("ab")]),
+        paragraph(&[text("a\n\nb :wiki[ab]")]),
+    ];
+    let source = ":wiki[ab]\n\na\n\nb \\:wiki[ab]\n";
+    check(&blocks, source, &[(FIELD, "/1/0/value")]).expect("the tree is written");
 }

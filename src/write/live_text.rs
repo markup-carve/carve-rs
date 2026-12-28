@@ -726,13 +726,13 @@ pub(super) fn unescaped(value: &str) -> String {
         .collect()
 }
 
-/// The value or the key of a node that a loss at `path` reports. A text that lost a line feed keeps its escapes.
+/// The value or the key of a node that a loss at `path` reports. A lost text keeps its escapes.
 fn lost_text(doc: V<'_>, path: &str) -> Option<String> {
     let lost = pointer(doc, path)?;
     let text = match path.strip_suffix("/value") {
-        Some(host) => lost.as_str().filter(|value| {
-            !value.contains('\n') || pointer(doc, host).is_some_and(|host| ty(host) != "text")
-        }),
+        Some(host) => lost
+            .as_str()
+            .filter(|_| pointer(doc, host).is_some_and(|host| ty(host) != "text")),
         None => s(lost, "key").filter(|_| s(lost, "type").is_some()),
     };
     text.map(unescaped)

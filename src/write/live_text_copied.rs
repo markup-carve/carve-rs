@@ -120,6 +120,8 @@ pub(super) struct Copied {
     /// How often the copied sources hold each group.
     counts: HashMap<String, usize>,
     sizes: HashSet<usize>,
+    /// How many letters of the tree stand up to the end of each source that is one group.
+    ends: HashSet<(String, usize)>,
     /// How often the tree holds a core extension, by its name and what it holds.
     core: HashMap<(String, u64), usize>,
 }
@@ -144,6 +146,9 @@ impl Copied {
         }
         for source in sources.iter().filter(|source| !source.is_lost) {
             for found in copied.found_in(&source.text) {
+                if (found.start, found.end) == (0, source.text.len()) {
+                    copied.ends.insert((found.key.clone(), source.end));
+                }
                 *copied.counts.entry(found.key).or_default() += 1;
             }
         }
@@ -207,13 +212,16 @@ impl Copied {
     }
 
     /// Marks the constructs of `source` that stand in a copied source, and gives where those stand. Where `source` holds a
-    /// group more often than the tree gives it, a text can have given one, and none of them counts.
+    /// group more often than the tree gives it, a text can have given one, and only those at their places count.
     pub(super) fn mark(&self, read: &mut Constructs, source: &str) -> Vec<Range> {
         if self.counts.is_empty() {
             return Vec::new();
         }
-        let starts = read.core.iter().map(|core| core.start);
-        let cores: HashMap<_, _> = starts.zip(core_contents(read)).collect();
+        let places = read.core.iter().map(|core| (core.start, core.letters.end));
+        let cores = places.zip(core_contents(read));
+        let cores: HashMap<_, _> = cores
+            .map(|((start, end), content)| (start, (end, content)))
+            .collect();
         let constructs = &mut read.found;
         let mut order: Vec<(Range, usize)> = (constructs.iter().enumerate())
             .filter_map(|(at, construct)| Some((construct.range?, at)))
@@ -229,15 +237,25 @@ impl Copied {
         let mut standing = Vec::new();
         for (key, found) in by_key {
             let name = key.strip_prefix(':').and_then(|key| key.split('[').next());
-            let content = found
+            let core = found
                 .first()
                 .and_then(|(start, _)| cores.get(&Some(*start)));
-            let core = name.zip(content);
-            let core =
-                core.and_then(|(name, content)| self.core.get(&(name.to_string(), *content)));
+            let core = name
+                .zip(core)
+                .and_then(|(name, (_, content))| self.core.get(&(name.to_string(), *content)));
             let given = self.counts.get(&key).copied().unwrap_or_default();
             if found.len() <= given + core.copied().unwrap_or_default() && given > 0 {
                 standing.extend(found);
+                continue;
+            }
+            // Of too many, the copies stand behind as many letters as in the tree.
+            let mut at_place = found;
+            at_place.retain(|(start, _)| {
+                let end = cores.get(&Some(*start)).map(|(end, _)| *end);
+                end.is_some_and(|end| self.ends.contains(&(key.clone(), end)))
+            });
+            if at_place.len() == given {
+                standing.extend(at_place);
             }
         }
         for &(start, end) in &standing {

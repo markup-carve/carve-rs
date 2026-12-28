@@ -118,12 +118,19 @@ impl Paragraphs {
     }
 }
 
-/// The type of a node and the fields that tell it from another one of the type.
+/// The type of a node and the fields that tell it from another one of the type. A copied source reads back by its own
+/// name.
 type Key<'k> = (&'k str, [Option<&'k str>; 5]);
 
 fn key_of(node: V<'_>) -> Key<'_> {
     let fields = ["name", "target", "href", "src", "value"];
-    (ty(node), fields.map(|field| s(node, field)))
+    let source = node.get("source").and_then(|source| s(source, "name"));
+    let field = |field| {
+        source
+            .filter(|_| field == "name")
+            .or_else(|| s(node, field))
+    };
+    (ty(node), fields.map(field))
 }
 
 /// The last letters and digits in front of a node. They are the same where a node in front reads back as text.
@@ -166,7 +173,8 @@ impl<'k> Walk<'k> {
             before: self.before,
             above,
         });
-        add_letters(&mut self.before, s(node, "name"));
+        let (_, [name, ..]) = key_of(node);
+        add_letters(&mut self.before, name);
         let copied = node.get("source").and_then(|source| s(source, "body"));
         let copied = copied.or_else(|| s(node, "raw"));
         if copied.is_some() || !is_inline_parent(node) {
@@ -233,9 +241,9 @@ pub(super) fn lose_behind<'t>(
     };
     let mut paragraphs = Paragraphs::default();
     paragraphs.add_nodes(nodes);
-    let in_front = nodes.iter().take(at);
-    let in_front = in_front.filter(|node| is_split(*node) && may_be_lost(w, *node));
-    c.losses.extend(in_front.map(|node| (node, None)));
+    let split = nodes.iter().take(at);
+    let split = split.filter(|node| is_split(*node) && may_be_lost(w, *node));
+    c.losses.extend(split.map(|node| (node, None)));
     let (mut tree, mut read) = (Walk::default(), Walk::default());
     for (index, node) in nodes.iter().enumerate() {
         tree.add(node, None);
@@ -243,11 +251,13 @@ pub(super) fn lose_behind<'t>(
             tree.seen.clear();
         }
     }
+    let mut in_front = Paragraphs::default();
+    in_front.add_nodes(nodes.slice(0, at).unwrap_or_else(Arr::empty));
     for (index, block) in as_.iter().take(paragraphs.further + 1).enumerate() {
         if is_inline_parent(block) {
             children(block).iter().for_each(|node| read.add(node, None));
         }
-        if index == 0 {
+        if index == in_front.further {
             read.seen.clear();
         }
     }
