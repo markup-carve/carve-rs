@@ -9,6 +9,7 @@ use super::hard_break_div::uses_hard_break_opener;
 use super::independent_losses::node_key;
 use super::inline::is_line_comment;
 use super::node::{children, has, id, s, text};
+use super::raw_text;
 use super::state::{Writer, lose, lose_at};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -403,6 +404,7 @@ impl<'t> Scan<'t> {
         }
         self.pass_cr(node);
         self.pass_break(w, node, line);
+        raw_text::lose_unread_inline(w, node);
         match kind(node) {
             NodeKind::SoftBreak | NodeKind::HardBreak => self.enter_break(w, node, line),
             NodeKind::Text => {

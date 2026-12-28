@@ -363,3 +363,37 @@ fn a_link_behind_a_raw_block_keeps_the_escapes_of_its_text() -> Result<(), Error
         &[(NODE, "/0")],
     )
 }
+
+/// Another loss in the same container ends the comparison in front of the raw inline.
+#[test]
+fn a_raw_inline_without_a_marker_is_reported_beside_another_loss() -> Result<(), Error> {
+    let raw_inline = json!({"type": "raw_inline", "format": "=1", "value": "<b>"});
+    let line = block(
+        "paragraph",
+        &json!([raw_inline, {"type": "code", "value": "a"}]),
+    );
+    let alone = block("paragraph", &json!([raw_inline]));
+    let quote = |blocks: &Value| block("block_quote", blocks);
+    let span = "> `<b>`{==1}`a`\n";
+    let fence = "> \\```==1\n> a\n> \\```\n";
+    check(
+        &[quote(&json!([line, raw("=1", "a\n")]))],
+        &format!("{span}>\n{fence}"),
+        &[(NODE, "/0/0/0"), (NODE, "/0/1")],
+    )?;
+    check(
+        &[quote(&json!([raw("=1", "a\n"), line]))],
+        &format!("{fence}>\n{span}"),
+        &[(NODE, "/0/0"), (NODE, "/0/1/0")],
+    )?;
+    check(
+        &[quote(&json!([line, code("a")]))],
+        &format!("{span}>\n> ```\n> a\n> ```\n"),
+        &[(NODE, "/0/0/0"), (FIELD, "/0/1/value")],
+    )?;
+    check(
+        &[quote(&json!([alone, raw("=1", "a\n")]))],
+        &format!("> `<b>`{{==1}}\n>\n{fence}"),
+        &[(NODE, "/0/0/0"), (NODE, "/0/1")],
+    )
+}

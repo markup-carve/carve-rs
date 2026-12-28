@@ -3,13 +3,26 @@
 
 use super::grammar::{self, byte};
 use super::node::{children, kind, s, text};
+use super::state::{Writer, lose};
 use crate::ast::NodeKind;
+use crate::syntax::is_fence_word;
 use crate::view::V;
 use std::collections::HashSet;
 
 /// Whether `node` is a raw block that no fence spells. One with a readable first word stays a raw block (C2-B-118).
 pub(super) fn is_text(node: V<'_>) -> bool {
     kind(node) == NodeKind::RawBlock && !opens_raw(s(node, "format").unwrap_or_default())
+}
+
+/// C2-W-117: loses `node` where it is a raw inline that reads back as a code span and a text, because no marker spells its
+/// format. A loss beside it can end the comparison in front of it.
+pub(super) fn lose_unread_inline(w: &mut Writer<'_>, node: V<'_>) {
+    if kind(node) == NodeKind::RawInline
+        && !is_fence_word(s(node, "format").unwrap_or_default(), true)
+        && !w.is_lost(node)
+    {
+        lose(w, node, None);
+    }
 }
 
 /// Whether `line` is blank. It can keep the CR of a CRLF line end.
