@@ -117,11 +117,25 @@ struct Pointers<'t> {
     by_key: HashMap<Key, Vec<Pointer<'t>>>,
 }
 
+impl<'t> Pointers<'t> {
+    fn of_key(&self, key: &Key) -> &[Pointer<'t>] {
+        self.by_key.get(key).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Whether `found` holds the same ones, in the order of each key.
+    fn are_in(&self, found: &Pointers<'_>) -> bool {
+        let mut keys = self.by_key.iter();
+        keys.all(|(key, pointers)| is_same(pointers, found.of_key(key)))
+    }
+}
+
 /// Reads the [`Pointers`] of a tree.
 #[derive(Default)]
 struct Reader<'t, 'l> {
     /// The paths of the nodes that are lost as a whole.
     lost: Option<&'l HashSet<&'l str>>,
+    /// Whether it reads the letters. They take the most time, and only a lost pointer needs them.
+    with_letters: bool,
     found: Pointers<'t>,
     path: String,
     /// What the pointers show, in one string, so that the text of a nested one is a part of it.
@@ -133,9 +147,10 @@ struct Reader<'t, 'l> {
 }
 
 impl<'t, 'l> Reader<'t, 'l> {
-    fn read(root: V<'t>, lost: Option<&'l HashSet<&'l str>>) -> Pointers<'t> {
+    fn read(root: V<'t>, lost: Option<&'l HashSet<&'l str>>, with_letters: bool) -> Pointers<'t> {
         let mut reader = Self {
             lost,
+            with_letters,
             ..Self::default()
         };
         reader.enter_slots(root);
@@ -143,9 +158,10 @@ impl<'t, 'l> Reader<'t, 'l> {
     }
 
     fn enter_slots(&mut self, node: V<'t>) {
-        let is_lost = self
-            .lost
-            .is_some_and(|lost| lost.contains(self.path.as_str()));
+        let is_lost = writes_source(node)
+            && self
+                .lost
+                .is_some_and(|lost| lost.contains(self.path.as_str()));
         for_each_slot(node, true, &mut |nodes, step, single| {
             if nodes.is_empty() || !is_spelled_slot(node, step, is_lost) {
                 return;
@@ -169,8 +185,10 @@ impl<'t, 'l> Reader<'t, 'l> {
     fn enter(&mut self, node: V<'t>) {
         let shown = shown_of(node);
         let letters = self.found.letters.len();
-        let visible = shown.chars().filter(|c| c.is_alphanumeric());
-        self.found.letters.extend(visible);
+        if self.with_letters {
+            let visible = shown.chars().filter(|c| c.is_alphanumeric());
+            self.found.letters.extend(visible);
+        }
         if kind(node) == NodeKind::Text && self.depth == 0 {
             return;
         }
@@ -431,7 +449,7 @@ impl LostLinks {
     /// What `written`, a write of `doc`, lacks.
     fn of(doc: V<'_>, (source, entries): &Written) -> Self {
         let coverage = Coverage::of(doc, entries);
-        let wanted = Reader::read(doc, Some(&coverage.lost));
+        let wanted = Reader::read(doc, Some(&coverage.lost), false);
         if wanted.by_key.is_empty() {
             return Self::default();
         }
@@ -440,7 +458,12 @@ impl LostLinks {
         let Ok((read, _, _)) = crate::prepare(source, &options, &arena, &mut Vec::new()) else {
             return Self::default();
         };
-        let found = Reader::read(V::Doc(arena.alloc(read)), None);
+        let read = V::Doc(arena.alloc(read));
+        if wanted.are_in(&Reader::read(read, None, false)) {
+            return Self::default();
+        }
+        let wanted = Reader::read(doc, Some(&coverage.lost), true);
+        let found = Reader::read(read, None, true);
         Self::between(&wanted, &found, &coverage)
     }
 
@@ -449,7 +472,7 @@ impl LostLinks {
         let mut above = coverage.above.clone();
         let mut unlike = Vec::new();
         for (key, pointers) in &wanted.by_key {
-            let back = found.by_key.get(key).map_or(&[][..], Vec::as_slice);
+            let back = found.of_key(key);
             if is_same(pointers, back) {
                 continue;
             }
