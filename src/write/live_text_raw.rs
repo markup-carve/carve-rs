@@ -1,23 +1,22 @@
 //! A source that is text throughout: no construct in it belongs to the tree, so none has to be told from an equal one.
 
 use super::{Expected, Mark, Reading, Unwatched, read};
-use crate::chars::fold_label;
+use crate::chars::{ByteSet, fold_label};
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write;
 
 /// The target of the definitions that the source is read with. A text that spells it too can stay a link.
 const TARGET: &str = "x:defined-beside-raw-text";
 
+/// ASCII punctuation that can start a construct, but for the backticks: those are escaped by then.
+static MARKS: ByteSet = ByteSet::new(b"!\"#$%&'()*+-/", b":<=>?@[]^_{|}~", None);
+
 /// `source` with a backslash at each construct that it gives. `link_keys` are the keys of the link definitions beside
 /// it.
 pub(in crate::write) fn all_text(source: String, link_keys: &HashSet<String>) -> String {
     // The fence lines around it are escaped.
-    let is_mark = |c: char| c.is_ascii_punctuation() && !matches!(c, '`' | '\\' | '.' | ',' | ';');
-    if !source
-        .split('\n')
-        .skip(1)
-        .any(|line| line.contains(is_mark))
-    {
+    let value = source.split_once('\n').map_or("", |(_, value)| value);
+    if MARKS.find(value.as_bytes()).is_none() {
         return source;
     }
     let definitions = definitions(&source, link_keys);
