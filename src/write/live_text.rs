@@ -35,7 +35,7 @@ mod surplus;
 mod taken;
 use copied::{Copied, CopiedSource, Core};
 use letters::{Letters, Reads, add_runs};
-use losses::{Host, Losses, is_flattened};
+use losses::{Beside, Host, Losses, beside_each, beside_on_line, is_flattened};
 use marks::Spot;
 use order::Order;
 pub(super) use raw::all_text;
@@ -126,6 +126,8 @@ struct Constructs {
     open_core: Option<usize>,
     /// The index of the node above the inline node that gave the last source, if no other node follows it.
     last_source: Option<usize>,
+    /// How many letters the source holds for the nodes.
+    written: usize,
     order: Order,
 }
 
@@ -383,6 +385,7 @@ impl Constructs {
             constructs.spots.push(spot);
         }
         constructs.end_cores(None, letters.order.len());
+        constructs.written = written.total();
         letters.leave(None, &mut constructs.found);
         letters.order.add(behind.iter().copied());
         for (construct, start) in constructs.found.iter_mut().zip(starts) {
@@ -741,29 +744,6 @@ impl Expected {
             .iter()
             .any(|(first, last)| is_same(*first, before) && is_same(*last, behind))
     }
-}
-
-/// The characters before and behind a spelling. There is none where its text or its line ends, or where it is not known.
-type Beside = (Option<char>, Option<char>);
-
-/// What stands beside `spelling` in the values `lost`, one on each line.
-fn beside_each(lost: &str, spelling: &str) -> HashSet<Beside> {
-    let found = lost.match_indices(spelling);
-    found
-        .map(|(at, _)| beside_on_line(lost, at, at + spelling.len()))
-        .collect()
-}
-
-/// What stands beside `start` to `end` on its line of `text`, without what [`unescaped`] drops. A private-use character
-/// can stand for a mark while `stray_code` tries one.
-fn beside_on_line(text: &str, start: usize, end: usize) -> Beside {
-    let is_shown = |c: &char| *c == '\n' || (*c != '\\' && !c.is_whitespace());
-    let before = text
-        .get(..start)
-        .and_then(|text| text.chars().rev().find(is_shown));
-    let behind = text.get(end..).and_then(|text| text.chars().find(is_shown));
-    let is_known = |c: &char| !matches!(c, '\n' | '\u{E000}'..='\u{F8FF}');
-    (before.filter(is_known), behind.filter(is_known))
 }
 
 /// `value` without the backslashes and blanks that its spelling can add.

@@ -322,15 +322,13 @@ fn check_behind(behind: &[Value], source: &str, lost: &[&str]) {
 /// A text that spells the same node stands in front of other letters.
 #[test]
 fn a_node_that_a_text_spells_too_is_reported_where_it_is_lost() {
-    let mention = mention();
     let source = "a\n\nb @bob x@bob\n";
-    check_behind(&[text(" @bob x"), mention], source, &["/0/2"]);
+    check_behind(&[text(" @bob x"), mention()], source, &["/0/2"]);
     let source = "a\n\nb :wiki[ab] x:wiki[ab]\n";
     let inlines = [text(" :wiki[ab] x"), core(&[text("ab")])];
     check_behind(&inlines, source, &["/0/2"]);
-    let mention = mention();
     let source = "a\n\nb see @bob or see@bob\n";
-    check_behind(&[text(" see @bob or see"), mention], source, &["/0/2"]);
+    check_behind(&[text(" see @bob or see"), mention()], source, &["/0/2"]);
 }
 
 /// The first reading of the text or the lost node has other letters than the tree.
@@ -460,4 +458,29 @@ fn a_mention_that_another_node_spells_does_not_stand_for_a_lost_one() {
     ] {
         check_behind(&behind, source, &lost);
     }
+}
+
+/// The parse holds other letters than the source: the scheme in the first, the number of the list in the second.
+#[test]
+fn letters_that_the_parse_drops_change_no_choice() {
+    let behind = |first: Value| {
+        let last = text(" t :wiki[*m*] e");
+        paragraph(&[text("t x\n\nz "), first, text(" "), sourced("*m*"), last])
+    };
+    let source = "t x\n\nz :wiki[<mailto:a@b.c>] :wiki[*m*] t \\:wiki[\\*m*] e\n";
+    check(&[behind(sourced("<mailto:a@b.c>"))], source, &[LOST]).expect("the tree is written");
+    let split = text("t x\n\n12345. ab\n\nz ");
+    let blocks = [paragraph(&[split, sourced("*m*"), text(" :wiki[*m*] e")])];
+    let source = "t x\n\n12345\\. ab\n\nz :wiki[*m*] \\:wiki[\\*m*] e\n";
+    check(&blocks, source, &[LOST]).expect("the tree is written");
+}
+
+/// The number of the list is no letter of the parse, so nothing tells which of the two mentions is lost.
+#[test]
+fn no_loss_among_equal_nodes_stays_unreported() {
+    let first = text("a\n\n1. see the page for");
+    let inlines = [first, mention(), text(" and the page for "), mention()];
+    let source = "a\n\n1\\. see the page for@bob and the page for @bob\n";
+    let losses = [LOST, (NODE, "/0/1"), (NODE, "/0/3")];
+    check(&[paragraph(&inlines)], source, &losses).expect("the tree is written");
 }

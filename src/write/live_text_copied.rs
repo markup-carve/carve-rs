@@ -10,6 +10,17 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
+/// What the place of an extension is counted in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Measure {
+    /// The letters of the source in front of it.
+    Written,
+    /// The letters that the nodes show up to its end, where the parse does not hold all that the source holds.
+    Shown,
+}
+
+type Places = HashSet<(Measure, usize)>;
+
 /// A source that the writer copies. Those of inline neighbors are one.
 #[derive(Debug, Clone)]
 pub(super) struct CopiedSource {
@@ -54,6 +65,13 @@ impl Core {
             place,
             letters: count..count,
         })
+    }
+
+    fn at(&self, measure: Measure) -> (Measure, usize) {
+        match measure {
+            Measure::Written => (measure, self.place),
+            Measure::Shown => (measure, self.letters.end),
+        }
     }
 }
 
@@ -132,10 +150,12 @@ pub(super) struct Copied {
     /// How often the copied sources hold each group.
     counts: HashMap<String, usize>,
     sizes: HashSet<usize>,
-    /// How many letters stand in front of each source that is one group.
-    places: HashMap<String, HashSet<usize>>,
-    /// How many letters stand in front of each core extension, by its name and what it holds.
-    core: HashMap<(String, u64), HashSet<usize>>,
+    /// The places of each source that is one group, in both measures.
+    places: HashMap<String, Places>,
+    /// Those of each core extension, by its name and what it holds.
+    core: HashMap<(String, u64), Places>,
+    /// How many letters the source holds for the tree.
+    written: usize,
     /// How many extensions the core ones and the copied sources give at least.
     core_count: usize,
 }
@@ -150,10 +170,14 @@ struct Found {
 impl Copied {
     /// `sources`, which the writer copies for the tree with the constructs `tree`.
     pub(super) fn of(sources: &[CopiedSource], tree: &Constructs) -> Self {
-        let mut copied = Self::default();
+        let mut copied = Self {
+            written: tree.written,
+            ..Self::default()
+        };
         for (core, content) in tree.core.iter().zip(core_contents(tree)) {
             let key = (core.name.clone(), content);
-            copied.core.entry(key).or_default().insert(core.place);
+            let places = [Measure::Written, Measure::Shown].map(|measure| core.at(measure));
+            copied.core.entry(key).or_default().extend(places);
         }
         let sources: Vec<_> = sources.iter().filter(|source| source.is_inline).collect();
         let standing = sources.iter().filter(|source| !source.is_lost);
@@ -168,11 +192,11 @@ impl Copied {
         for source in sources.iter().filter(|source| !source.is_lost) {
             for found in copied.found_in(&source.text) {
                 if (found.start, found.end) == (0, source.text.len()) {
-                    copied
-                        .places
-                        .entry(found.key.clone())
-                        .or_default()
-                        .insert(source.place);
+                    let places = copied.places.entry(found.key.clone()).or_default();
+                    places.extend([
+                        (Measure::Written, source.place),
+                        (Measure::Shown, source.end),
+                    ]);
                 }
                 *copied.counts.entry(found.key).or_default() += 1;
             }
@@ -266,13 +290,22 @@ impl Copied {
         standing
     }
 
+    fn measure(&self, read: &Constructs) -> Measure {
+        if self.written == read.written {
+            Measure::Written
+        } else {
+            Measure::Shown
+        }
+    }
+
     /// The core extensions of `read` that stand behind as many letters as the same ones of the tree.
     fn cores_at_places(&self, read: &Constructs) -> Vec<Range> {
+        let measure = self.measure(read);
         let cores = read.core.iter().zip(core_contents(read));
         let held: HashSet<usize> = cores
             .filter(|(core, content)| {
                 let places = self.core.get(&(core.name.clone(), *content));
-                places.is_some_and(|places| places.contains(&core.place))
+                places.is_some_and(|places| places.contains(&core.at(measure)))
             })
             .filter_map(|(core, _)| core.start)
             .collect();
@@ -291,7 +324,7 @@ impl Copied {
             if found.len() <= given {
                 standing.extend(found);
             } else if given > 0 {
-                let cores = cores.get_or_init(|| ReadCores::of(read));
+                let cores = cores.get_or_init(|| ReadCores::of(read, self.measure(read)));
                 standing.extend(self.copies_among(&key, found, given, cores));
             }
         }
@@ -307,20 +340,22 @@ impl Copied {
         given: usize,
         cores: &ReadCores,
     ) -> Vec<Range> {
-        let first = found.first().and_then(|(start, _)| cores.0.get(start));
+        let first = found.first().and_then(|(start, _)| cores.found.get(start));
         let core = first.zip(name_of(key));
         let core =
             core.and_then(|((_, content), name)| self.core.get(&(name.to_string(), *content)));
         let core = core.into_iter().flatten().copied();
-        let core: HashSet<usize> = core.collect();
+        let core: Places = core
+            .filter(|(measure, _)| *measure == cores.measure)
+            .collect();
         if found.len() <= given + core.len() {
             return found;
         }
         // Those of the tree stand behind as many letters there.
         let copies = self.places.get(key).into_iter().flatten();
-        let places: HashSet<usize> = copies.chain(&core).copied().collect();
+        let places: Places = copies.chain(&core).copied().collect();
         found.retain(|(start, _)| {
-            let core = cores.0.get(start);
+            let core = cores.found.get(start);
             core.is_some_and(|(place, _)| places.contains(place))
         });
         if found.len() != given + core.len() {
@@ -335,14 +370,21 @@ fn name_of(key: &str) -> Option<&str> {
     key.strip_prefix(':')?.split('[').next()
 }
 
-/// For the start of each core extension of a source, how many letters stand in front of it, and what it holds.
-struct ReadCores(HashMap<usize, (usize, u64)>);
+/// The place of each core extension of a source and what it holds, by where it starts.
+struct ReadCores {
+    found: HashMap<usize, ((Measure, usize), u64)>,
+    measure: Measure,
+}
 
 impl ReadCores {
-    fn of(read: &Constructs) -> Self {
+    fn of(read: &Constructs, measure: Measure) -> Self {
         let cores = read.core.iter().zip(core_contents(read));
-        let cores = cores.filter_map(|(core, content)| Some((core.start?, (core.place, content))));
-        Self(cores.collect())
+        let cores =
+            cores.filter_map(|(core, content)| Some((core.start?, (core.at(measure), content))));
+        Self {
+            found: cores.collect(),
+            measure,
+        }
     }
 }
 

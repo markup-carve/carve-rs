@@ -103,3 +103,26 @@ impl Host {
         }
     }
 }
+
+/// The characters before and behind a spelling. There is none where its text or its line ends, or where it is not known.
+pub(super) type Beside = (Option<char>, Option<char>);
+
+/// What stands beside `spelling` in the values `lost`, one on each line.
+pub(super) fn beside_each(lost: &str, spelling: &str) -> HashSet<Beside> {
+    let found = lost.match_indices(spelling);
+    found
+        .map(|(at, _)| beside_on_line(lost, at, at + spelling.len()))
+        .collect()
+}
+
+/// What stands beside `start` to `end` on its line of `text`, without what [`super::unescaped`] drops. A private-use character
+/// can stand for a mark while `stray_code` tries one.
+pub(super) fn beside_on_line(text: &str, start: usize, end: usize) -> Beside {
+    let is_shown = |c: &char| *c == '\n' || (*c != '\\' && !c.is_whitespace());
+    let before = text
+        .get(..start)
+        .and_then(|text| text.chars().rev().find(is_shown));
+    let behind = text.get(end..).and_then(|text| text.chars().find(is_shown));
+    let is_known = |c: &char| !matches!(c, '\n' | '\u{E000}'..='\u{F8FF}');
+    (before.filter(is_known), behind.filter(is_known))
+}

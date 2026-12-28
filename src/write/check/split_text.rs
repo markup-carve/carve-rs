@@ -16,6 +16,7 @@ use crate::view::{Arr, V};
 use crate::write::grammar;
 use crate::write::node::kind;
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 fn is_blank_line(line: &str) -> bool {
     crate::chars::is_blank_line(line.strip_suffix('\r').unwrap_or(line))
@@ -153,6 +154,12 @@ fn is_copied(node: V<'_>) -> bool {
     }
 }
 
+/// What the writer copies for the content of `node`.
+fn copied_text(node: V<'_>) -> Option<&str> {
+    let body = node.get("source").and_then(|source| s(source, "body"));
+    body.or_else(|| s(node, "raw"))
+}
+
 /// The nodes of a parsed content from its end on, and what is left of the text that the last one was.
 struct Rest<'k, I> {
     nodes: I,
@@ -236,6 +243,18 @@ struct Seen<'k> {
     above: Option<usize>,
 }
 
+impl<'k> Seen<'k> {
+    /// The node with its place: the letters in front of it, or only the last ones where these are not `exact`.
+    fn placed(&self, exact: bool) -> Option<(Key<'k>, (usize, Before))> {
+        let place = if exact {
+            (self.count, Before::default())
+        } else {
+            (0, self.before)
+        };
+        Some((key_of(self.node), place))
+    }
+}
+
 /// The nodes of a content, in document order, and the letters up to its end.
 #[derive(Default)]
 struct Walk<'k> {
@@ -270,8 +289,7 @@ impl<'k> Walk<'k> {
         self.count += own.before;
         let (_, [name, ..]) = key_of(node);
         add_letters(&mut self.before, name);
-        let copied = node.get("source").and_then(|source| s(source, "body"));
-        let copied = copied.or_else(|| s(node, "raw"));
+        let copied = copied_text(node);
         add_letters(&mut self.before, copied.or_else(|| s(node, "target")));
         add_letters(&mut self.before, s(node, "value"));
         if copied.is_none() {
@@ -300,6 +318,11 @@ impl<'k> Spelled<'k> {
         }
     }
 
+    /// The key of `node` if no text can hold one like it.
+    fn key_of<'n>(&self, node: V<'n>) -> Option<Key<'n>> {
+        (!self.can_hold(node)).then(|| key_of(node))
+    }
+
     /// Whether the texts hold a part that each spelling of a node like `node` has.
     fn can_hold(&self, node: V<'_>) -> bool {
         let (kind, fields) = key_of(node);
@@ -322,7 +345,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Adds the texts of `nodes` to `joined`, with a blank where another node parts them. A lost comment can write its value
-/// as text.
+/// as text, and the parse reads the nodes in a copied source.
 fn join_texts(nodes: Arr<'_>, joined: &mut String) {
     for node in nodes {
         if kind(node) == NodeKind::Text {
@@ -331,6 +354,8 @@ fn join_texts(nodes: Arr<'_>, joined: &mut String) {
             joined.push(' ');
             if kind(node) == NodeKind::Comment {
                 joined.push_str(text(node));
+            } else if let Some(copied) = copied_text(node) {
+                joined.push_str(copied);
             } else if is_inline_parent(node) {
                 join_texts(children(node), joined);
             }
@@ -348,30 +373,44 @@ fn held_in(
     lost: &[bool],
     spelled: Option<&Spelled<'_>>,
 ) -> Vec<bool> {
-    let place = |seen: &Seen<'_>| match spelled {
-        Some(_) => (0, seen.before),
-        None => (seen.count, Before::default()),
-    };
-    let mut placed: HashMap<(Key<'_>, (usize, Before)), usize> = HashMap::new();
-    let mut left: HashMap<Key<'_>, usize> = HashMap::new();
-    for seen in read {
-        let key = key_of(seen.node);
-        *placed.entry((key, place(seen))).or_default() += 1;
-        *left.entry(key).or_default() += 1;
-    }
-    let mut held: Vec<bool> = Vec::with_capacity(tree.len());
-    for (seen, is_lost) in tree.iter().zip(lost) {
-        let key = key_of(seen.node);
-        let is_placed = !is_lost && take(placed.get_mut(&(key, place(seen))));
-        held.push(is_placed && take(left.get_mut(&key)));
-    }
-    let Some(spelled) = spelled else {
-        return held;
-    };
-    for ((Seen { node, .. }, is_lost), held) in tree.iter().zip(lost).zip(&mut held) {
-        *held = *held || !is_lost && !spelled.can_hold(*node) && take(left.get_mut(&key_of(*node)));
+    let mut held = vec![false; tree.len()];
+    hold(
+        &keys(tree, |seen| seen.placed(spelled.is_none())),
+        &keys(read, |seen| seen.placed(spelled.is_none())),
+        lost,
+        &mut held,
+    );
+    if let Some(spelled) = spelled {
+        hold(
+            &keys(tree, |seen| spelled.key_of(seen.node)),
+            &keys(read, |seen| spelled.key_of(seen.node)),
+            lost,
+            &mut held,
+        );
     }
     held
+}
+
+fn keys<'k, K>(seen: &[Seen<'k>], key_of: impl Fn(&Seen<'k>) -> Option<K>) -> Vec<Option<K>> {
+    seen.iter().map(key_of).collect()
+}
+
+/// Marks each node of the tree as held whose key the parse has as often. Of more nodes than the parse has, nothing tells
+/// which one is lost, so none is held. A node without a key stays as it is.
+fn hold<K: Hash + Eq>(tree: &[Option<K>], read: &[Option<K>], lost: &[bool], held: &mut [bool]) {
+    let there = counts(read.iter().flatten());
+    let standing = tree.iter().zip(lost).filter(|(_, is_lost)| !**is_lost);
+    let wanted = counts(standing.filter_map(|(key, _)| key.as_ref()));
+    for ((key, is_lost), held) in tree.iter().zip(lost).zip(held) {
+        let is_there = |key: &K| there.get(key) >= wanted.get(key);
+        *held = *held || (!is_lost && key.as_ref().is_some_and(is_there));
+    }
+}
+
+fn counts<K: Hash + Eq>(keys: impl Iterator<Item = K>) -> HashMap<K, usize> {
+    let mut counts = HashMap::new();
+    keys.for_each(|key| *counts.entry(key).or_default() += 1);
+    counts
 }
 
 /// Whether each node of `tree` or one above it was reported lost.
@@ -382,11 +421,6 @@ fn lost_in(w: &Writer<'_>, tree: &[Seen<'_>]) -> Vec<bool> {
         lost.push(is_below || w.is_lost(*node));
     }
     lost
-}
-
-fn take(left: Option<&mut usize>) -> bool {
-    let left = left.filter(|left| **left > 0);
-    left.map(|left| *left -= 1).is_some()
 }
 
 /// The index of the first of `nodes` that is a text over a blank line and lost its value among `losses`.

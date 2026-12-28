@@ -62,12 +62,19 @@ impl LetterCount {
         self.open.push((index, own.behind));
         place
     }
+
+    /// The letters of the whole walk, which is over.
+    pub(super) fn total(self) -> usize {
+        let behind: usize = self.open.into_iter().map(|(_, behind)| behind).sum();
+        self.count + behind
+    }
 }
 
-/// The writer leaves out the scheme of a mail address.
+/// A mail address stands without its scheme where the link has a text.
 fn autolink_letters(link: V<'_>) -> usize {
-    let href = s(link, "href").unwrap_or_default();
-    letters(Some(href.strip_prefix("mailto:").unwrap_or(href)))
+    let href = s(link, "href");
+    let address = href.and_then(|href| href.strip_prefix("mailto:"));
+    letters(address.filter(|_| s(link, "text").is_some()).or(href))
 }
 
 /// The writer copies a source, so the letters of the body are the ones of the nodes that it reads as.
