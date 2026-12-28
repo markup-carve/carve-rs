@@ -606,6 +606,7 @@ impl Expected {
                 !copied.is_lost || expected.copied.can_stand(&copied.text, &groups)
             });
         }
+        let own_keys = expected.definitions.clone();
         for CopiedSource {
             text: source,
             is_inline,
@@ -615,7 +616,11 @@ impl Expected {
         {
             let count = if is_inline { CONTEXT } else { 0 };
             let behind = expected.order.letters_behind(end, count).to_vec();
-            if let Some(found) = read(&source, &behind, &mut expected) {
+            // A reference in it has the definitions of the tree.
+            let definitions = raw::definitions(&source, &own_keys);
+            let text = format!("{source}{definitions}");
+            if let Some(mut found) = read(&text, &behind, &mut expected) {
+                (found.found).retain(|c| c.range.is_none_or(|(start, _)| start < source.len()));
                 expected.add(found);
             }
             if source.ends_with(']')

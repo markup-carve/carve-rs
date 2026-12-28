@@ -38,7 +38,7 @@ pub(in crate::write) fn all_text(source: String, link_keys: &HashSet<String>) ->
 }
 
 /// A definition for each label in `source` that is one of `link_keys`: `[r]` alone is a link only beside its definition.
-fn definitions(source: &str, link_keys: &HashSet<String>) -> String {
+pub(super) fn definitions(source: &str, link_keys: &HashSet<String>) -> String {
     let mut definitions = String::new();
     if link_keys.is_empty() {
         return definitions;
