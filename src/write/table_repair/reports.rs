@@ -1,6 +1,6 @@
 //! What the entries of a write report, by the node that each names, and the entries of the losses that the repair adds.
 
-use super::cell_forms::{HOSTED, NodeLoss};
+use super::cell_forms::NodeLoss;
 use super::kept::Kept;
 use crate::api::ByteRange;
 use crate::ast::NodeKind;
@@ -160,16 +160,12 @@ impl Named<'_> {
         };
     }
 
-    /// Whether a report names the node `node`, or a field of it that is not one of its attributes.
+    /// Whether a report names the node `node`, the field of its content, or its name, which is the text of a tag.
     pub(super) fn loses_content(&self, node: usize) -> bool {
         let mut fields = self.fields.get(&node).into_iter().flatten();
         self.content.contains(&node)
             || self.whole.contains(&node)
-            || fields.any(|field| {
-                !HOSTED
-                    .iter()
-                    .any(|name| field.split('/').next() == Some(name))
-            })
+            || fields.any(|field| field == "name")
     }
 
     /// Whether a report names `node`, the field of its content, or a node that it stands in. `above` leads to those.

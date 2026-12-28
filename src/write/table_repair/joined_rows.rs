@@ -28,20 +28,21 @@ pub(super) enum Place {
     Taken,
 }
 
-/// The number of pipes in the strings of `value`, without those in the attributes that a report of `named` names: the source
-/// has none of them, but it has the pipe of a name that reads as another one.
-fn pipes_in(value: V<'_>, named: &Named<'_>) -> usize {
+/// The number of pipes in the strings of `value`, without those in the attributes that a report of `lost` names. The source
+/// has the pipe of a name that reads as another one.
+fn pipes_in(value: V<'_>, lost: Option<&Named<'_>>) -> usize {
     if let Some(text) = value.as_str() {
         return text.matches('|').count();
     }
     if let Some(items) = value.as_array() {
-        return items.iter().map(|item| pipes_in(item, named)).sum();
+        return items.iter().map(|item| pipes_in(item, lost)).sum();
     }
     let mut count = 0;
     if value.is_object() {
         value.each(&mut |name, field| {
-            if !HOSTED.contains(&name) || !named.loses(value, name) {
-                count += pipes_in(field, named);
+            let is_lost = lost.is_some_and(|lost| lost.loses(value, name));
+            if !(is_lost && HOSTED.contains(&name)) {
+                count += pipes_in(field, lost);
             }
         });
     }
@@ -63,12 +64,13 @@ fn written_cells<'t>(own: &FormRow<'t>, slots: Option<&[Slot<'_>]>) -> Vec<Optio
 }
 
 /// The places of the cells of the row `own`, written with the slots `slots`, in its source `read`. `None` where the source
-/// joins no cells, or where the pipes do not add up, as beside a cell that lost a pipe of its own.
+/// joins no cells, or where the pipes do not add up, as beside a cell that lost a pipe of its own. The source has none of the
+/// attributes that a report of `lost` names.
 fn places_of(
     own: &FormRow<'_>,
     slots: Option<&[Slot<'_>]>,
     read: &FormRow<'_>,
-    named: &Named<'_>,
+    lost: Option<&Named<'_>>,
 ) -> Option<Vec<Place>> {
     let own = written_cells(own, slots);
     let read = list_of(read.row, "children");
@@ -78,11 +80,11 @@ fn places_of(
     if read.len() > own.len() || (read.len() == own.len() && !has_more) {
         return None;
     }
-    let content = |cell: V<'_>| pipes_in(cell.at("children"), named);
+    let content = |cell: V<'_>| pipes_in(cell.at("children"), lost);
     // The attributes of a cell stand in front of its content, so another cell takes them in too.
     let attributes = |cell: V<'_>| {
-        let is_lost = named.loses(cell, "attrs");
-        usize::from(!is_lost) * pipes_in(cell.at("attrs"), named)
+        let is_lost = lost.is_some_and(|lost| lost.loses(cell, "attrs"));
+        usize::from(!is_lost) * pipes_in(cell.at("attrs"), lost)
     };
     let mut own = own.into_iter();
     let mut places = Vec::new();
@@ -153,7 +155,10 @@ impl<'t> TableRepair<'t> {
             let none = Marks::default();
             for (index, (own, read)) in table.rows.iter().zip(&now.rows).enumerate() {
                 let slots = spans.get(index).map(|span| &*span.slots);
-                let Some(mut places) = places_of(own, slots, read, &self.named) else {
+                // A report can name attributes that the source holds, since the write compares the cells by their number.
+                let places = places_of(own, slots, read, None);
+                let places = places.or_else(|| places_of(own, slots, read, Some(&self.named)));
+                let Some(mut places) = places else {
                     continue;
                 };
                 let read: Vec<_> = cells_of(read.row).collect();

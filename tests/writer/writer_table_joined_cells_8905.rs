@@ -1,7 +1,7 @@
 //! C2-W-117, C2-W-124: where the source joins cells of a row, each lost cell and span has a report, and no cell that reads
 //! back has one (carve#8905).
 use crate::tree_losses::{FIELD, NODE, check, text};
-use carve::api::Error;
+use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
 use serde_json::{Value, json};
 
 const LINK: &str = "[x](a`b)";
@@ -348,4 +348,54 @@ fn a_joined_cell_keeps_the_report_of_a_count_above_the_limit() -> Result<(), Err
             (NODE, "0/2"),
         ],
     )
+}
+
+/// The write compares the cells by their number and reports attributes that the joined cell holds as its text.
+#[test]
+fn a_pipe_in_attributes_that_the_source_holds_is_counted() -> Result<(), Error> {
+    let attrs = json!({"keyValues": [["k", "|"]]});
+    let strong = |attrs: Option<&Value>| {
+        let mut strong = json!({"type": "strong", "children": [text("s")]});
+        if let Some(attrs) = attrs {
+            strong["attrs"] = attrs.clone();
+        }
+        cell(&strong)
+    };
+    let mut named = short("w");
+    named["attrs"] = attrs.clone();
+    let inline = [
+        link(),
+        strong(Some(&attrs)),
+        link(),
+        strong(None),
+        short("end"),
+    ];
+    let whole = [link(), named, link(), short("w"), short("end")];
+    for cells in [inline, whole] {
+        let table = json!({
+            "type": "table",
+            "columns": vec![json!({"type": "table_column"}); 5],
+            "children": [{"type": "table_body", "children": [
+                {"type": "table_row", "children": cells},
+                {"type": "table_row", "children": words("p q r s t")},
+            ]}],
+        });
+        let tree = json!({"type": "document", "astVersion": "3.0", "children": [table]});
+        let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
+        let written = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        let paths: Vec<_> = written
+            .diagnostics
+            .iter()
+            .filter_map(|loss| loss.path.as_deref())
+            .collect();
+        let cell = |at: usize| format!("/children/0/children/0/children/0/children/{at}");
+        assert!(paths.contains(&&*cell(1)), "{paths:?}");
+        assert!(
+            paths
+                .iter()
+                .all(|path| ![3, 4].iter().any(|at| path.starts_with(&cell(*at)))),
+            "{paths:?}"
+        );
+    }
+    Ok(())
 }
