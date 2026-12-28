@@ -106,8 +106,7 @@ pub(super) fn build<'a>(
 fn first_char(t: &str, ev: &Ev<'_>) -> Option<Option<char>> {
     match ev {
         Ev::Text { v0, v1, val, .. } => Some(
-            val.as_deref()
-                .or_else(|| t.get(*v0..*v1))
+            val.or_else(|| t.get(*v0..*v1))
                 .and_then(|s| s.chars().next()),
         ),
         Ev::DetachedAttr { v0, .. } => Some(t.get(*v0..).and_then(|s| s.chars().next())),
@@ -368,7 +367,7 @@ impl<'r, 'a> Builder<'r, '_, 'a> {
                 plain: true,
             } => self.plain(v0, v1, next_flow),
             Ev::Text { v0, v1, val, .. } => {
-                let value = val.as_deref().unwrap_or_else(|| self.src(v0, v1));
+                let value = val.unwrap_or_else(|| self.src(v0, v1));
                 if let Some(last) = value.chars().next_back() {
                     self.smart.prev = Prev::Char(last);
                     self.flow_prev = Some(last);

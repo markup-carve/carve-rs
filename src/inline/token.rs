@@ -51,7 +51,7 @@ pub enum K<'a> {
     /// Text; `val` is `None` when the value is the content slice. `plain`
     /// text is open to smart typography and abbreviations.
     Text {
-        val: Option<String>,
+        val: Option<&'a str>,
         plain: bool,
     },
     Nbsp,

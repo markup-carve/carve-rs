@@ -428,19 +428,31 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                     self.push(i, i + 2, K::Nbsp);
                 }
             }
-            Some(p) if p.is_ascii_punctuation() => {
-                self.push(
-                    i,
-                    i + 2,
-                    K::Text {
-                        val: Some(p.to_string()),
-                        plain: false,
-                    },
-                );
-            }
+            Some(p) if p.is_ascii_punctuation() => self.escapes(i),
             Some(_) => return false,
         }
         true
+    }
+
+    /// Whether a backslash stands at `i` that escapes a punctuation character.
+    fn escapes_at(&self, i: usize) -> bool {
+        self.at(i) == Some(b'\\') && self.at(i + 1).is_some_and(|b| b.is_ascii_punctuation())
+    }
+
+    /// The escapes from `i` on that touch are one text (C2-A-040): a long run costs one token.
+    fn escapes(&mut self, i: usize) {
+        let mut end = i + 2;
+        while end < self.end && self.escapes_at(end) {
+            end += 2;
+        }
+        let val = if end == i + 2 {
+            self.c.slice(i + 1, end)
+        } else {
+            let run = self.b.get(i..end).unwrap_or_default().iter().skip(1).step_by(2);
+            let text: String = run.map(|&b| char::from(b)).collect();
+            self.c.arena().str(&text)
+        };
+        self.push(i, end, K::Text { val: Some(val), plain: false });
     }
 
     fn line_break(&mut self) -> bool {
