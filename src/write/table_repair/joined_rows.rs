@@ -42,15 +42,24 @@ fn pipes_in(value: V<'_>) -> usize {
     count
 }
 
-/// What stands between the pipes of the row `own`, written with the slots `slots`: its cells, or `None` for a mark.
-fn written_cells<'t>(own: &FormRow<'t>, slots: Option<&[Slot<'_>]>) -> Vec<Option<V<'t>>> {
-    let cells = list_of(own.row, "children");
+/// The pipes in each cell of `row`, in the form that a source can hold, or `None` for a mark.
+fn pipes_of(row: &FormRow<'_>) -> Vec<Option<usize>> {
+    let mut contents = row.cells.iter();
+    let cells = list_of(row.row, "children").iter().map(|cell| {
+        let items = (!is_mark(cell)).then(|| contents.next())??;
+        Some(items.iter().map(|item| pipes_in(item.node)).sum())
+    });
+    cells.collect()
+}
+
+/// As [`pipes_of`], for the row `own` as it is written with the slots `slots`.
+fn written_pipes(own: &FormRow<'_>, slots: Option<&[Slot<'_>]>) -> Vec<Option<usize>> {
+    let cells = pipes_of(own);
     let Some(slots) = slots else {
-        let cells = cells.iter();
-        return cells.map(|cell| (!is_mark(cell)).then_some(cell)).collect();
+        return cells;
     };
     let slots = slots.iter().map(|slot| match slot {
-        Slot::Cell(at) if mark_of(own.row, slot).is_none() => cells.get(*at),
+        Slot::Cell(at) if mark_of(own.row, slot).is_none() => cells.get(*at).copied().flatten(),
         _ => None,
     });
     slots.collect()
@@ -63,31 +72,27 @@ fn places_of(
     slots: Option<&[Slot<'_>]>,
     read: &FormRow<'_>,
 ) -> Option<Vec<Place>> {
-    let own = written_cells(own, slots);
-    let read = list_of(read.row, "children");
+    let own = written_pipes(own, slots);
+    let read = pipes_of(read);
     // A mark that joins nothing reads as a text, which is a cell more.
-    let has_more =
-        read.iter().filter(|cell| !is_mark(*cell)).count() > own.iter().flatten().count();
+    let has_more = read.iter().flatten().count() > own.iter().flatten().count();
     if read.len() > own.len() || (read.len() == own.len() && !has_more) {
         return None;
     }
-    let own_pipes = |cell: Option<V<'_>>| cell.map_or(0, |cell| pipes_in(cell.at("children")));
     let mut own = own.into_iter();
     let mut places = Vec::new();
     let mut contents = 0;
     for back in read {
         let first = own.next()?;
-        let mut pipes = pipes_in(back.at("children")).checked_sub(own_pipes(first))?;
+        let mut pipes = back.unwrap_or(0).checked_sub(first.unwrap_or(0))?;
         let mut taken = 0;
         while pipes > 0 {
             let next = own.next()?;
-            pipes = pipes.checked_sub(1 + own_pipes(next))?;
+            pipes = pipes.checked_sub(1 + next.unwrap_or(0))?;
             taken += usize::from(next.is_some());
         }
         if first.is_some() {
-            if is_mark(back) {
-                return None;
-            }
+            back?;
             places.push(if taken > 0 {
                 Place::Joined(contents)
             } else {
@@ -95,7 +100,7 @@ fn places_of(
             });
         }
         places.extend(std::iter::repeat_n(Place::Taken, taken));
-        contents += usize::from(!is_mark(back));
+        contents += usize::from(back.is_some());
     }
     own.next().is_none().then_some(places)
 }
@@ -244,7 +249,15 @@ impl<'t> TableRepair<'t> {
     ) {
         let read = match place {
             Place::Alone(to) | Place::Joined(to) => back.cells.get(to),
-            Place::Grown => None,
+            Place::Grown => {
+                if !self.named.holds(cell, above) {
+                    self.lose(NodeLoss {
+                        node: cell,
+                        field: None,
+                    });
+                }
+                return;
+            }
             Place::Taken => return,
         };
         let read = read.map_or(&[][..], Vec::as_slice);
@@ -300,7 +313,7 @@ impl<'t> TableRepair<'t> {
                 return false;
             }
             let nodes = written_nodes(cell, &self.named.whole).into_iter().skip(1);
-            nodes.map(id).any(|node| self.named.any.contains(&node))
+            nodes.map(id).any(|node| self.named.loses_content(node))
         };
         let taken = cells
             .iter()

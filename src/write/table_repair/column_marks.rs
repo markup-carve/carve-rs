@@ -355,7 +355,10 @@ impl<'t> Changes<'t, '_> {
             }
             let (place, field) = mark.own.map_or((mark.cell, COLSPAN), |own| (own, "span"));
             if is_cell_known {
-                self.drop_report(row, place, field);
+                // The count of a wider cell than any source has is a loss of its own.
+                if mark.own.is_some() || row.written.limited.binary_search(&mark.cell).is_err() {
+                    self.drop_report(row, place, field);
+                }
                 continue;
             }
             let path = format!("{}/children/{place}", row.path);

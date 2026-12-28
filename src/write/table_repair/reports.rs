@@ -160,13 +160,15 @@ impl Named<'_> {
         };
     }
 
+    /// Whether a report names the node `node` or the field of its content.
+    pub(super) fn loses_content(&self, node: usize) -> bool {
+        self.content.contains(&node) || self.whole.contains(&node)
+    }
+
     /// Whether a report names `node`, the field of its content, or a node that it stands in. `above` leads to those.
     pub(super) fn holds(&self, node: V<'_>, above: &AddrMap<usize, usize>) -> bool {
         let mut parents = std::iter::successors(above.get(&id(node)), |at| above.get(at));
-        let node = id(node);
-        self.content.contains(&node)
-            || self.whole.contains(&node)
-            || parents.any(|at| self.whole.contains(at))
+        self.loses_content(id(node)) || parents.any(|at| self.whole.contains(at))
     }
 }
 

@@ -217,3 +217,81 @@ fn a_mark_that_reads_as_a_text_moves_no_report() -> Result<(), Error> {
         &[(FIELD, "0/0/span"), (NODE, "1/0/0"), (NODE, "1/1")],
     )
 }
+
+/// The source has no pipe for one in a field that it does not hold.
+#[test]
+fn a_pipe_in_a_lost_field_hides_no_joined_cell() -> Result<(), Error> {
+    let with_pipe = |value: &str| {
+        let mut text = text(value);
+        text["attrs"] = json!({"keyValues": [["key", "|"]]});
+        cell(&text)
+    };
+    written(
+        3,
+        &[vec![link(), note(), with_pipe("a`b")]],
+        &[&[LINK, NOTE, TICK]],
+        &[(FIELD, "/columns"), (NODE, "0/1"), (FIELD, "0/2/0/0/attrs")],
+    )?;
+    written(
+        3,
+        &[vec![link(), with_pipe("`c` ^[n]"), tick()]],
+        &[&[LINK, NOTE, TICK]],
+        &[(FIELD, "/columns"), (NODE, "0/1"), (FIELD, "0/1/0/0/attrs")],
+    )
+}
+
+/// The mark of another cell gives the last cell a row that the tree does not give it, whatever its content is.
+#[test]
+fn a_cell_with_the_row_of_another_one_is_reported_as_a_whole() -> Result<(), Error> {
+    let mut empty = short("");
+    empty["children"][0]["children"] = json!([]);
+    let strong = cell(&json!({"type": "strong", "children": [text("b")]}));
+    let of_strong = [(NODE, "/0/0/0/1"), (NODE, "/0/0/0/3")];
+    let of_empty = [
+        (NODE, "/0/0/0/0/0"),
+        (FIELD, "/0/0/0/1/rowspan"),
+        (FIELD, "/0/0/0/1/0/0/value"),
+        (NODE, "/0/0/0/2/0"),
+        (NODE, "/0/0/0/3"),
+    ];
+    for (last, line, losses) in [
+        (strong, r"^\[n] \` k | \`c\` ^\[n] | *b* |", &of_strong[..]),
+        (empty, r"\^[n\] ` k | \`c` ^[n] | |", &of_empty),
+    ] {
+        let first = vec![
+            link(),
+            over(short("^[n] ` k"), "rowspan", 2),
+            over(note(), "rowspan", 2),
+            last,
+        ];
+        let rows =
+            [first, words("v w")].map(|cells| json!({"type": "table_row", "children": cells}));
+        let table = json!({
+            "type": "table",
+            "columns": vec![json!({"type": "table_column"}); 4],
+            "children": [{"type": "table_body", "children": rows}],
+        });
+        let source = format!("| {LINK} | {line}\n| v | ^ | ^ | w |\n");
+        check(&[table], &source, losses)?;
+    }
+    Ok(())
+}
+
+/// C2-W-145: a count above the limit is lost in any row, so the report of its cell does not stand for it.
+#[test]
+fn a_joined_cell_keeps_the_report_of_a_count_above_the_limit() -> Result<(), Error> {
+    let marks = ["<"; 999];
+    let cells = [&[LINK, "w"], &marks[..], &[LINK]].concat();
+    written(
+        1_003,
+        &[vec![link(), over(short("w"), "colspan", 1_001), link()]],
+        &[&cells],
+        &[
+            (FIELD, "/columns"),
+            (NODE, "0/0/0"),
+            (NODE, "0/1"),
+            (FIELD, "0/1/colspan"),
+            (NODE, "0/2"),
+        ],
+    )
+}

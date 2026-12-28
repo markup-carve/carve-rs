@@ -353,7 +353,7 @@ fn a_count_that_reads_back_beside_a_joined_cell_has_no_report() -> Result<(), Er
             &[short("v"), short("w")],
         ],
         &[&[LOST, r"^\[n] \` k", FULL, "b"], &["v", "^", "^", "w"]],
-        &[(NODE, "/0/1"), (FIELD, "/0/3/0/0/value")],
+        &[(NODE, "/0/1"), (NODE, "/0/3")],
     )
 }
 
@@ -374,7 +374,7 @@ fn a_count_of_the_cell_that_takes_in_another_is_not_its_own() -> Result<(), Erro
             (NODE, "/0/0/0/0"),
             (FIELD, "/0/1/rowspan"),
             (NODE, "/0/2"),
-            (FIELD, "/0/3/0/0/value"),
+            (NODE, "/0/3"),
         ],
     )
 }
