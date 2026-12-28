@@ -22,7 +22,7 @@ pub(in crate::write) fn all_text(source: String, link_keys: &HashSet<String>) ->
     }
     let definitions = definitions(&source, link_keys);
     let mut expected = Expected::default();
-    if let Some(found) = read(&definitions, &mut Unwatched) {
+    if let Some(found) = read(&definitions, &[], &mut Unwatched) {
         expected.add(found);
     }
     expected

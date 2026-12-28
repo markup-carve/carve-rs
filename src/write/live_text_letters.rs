@@ -21,6 +21,8 @@ pub(super) enum Reads {
     Run(usize),
     /// An empty code or math span that no other one joins: what stands behind it is text.
     Blank,
+    /// As the body of its source, which the writer copies.
+    Body,
 }
 
 /// A node on the way to the last one.
@@ -70,6 +72,14 @@ fn shown_of(node: V<'_>) -> &str {
     shown.unwrap_or_default()
 }
 
+/// The body of the source of `node`.
+fn body_of(node: V<'_>) -> &str {
+    let source = node.get("source");
+    source
+        .and_then(|source| s(source, "body"))
+        .unwrap_or_default()
+}
+
 impl Letters {
     /// Enters `node`, whose constructs are `found`. It can start one of the `runs` of texts. What a line comment takes
     /// of it has no letters.
@@ -98,7 +108,12 @@ impl Letters {
             is_taken,
             found,
         });
-        let mut shown = shown_of(node);
+        let is_body = matches!(reads, Reads::Body);
+        let mut shown = if is_body {
+            body_of(node)
+        } else {
+            shown_of(node)
+        };
         if is_taken && ty(node) != "text" {
             return;
         }
@@ -116,8 +131,8 @@ impl Letters {
                 self.add(rest, None);
                 shown = rest;
             }
-            // The writer copies the source of a citation, so what it spells is no text.
-            "citation_group" => {
+            // The writer copies the source of a citation or an extension, so what it spells is no text.
+            _ if is_body || ty(node) == "citation_group" => {
                 self.read(shown);
                 self.add(shown, Some((place, kind(node))));
             }
