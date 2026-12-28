@@ -10,6 +10,7 @@ use super::inline::{
     BARE_BREAKS, CLASS_BREAKS, PIPED_CELL, TICKED_CELL, line_comment_text, refs, write_cell_inlines,
 };
 use super::node::{N, children, has, id, int, kind, list, s, text, width};
+use super::read_form::comments_in_front;
 use super::state::{Writer, emit, lose, lose_key};
 use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WIDE};
 use crate::ast::NodeKind;
@@ -31,6 +32,9 @@ fn columns(table: V<'_>) -> Arr<'_> {
 
 mod percentage;
 use percentage::percentage_text;
+mod rowless;
+use rowless::{is_rowless, lose_empty_groups};
+pub(super) use rowless::{report_rowless_tables, written_entries};
 
 fn column_entry(column: V<'_>, field: &str) -> String {
     match field {
@@ -679,6 +683,9 @@ fn ends_with_group_comment(table: V<'_>) -> bool {
 }
 
 fn pipe_table<'t>(w: &mut Writer<'t>, table: N<'t>, prefix: &str, flags: u32) {
+    if comments_in_front(table).next().is_some() {
+        w.sources.split_tables.insert(id(table));
+    }
     let parts = table_keys(Some(w), table, pipe_header_rows(table));
     let block = brace_block(table, &parts);
     if w.attribute_lines.prewritten == Some(id(table)) {
@@ -781,6 +788,9 @@ fn is_plain_cell(cell: V<'_>, header: bool) -> bool {
 
 /// The row count and whether a delimited form is required, if the table can use one.
 fn delimited_shape(table: V<'_>) -> Option<(usize, bool)> {
+    if is_rowless(table) {
+        return Some((0, false));
+    }
     let mut seen = [0usize; 3];
     let mut rows = 0;
     let mut needs = false;
@@ -792,8 +802,7 @@ fn delimited_shape(table: V<'_>) -> Option<(usize, bool)> {
             needs |= delimited_row(row, fixed, &mut leading)?;
         }
     }
-    // C2-L-036: a table without rows is delimited, whatever its bodies.
-    (rows == 0 || seen[0] <= 1).then_some((rows, needs))
+    (seen[0] <= 1).then_some((rows, needs))
 }
 
 /// Whether the cells of `group` are header cells: `None` for a body, whose leading header rows
@@ -899,6 +908,9 @@ fn delimited_cell(cell: V<'_>, separator: &str) -> String {
 }
 
 fn delimited_body(table: V<'_>, separator: &str) -> Vec<String> {
+    if is_rowless(table) {
+        return Vec::new();
+    }
     let mut body = Vec::new();
     for group in children(table) {
         if kind(group) == NodeKind::Comment {
@@ -940,6 +952,9 @@ fn delimited_keys(w: Option<&mut Writer<'_>>, table: V<'_>, declared: Option<usi
 
 fn delimited_table(w: &mut Writer<'_>, table: V<'_>, prefix: &str, format: &str) {
     let separator = if format == "tsv" { "\t" } else { "," };
+    if is_rowless(table) {
+        lose_empty_groups(w, table);
+    }
     let declared = header_rows(w, table);
     let parts = delimited_keys(Some(w), table, declared);
     let block = brace_block(table, &parts);
