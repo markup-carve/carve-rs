@@ -295,6 +295,10 @@ impl<'t> TableRepair<'t> {
             .filter(|(cell, _)| is_whole(*cell) && settled.contains(&id(*cell)));
         let wrong = wrong.count();
         let has_report = |cell: V<'t>| {
+            // Its `<` widens the cell that takes it in, so no report of a mark names the count.
+            if cell.get("colspan").is_some() && !self.named.loses(cell, "colspan") {
+                return false;
+            }
             let nodes = written_nodes(cell, &self.named.whole).into_iter().skip(1);
             nodes.map(id).any(|node| self.named.any.contains(&node))
         };

@@ -188,7 +188,7 @@ fn the_cell_that_an_earlier_one_takes_in_is_named() -> Result<(), Error> {
             words("p q r s"),
         ],
         &[&[NOTE, "[x](`)", "<", "[x](`)"], &["p", "q", "r", "s"]],
-        &[(FIELD, "0/1/colspan"), (NODE, "0/2")],
+        &[(FIELD, "0/1/colspan"), (NODE, "0/1/0"), (NODE, "0/2")],
     )
 }
 
@@ -213,7 +213,7 @@ fn a_mark_that_reads_as_a_text_moves_no_report() -> Result<(), Error> {
             vec![link(), note()],
             words("p q"),
         ],
-        &[&["^", "w"], &[LINK, NOTE], &["p", "q"]],
-        &[(FIELD, "0/0/span"), (NODE, "1/1")],
+        &[&["^", "w"], &[LINK, r"\`c` \^[n]"], &["p", "q"]],
+        &[(FIELD, "0/0/span"), (NODE, "1/0/0"), (NODE, "1/1")],
     )
 }
