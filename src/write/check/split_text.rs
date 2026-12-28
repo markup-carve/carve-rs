@@ -3,7 +3,7 @@
 
 use super::super::hidden_losses::is_marked;
 use super::super::inline::is_line_comment;
-use super::super::node::{N, children, has, id, is_break, is_inline_parent, s, text, ty};
+use super::super::node::{N, children, has, id, is_break, is_inline_parent, s, text};
 use super::super::state::Writer;
 use super::Check;
 use super::compare::is_leaf_block;
@@ -119,11 +119,92 @@ impl Paragraphs {
 }
 
 /// The type of a node and the fields that tell it from another one of the type.
-type Key<'k> = (&'k str, [Option<&'k str>; 5]);
+type Key<'k> = (NodeKind, [Option<&'k str>; 5]);
 
+/// A copied source reads back by its own name.
 fn key_of(node: V<'_>) -> Key<'_> {
-    let fields = ["name", "target", "href", "src", "value"];
-    (ty(node), fields.map(|field| s(node, field)))
+    let kind = kind(node);
+    let field = |field| s(node, field);
+    let fields = match kind {
+        NodeKind::Emphasis | NodeKind::Strong | NodeKind::SoftBreak | NodeKind::HardBreak => {
+            [None; 5]
+        }
+        NodeKind::Link => [None, None, field("href"), None, None],
+        NodeKind::InlineExtension => {
+            let source = node.get("source").and_then(|source| s(source, "name"));
+            [source.or_else(|| field("name")), None, None, None, None]
+        }
+        _ => ["name", "target", "href", "src", "value"].map(field),
+    };
+    (kind, fields)
+}
+
+/// Whether the source stands in the parse as the writer copied it, so that its nodes are none of the tree.
+fn is_copied(node: V<'_>) -> bool {
+    match kind(node) {
+        NodeKind::InlineExtension => has(node, "source"),
+        NodeKind::CitationGroup => true,
+        _ => false,
+    }
+}
+
+/// The nodes of a parsed content from its end on, and what is left of the text that the last one was.
+struct Rest<'k, I> {
+    nodes: I,
+    text: &'k str,
+}
+
+impl<'k, I: Iterator<Item = V<'k>>> Rest<'k, I> {
+    /// Whether the content ends in `node`, which it drops.
+    fn ends_in(&mut self, node: V<'_>) -> bool {
+        if kind(node) != NodeKind::Text {
+            return self.text.is_empty()
+                && self.nodes.next().is_some_and(|read| is_alike(node, read));
+        }
+        let value = text(node);
+        if self.text.is_empty()
+            && !value.is_empty()
+            && let Some(read) = self
+                .nodes
+                .next()
+                .filter(|read| kind(*read) == NodeKind::Text)
+        {
+            self.text = text(read);
+        }
+        let left = self.text.strip_suffix(value);
+        left.map(|left| self.text = left).is_some()
+    }
+}
+
+/// Whether the parse holds `node` as `read`, with all nodes below it.
+fn is_alike(node: V<'_>, read: V<'_>) -> bool {
+    if key_of(node) != key_of(read) {
+        return false;
+    }
+    if is_copied(node) || !is_inline_parent(node) {
+        return true;
+    }
+    let mut rest = Rest {
+        nodes: children(read).iter().rev(),
+        text: "",
+    };
+    children(node).iter().rev().all(|node| rest.ends_in(node))
+        && rest.text.is_empty()
+        && rest.nodes.next().is_none()
+}
+
+/// Whether the parsed paragraph `read` ends in `nodes` and holds only the end of a text in front of them.
+fn ends_in_all(read: V<'_>, nodes: Arr<'_>) -> bool {
+    let mut rest = Rest {
+        nodes: children(read).iter().rev(),
+        text: "",
+    };
+    if !nodes.iter().rev().all(|node| rest.ends_in(node)) {
+        return false;
+    }
+    let is_text = |node: V<'_>| kind(node) == NodeKind::Text;
+    let is_text_left = !rest.text.is_empty() || rest.nodes.next().is_none_or(is_text);
+    is_text_left && rest.nodes.next().is_none()
 }
 
 /// The last letters and digits in front of a node. They are the same where a node in front reads back as text.
@@ -166,7 +247,8 @@ impl<'k> Walk<'k> {
             before: self.before,
             above,
         });
-        add_letters(&mut self.before, s(node, "name"));
+        let (_, [name, ..]) = key_of(node);
+        add_letters(&mut self.before, name);
         let copied = node.get("source").and_then(|source| s(source, "body"));
         let copied = copied.or_else(|| s(node, "raw"));
         if copied.is_some() || !is_inline_parent(node) {
@@ -233,9 +315,18 @@ pub(super) fn lose_behind<'t>(
     };
     let mut paragraphs = Paragraphs::default();
     paragraphs.add_nodes(nodes);
-    let in_front = nodes.iter().take(at);
-    let in_front = in_front.filter(|node| is_split(*node) && may_be_lost(w, *node));
-    c.losses.extend(in_front.map(|node| (node, None)));
+    let split = nodes.iter().take(at);
+    let split = split.filter(|node| is_split(*node) && may_be_lost(w, *node));
+    c.losses.extend(split.map(|node| (node, None)));
+    let behind = nodes.from(at + 1);
+    if !behind.iter().any(|node| holds_losable(w, node)) {
+        return paragraphs.further;
+    }
+    // Mostly the last paragraph holds all of them, and then none is lost.
+    let last = as_.get(paragraphs.further);
+    if last.is_some_and(|last| is_inline_parent(last) && ends_in_all(last, behind)) {
+        return paragraphs.further;
+    }
     let (mut tree, mut read) = (Walk::default(), Walk::default());
     for (index, node) in nodes.iter().enumerate() {
         tree.add(node, None);
@@ -243,11 +334,13 @@ pub(super) fn lose_behind<'t>(
             tree.seen.clear();
         }
     }
+    let mut in_front = Paragraphs::default();
+    in_front.add_nodes(nodes.slice(0, at).unwrap_or_else(Arr::empty));
     for (index, block) in as_.iter().take(paragraphs.further + 1).enumerate() {
         if is_inline_parent(block) {
             children(block).iter().for_each(|node| read.add(node, None));
         }
-        if index == 0 {
+        if index == in_front.further {
             read.seen.clear();
         }
     }
@@ -276,6 +369,13 @@ fn is_split(node: N<'_>) -> bool {
 
 fn may_be_lost(w: &Writer<'_>, node: N<'_>) -> bool {
     reads_back_alone(node) && !w.is_lost(node)
+}
+
+/// Whether `node` or one that the writer spells below it may be lost.
+fn holds_losable(w: &Writer<'_>, node: N<'_>) -> bool {
+    let holds_nodes = || is_inline_parent(node) && !is_copied(node);
+    may_be_lost(w, node)
+        || holds_nodes() && children(node).iter().any(|node| holds_losable(w, node))
 }
 
 /// Whether `node` has marks of its own and reads back as itself or not at all. The writer joins verbatim spans and copies

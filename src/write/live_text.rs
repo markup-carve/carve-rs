@@ -556,7 +556,7 @@ struct Expected {
     code_blocks: OnceCell<usize>,
     /// The values of the tree that the write reports. What they read as is part of that report.
     lost: String,
-    reported: RefCell<HashMap<String, bool>>,
+    reported: RefCell<HashMap<String, HashSet<Beside>>>,
 }
 
 impl Watch for Expected {
@@ -706,16 +706,47 @@ impl Expected {
         {
             return true;
         }
-        let spelling = construct
-            .range
-            .and_then(|(start, end)| source.get(start..end));
-        spelling.map(unescaped).is_some_and(|text| {
-            let mut reported = self.reported.borrow_mut();
-            *reported
-                .entry(text)
-                .or_insert_with_key(|text| self.lost.contains(text.as_str()))
-        })
+        let Some((start, end)) = construct.range else {
+            return false;
+        };
+        let Some(spelling) = source.get(start..end).map(unescaped) else {
+            return false;
+        };
+        let mut reported = self.reported.borrow_mut();
+        let beside = reported
+            .entry(spelling)
+            .or_insert_with_key(|spelling| beside_each(&self.lost, spelling));
+        let (before, behind) = beside_on_line(source, start, end);
+        let is_same = |lost: Option<char>, read: Option<char>| {
+            lost.is_none() || read.is_none() || lost == read
+        };
+        beside
+            .iter()
+            .any(|(first, last)| is_same(*first, before) && is_same(*last, behind))
     }
+}
+
+/// The characters before and behind a spelling. There is none where its text or its line ends, or where it is not known.
+type Beside = (Option<char>, Option<char>);
+
+/// What stands beside `spelling` in the values `lost`, one on each line.
+fn beside_each(lost: &str, spelling: &str) -> HashSet<Beside> {
+    let found = lost.match_indices(spelling);
+    found
+        .map(|(at, _)| beside_on_line(lost, at, at + spelling.len()))
+        .collect()
+}
+
+/// What stands beside `start` to `end` on its line of `text`, without what [`unescaped`] drops. A private-use character
+/// can stand for a mark while `stray_code` tries one.
+fn beside_on_line(text: &str, start: usize, end: usize) -> Beside {
+    let is_shown = |c: &char| *c == '\n' || (*c != '\\' && !c.is_whitespace());
+    let before = text
+        .get(..start)
+        .and_then(|text| text.chars().rev().find(is_shown));
+    let behind = text.get(end..).and_then(|text| text.chars().find(is_shown));
+    let is_known = |c: &char| !matches!(c, '\n' | '\u{E000}'..='\u{F8FF}');
+    (before.filter(is_known), behind.filter(is_known))
 }
 
 /// `value` without the backslashes and blanks that its spelling can add.

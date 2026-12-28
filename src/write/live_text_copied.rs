@@ -5,6 +5,7 @@ use super::{Constructs, Origin, Range, ty};
 use crate::view::V;
 use crate::write::node::s;
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -120,6 +121,8 @@ pub(super) struct Copied {
     /// How often the copied sources hold each group.
     counts: HashMap<String, usize>,
     sizes: HashSet<usize>,
+    /// How many letters of the tree stand up to the end of each source that is one group.
+    ends: HashMap<String, HashSet<usize>>,
     /// How often the tree holds a core extension, by its name and what it holds.
     core: HashMap<(String, u64), usize>,
 }
@@ -144,6 +147,13 @@ impl Copied {
         }
         for source in sources.iter().filter(|source| !source.is_lost) {
             for found in copied.found_in(&source.text) {
+                if (found.start, found.end) == (0, source.text.len()) {
+                    copied
+                        .ends
+                        .entry(found.key.clone())
+                        .or_default()
+                        .insert(source.end);
+                }
                 *copied.counts.entry(found.key).or_default() += 1;
             }
         }
@@ -207,15 +217,12 @@ impl Copied {
     }
 
     /// Marks the constructs of `source` that stand in a copied source, and gives where those stand. Where `source` holds a
-    /// group more often than the tree gives it, a text can have given one, and none of them counts.
+    /// group more often than the tree gives it, a text can have given one, and only those at their places count.
     pub(super) fn mark(&self, read: &mut Constructs, source: &str) -> Vec<Range> {
         if self.counts.is_empty() {
             return Vec::new();
         }
-        let starts = read.core.iter().map(|core| core.start);
-        let cores: HashMap<_, _> = starts.zip(core_contents(read)).collect();
-        let constructs = &mut read.found;
-        let mut order: Vec<(Range, usize)> = (constructs.iter().enumerate())
+        let mut order: Vec<(Range, usize)> = (read.found.iter().enumerate())
             .filter_map(|(at, construct)| Some((construct.range?, at)))
             .collect();
         order.sort_unstable();
@@ -226,28 +233,78 @@ impl Copied {
                 by_key.entry(key).or_default().push((start, end));
             }
         }
-        let mut standing = Vec::new();
-        for (key, found) in by_key {
-            let name = key.strip_prefix(':').and_then(|key| key.split('[').next());
-            let content = found
-                .first()
-                .and_then(|(start, _)| cores.get(&Some(*start)));
-            let core = name.zip(content);
-            let core =
-                core.and_then(|(name, content)| self.core.get(&(name.to_string(), *content)));
-            let given = self.counts.get(&key).copied().unwrap_or_default();
-            if found.len() <= given + core.copied().unwrap_or_default() && given > 0 {
-                standing.extend(found);
-            }
-        }
+        let standing = self.standing(by_key, read);
         for &(start, end) in &standing {
             for at in inside(&order, start, end) {
-                if let Some(construct) = constructs.get_mut(at) {
+                if let Some(construct) = read.found.get_mut(at) {
                     construct.origin = Origin::Copied;
                 }
             }
         }
         joined(standing)
+    }
+
+    /// Those of the groups `by_key` of the source `read` that a copied source gave.
+    fn standing(&self, by_key: HashMap<String, Vec<Range>>, read: &Constructs) -> Vec<Range> {
+        let cores = OnceCell::new();
+        let mut standing = Vec::new();
+        for (key, found) in by_key {
+            let given = self.counts.get(&key).copied().unwrap_or_default();
+            if found.len() <= given {
+                standing.extend(found);
+            } else if given > 0 {
+                let cores = cores.get_or_init(|| ReadCores::of(read));
+                standing.extend(self.copies_among(&key, found, given, cores));
+            }
+        }
+        standing
+    }
+
+    /// Those of the groups `found` with the text `key` that are copies, of which the tree has `given`. A core extension
+    /// can have the text too.
+    fn copies_among(
+        &self,
+        key: &str,
+        mut found: Vec<Range>,
+        given: usize,
+        cores: &ReadCores,
+    ) -> Vec<Range> {
+        let first = found.first().and_then(|(start, _)| cores.0.get(start));
+        let core = first.zip(name_of(key));
+        let core = core.and_then(|((_, content), name)| {
+            let core = self.core.get(&(name.to_string(), *content));
+            core.copied()
+        });
+        if found.len() <= given + core.unwrap_or_default() {
+            return found;
+        }
+        // The copies stand behind as many letters as in the tree.
+        let ends = self.ends.get(key);
+        found.retain(|(start, _)| {
+            let end = cores.0.get(start).map(|(end, _)| end);
+            end.zip(ends).is_some_and(|(end, ends)| ends.contains(end))
+        });
+        if found.len() != given {
+            found.clear();
+        }
+        found
+    }
+}
+
+/// The name of the extension that the group `key` spells.
+fn name_of(key: &str) -> Option<&str> {
+    key.strip_prefix(':')?.split('[').next()
+}
+
+/// For the start of each core extension of a source, how many letters stand up to its end, and what it holds.
+struct ReadCores(HashMap<usize, (usize, u64)>);
+
+impl ReadCores {
+    fn of(read: &Constructs) -> Self {
+        let cores = read.core.iter().zip(core_contents(read));
+        let cores =
+            cores.filter_map(|(core, content)| Some((core.start?, (core.letters.end, content))));
+        Self(cores.collect())
     }
 }
 
