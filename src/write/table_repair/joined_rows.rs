@@ -1,11 +1,12 @@
 //! C2-W-124: the losses of the rows that a source does not hold. Where it joins cells of a row, those behind the joined
 //! ones stand at another place, so the pipes in a joined cell tell the place of each cell.
 
-use super::cell_forms::{Item, NodeLoss, list_of, same_cell};
+use super::cell_forms::{HOSTED, Item, NodeLoss, list_of, same_cell};
 use super::form_tables::{
     FormRow, FormTable, NewRow, cells_of, is_mark, loses_field, missing_content,
 };
-use super::span_reports::{Marks, marks_of};
+use super::reports::Named;
+use super::span_reports::{Marks, holds_fields, marks_of};
 use super::span_rows::{Slot, mark_of, span_rows};
 use super::written::{placed_nodes, written_nodes};
 use super::{Rows, TableRepair};
@@ -27,39 +28,35 @@ pub(super) enum Place {
     Taken,
 }
 
-/// The number of pipes in the strings of `value`.
-fn pipes_in(value: V<'_>) -> usize {
+/// The number of pipes in the strings of `value`, without those in the attributes that a report of `named` names: the source
+/// has none of them, but it has the pipe of a name that reads as another one.
+fn pipes_in(value: V<'_>, named: &Named<'_>) -> usize {
     if let Some(text) = value.as_str() {
         return text.matches('|').count();
     }
     if let Some(items) = value.as_array() {
-        return items.iter().map(pipes_in).sum();
+        return items.iter().map(|item| pipes_in(item, named)).sum();
     }
     let mut count = 0;
     if value.is_object() {
-        value.each(&mut |_, field| count += pipes_in(field));
+        value.each(&mut |name, field| {
+            if !HOSTED.contains(&name) || !named.loses(value, name) {
+                count += pipes_in(field, named);
+            }
+        });
     }
     count
 }
 
-/// The pipes in each cell of `row`, in the form that a source can hold, or `None` for a mark.
-fn pipes_of(row: &FormRow<'_>) -> Vec<Option<usize>> {
-    let mut contents = row.cells.iter();
-    let cells = list_of(row.row, "children").iter().map(|cell| {
-        let items = (!is_mark(cell)).then(|| contents.next())??;
-        Some(items.iter().map(|item| pipes_in(item.node)).sum())
-    });
-    cells.collect()
-}
-
-/// As [`pipes_of`], for the row `own` as it is written with the slots `slots`.
-fn written_pipes(own: &FormRow<'_>, slots: Option<&[Slot<'_>]>) -> Vec<Option<usize>> {
-    let cells = pipes_of(own);
+/// What stands between the pipes of the row `own`, written with the slots `slots`: its cells, or `None` for a mark.
+fn written_cells<'t>(own: &FormRow<'t>, slots: Option<&[Slot<'_>]>) -> Vec<Option<V<'t>>> {
+    let cells = list_of(own.row, "children");
     let Some(slots) = slots else {
-        return cells;
+        let cells = cells.iter();
+        return cells.map(|cell| (!is_mark(cell)).then_some(cell)).collect();
     };
     let slots = slots.iter().map(|slot| match slot {
-        Slot::Cell(at) if mark_of(own.row, slot).is_none() => cells.get(*at).copied().flatten(),
+        Slot::Cell(at) if mark_of(own.row, slot).is_none() => cells.get(*at),
         _ => None,
     });
     slots.collect()
@@ -71,28 +68,39 @@ fn places_of(
     own: &FormRow<'_>,
     slots: Option<&[Slot<'_>]>,
     read: &FormRow<'_>,
+    named: &Named<'_>,
 ) -> Option<Vec<Place>> {
-    let own = written_pipes(own, slots);
-    let read = pipes_of(read);
+    let own = written_cells(own, slots);
+    let read = list_of(read.row, "children");
     // A mark that joins nothing reads as a text, which is a cell more.
-    let has_more = read.iter().flatten().count() > own.iter().flatten().count();
+    let has_more =
+        read.iter().filter(|cell| !is_mark(*cell)).count() > own.iter().flatten().count();
     if read.len() > own.len() || (read.len() == own.len() && !has_more) {
         return None;
     }
+    let content = |cell: V<'_>| pipes_in(cell.at("children"), named);
+    // The attributes of a cell stand in front of its content, so another cell takes them in too.
+    let attributes = |cell: V<'_>| {
+        let is_lost = named.loses(cell, "attrs");
+        usize::from(!is_lost) * pipes_in(cell.at("attrs"), named)
+    };
     let mut own = own.into_iter();
     let mut places = Vec::new();
     let mut contents = 0;
     for back in read {
         let first = own.next()?;
-        let mut pipes = back.unwrap_or(0).checked_sub(first.unwrap_or(0))?;
+        let mut pipes = content(back).checked_sub(first.map_or(0, content))?;
         let mut taken = 0;
         while pipes > 0 {
             let next = own.next()?;
-            pipes = pipes.checked_sub(1 + next.unwrap_or(0))?;
+            let inside = next.map_or(0, |cell| attributes(cell) + content(cell));
+            pipes = pipes.checked_sub(1 + inside)?;
             taken += usize::from(next.is_some());
         }
         if first.is_some() {
-            back?;
+            if is_mark(back) {
+                return None;
+            }
             places.push(if taken > 0 {
                 Place::Joined(contents)
             } else {
@@ -100,9 +108,29 @@ fn places_of(
             });
         }
         places.extend(std::iter::repeat_n(Place::Taken, taken));
-        contents += usize::from(back.is_some());
+        contents += usize::from(!is_mark(back));
     }
     own.next().is_none().then_some(places)
+}
+
+/// The cells of the row `wanted` whose content its source, which reads as `back`, holds at their `places`, or at their own
+/// ones where it joins no cells, each with the cell of the source.
+fn held_cells<'t>(
+    wanted: &FormRow<'t>,
+    back: &FormRow<'t>,
+    places: Option<&[Place]>,
+) -> Vec<(V<'t>, V<'t>)> {
+    let read: Vec<_> = cells_of(back.row).zip(&back.cells).collect();
+    let cells = cells_of(wanted.row).zip(&wanted.cells).enumerate();
+    let held = cells.filter_map(|(at, (cell, own))| {
+        let place = places.map_or(Some(Place::Alone(at)), |places| places.get(at).copied());
+        let Some(Place::Alone(to)) = place else {
+            return None;
+        };
+        let (other, items) = read.get(to)?;
+        same_cell(own, items).then_some((cell, *other))
+    });
+    held.collect()
 }
 
 impl<'t> TableRepair<'t> {
@@ -125,7 +153,7 @@ impl<'t> TableRepair<'t> {
             let none = Marks::default();
             for (index, (own, read)) in table.rows.iter().zip(&now.rows).enumerate() {
                 let slots = spans.get(index).map(|span| &*span.slots);
-                let Some(mut places) = places_of(own, slots, read) else {
+                let Some(mut places) = places_of(own, slots, read, &self.named) else {
                     continue;
                 };
                 let read: Vec<_> = cells_of(read.row).collect();
@@ -162,13 +190,11 @@ impl<'t> TableRepair<'t> {
             if wanted.is_same(back) {
                 settled.insert(id(wanted.row));
             }
-            let places = places.get(&(at, index));
-            for (at, (cell, own)) in cells_of(wanted.row).zip(&wanted.cells).enumerate() {
-                let place = places.map_or(Some(Place::Alone(at)), |places| places.get(at).copied());
-                if let Some(Place::Alone(to)) = place
-                    && back.cells.get(to).is_some_and(|back| same_cell(own, back))
-                {
-                    settled.extend(written_nodes(cell, &self.named.whole).into_iter().map(id));
+            let places = places.get(&(at, index)).map(Vec::as_slice);
+            for (cell, read) in held_cells(wanted, back, places) {
+                settled.extend(written_nodes(cell, &self.named.whole).into_iter().map(id));
+                if places.is_some() && holds_fields(cell, read) {
+                    self.held_fields.insert(id(cell));
                 }
             }
         }
@@ -227,6 +253,7 @@ impl<'t> TableRepair<'t> {
             };
             for node in taken.into_iter().flatten() {
                 self.lose(NodeLoss { node, field: None });
+                self.held_fields.insert(id(node));
             }
             for (at, cell) in cells_of(wanted.row).enumerate() {
                 let place = places.map_or(Some(Place::Alone(at)), |places| places.get(at).copied());

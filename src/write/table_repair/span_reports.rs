@@ -206,7 +206,7 @@ impl<'t> FormTable<'t> {
 }
 
 /// Whether the source holds the fields of `cell` beside its content and its spans.
-fn holds_fields(cell: V<'_>, back: V<'_>) -> bool {
+pub(super) fn holds_fields(cell: V<'_>, back: V<'_>) -> bool {
     let mut fields = ["header", "align", "valign", "attrs"].iter();
     fields.all(|field| trees_equal(cell.at(field), back.at(field)))
 }

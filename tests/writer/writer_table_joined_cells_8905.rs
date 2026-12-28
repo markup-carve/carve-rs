@@ -240,6 +240,60 @@ fn a_pipe_in_a_lost_field_hides_no_joined_cell() -> Result<(), Error> {
     )
 }
 
+/// A cell takes in the attributes of the one behind it, whose pipe is one of its text then.
+#[test]
+fn a_pipe_in_the_attributes_of_a_joined_cell_moves_no_report() -> Result<(), Error> {
+    let mut second = short("w`v");
+    second["attrs"] = json!({"keyValues": [["k", "|"]]});
+    let table = |cells: &[Value]| {
+        json!({
+            "type": "table",
+            "columns": vec![json!({"type": "table_column"}); cells.len()],
+            "children": [{"type": "table_body", "children": [{"type": "table_row", "children": cells}]}],
+        })
+    };
+    check(
+        &[table(&[link(), second, short("end")])],
+        "| [x](a`b) |{k=\"\\|\"} w\\`v | end |\n",
+        &[(FIELD, "/0/columns"), (NODE, "/0/0/0/1")],
+    )
+}
+
+/// The fields of a cell behind a joined one read back with it.
+#[test]
+fn a_cell_behind_a_joined_one_keeps_its_fields() -> Result<(), Error> {
+    let mut named = short("w");
+    named["attrs"] = json!({"keyValues": [["k", "v"]]});
+    let mut head = short("w");
+    head["header"] = true.into();
+    let taken = [
+        (NODE, "/0/0/0/0/0"),
+        (FIELD, "/0/0/0/1"),
+        (NODE, "/0/0/0/1/0/0"),
+    ];
+    let with_head = [
+        (NODE, "/0/0/0/0/0"),
+        (NODE, "/0/0/0/1"),
+        (NODE, "/0/0/0/1/0/0"),
+    ];
+    for (cell, source, losses) in [(named, "|{k=v} w |", &taken), (head, "|= w |", &with_head)] {
+        let table = json!({
+            "type": "table",
+            "columns": vec![json!({"type": "table_column"}); 4],
+            "children": [{"type": "table_body", "children": [
+                {"type": "table_row", "children": [link(), link(), cell, short("z")]},
+                {"type": "table_row", "children": words("p q r s")},
+            ]}],
+        });
+        check(
+            &[table],
+            &format!("| {LINK} | {LINK} {source} z |\n| p | q | r | s |\n"),
+            losses,
+        )?;
+    }
+    Ok(())
+}
+
 /// The mark of another cell gives the last cell a row that the tree does not give it, whatever its content is.
 #[test]
 fn a_cell_with_the_row_of_another_one_is_reported_as_a_whole() -> Result<(), Error> {

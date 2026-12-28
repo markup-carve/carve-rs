@@ -1,6 +1,6 @@
 //! What the entries of a write report, by the node that each names, and the entries of the losses that the repair adds.
 
-use super::cell_forms::NodeLoss;
+use super::cell_forms::{HOSTED, NodeLoss};
 use super::kept::Kept;
 use crate::api::ByteRange;
 use crate::ast::NodeKind;
@@ -160,15 +160,25 @@ impl Named<'_> {
         };
     }
 
-    /// Whether a report names the node `node` or the field of its content.
+    /// Whether a report names the node `node`, or a field of it that is not one of its attributes.
     pub(super) fn loses_content(&self, node: usize) -> bool {
-        self.content.contains(&node) || self.whole.contains(&node)
+        let mut fields = self.fields.get(&node).into_iter().flatten();
+        self.content.contains(&node)
+            || self.whole.contains(&node)
+            || fields.any(|field| {
+                !HOSTED
+                    .iter()
+                    .any(|name| field.split('/').next() == Some(name))
+            })
     }
 
     /// Whether a report names `node`, the field of its content, or a node that it stands in. `above` leads to those.
     pub(super) fn holds(&self, node: V<'_>, above: &AddrMap<usize, usize>) -> bool {
         let mut parents = std::iter::successors(above.get(&id(node)), |at| above.get(at));
-        self.loses_content(id(node)) || parents.any(|at| self.whole.contains(at))
+        let node = id(node);
+        self.content.contains(&node)
+            || self.whole.contains(&node)
+            || parents.any(|at| self.whole.contains(at))
     }
 }
 

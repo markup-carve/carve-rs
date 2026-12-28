@@ -95,6 +95,9 @@ struct TableRepair<'t> {
     same_columns: AddrSet<usize>,
     /// The cells of the repaired tables whose spans the source holds.
     held_spans: AddrSet<usize>,
+    /// The cells of joined rows whose other fields have no report: the source holds them, or the report of the cell stands
+    /// for them.
+    held_fields: AddrSet<usize>,
     /// The losses that this pass found, in the order it found them.
     added: Vec<NodeLoss<'t>>,
     /// The cells whose added `^` has no place in a new row.
@@ -127,6 +130,7 @@ impl<'t> TableRepair<'t> {
             wanted: Vec::new(),
             same_columns: AddrSet::default(),
             held_spans: AddrSet::default(),
+            held_fields: AddrSet::default(),
             added: Vec::new(),
             loose: Vec::new(),
         }
@@ -628,6 +632,7 @@ impl<'t> TableRepair<'t> {
                 "" | "/value" | "/href" | "/src" => settled,
                 "/columns" => &self.same_columns,
                 "/span" => &self.held_spans,
+                "/header" | "/align" | "/valign" | "/attrs" => &self.held_fields,
                 _ => return true,
             };
             let nodes = self.trees.written_as(node);

@@ -369,11 +369,16 @@ fn a_count_of_the_cell_that_takes_in_another_is_not_its_own() -> Result<(), Erro
             &[cell(&link), over(lost()), over(note()), short("b")],
             &[short("v"), short("w")],
         ],
-        &[&["[x](a b)", LOST, FULL, "b"], &["v", "^", "^", "w"]],
+        &[
+            &["[x](a b)", LOST, r"\`c` ^[n]", "b"],
+            &["v", "^", "^", "w"],
+        ],
         &[
             (NODE, "/0/0/0/0"),
             (FIELD, "/0/1/rowspan"),
-            (NODE, "/0/2"),
+            (NODE, "/0/1/0"),
+            (FIELD, "/0/2/rowspan"),
+            (FIELD, "/0/2/0/0/value"),
             (NODE, "/0/3"),
         ],
     )
