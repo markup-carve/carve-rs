@@ -163,6 +163,82 @@ fn a_link_that_reads_back_has_no_report() -> Result<(), Error> {
     )
 }
 
+/// The attributes of the last span keep the reports of their own losses.
+#[test]
+fn a_lost_value_in_the_attributes_of_a_run_has_a_report() -> Result<(), Error> {
+    let last = json!({"type": "code", "value": "b", "attrs": {"keyValues": [["k", "a\nb"]]}});
+    let ok = link("legit", &[text("OK")]);
+    check(
+        &[paragraph(&[code("a"), last, text("[z][a]"), ok])],
+        "`ab`{k=\"a b\"}\\[z]\\[a][OK](legit)\n",
+        &[(NODE, "/0/1"), (FIELD, "/0/1/attrs/keyValues/0/1")],
+    )
+}
+
+/// A shortcut that a label in front of it makes a full reference is not the same link.
+#[test]
+fn a_reference_keeps_its_form() -> Result<(), Error> {
+    let shortcut = reference("ok", "shortcut", "u", "ok");
+    check(
+        &[lossy(&[text("[z][ok]"), shortcut]), definition("ok", "u")],
+        "`ab`\\[z]\\[ok][ok]\n\n[ok]: u\n",
+        &SECOND,
+    )
+}
+
+/// CC-9518 and CC-9519: a text that ends the block is one more loss, and an extension holds the link.
+#[test]
+fn a_link_stays_beside_a_line_feed_and_in_an_extension() -> Result<(), Error> {
+    let ok = link("legit", &[text("OK")]);
+    let nodes = [
+        text("[z][a]"),
+        ok.clone(),
+        text(" and "),
+        ok,
+        text("a\n\nb"),
+    ];
+    check(
+        &[lossy(&nodes)],
+        "`ab`\\[z]\\[a][OK](legit) and [OK](legit)a\n\nb\n",
+        &[(NODE, "/0/1"), (FIELD, "/0/6/value")],
+    )?;
+    let ok = link("legit", &[text("OK")]);
+    let held = [code("a"), code("b"), text("[z][a]"), ok.clone()];
+    let wiki = json!({"type": "inline_extension", "name": "wiki", "children": held});
+    check(
+        &[paragraph(&[wiki])],
+        ":wiki[`ab`\\[z\\]\\[a\\][OK](legit)]\n",
+        &[(NODE, "/0/0/1")],
+    )?;
+    // The escapes that the lines behind a line feed need stay too.
+    check(
+        &[paragraph(&[text("[z][a]"), ok, text("a\n\n- b")])],
+        "\\[z]\\[a][OK](legit)a\n\n\\- b\n",
+        &[(NODE, "/0")],
+    )
+}
+
+/// Two equal links between equal words: both stay, and a line feed in a joined span is no hindrance.
+#[test]
+fn equal_links_stay_beside_a_span_with_a_line_feed() -> Result<(), Error> {
+    let ok = link("u", &[text("ok")]);
+    let words = text("123456za");
+    let nodes = [
+        code("a\nb"),
+        code("b"),
+        text("123456[z][a]"),
+        ok.clone(),
+        words.clone(),
+        ok,
+        words,
+    ];
+    check(
+        &[paragraph(&nodes)],
+        "`a\nbb`123456\\[z]\\[a][ok](u)123456za[ok](u)123456za\n",
+        &SECOND,
+    )
+}
+
 /// The layout of a tree follows its nodes to the joined tree.
 #[test]
 fn a_layout_keeps_the_link_too() -> Result<(), Error> {

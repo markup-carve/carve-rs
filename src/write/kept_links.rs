@@ -13,8 +13,10 @@ use crate::view::V;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-/// How many letters beside a node tell it from an equal one.
-const CONTEXT: usize = 8;
+/// How many letters beside a node tell it from an equal one: `FAR` where equal ones have the same words around them,
+/// `NEAR` where a loss stands closer than that.
+const FAR: usize = 64;
+const NEAR: usize = 8;
 
 /// The fields whose loss takes the target of a node.
 const TARGETS: [&str; 3] = ["href", "src", "key"];
@@ -36,11 +38,18 @@ struct Pointer<'t> {
     path: String,
     /// What it shows, or `None` where an extension writes its own source for a part of it.
     text: Option<String>,
+    /// The form of a reference (`full`, `collapsed` or `shortcut`).
+    form: Option<&'t str>,
     /// The letters of the tree in it.
     letters: Range<usize>,
 }
 
 impl Pointer<'_> {
+    /// Whether `found`, which has the same key, shows the same and is written in the same form.
+    fn is_like(&self, found: &Pointer<'_>) -> bool {
+        self.text.is_none() || (self.text == found.text && self.form == found.form)
+    }
+
     /// Whether some source can hold its target.
     fn is_spellable(&self) -> bool {
         let is_blank = |target: &str| target.contains([' ', '\t', '\r', '\n']);
@@ -182,6 +191,7 @@ impl<'t, 'l> Reader<'t, 'l> {
             node,
             path: self.path.clone(),
             text: (self.sources == sources).then(|| text.to_string()),
+            form: s(node, "refForm"),
             letters: letters..self.found.letters.len(),
         };
         self.found.by_key.entry(key).or_default().push(pointer);
@@ -205,19 +215,27 @@ impl<'t, 'l> Reader<'t, 'l> {
 /// What tells which node of a source is that of the tree.
 #[derive(Clone, Copy)]
 struct Beside {
-    before: bool,
-    behind: bool,
+    before: usize,
+    behind: usize,
     text: bool,
 }
 
-/// The letters around a node and its text, as far as they are compared.
-type Context<'p> = (&'p str, &'p str, Option<&'p str>);
+/// The letters around a node, its text and its form, as far as they are compared.
+type Context<'p> = (&'p str, &'p str, Option<&'p str>, Option<&'p str>);
 
 impl Beside {
     /// The surest first.
-    const SIDES: [(bool, bool); 4] = [(true, true), (true, false), (false, true), (false, false)];
+    const SIDES: [(usize, usize); 7] = [
+        (FAR, FAR),
+        (FAR, 0),
+        (0, FAR),
+        (NEAR, NEAR),
+        (NEAR, 0),
+        (0, NEAR),
+        (0, 0),
+    ];
 
-    fn with_text(text: bool) -> [Self; 4] {
+    fn with_text(text: bool) -> [Self; 7] {
         Self::SIDES.map(|(before, behind)| Self {
             before,
             behind,
@@ -227,26 +245,30 @@ impl Beside {
 
     fn context<'p>(self, letters: &'p str, pointer: &'p Pointer<'_>) -> Context<'p> {
         let Range { start, end } = pointer.letters;
-        let before = letters.get(..start).filter(|_| self.before);
-        let behind = letters.get(end..).filter(|_| self.behind);
+        let before = letters.get(..start).unwrap_or_default();
+        let behind = letters.get(end..).unwrap_or_default();
         let text = pointer.text.as_deref().filter(|_| self.text);
         (
-            before.map_or("", last_letters),
-            behind.map_or("", first_letters),
+            last_letters(before, self.before),
+            first_letters(behind, self.behind),
             text,
+            pointer.form.filter(|_| text.is_some()),
         )
     }
 }
 
-fn last_letters(letters: &str) -> &str {
-    let start = letters.char_indices().rev().nth(CONTEXT - 1);
+fn last_letters(letters: &str, count: usize) -> &str {
+    let Some(skipped) = count.checked_sub(1) else {
+        return "";
+    };
+    let start = letters.char_indices().rev().nth(skipped);
     letters
         .get(start.map_or(0, |(at, _)| at)..)
         .unwrap_or_default()
 }
 
-fn first_letters(letters: &str) -> &str {
-    let end = letters.char_indices().nth(CONTEXT);
+fn first_letters(letters: &str, count: usize) -> &str {
+    let end = letters.char_indices().nth(count);
     letters
         .get(..end.map_or(letters.len(), |(at, _)| at))
         .unwrap_or_default()
@@ -260,7 +282,7 @@ struct Match<'p, 'w, 'f> {
     left: Refs<'p, 'w>,
     /// Those of the source that are none of the tree.
     rest: Refs<'p, 'f>,
-    /// Those of the tree with another text in the source.
+    /// Those of the tree with another text or form in the source.
     changed: Refs<'p, 'w>,
 }
 
@@ -325,6 +347,8 @@ struct Coverage<'e> {
     reported: HashSet<&'e str>,
     /// The nodes that are lost as a whole.
     lost: HashSet<&'e str>,
+    /// The table cells whose content is lost as a whole, so that its report stands for all of it.
+    cells: HashSet<&'e str>,
     /// The nodes above a report.
     above: HashSet<&'e str>,
     /// The nodes above a lost verbatim value with a blank line. That line ends the block, so they are lost with it
@@ -337,6 +361,7 @@ impl<'e> Coverage<'e> {
         let mut coverage = Self {
             reported: HashSet::new(),
             lost: HashSet::new(),
+            cells: HashSet::new(),
             above: HashSet::new(),
             around: HashSet::new(),
         };
@@ -355,6 +380,9 @@ impl<'e> Coverage<'e> {
                 && let Some(node) = pointer(doc, path)
             {
                 coverage.lost.insert(path);
+                if kind(node) == NodeKind::CellParagraph {
+                    coverage.cells.insert(path);
+                }
                 if is_verbatim(node) && s(node, "value").is_some_and(holds_blank_line) {
                     add_above(&mut coverage.around, path);
                 }
@@ -370,6 +398,7 @@ impl<'e> Coverage<'e> {
         self.reported.contains(path)
             || self.around.contains(path)
             || TARGETS.iter().any(|field| is_target(&field))
+            || ancestors(path).any(|up| self.cells.contains(up))
             || pointer.ends_block() && ancestors(path).any(|up| self.lost.contains(up))
     }
 }
@@ -392,7 +421,7 @@ fn add_above<'e>(above: &mut HashSet<&'e str>, path: &'e str) {
 /// What the source of a write lacks of the nodes that point at something.
 #[derive(Default)]
 struct LostLinks {
-    /// How many are lost, or have another text, that some source can hold.
+    /// How many are lost, or have another text or form, that some source can hold.
     count: usize,
     /// The paths of those that no report covers.
     silent: HashSet<String>,
@@ -478,7 +507,7 @@ fn is_child(path: &str, above: &str) -> bool {
 /// Whether the pointers of one key are the same ones, in their order.
 fn is_same(wanted: &[Pointer<'_>], found: &[Pointer<'_>]) -> bool {
     let mut pairs = wanted.iter().zip(found);
-    wanted.len() == found.len() && pairs.all(|(a, b)| a.text.is_none() || a.text == b.text)
+    wanted.len() == found.len() && pairs.all(|(a, b)| a.is_like(b))
 }
 
 /// `written`, a write of `doc`, or that of `doc` with joined code spans by `again` where it keeps more links. Each link,
@@ -491,16 +520,19 @@ pub(crate) fn with_kept_links(
     if written.1.is_empty() {
         return written;
     }
-    let lost = LostLinks::of(doc, &written);
-    if lost.count > 0
-        && let Some(code) = JoinedCode::of(doc)
-        && let Some(joined) = again(&code)
-    {
-        let joined = code.with_losses(doc, joined);
-        let left = LostLinks::of(doc, &joined);
-        if left.count < lost.count {
-            return left.report(doc, joined);
+    let mut lost = LostLinks::of(doc, &written);
+    let mut best = None;
+    for with_breaks in [false, true] {
+        if lost.count > 0
+            && let Some(code) = JoinedCode::of(doc, &written, with_breaks)
+            && let Some(joined) = again(&code)
+            && let Some(joined) = code.with_losses(doc, &written, joined)
+        {
+            let left = LostLinks::of(doc, &joined);
+            if left.count < lost.count {
+                (lost, best) = (left, Some(joined));
+            }
         }
     }
-    lost.report(doc, written)
+    lost.report(doc, best.unwrap_or(written))
 }
