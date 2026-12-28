@@ -419,7 +419,7 @@ impl<'e> Coverage<'e> {
         let is_target = |field: &&str| self.reported.contains(format!("{path}/{field}").as_str());
         self.reported.contains(path)
             || self.around.contains(path)
-            || TARGETS.iter().any(|field| is_target(&field))
+            || TARGETS.iter().any(is_target)
             || ancestors(path).any(|up| self.cells.contains(up))
             || pointer.ends_block() && ancestors(path).any(|up| self.lost.contains(up))
     }

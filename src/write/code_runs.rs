@@ -8,7 +8,7 @@ use super::inline::joins_next_code;
 use super::node::{for_each_slot, has, kind, pointer, text};
 use super::stray_code::{Written, unused_character};
 use super::{
-    Coalesced, Entry, Settings, finish_losses, for_each_owned_list_mut, for_each_owned_node_mut,
+    Coalesced, Settings, finish_losses, for_each_owned_list_mut, for_each_owned_node_mut,
     in_document_order, write_value,
 };
 use crate::api::LayoutRecord;
