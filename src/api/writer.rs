@@ -321,12 +321,54 @@ impl CarveWriter {
         Ok(Self::name_independent_losses(tree, opts, repaired))
     }
 
-    /// `written` with what a loss kept from reading back as `tree`: the rows of its tables, and its texts.
+    /// `written` with what a loss kept from reading back as `tree`: the rows of its tables, its texts and its links.
     pub(super) fn finish_losses(
         tree: &Tree,
         opts: &WriteOptions,
         written: WriterResult,
     ) -> WriterResult {
+        if written.diagnostics.is_empty() {
+            return written;
+        }
+        let finished = Self::finish_texts(tree, opts, written);
+        let arena = crate::Arena::new();
+        let doc = tree.document().in_arena(&arena);
+        let first = (finished.output, finished.diagnostics);
+        let (output, diagnostics) =
+            crate::write::with_kept_links(crate::view::V::Doc(&doc), first, |joined| {
+                let mut copy = tree.clone_for_write_repair();
+                copy.document.with_mut(|doc| joined.put_in_document(doc));
+                let options = Self::with_moved_layout(opts, |record| joined.put_in_layout(record));
+                let first = Self::write_named(&copy, &options).ok()?;
+                let second = Self::finish_texts(&copy, &options, first);
+                Some((second.output, second.diagnostics))
+            });
+        WriterResult {
+            output,
+            diagnostics,
+            ..finished
+        }
+    }
+
+    /// `opts` with the layout record that `change` moves to a changed tree.
+    fn with_moved_layout(
+        opts: &WriteOptions,
+        change: impl FnOnce(&mut super::LayoutRecord),
+    ) -> WriteOptions {
+        let record = opts.layout.as_ref().and_then(super::SourceLayout::record);
+        let layout = record.and_then(|record| {
+            let mut record = record.clone();
+            change(&mut record);
+            super::SourceLayout::from_record(record).ok()
+        });
+        WriteOptions {
+            layout,
+            ..opts.clone()
+        }
+    }
+
+    /// `written` with the rows of its tables and its texts as in `tree`.
+    fn finish_texts(tree: &Tree, opts: &WriteOptions, written: WriterResult) -> WriterResult {
         if written.diagnostics.is_empty() {
             return written;
         }
@@ -338,16 +380,7 @@ impl CarveWriter {
             crate::write::finish_losses(crate::view::V::Doc(&doc), &settings, first, |escaped| {
                 let mut copy = tree.clone_for_write_repair();
                 copy.document.with_mut(|doc| escaped.put_in_document(doc));
-                let record = opts.layout.as_ref().and_then(super::SourceLayout::record);
-                let layout = record.and_then(|record| {
-                    let mut record = record.clone();
-                    escaped.put_in_layout(&mut record);
-                    super::SourceLayout::from_record(record).ok()
-                });
-                let options = WriteOptions {
-                    layout,
-                    ..opts.clone()
-                };
+                let options = Self::with_moved_layout(opts, |record| escaped.put_in_layout(record));
                 let second = Self::write_once(&copy, &options).ok()?;
                 Some((second.output, second.diagnostics))
             });

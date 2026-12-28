@@ -24,6 +24,7 @@ pub(crate) mod format_fields;
 mod lead_cuts;
 pub(crate) use facts::{joined_text_ranges, locate_wraps};
 mod code_loss_alignment;
+mod code_runs;
 pub(crate) mod code_value;
 mod finish;
 mod flatten;
@@ -61,6 +62,7 @@ mod hidden_losses;
 mod host_claims;
 pub(crate) mod independent_losses;
 mod json_facts;
+mod kept_links;
 mod live_text;
 mod located;
 mod lost;
@@ -104,6 +106,7 @@ use repair::{SavedGroup, group_node_ids, refuse_repair, repair_budget, written_e
 pub(crate) use blocks::include_spelling;
 pub(crate) use extension::div_record;
 pub(crate) use finish::finish_losses;
+pub(crate) use kept_links::with_kept_links;
 pub(crate) use table::display_width;
 
 /// The visible Carve spelling of an inline attribute run, empty when there is nothing to write.
@@ -119,7 +122,9 @@ use node::children;
 use serde_json::Value;
 use state::{GroupCertificate, Writer};
 pub(crate) use typed::NormalizedPaths;
-pub(crate) use typed::{for_each_owned_node, for_each_owned_node_mut, strip_line_comments};
+pub(crate) use typed::{
+    for_each_owned_list_mut, for_each_owned_node, for_each_owned_node_mut, strip_line_comments,
+};
 pub(crate) use typed::{write_owned_normalized, write_owned_view};
 
 pub(crate) use scope::{Definition, SourceScope};

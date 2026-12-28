@@ -1,0 +1,566 @@
+//! C2-W-117: beside another loss the writer can leave a link as text without a report. The nodes that point at
+//! something are compared with those of the parse of the source, and each lost one that no report covers gets its own.
+
+use super::code_runs::{JoinedCode, is_spelled_slot};
+use super::code_value::holds_blank_line;
+use super::independent_losses::{ancestors, lost_node};
+use super::node::{for_each_slot, kind, pointer, s};
+use super::stray_code::Written;
+use super::{Entry, in_document_order};
+use crate::ast::NodeKind;
+use crate::chars::fold_label;
+use crate::view::V;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+/// How many letters beside a node tell it from an equal one: `FAR` where equal ones have the same words around them,
+/// `NEAR` and `CLOSE` where a loss stands closer than that.
+const FAR: usize = 64;
+const NEAR: usize = 8;
+const CLOSE: usize = 2;
+
+/// The fields whose loss takes the target of a node.
+const TARGETS: [&str; 3] = ["href", "src", "key"];
+
+const STRUCTURE: &str = "structure-unspellable";
+
+/// What a node points at.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Target {
+    Address(String),
+    Label(String),
+}
+
+type Key = (NodeKind, Target);
+
+/// A node that points at something, or defines what others point at.
+struct Pointer<'t> {
+    node: V<'t>,
+    path: String,
+    /// What it shows, or `None` where an extension writes its own source for a part of it.
+    text: Option<String>,
+    /// The form of a reference (`full`, `collapsed` or `shortcut`).
+    form: Option<&'t str>,
+    /// The letters of the tree in it.
+    letters: Range<usize>,
+}
+
+impl Pointer<'_> {
+    /// Whether `found`, which has the same key, shows the same and is written in the same form.
+    fn is_like(&self, found: &Pointer<'_>) -> bool {
+        self.text.is_none() || (self.text == found.text && self.form == found.form)
+    }
+
+    /// Whether some source can hold its target.
+    fn is_spellable(&self) -> bool {
+        let is_blank = |target: &str| target.contains([' ', '\t', '\r', '\n']);
+        s(self.node, "key").is_some() || !address_of(self.node).is_some_and(is_blank)
+    }
+
+    /// Whether it is an image whose alt text ends the block, so that the report of a lost node around it stands for
+    /// both (C2-W-124).
+    fn ends_block(&self) -> bool {
+        kind(self.node) == NodeKind::Image && s(self.node, "alt").is_some_and(holds_blank_line)
+    }
+}
+
+fn address_of(node: V<'_>) -> Option<&str> {
+    match kind(node) {
+        NodeKind::Link | NodeKind::Autolink => s(node, "href"),
+        NodeKind::Image => s(node, "src"),
+        _ => None,
+    }
+}
+
+fn key_of(node: V<'_>) -> Option<Key> {
+    let kind = kind(node);
+    let target = match kind {
+        NodeKind::Link
+        | NodeKind::Image
+        | NodeKind::Autolink
+        | NodeKind::FootnoteRef
+        | NodeKind::LinkReferenceDefinition => match s(node, "key") {
+            Some(key) => Target::Label(fold_label(key)),
+            None => Target::Address(address_of(node).unwrap_or_default().to_string()),
+        },
+        _ => return None,
+    };
+    Some((kind, target))
+}
+
+/// What `node` shows by itself.
+fn shown_of(node: V<'_>) -> &str {
+    let shown = match kind(node) {
+        NodeKind::Comment => None,
+        NodeKind::SoftBreak | NodeKind::HardBreak | NodeKind::NonBreakingSpace => Some(" "),
+        NodeKind::CitationGroup => s(node, "raw"),
+        NodeKind::Image => s(node, "alt"),
+        NodeKind::Mention => s(node, "target"),
+        NodeKind::Tag | NodeKind::Symbol => s(node, "name"),
+        NodeKind::Abbreviation => s(node, "key"),
+        _ => s(node, "value"),
+    };
+    shown.unwrap_or_default()
+}
+
+fn writes_source(node: V<'_>) -> bool {
+    let is_extension = matches!(
+        kind(node),
+        NodeKind::InlineExtension | NodeKind::BlockExtension
+    );
+    is_extension && node.get("source").is_some()
+}
+
+/// The pointers of a tree, and the letters that it shows.
+#[derive(Default)]
+struct Pointers<'t> {
+    letters: String,
+    by_key: HashMap<Key, Vec<Pointer<'t>>>,
+}
+
+impl<'t> Pointers<'t> {
+    fn of_key(&self, key: &Key) -> &[Pointer<'t>] {
+        self.by_key.get(key).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Whether `found` holds the same ones, in the order of each key.
+    fn are_in(&self, found: &Pointers<'_>) -> bool {
+        let mut keys = self.by_key.iter();
+        keys.all(|(key, pointers)| is_same(pointers, found.of_key(key)))
+    }
+}
+
+/// Reads the [`Pointers`] of a tree.
+#[derive(Default)]
+struct Reader<'t, 'l> {
+    /// The paths of the nodes that are lost as a whole.
+    lost: Option<&'l HashSet<&'l str>>,
+    /// Whether it reads the letters. They take the most time, and only a lost pointer needs them.
+    with_letters: bool,
+    found: Pointers<'t>,
+    path: String,
+    /// What the pointers show, in one string, so that the text of a nested one is a part of it.
+    shown: String,
+    /// How many pointers are open.
+    depth: usize,
+    /// How many extensions write their own source.
+    sources: usize,
+}
+
+impl<'t, 'l> Reader<'t, 'l> {
+    fn read(root: V<'t>, lost: Option<&'l HashSet<&'l str>>, with_letters: bool) -> Pointers<'t> {
+        let mut reader = Self {
+            lost,
+            with_letters,
+            ..Self::default()
+        };
+        reader.enter_slots(root);
+        reader.found
+    }
+
+    fn enter_slots(&mut self, node: V<'t>) {
+        let is_lost = writes_source(node)
+            && self
+                .lost
+                .is_some_and(|lost| lost.contains(self.path.as_str()));
+        for_each_slot(node, true, &mut |nodes, step, single| {
+            if nodes.is_empty() || !is_spelled_slot(node, step, is_lost) {
+                return;
+            }
+            let above = self.path.len();
+            self.path.push('/');
+            self.path.push_str(step);
+            let slot = self.path.len();
+            for (at, child) in nodes.iter().enumerate() {
+                if !single {
+                    self.path.push('/');
+                    self.path.push_str(&at.to_string());
+                }
+                self.enter(child);
+                self.path.truncate(slot);
+            }
+            self.path.truncate(above);
+        });
+    }
+
+    fn enter(&mut self, node: V<'t>) {
+        let shown = shown_of(node);
+        let letters = self.found.letters.len();
+        if self.with_letters {
+            let visible = shown.chars().filter(|c| c.is_alphanumeric());
+            self.found.letters.extend(visible);
+        }
+        if kind(node) == NodeKind::Text && self.depth == 0 {
+            return;
+        }
+        let key = key_of(node);
+        let (from, sources) = (self.shown.len(), self.sources);
+        self.depth += usize::from(key.is_some());
+        if self.depth > 0 {
+            self.show(shown);
+        }
+        self.sources += usize::from(writes_source(node));
+        self.enter_slots(node);
+        let Some(key) = key else {
+            return;
+        };
+        self.depth -= 1;
+        let text = self.shown.get(from..).unwrap_or_default().trim();
+        let pointer = Pointer {
+            node,
+            path: self.path.clone(),
+            text: (self.sources == sources).then(|| text.to_string()),
+            form: s(node, "refForm"),
+            letters: letters..self.found.letters.len(),
+        };
+        self.found.by_key.entry(key).or_default().push(pointer);
+        if self.depth == 0 {
+            self.shown.clear();
+        }
+    }
+
+    /// Adds `value` with one space for each run of blanks.
+    fn show(&mut self, value: &str) {
+        for c in value.chars() {
+            if !matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{A0}') {
+                self.shown.push(c);
+            } else if !self.shown.ends_with(' ') {
+                self.shown.push(' ');
+            }
+        }
+    }
+}
+
+/// What tells which node of a source is that of the tree.
+#[derive(Clone, Copy)]
+struct Beside {
+    before: usize,
+    behind: usize,
+    text: bool,
+}
+
+/// The letters around a node, its text and its form, as far as they are compared.
+type Context<'p> = (&'p str, &'p str, Option<&'p str>, Option<&'p str>);
+
+impl Beside {
+    /// The surest first.
+    const SIDES: [(usize, usize); 10] = [
+        (FAR, FAR),
+        (FAR, 0),
+        (0, FAR),
+        (NEAR, NEAR),
+        (NEAR, 0),
+        (0, NEAR),
+        (CLOSE, CLOSE),
+        (CLOSE, 0),
+        (0, CLOSE),
+        (0, 0),
+    ];
+
+    fn with_text(text: bool) -> [Self; 10] {
+        Self::SIDES.map(|(before, behind)| Self {
+            before,
+            behind,
+            text,
+        })
+    }
+
+    fn context<'p>(self, letters: &'p str, pointer: &'p Pointer<'_>) -> Context<'p> {
+        let Range { start, end } = pointer.letters;
+        let before = letters.get(..start).unwrap_or_default();
+        let behind = letters.get(end..).unwrap_or_default();
+        let text = pointer.text.as_deref().filter(|_| self.text);
+        (
+            last_letters(before, self.before),
+            first_letters(behind, self.behind),
+            text,
+            pointer.form.filter(|_| text.is_some()),
+        )
+    }
+}
+
+fn last_letters(letters: &str, count: usize) -> &str {
+    let Some(skipped) = count.checked_sub(1) else {
+        return "";
+    };
+    let start = letters.char_indices().rev().nth(skipped);
+    letters
+        .get(start.map_or(0, |(at, _)| at)..)
+        .unwrap_or_default()
+}
+
+fn first_letters(letters: &str, count: usize) -> &str {
+    let end = letters.char_indices().nth(count);
+    letters
+        .get(..end.map_or(letters.len(), |(at, _)| at))
+        .unwrap_or_default()
+}
+
+type Refs<'p, 't> = Vec<&'p Pointer<'t>>;
+
+/// The pointers of one key, those of the tree against those of the source.
+struct Match<'p, 'w, 'f> {
+    /// Those of the tree without one of the source.
+    left: Refs<'p, 'w>,
+    /// Those of the source that are none of the tree.
+    rest: Refs<'p, 'f>,
+    /// Those of the tree with another text or form in the source.
+    changed: Refs<'p, 'w>,
+}
+
+impl<'p, 'w, 'f> Match<'p, 'w, 'f> {
+    fn of(left: Refs<'p, 'w>, rest: Refs<'p, 'f>, tree: &'p str, source: &'p str) -> Self {
+        let mut matched = Self {
+            left,
+            rest,
+            changed: Vec::new(),
+        };
+        for beside in Beside::with_text(true) {
+            matched.pair(beside, tree, source);
+        }
+        let unlike: Vec<_> = matched
+            .left
+            .iter()
+            .copied()
+            .filter(|pointer| pointer.text.is_some())
+            .collect();
+        for beside in Beside::with_text(false) {
+            matched.pair(beside, tree, source);
+        }
+        let lost: HashSet<&str> = matched.left.iter().map(|p| p.path.as_str()).collect();
+        matched.changed = unlike;
+        matched
+            .changed
+            .retain(|pointer| !lost.contains(pointer.path.as_str()));
+        matched
+    }
+
+    /// Takes out each pointer that has one with the same context on the other side.
+    fn pair(&mut self, beside: Beside, tree: &'p str, source: &'p str) {
+        if self.left.is_empty() || self.rest.is_empty() {
+            return;
+        }
+        let mut found: HashMap<Context<'p>, usize> = HashMap::new();
+        for pointer in &self.rest {
+            *found.entry(beside.context(source, pointer)).or_default() += 1;
+        }
+        let mut taken: HashMap<Context<'p>, usize> = HashMap::new();
+        self.left.retain(|pointer| {
+            let context = beside.context(tree, pointer);
+            let is_found = take(&mut found, &context);
+            if is_found {
+                *taken.entry(context).or_default() += 1;
+            }
+            !is_found
+        });
+        self.rest
+            .retain(|pointer| !take(&mut taken, &beside.context(source, pointer)));
+    }
+}
+
+/// Counts one of `context` down, if there is one.
+fn take<'p>(counts: &mut HashMap<Context<'p>, usize>, context: &Context<'p>) -> bool {
+    let count = counts.get_mut(context).filter(|count| **count > 0);
+    count.map(|count| *count -= 1).is_some()
+}
+
+/// The paths that a report covers.
+struct Coverage<'e> {
+    reported: HashSet<&'e str>,
+    /// The nodes that are lost as a whole.
+    lost: HashSet<&'e str>,
+    /// The table cells whose content is lost as a whole, so that its report stands for all of it.
+    cells: HashSet<&'e str>,
+    /// The nodes above a report.
+    above: HashSet<&'e str>,
+    /// The nodes above a lost verbatim value with a blank line. That line ends the block, so they are lost with it
+    /// (C2-W-124).
+    around: HashSet<&'e str>,
+}
+
+impl<'e> Coverage<'e> {
+    fn of(doc: V<'_>, entries: &'e [Entry]) -> Self {
+        let mut coverage = Self {
+            reported: HashSet::new(),
+            lost: HashSet::new(),
+            cells: HashSet::new(),
+            above: HashSet::new(),
+            around: HashSet::new(),
+        };
+        for entry in entries {
+            // An image without a known alt text is written, so that report covers no loss of it.
+            let Some(path) = entry
+                .path
+                .as_deref()
+                .filter(|_| entry.code != "image-alt-unknown")
+            else {
+                continue;
+            };
+            coverage.reported.insert(path);
+            add_above(&mut coverage.above, path);
+            if entry.code == STRUCTURE
+                && let Some(node) = pointer(doc, path)
+            {
+                coverage.lost.insert(path);
+                if kind(node) == NodeKind::CellParagraph {
+                    coverage.cells.insert(path);
+                }
+                if is_verbatim(node) && s(node, "value").is_some_and(holds_blank_line) {
+                    add_above(&mut coverage.around, path);
+                }
+            }
+        }
+        coverage
+    }
+
+    /// Whether a report is at `pointer` or its target, or stands for it at a node above.
+    fn covers(&self, pointer: &Pointer<'_>) -> bool {
+        let path = pointer.path.as_str();
+        let is_target = |field: &&str| self.reported.contains(format!("{path}/{field}").as_str());
+        self.reported.contains(path)
+            || self.around.contains(path)
+            || TARGETS.iter().any(is_target)
+            || ancestors(path).any(|up| self.cells.contains(up))
+            || pointer.ends_block() && ancestors(path).any(|up| self.lost.contains(up))
+    }
+}
+
+fn is_verbatim(node: V<'_>) -> bool {
+    matches!(
+        kind(node),
+        NodeKind::RawInline | NodeKind::LiteralInline | NodeKind::Math
+    )
+}
+
+fn add_above<'e>(above: &mut HashSet<&'e str>, path: &'e str) {
+    for up in ancestors(path) {
+        if !above.insert(up) {
+            break;
+        }
+    }
+}
+
+/// What the source of a write lacks of the nodes that point at something.
+#[derive(Default)]
+struct LostLinks {
+    /// How many are lost, or have another text or form, that some source can hold.
+    count: usize,
+    /// The paths of those that no report covers.
+    silent: HashSet<String>,
+}
+
+impl LostLinks {
+    /// What `written`, a write of `doc`, lacks.
+    fn of(doc: V<'_>, (source, entries): &Written) -> Self {
+        let coverage = Coverage::of(doc, entries);
+        let wanted = Reader::read(doc, Some(&coverage.lost), false);
+        if wanted.by_key.is_empty() {
+            return Self::default();
+        }
+        let arena = crate::Arena::for_input(source);
+        let options = crate::RenderOptions::default();
+        let Ok((read, _, _)) = crate::prepare(source, &options, &arena, &mut Vec::new()) else {
+            return Self::default();
+        };
+        let read = V::Doc(arena.alloc(read));
+        if wanted.are_in(&Reader::read(read, None, false)) {
+            return Self::default();
+        }
+        let wanted = Reader::read(doc, Some(&coverage.lost), true);
+        let found = Reader::read(read, None, true);
+        Self::between(&wanted, &found, &coverage)
+    }
+
+    fn between(wanted: &Pointers<'_>, found: &Pointers<'_>, coverage: &Coverage<'_>) -> Self {
+        let mut lost = Self::default();
+        let mut above = coverage.above.clone();
+        let mut unlike = Vec::new();
+        for (key, pointers) in &wanted.by_key {
+            let back = found.of_key(key);
+            if is_same(pointers, back) {
+                continue;
+            }
+            // A node with a report is the lost one, so the others come first.
+            let (covered, open): (Vec<_>, Vec<_>) = pointers
+                .iter()
+                .partition(|pointer| coverage.covers(pointer));
+            let (tree, source) = (&wanted.letters, &found.letters);
+            let open = Match::of(open, back.iter().collect(), tree, source);
+            let covered = Match::of(covered, open.rest, tree, source);
+            let gone = open.left.iter().chain(&covered.left);
+            let changed = open.changed.iter().chain(&covered.changed);
+            let all = gone.clone().chain(changed);
+            lost.count += all.filter(|pointer| pointer.is_spellable()).count();
+            gone.for_each(|pointer| add_above(&mut above, &pointer.path));
+            let silent = open.left.iter().map(|pointer| pointer.path.clone());
+            lost.silent.extend(silent);
+            unlike.extend(open.changed);
+        }
+        // A node with another text because a node in it is lost is no loss of its own.
+        let unlike = unlike.iter().map(|pointer| pointer.path.as_str());
+        let changed = unlike.filter(|path| !above.contains(path));
+        lost.silent.extend(changed.map(str::to_string));
+        lost
+    }
+
+    /// `written` with a report for each silent loss.
+    fn report(&self, doc: V<'_>, (source, mut entries): Written) -> Written {
+        if self.silent.is_empty() {
+            return (source, entries);
+        }
+        // C2-W-117: a node that is lost as a whole has no report for its fields.
+        entries.retain(|entry| !self.has_field(entry));
+        let silent = self.silent.iter();
+        entries.extend(silent.filter_map(|path| Some(lost_node(pointer(doc, path)?, path))));
+        (source, in_document_order(doc, entries))
+    }
+
+    /// Whether `entry` is about a field of one of the silent nodes. All of these have their nodes in `children`.
+    fn has_field(&self, entry: &Entry) -> bool {
+        let path = entry.path.as_deref().unwrap_or_default();
+        entry.code == "field-unspellable"
+            && ancestors(path)
+                .take_while(|up| !is_child(path, up))
+                .any(|up| self.silent.contains(up))
+    }
+}
+
+/// Whether the rest of `path` behind `above` starts with a child of it.
+fn is_child(path: &str, above: &str) -> bool {
+    let rest = path.get(above.len()..).unwrap_or_default();
+    rest.starts_with("/children/")
+}
+
+/// Whether the pointers of one key are the same ones, in their order.
+fn is_same(wanted: &[Pointer<'_>], found: &[Pointer<'_>]) -> bool {
+    let mut pairs = wanted.iter().zip(found);
+    wanted.len() == found.len() && pairs.all(|(a, b)| a.is_like(b))
+}
+
+/// `written`, a write of `doc`, or that of `doc` with joined code spans by `again` where it keeps more links. Each link,
+/// image, reference and definition of `doc` that is lost has a report.
+pub(crate) fn with_kept_links(
+    doc: V<'_>,
+    written: Written,
+    again: impl Fn(&JoinedCode) -> Option<Written>,
+) -> Written {
+    if written.1.is_empty() {
+        return written;
+    }
+    let mut lost = LostLinks::of(doc, &written);
+    let mut best = None;
+    for with_breaks in [false, true] {
+        let first = best.as_ref().unwrap_or(&written);
+        if lost.count > 0
+            && let Some(code) = JoinedCode::of(doc, first, with_breaks)
+            && let Some(joined) = again(&code)
+            && let Some(joined) = code.with_losses(doc, first, joined)
+        {
+            let left = LostLinks::of(doc, &joined);
+            if left.count < lost.count {
+                (lost, best) = (left, Some(joined));
+            }
+        }
+    }
+    lost.report(doc, best.unwrap_or(written))
+}

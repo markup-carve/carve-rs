@@ -246,7 +246,7 @@ impl Strays {
 }
 
 /// The first private-use character from `code` on that none of `sources` holds.
-fn unused_character(code: u32, sources: &[&str]) -> Option<char> {
+pub(super) fn unused_character(code: u32, sources: &[&str]) -> Option<char> {
     let mut private = (code..=0xF8FF).filter_map(char::from_u32);
     private.find(|c| !sources.iter().any(|source| source.contains(*c)))
 }
