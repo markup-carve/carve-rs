@@ -108,18 +108,19 @@ pub(super) fn escape_line_start<'t>(
         }
         at += 1;
     }
-    let before_first = from.checked_sub(1).and_then(|at| nodes.get(at)).copied();
     match first {
         Some(f) if has_other_form(w, c, f) => change_form(c, f),
-        Some(f)
-            if kind(f) == NodeKind::Text
-                && (ends_block_behind(before_first, f)
-                    || !invisible_text(f) && in_cell_comment(c, nodes, from)) =>
-        {
+        Some(f) if kind(f) == NodeKind::Text && loses_line_start(c, nodes, (from, f)) => {
             lose_value(c, f, 0);
         }
         _ => c.losses.push((first.unwrap_or(owner), None)),
     }
+}
+
+/// Whether the line that starts with the text `nodes[from]` is lost at the value of that text.
+fn loses_line_start(c: &Check<'_>, nodes: &[N<'_>], (from, first): (usize, N<'_>)) -> bool {
+    let before = from.checked_sub(1).and_then(|at| nodes.get(at)).copied();
+    ends_block_behind(before, first) || !invisible_text(first) && in_cell_comment(c, nodes, from)
 }
 
 /// C2-W-067: whether `nodes[from]` stands behind a line comment in the row of its cell. The soft break before it is a
