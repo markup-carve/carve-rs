@@ -3,11 +3,16 @@
 //! The writer writes a copy of the tree with the marks added; a loss path is mapped back to the
 //! supplied tree, and an added mark reports at its covering cell.
 
+use super::hidden_losses::is_written_slot;
+use super::located::loss_entry;
 use super::node::{has, list as node_list, s};
+use super::unhosted_fields::is_extension;
+use crate::api::Entry;
 use crate::ast::NodeKind;
 use crate::shared_value::{Map, Value};
 use crate::view::{Arr, V};
 use crate::write::node::kind;
+use std::collections::HashSet;
 
 /// The marked copy in the form of the supplied tree. The importer's tree keeps its prepared projection; another tree is
 /// written from its JSON, which every reader of a supplied tree with extensions or a layout takes.
@@ -47,12 +52,53 @@ impl LostCounts {
         self.rowspans.is_empty() && self.colspans.is_empty()
     }
 
-    /// Each lost count: its cell and its field. The `colspan` of a cell stands in front.
-    pub(super) fn fields(&self) -> impl Iterator<Item = (&str, &'static str)> {
-        let rowspans = self.rowspans.iter().map(|at| (at.as_str(), "rowspan"));
-        let colspans = self.colspans.iter().map(|at| (at.as_str(), "colspan"));
-        colspans.chain(rowspans)
+    /// The entries of the counts in the written slots of `doc` that `entries` does not name.
+    pub(super) fn losses(&self, doc: V<'_>, entries: &[Entry]) -> Vec<Entry> {
+        let named: HashSet<_> = entries.iter().filter_map(|e| e.path.as_deref()).collect();
+        let lost = entries.iter().filter(|e| e.code == "structure-unspellable");
+        let lost: HashSet<_> = lost.filter_map(|e| e.path.as_deref()).collect();
+        let colspans = self.colspans.iter().map(|at| (at, "colspan"));
+        let counts = colspans.chain(self.rowspans.iter().map(|at| (at, "rowspan")));
+        let written = counts.filter(|(at, _)| is_written(doc, at, &lost));
+        let paths = written.map(|(at, field)| (format!("{at}/{field}"), field));
+        paths
+            .filter(|(path, _)| !named.contains(path.as_str()))
+            .map(|(path, field)| {
+                let message =
+                    format!("Carve source cannot spell field {field} of a table_cell node here");
+                loss_entry("field-unspellable", message, path, None)
+            })
+            .collect()
     }
+}
+
+/// Whether the source holds the slots that `path` leads through. An extension is written as its fallback only where it is
+/// one of `lost`.
+fn is_written(doc: V<'_>, path: &str, lost: &HashSet<&str>) -> bool {
+    let (mut node, mut above, mut rest) = (doc, 0, path);
+    while let Some(slot) = rest.strip_prefix('/').and_then(|r| r.split('/').next()) {
+        if node.is_object() && node.get("type").is_some() {
+            let is_held = if is_extension(node) {
+                let content = if has(node, "fallback") {
+                    "fallback"
+                } else {
+                    "children"
+                };
+                slot == content && path.get(..above).is_some_and(|at| lost.contains(at))
+            } else {
+                is_written_slot(node, slot)
+            };
+            if !is_held {
+                return false;
+            }
+        }
+        let (step, below) = rest.split_at(slot.len() + 1);
+        let Some(next) = node.lookup(step) else {
+            return true;
+        };
+        (node, above, rest) = (next, above + step.len(), below);
+    }
+    true
 }
 
 /// A row span from above that holds a column: its cell path, the rows it still takes, and its width.
@@ -144,13 +190,17 @@ impl Columns {
     /// The columns of the cell at `k` of the row `given`. The limit holds back no mark that the tree has.
     fn of(given: Arr<'_>, k: usize, cell: V<'_>) -> Self {
         let colspan = usize::try_from(count(cell, "colspan").max(1)).unwrap_or(usize::MAX);
+        if has(cell, "span") {
+            // A mark takes no marks of its own, and its count is not written.
+            return Self {
+                written: colspan.min(WRITTEN_COLSPAN),
+                missing: 0,
+                is_limited: false,
+            };
+        }
         // The marks the tree holds behind the cell count toward its colspan; the rest are added.
-        let held = if has(cell, "span") {
-            colspan
-        } else {
-            let is_mark = |n: &usize| span_of(given.get(k + n)) == Some("colspan");
-            1 + (1..colspan).take_while(is_mark).count()
-        };
+        let is_mark = |n: &usize| span_of(given.get(k + n)) == Some("colspan");
+        let held = 1 + (1..colspan).take_while(is_mark).count();
         let written = colspan.min(held.max(WRITTEN_COLSPAN));
         Self {
             written,

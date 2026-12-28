@@ -193,3 +193,45 @@ fn a_loss_beside_the_cell_keeps_the_limit() -> Result<(), Error> {
     check(&[body(1002, &[&cells(1_000)])], &source, &at_limit)?;
     check(&[body(1002, &[&cells(100_000_000)])], &source, &losses)
 }
+
+/// A `^` stands in one column, whatever count it has.
+#[test]
+fn the_count_of_a_mark_is_no_width_of_the_repair() -> Result<(), Error> {
+    let lost = cell(&[json!({"type": "link", "href": "a`b", "children": [text("x")]})]);
+    let up = json!({"type": "table_cell", "header": false, "span": "rowspan", "colspan": 100_000_000, "children": []});
+    let first = [
+        with(cell(&[text("a")]), "rowspan", 2),
+        b(),
+        cell(&[text("c")]),
+    ];
+    check(
+        &[body(3, &[&first, &[up, lost, cell(&[text("`c` ^[n]")])]])],
+        "| a | b | c |\n| ^ | [x](a`b) | \\`c` \\^[n] |\n",
+        &[(NODE, "/0/0/1/1/0"), (NODE, "/0/0/1/2")],
+    )
+}
+
+/// C2-X-023: the fallback of an extension is written only where the extension has no source.
+#[test]
+fn a_fallback_that_is_not_written_loses_no_count() -> Result<(), Error> {
+    let fallback = |cells: &[Value]| {
+        let tables = [body(1001, &[cells, &[cell(&[text("c")])]])];
+        json!({"type": "block_extension", "name": "x.y", "version": "1", "children": [], "fallback": tables})
+    };
+    let cells = [with(a(1_001), "rowspan", 2), b()];
+    let source = json!({"form": "fence", "name": "demo", "body": "x\n"});
+    check(
+        &[with(fallback(&cells), "source", source)],
+        "```demo\nx\n```\n",
+        &[],
+    )?;
+    check(
+        &[fallback(&cells)],
+        &(row("a", 999, " b |") + "| c |\n"),
+        &[
+            (NODE, "/0"),
+            (FIELD, "/0/fallback/0/0/0/0/colspan"),
+            (FIELD, "/0/fallback/0/0/0/0/rowspan"),
+        ],
+    )
+}
