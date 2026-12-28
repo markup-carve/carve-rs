@@ -44,6 +44,11 @@ pub struct Sources {
     pub held_breaks: AddrSet<usize>,
     /// C2-W-066: the tables written in a delimited form, where a cell keeps its line feeds in quotes.
     pub delimited_tables: AddrSet<usize>,
+    /// C2-W-088: the pipe tables written with a comment in front of their first row, which reads back in front of the
+    /// table. A comparison can stop before it meets them.
+    pub(in crate::write) split_tables: AddrSet<usize>,
+    /// C2-L-036: the tables written without a row.
+    pub(in crate::write) rowless_tables: AddrSet<usize>,
     /// Where the next inline list starts.
     pub(super) list_start: Place,
     /// Where the last inline list ended.
@@ -51,6 +56,14 @@ pub struct Sources {
 }
 
 impl Sources {
+    /// Whether the source holds no node that every spelling loses, and no comment in front of its table.
+    pub(super) fn read_back_whole(&self) -> bool {
+        self.line_ends.is_empty()
+            && self.unread.is_empty()
+            && self.cell_blanks.is_empty()
+            && self.split_tables.is_empty()
+    }
+
     /// Whether the last write gave the fallback of the inline extension `node`. An unqualified one has none.
     pub fn gives_fallback(&self, node: V<'_>) -> bool {
         s(node, "name").is_some_and(|name| name.contains('.'))

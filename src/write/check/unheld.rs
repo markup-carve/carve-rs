@@ -732,8 +732,13 @@ fn compare_aligned<'t>(
     let mut at = 0;
     let mut skipped = 0;
     let mut aligned = 0;
+    let is_written = super::super::table::written_entries(owner);
     for (index, e) in es.iter().enumerate() {
         if index < aligned {
+            continue;
+        }
+        if !is_written(e) {
+            skipped += 1;
             continue;
         }
         let Some(a) = as_.get(at) else { break };
