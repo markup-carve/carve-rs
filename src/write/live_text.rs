@@ -121,6 +121,8 @@ struct Constructs {
     /// The sources that the writer copies, where no node above has one.
     sources: Vec<CopiedSource>,
     core: Vec<Core>,
+    /// The last one that the walk has not left.
+    open_core: Option<usize>,
     /// The index of the node above the inline node that gave the last source, if no other node follows it.
     last_source: Option<usize>,
     order: Order,
@@ -308,6 +310,7 @@ impl Constructs {
         while let Some(place) = pending.pop() {
             let node = place.node;
             let index = above.len();
+            constructs.end_cores(place.core, letters.order.len());
             let in_cell = place.host == Host::Cell;
             above.push(in_cell.then_some(place.above));
             constructs.split.push(false);
@@ -333,7 +336,7 @@ impl Constructs {
             let is_reported = place.is_reported || losses.has(node);
             let is_inline = place.host != Host::Block;
             let host = place.host.below(ty(node));
-            let core = constructs.add_core(node, place.core);
+            let core = constructs.add_core(node, place.core, letters.order.len());
             for_each_slot(node, is_inline, &mut |nodes, name, _| {
                 if nodes.is_empty() || is_body || only.is_some_and(|only| only != name) {
                     return;
@@ -363,6 +366,7 @@ impl Constructs {
             }
             constructs.spots.push(spot);
         }
+        constructs.end_cores(None, letters.order.len());
         letters.leave(None, &mut constructs.found);
         letters.order.add(behind.iter().copied());
         for (construct, start) in constructs.found.iter_mut().zip(starts) {
@@ -402,13 +406,25 @@ impl Constructs {
         }
     }
 
-    /// Adds `node` if it is a core extension, and gives the index of the nearest one for the nodes below it.
-    fn add_core(&mut self, node: V<'_>, above: Option<usize>) -> Option<usize> {
-        let Some(core) = Core::of(node, above) else {
+    /// Adds `node` if it is a core extension, and gives the index of the nearest one for the nodes below it. `count`
+    /// letters stand in front of what it holds.
+    fn add_core(&mut self, node: V<'_>, above: Option<usize>, count: usize) -> Option<usize> {
+        let Some(core) = Core::of(node, above, count) else {
             return above;
         };
         self.core.push(core);
-        Some(self.core.len() - 1)
+        self.open_core = Some(self.core.len() - 1);
+        self.open_core
+    }
+
+    /// Ends the open core extensions up to `above`, the nearest one above the next node, behind `count` letters.
+    fn end_cores(&mut self, above: Option<usize>, count: usize) {
+        while self.open_core != above
+            && let Some(core) = self.open_core.and_then(|at| self.core.get_mut(at))
+        {
+            core.letters.end = count;
+            self.open_core = core.above;
+        }
     }
 
     /// Marks the nodes of the cell above the break at `index`. `above` gives the node above each node in a cell.

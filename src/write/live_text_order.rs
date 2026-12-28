@@ -105,6 +105,10 @@ impl Order {
         rest.get(..count).unwrap_or(rest)
     }
 
+    pub(super) fn letters(&self) -> &[char] {
+        &self.letters
+    }
+
     fn of(&self, key: &str) -> &[Mark] {
         self.marks.get(key).map_or(&[], Vec::as_slice)
     }
