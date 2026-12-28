@@ -281,6 +281,12 @@ impl<'t> Place<'t> {
             core: None,
         }
     }
+
+    /// Whether the writer copies the body of the node, and none of its slots, and how the node reads.
+    fn reads_body(&self, is_source: bool, only: Option<&str>) -> (bool, Reads) {
+        let is_body = is_source && ty(self.node) == "inline_extension" && only.is_none();
+        (is_body, if is_body { Reads::Body } else { self.reads })
+    }
 }
 
 impl Constructs {
@@ -303,12 +309,10 @@ impl Constructs {
             }
             let range = node.offsets().or(place.range);
             let mut spot = Spot::new(node, place.above, range, place.slot_start);
+            let only = losses.only_slot(node);
             let is_source = !place.is_copied && constructs.add_source(node, place.above, losses);
             let is_copied = place.is_copied || is_source;
-            let only = losses.only_slot(node);
-            // The writer copies the body of an extension, and none of its slots.
-            let is_body = is_source && ty(node) == "inline_extension" && only.is_none();
-            let reads = if is_body { Reads::Body } else { place.reads };
+            let (is_body, reads) = place.reads_body(is_source, only);
             letters.leave(Some(place.above), &mut constructs.found);
             let from = constructs.found.len();
             constructs.add(node, range, index, (in_cell, place.core));
