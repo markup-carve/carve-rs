@@ -1,7 +1,7 @@
 //! Which constructs of a source the tree does not hold. Of several equal ones, those stay that the tree holds.
 
 use super::order::OrderPair;
-use super::{Construct, Constructs, Expected, Mark, Part};
+use super::{Construct, Constructs, Expected, Mark, Origin, Part};
 use std::collections::{HashMap, HashSet};
 
 /// How many letters behind a construct still tell it where a loss changes the later ones.
@@ -100,7 +100,7 @@ impl Expected {
     /// Which of the constructs that point at one thing the tree holds first: those in a copied source, else the ones with
     /// the least distance.
     fn rank(&self, construct: &Construct) -> usize {
-        if construct.is_copied {
+        if construct.origin == Origin::Copied {
             0
         } else {
             self.distance(construct) + 1
@@ -137,7 +137,7 @@ impl Expected {
     ) -> Vec<Construct> {
         let mut wanted = self.allowed(key);
         let all = same.len();
-        same.retain(|c| !c.is_copied);
+        same.retain(|c| c.origin != Origin::Copied);
         wanted = wanted.saturating_sub(all - same.len());
         if wanted == 0 {
             return same;
