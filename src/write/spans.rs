@@ -403,6 +403,8 @@ fn mark_tables(
 /// A slot of a row: a cell of the row by index, or a mark with the pointer of its covering cell.
 pub(crate) enum RowSlot {
     Cell(usize),
+    /// A cell whose `colspan` is above the limit, so that its marks do not give the count.
+    Limited(usize),
     Mark(&'static str, String),
 }
 
@@ -422,7 +424,8 @@ pub(crate) fn table_slots(table: V<'_>) -> (Vec<PlacedRow>, Vec<String>) {
                     .into_iter()
                     .zip(from)
                     .map(|(slot, at)| match slot {
-                        Slot::Given(k) | Slot::Limited(k, _) => RowSlot::Cell(k),
+                        Slot::Given(k) => RowSlot::Cell(k),
+                        Slot::Limited(k, _) => RowSlot::Limited(k),
                         Slot::Mark(span) => RowSlot::Mark(span, at),
                     })
                     .collect(),

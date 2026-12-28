@@ -263,7 +263,7 @@ impl Cx {
                 slots
                     .into_iter()
                     .map(|slot| match slot {
-                        RowSlot::Cell(k) => Slot {
+                        RowSlot::Cell(k) | RowSlot::Limited(k) => Slot {
                             cell: children(row).get(k).unwrap_or(&Value::Null),
                             mark: None,
                         },

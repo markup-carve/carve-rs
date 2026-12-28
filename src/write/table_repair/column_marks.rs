@@ -161,6 +161,8 @@ struct WrittenRow<'t> {
     /// The cell of each slot, or `None` for an added mark.
     cells: Vec<Option<V<'t>>>,
     marks: Vec<ColumnMark>,
+    /// The cells whose count is above the limit of a write, which loses it also where every mark stands.
+    limited: Vec<usize>,
 }
 
 impl<'t> WrittenRow<'t> {
@@ -170,15 +172,21 @@ impl<'t> WrittenRow<'t> {
             slots: Vec::new(),
             cells: Vec::new(),
             marks: Vec::new(),
+            limited: Vec::new(),
         };
         // The cell in front of the next slot, with the marks between them.
         let mut last = None;
         for (slot, given) in slots.iter().enumerate() {
             let (own, form) = match given {
-                RowSlot::Cell(at) => (Some(*at), cells.get(*at).map(Slot::of)),
+                RowSlot::Cell(at) | RowSlot::Limited(at) => {
+                    (Some(*at), cells.get(*at).map(Slot::of))
+                }
                 RowSlot::Mark(COLSPAN, _) => (None, Some(Slot::Mark)),
                 RowSlot::Mark(..) => (None, None),
             };
+            if let RowSlot::Limited(at) = given {
+                written.limited.push(*at);
+            }
             let form = form.unwrap_or(Slot::Content(0));
             if form.is_mark() {
                 let mark = last.map(|cell| ColumnMark { slot, cell, own });
@@ -306,7 +314,11 @@ impl<'t> Changes<'t, '_> {
                 self.drop_report(row, mark.own.unwrap_or(mark.cell), "span");
             }
             match marks.first() {
-                Some(mark) if lost.is_empty() => self.drop_report(row, mark.cell, COLSPAN),
+                Some(mark) if lost.is_empty() => {
+                    if !row.written.limited.contains(&mark.cell) {
+                        self.drop_report(row, mark.cell, COLSPAN);
+                    }
+                }
                 _ if !is_covered => self.report(row, &lost),
                 _ => {}
             }
