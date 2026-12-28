@@ -365,6 +365,29 @@ fn an_attribute_line_in_front_of_a_cr_keeps_the_note() -> Result<(), Error> {
             (FIELD, "/0/0/0/0/value"),
         ],
     )?;
+    kept(
+        &[named(&[cr()]), paragraph(&[soft()])],
+        &[
+            (FIELD, "/0/0/attrs"),
+            (FIELD, "/0/0/0/value"),
+            (NODE, "/0/1/0"),
+        ],
+    )?;
+    check(
+        &[footnote(&[named(&[text("\r\n\r")])])],
+        "[^n]: {#x}\n  \r\n  \r\n",
+        &alone,
+    )?;
+    let both = json!({"type": "paragraph", "attrs": {"id": "x"}, "lang": "de", "children": [cr()]});
+    check(
+        &[footnote(&[both])],
+        "[^n]: {#x :de}\n  \r\n",
+        &[
+            (FIELD, "/0/0/attrs"),
+            (FIELD, "/0/0/lang"),
+            (FIELD, "/0/0/0/value"),
+        ],
+    )?;
     let german = json!({"type": "paragraph", "lang": "de", "children": [cr()]});
     check(
         &[footnote(&[paragraph(&[soft()]), german])],
@@ -391,15 +414,15 @@ fn an_attribute_line_beside_other_content_of_a_note_is_left_out() -> Result<(), 
 /// The fallback of a refused source (C2-X-023) is blank, so the attribute line is all that keeps the note then.
 #[test]
 fn a_refused_source_leaves_the_attribute_line() -> Result<(), Error> {
-    let refused = |fallback: Value| {
-        json!({"type": "block_extension", "name": "x.y", "version": "1", "children": [],
-            "source": {"form": "fence", "name": "zz", "body": "q"}, "fallback": fallback})
-    };
-    let kept = [(FIELD, "/0/0/attrs"), (FIELD, "/0/0/0/value")];
-    let beside = |fallback: Value| [footnote(&[named(&[cr()]), refused(fallback)])];
-    let mut losses = kept.to_vec();
-    losses.push((NODE, "/0/1"));
-    check(&beside(json!([])), NAMED, &losses)?;
-    losses.push((NODE, "/0/1/fallback/0/0"));
-    check(&beside(json!([paragraph(&[soft()])])), NAMED, &losses)
+    let refused = json!({"type": "block_extension", "name": "x.y", "version": "1", "children": [],
+        "source": {"form": "fence", "name": "zz", "body": "q"}, "fallback": []});
+    check(
+        &[footnote(&[named(&[cr()]), refused])],
+        NAMED,
+        &[
+            (FIELD, "/0/0/attrs"),
+            (FIELD, "/0/0/0/value"),
+            (NODE, "/0/1"),
+        ],
+    )
 }

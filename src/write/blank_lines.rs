@@ -5,6 +5,8 @@
 pub(super) enum Line {
     /// Nothing, in a slot where a CR counts as content.
     Strict,
+    /// Nothing, behind an attribute line that keeps a footnote: a CR in front of a line feed counts as content too.
+    Attributed,
     /// Nothing.
     Blank,
     /// One CR, which the line ending takes if it stays the last.
@@ -15,10 +17,9 @@ pub(super) enum Line {
 impl Line {
     /// The line behind a line break.
     pub(super) fn broken(self) -> Self {
-        if self == Self::Strict {
-            Self::Strict
-        } else {
-            Self::Blank
+        match self {
+            Self::Strict | Self::Attributed => self,
+            _ => Self::Blank,
         }
     }
 

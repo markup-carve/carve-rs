@@ -15,11 +15,12 @@ pub(super) struct BlankScan {
     pub(super) refused: HashSet<String>,
 }
 
-/// Whether `node` is a footnote, an item, a description or a term that is left with no content, or that blank blocks open.
+/// Whether `node` is a footnote, an item, a description or a term that is left with no content, or that blank blocks open, or
+/// a footnote that an attribute line keeps.
 /// `crs`: whether a line of one CR is blank. Each body that is blank without it is blank with it.
 pub(super) fn is_blank_body(node: V<'_>, crs: bool) -> bool {
     let scan = BlankScan::new(crs, HashSet::new());
-    if scan.is_empty(node, "") || scan.is_empty_note(node, "") {
+    if scan.is_empty(node, "") || scan.is_empty_note(node, "") || scan.is_kept_by_line(node, "") {
         return true;
     }
     if kind(node) == NodeKind::Heading {
@@ -87,7 +88,7 @@ pub(super) fn is_qualified(node: V<'_>) -> bool {
 }
 
 /// Whether an attribute line stands in front of the paragraph `node`.
-fn is_attributed(node: V<'_>) -> bool {
+pub(super) fn is_attributed(node: V<'_>) -> bool {
     node.get("attrs").is_some() || node.get("lang").is_some()
 }
 
@@ -147,6 +148,13 @@ impl BlankScan {
             )
     }
 
+    /// Whether `node` is a footnote that only the attribute line in front of a CR keeps.
+    pub(super) fn is_kept_by_line(&self, node: V<'_>, path: &str) -> bool {
+        kind(node) == NodeKind::Footnote
+            && self.block_lines(node, path).attributed == Line::Attributed
+            && !self.is_empty_note(node, path)
+    }
+
     /// The lines in the body `node`. No comment stands in for the content of a note (C2-W-057), so there the marker of a
     /// heading is written in front of a CR, and an attribute line where nothing else keeps the note.
     fn block_lines(&self, node: V<'_>, path: &str) -> BlockLines {
@@ -158,7 +166,7 @@ impl BlankScan {
         if kind(node) == NodeKind::Footnote && self.start != Line::Strict {
             lines.heading = Line::Strict;
             if self.are_bare(children(node), &|| format!("{path}/children"), lines) {
-                lines.attributed = Line::Strict;
+                lines.attributed = Line::Attributed;
             }
         }
         lines
@@ -249,6 +257,8 @@ impl BlankScan {
         let nodes = children(node);
         let line = if opens_body && !self.are_blank(nodes, &|| slot.clone(), self.start) {
             self.start
+        } else if kind(node) == NodeKind::Paragraph {
+            Line::Attributed
         } else {
             Line::Strict
         };
