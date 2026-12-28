@@ -1,0 +1,219 @@
+//! C2-W-117, C2-W-124: where the source joins cells of a row, each lost cell and span has a report, and no cell that reads
+//! back has one (carve#8905).
+use crate::tree_losses::{FIELD, NODE, check, text};
+use carve::api::Error;
+use serde_json::{Value, json};
+
+const LINK: &str = "[x](a`b)";
+const NOTE: &str = r"\`c\` ^\[n]";
+const TICK: &str = r"a\`b";
+
+fn cell(content: &Value) -> Value {
+    json!({"type": "table_cell", "header": false, "children": [{"type": "cell_paragraph", "children": [content]}]})
+}
+
+fn short(value: &str) -> Value {
+    cell(&text(value))
+}
+
+fn note() -> Value {
+    short("`c` ^[n]")
+}
+
+fn tick() -> Value {
+    short("a`b")
+}
+
+fn link_to(href: &str) -> Value {
+    cell(&json!({"type": "link", "href": href, "children": [text("x")]}))
+}
+
+/// A cell whose backtick opens a code span with the next one of its row.
+fn link() -> Value {
+    link_to("a`b")
+}
+
+fn over(mut cell: Value, field: &str, count: u32) -> Value {
+    cell[field] = count.into();
+    cell
+}
+
+fn mark(span: &str) -> Value {
+    json!({"type": "table_cell", "header": false, "span": span, "children": []})
+}
+
+fn words(values: &str) -> Vec<Value> {
+    values.split(' ').map(short).collect()
+}
+
+/// Writes a table of `columns` columns, whose rows are written as the lines of `cells`. The paths of `losses` start at the
+/// row, and those with a slash in front at the table.
+fn written(
+    columns: usize,
+    rows: &[Vec<Value>],
+    cells: &[&[&str]],
+    losses: &[(&str, &str)],
+) -> Result<(), Error> {
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|cells| json!({"type": "table_row", "children": cells}))
+        .collect();
+    let table = json!({
+        "type": "table",
+        "columns": vec![json!({"type": "table_column"}); columns],
+        "children": [{"type": "table_body", "children": rows}],
+    });
+    let lines = cells
+        .iter()
+        .map(|cells| format!("| {} |\n", cells.join(" | ")));
+    let place = |at: &str| {
+        if at.starts_with('/') {
+            format!("/0{at}")
+        } else {
+            format!("/0/0/{at}")
+        }
+    };
+    let losses: Vec<_> = losses.iter().map(|(code, at)| (*code, place(at))).collect();
+    let losses: Vec<_> = losses.iter().map(|(code, at)| (*code, &**at)).collect();
+    check(&[table], &lines.collect::<String>(), &losses)
+}
+
+/// CC-9458 with the mark of the row span in the tree, and CC-9459 with its count alone.
+#[test]
+fn a_joined_cell_beside_a_row_span_is_the_only_lost_one() -> Result<(), Error> {
+    let first = vec![link(), note(), over(tick(), "rowspan", 2)];
+    let mut marked = words("p q");
+    marked.push(mark("rowspan"));
+    let source: [&[&str]; 2] = [&[LINK, NOTE, TICK], &["p", "q", "^"]];
+    written(
+        3,
+        &[first.clone(), marked],
+        &source,
+        &[(NODE, "0/1"), (FIELD, "1/2/span")],
+    )?;
+    written(
+        3,
+        &[first, words("p q")],
+        &source,
+        &[(NODE, "0/1"), (FIELD, "0/2/rowspan")],
+    )
+}
+
+/// CC-9465 with the count of the column span alone, and CC-9466 with its mark too.
+#[test]
+fn a_joined_cell_that_takes_in_a_mark_is_reported_with_it() -> Result<(), Error> {
+    let wide = over(link(), "colspan", 2);
+    let second = vec![link(), note(), tick(), short("p")];
+    let source: [&[&str]; 3] = [
+        &[LINK, "<", NOTE, TICK],
+        &[LINK, NOTE, TICK, "p"],
+        &["p", "q", "p", "q"],
+    ];
+    written(
+        4,
+        &[
+            vec![wide.clone(), note(), tick()],
+            second.clone(),
+            words("p q p q"),
+        ],
+        &source,
+        &[(FIELD, "0/0/colspan"), (NODE, "0/1"), (NODE, "1/1")],
+    )?;
+    written(
+        4,
+        &[
+            vec![wide, mark("colspan"), note(), tick()],
+            second,
+            words("p q p q"),
+        ],
+        &source,
+        &[(FIELD, "0/1/span"), (NODE, "0/2"), (NODE, "1/1")],
+    )
+}
+
+/// CC-9467 and CC-9515.
+#[test]
+fn a_cell_behind_a_joined_one_has_no_report() -> Result<(), Error> {
+    let first = vec![
+        over(link(), "colspan", 4),
+        link(),
+        short("w"),
+        link(),
+        short("w"),
+    ];
+    written(
+        8,
+        &[first, words("p q r s t u v w")],
+        &[
+            &[LINK, "<", "<", "<", LINK, "w", LINK, "w"],
+            &["p", "q", "r", "s", "t", "u", "v", "w"],
+        ],
+        &[(FIELD, "0/0/colspan"), (NODE, "0/0/0"), (NODE, "0/1")],
+    )?;
+    let mut titled = mark("colspan");
+    titled["metadata"] = json!({"title": [text("m")]});
+    let mut first = vec![link(), over(short("w"), "colspan", 2), titled, link()];
+    first.extend(words("x y z"));
+    written(
+        7,
+        &[first, words("p q r s t u v")],
+        &[
+            &[LINK, "w", "<", LINK, "x", "y", "z"],
+            &["p", "q", "r", "s", "t", "u", "v"],
+        ],
+        &[
+            (NODE, "0/0/0"),
+            (NODE, "0/1"),
+            (FIELD, "0/1/0/0/value"),
+            (FIELD, "0/2/metadata"),
+            (NODE, "0/3/0/0"),
+        ],
+    )
+}
+
+/// The trees A and B of the ticket: the second cell takes in the third one.
+#[test]
+fn the_cell_that_an_earlier_one_takes_in_is_named() -> Result<(), Error> {
+    let tick = || link_to("`");
+    written(
+        3,
+        &[vec![note(), tick(), short("`")], words("p q r")],
+        &[&[NOTE, "[x](`)", r"\`"], &["p", "q", "r"]],
+        &[(NODE, "0/2")],
+    )?;
+    written(
+        4,
+        &[
+            vec![note(), over(tick(), "colspan", 2), tick()],
+            words("p q r s"),
+        ],
+        &[&[NOTE, "[x](`)", "<", "[x](`)"], &["p", "q", "r", "s"]],
+        &[(FIELD, "0/1/colspan"), (NODE, "0/2")],
+    )
+}
+
+/// The only row of a table gives it its columns.
+#[test]
+fn the_lost_column_of_a_joined_row_is_reported() -> Result<(), Error> {
+    written(
+        3,
+        &[vec![link(), note(), tick()]],
+        &[&[LINK, NOTE, TICK]],
+        &[(FIELD, "/columns"), (NODE, "0/1")],
+    )
+}
+
+/// A mark that joins nothing reads as a text, and the cell behind it reads back.
+#[test]
+fn a_mark_that_reads_as_a_text_moves_no_report() -> Result<(), Error> {
+    written(
+        2,
+        &[
+            vec![mark("rowspan"), short("w")],
+            vec![link(), note()],
+            words("p q"),
+        ],
+        &[&["^", "w"], &[LINK, NOTE], &["p", "q"]],
+        &[(FIELD, "0/0/span"), (NODE, "1/1")],
+    )
+}

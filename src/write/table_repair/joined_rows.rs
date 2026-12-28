@@ -204,6 +204,18 @@ impl<'t> TableRepair<'t> {
         for loss in &self.forms.losses {
             known.entry(id(loss.node)).or_default().push(*loss);
         }
+        for at in places.keys().map(|(at, _)| *at).collect::<BTreeSet<_>>() {
+            if let Some((table, now)) = self.wanted.get(at).zip(now.get(at)) {
+                let (node, field) = (table.table, "columns");
+                let is_kept = list_of(node, field).len() == list_of(now.table, field).len();
+                if !is_kept && !self.named.loses(node, field) {
+                    self.lose(NodeLoss {
+                        node,
+                        field: Some(field),
+                    });
+                }
+            }
+        }
         for (&(at, index), wanted) in failed {
             let mut above = AddrMap::default();
             let nodes = placed_nodes(wanted.row, &self.named.whole, &mut above);
