@@ -49,7 +49,7 @@ fn repaired(
     };
     let mut best = Best {
         doc,
-        nodes: other_loss_paths(&repaired.1).count(),
+        nodes: lost_nodes(doc, &repaired),
         written: repaired.clone(),
         lost,
     };
@@ -73,6 +73,16 @@ fn repaired(
     best.written
 }
 
+/// The number of nodes and of fields other than a value that `written` reports. A cell that takes in others is reported
+/// with its paragraph, which adds nothing to the reports of those.
+fn lost_nodes(doc: V<'_>, written: &Written) -> usize {
+    let is_counted = |path: &&str| {
+        let node = pointer(doc, path);
+        node.is_none_or(|node| kind(node) != NodeKind::CellParagraph)
+    };
+    other_loss_paths(&written.1).filter(is_counted).count()
+}
+
 /// The write that loses the fewest texts, and then the fewest nodes, of those that lose no more nodes than the one before.
 struct Best<'t> {
     doc: V<'t>,
@@ -85,7 +95,7 @@ struct Best<'t> {
 impl Best<'_> {
     /// Takes `next` if it loses less, or gives it back if it loses more nodes.
     fn take(&mut self, next: Written) -> Option<Written> {
-        let nodes = other_loss_paths(&next.1).count();
+        let nodes = lost_nodes(self.doc, &next);
         if nodes > self.nodes {
             return Some(next);
         }
