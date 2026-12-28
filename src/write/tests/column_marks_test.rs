@@ -26,9 +26,8 @@ fn cells<const N: usize>(values: [&str; N]) -> [Value; N] {
 
 /// The indexes of the marks of the cells `row` that the cells `read` lost.
 fn lost(row: &[Value], read: &[Value]) -> Vec<usize> {
+    let slots: Vec<_> = (0..row.len()).map(RowSlot::Cell).collect();
     let row = json!({"type": "table_row", "children": row});
-    let slots = row["children"].as_array().map_or(0, Vec::len);
-    let slots: Vec<_> = (0..slots).map(RowSlot::Cell).collect();
     let row = WrittenRow::of(V::Json(&row), &slots);
     let read: Vec<_> = read.iter().map(V::Json).collect();
     let standing = row.standing(&read);
