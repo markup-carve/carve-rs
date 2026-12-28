@@ -697,6 +697,19 @@ mod tests {
         assert_eq!(u.as_ptr().cast::<u8>(), at);
     }
 
+    /// A token for each escape costs an allocation and a merge of its own.
+    #[test]
+    fn a_long_run_of_escapes_is_one_token() {
+        let source_text = format!("a{}b", "\\`".repeat(1000));
+        let source = Source::new(&source_text);
+        let piece = Piece { start: 0, end: source_text.len(), join: Join::Line };
+        let kind = ContentKind::Paragraph;
+        let count = with_scanned_tokens(&source, &[piece], kind, scan::Bufs::default(), |scanned, _, _, _| {
+            scanned.toks.len()
+        });
+        assert_eq!(count, 3);
+    }
+
     #[test]
     fn a_tree_starts_with_the_buffers_of_the_last_tree() {
         let src = "{^a {^b {^c {^d {^e {^f^}^}^}^}^}^} and more text\n";

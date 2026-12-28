@@ -27,7 +27,7 @@ pub enum Ev<'a> {
     Text {
         v0: usize,
         v1: usize,
-        val: Option<String>,
+        val: Option<&'a str>,
         plain: bool,
     },
     DetachedAttr {
@@ -67,8 +67,7 @@ impl Ev<'_> {
     fn neighbor(&self, t: &str) -> Option<Next> {
         Some(match self {
             Self::Text { v0, v1, val, .. } => Next::Char(
-                val.as_deref()
-                    .or_else(|| t.get(*v0..*v1))
+                val.or_else(|| t.get(*v0..*v1))
                     .and_then(|s| s.chars().next())?,
             ),
             Self::DetachedAttr { v0, .. } => Next::Char(t.get(*v0..)?.chars().next()?),

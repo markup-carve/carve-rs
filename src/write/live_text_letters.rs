@@ -237,11 +237,17 @@ impl Letters {
     }
 
     fn add_letters(&mut self, value: &str) {
+        if !may_hold_letters(value) {
+            return;
+        }
         self.order
             .add(value.chars().filter(|c| c.is_alphanumeric()));
     }
 
     fn move_tail(&mut self, value: &str) {
+        if !may_hold_letters(value) {
+            return;
+        }
         let letters = value.chars().rev().filter(|c| c.is_alphanumeric());
         let last: Vec<char> = letters.take(CONTEXT).collect();
         self.tail.extend(last.iter().rev());
@@ -254,9 +260,19 @@ impl Letters {
     }
 }
 
+/// Whether `value` is more than ASCII punctuation and blanks, which can be long runs.
+fn may_hold_letters(value: &str) -> bool {
+    let is_letter = |b: u8| b.is_ascii_alphanumeric() || !b.is_ascii();
+    value.bytes().any(is_letter)
+}
+
 /// Whether `value` has what each spelled construct holds.
 fn may_spell(value: &str) -> bool {
-    value.contains(['<', '{']) || value.contains("](") || value.contains("`=")
+    let holds = |byte: u8| memchr::memchr(byte, value.as_bytes()).is_some();
+    holds(b'<')
+        || holds(b'{')
+        || (holds(b'(') && value.contains("]("))
+        || (holds(b'=') && value.contains("`="))
 }
 
 const fn without_spelled(c: char) -> char {

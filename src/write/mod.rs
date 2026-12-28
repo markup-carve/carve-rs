@@ -321,6 +321,7 @@ thread_local! {
     static INLINE_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static FOLDED_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static READ_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LOSSES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

@@ -104,7 +104,10 @@ struct RunLengths(HashSet<usize>);
 
 impl RunLengths {
     fn of(source: &str) -> Self {
-        let runs = source.split(|c| c != '`').map(str::len);
+        let runs = source
+            .as_bytes()
+            .split(|b| *b != byte::TICK)
+            .map(<[u8]>::len);
         let mut lengths: HashSet<usize> = runs.filter(|length| *length > 0).collect();
         // A run that is escaped throughout reads as runs of one.
         if lengths.iter().any(|length| lengths.contains(&(length + 1))) {

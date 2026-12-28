@@ -106,8 +106,7 @@ pub(super) fn build<'a>(
 fn first_char(t: &str, ev: &Ev<'_>) -> Option<Option<char>> {
     match ev {
         Ev::Text { v0, v1, val, .. } => Some(
-            val.as_deref()
-                .or_else(|| t.get(*v0..*v1))
+            val.or_else(|| t.get(*v0..*v1))
                 .and_then(|s| s.chars().next()),
         ),
         Ev::DetachedAttr { v0, .. } => Some(t.get(*v0..).and_then(|s| s.chars().next())),
@@ -326,17 +325,31 @@ impl<'r, 'a> Builder<'r, '_, 'a> {
 
     /// Adds text, appended to a text node before it (C2-A-040).
     fn text(&mut self, v0: usize, v1: usize, value: &str) {
-        let pos = if self.c.contiguous(v0, v1) {
-            self.pos(v0, v1)
-        } else {
-            None
-        };
+        let pos = self.text_pos(v0, v1);
         if matches!(self.out().last(), Some(Node::Text(_))) {
             self.merge(value, pos);
-            return;
+        } else {
+            self.push_text(self.c.keep(value), pos);
         }
+    }
+
+    /// [`Self::text`] for a value that lives as long as the tree.
+    fn kept_text(&mut self, v0: usize, v1: usize, value: &'a str) {
+        let pos = self.text_pos(v0, v1);
+        if matches!(self.out().last(), Some(Node::Text(_))) {
+            self.merge(value, pos);
+        } else {
+            self.push_text(value, pos);
+        }
+    }
+
+    fn text_pos(&self, v0: usize, v1: usize) -> Option<Pos> {
+        self.c.contiguous(v0, v1).then(|| self.pos(v0, v1)).flatten()
+    }
+
+    fn push_text(&mut self, value: &'a str, pos: Option<Pos>) {
         let node = Node::Text(self.a.alloc(Text {
-            value: self.c.keep(value),
+            value,
             pos,
             ..Default::default()
         }));
@@ -368,12 +381,12 @@ impl<'r, 'a> Builder<'r, '_, 'a> {
                 plain: true,
             } => self.plain(v0, v1, next_flow),
             Ev::Text { v0, v1, val, .. } => {
-                let value = val.as_deref().unwrap_or_else(|| self.src(v0, v1));
+                let value = val.unwrap_or_else(|| self.c.slice(v0, v1));
                 if let Some(last) = value.chars().next_back() {
                     self.smart.prev = Prev::Char(last);
                     self.flow_prev = Some(last);
                 }
-                self.text(v0, v1, value);
+                self.kept_text(v0, v1, value);
             }
             Ev::DetachedAttr { v0, v1, mark } => self.detached_attr(v0, v1, mark),
             Ev::Nbsp { v0, v1 } => {

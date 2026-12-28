@@ -243,6 +243,9 @@ static FORM_START: ByteSet = ByteSet::new(
     None,
 );
 
+/// ASCII punctuation, which a backslash escapes.
+static PUNCTUATION: ByteSet = ByteSet::new(b"!\"#$%&'()*+,-./", b":;<=>?@[\\]^_`{|}~", None);
+
 /// The end of the line of the `%%` at `at` when only percent signs and bytes that start no form
 /// follow it.
 pub(super) fn comment_text_end(text: &str, at: usize) -> Option<usize> {
@@ -428,19 +431,26 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                     self.push(i, i + 2, K::Nbsp);
                 }
             }
-            Some(p) if p.is_ascii_punctuation() => {
-                self.push(
-                    i,
-                    i + 2,
-                    K::Text {
-                        val: Some(p.to_string()),
-                        plain: false,
-                    },
-                );
-            }
+            Some(p) if p.is_ascii_punctuation() => self.escapes(i),
             Some(_) => return false,
         }
         true
+    }
+
+    /// The escapes from `i` on that touch are one text (C2-A-040): a long run costs one token.
+    fn escapes(&mut self, i: usize) {
+        let pairs = self.b.get(i..self.end).unwrap_or_default().chunks_exact(2);
+        let is_escape = |pair: &[u8]| matches!(pair, [b'\\', mark] if PUNCTUATION.has(*mark));
+        let count = pairs.take_while(|pair| is_escape(pair)).count();
+        let end = i + 2 * count;
+        let val = if count == 1 {
+            self.c.slice(i + 1, end)
+        } else {
+            let marks = self.b.get(i..end).unwrap_or_default().iter().skip(1).step_by(2);
+            let marks: Vec<u8> = marks.copied().collect();
+            self.c.arena().str(std::str::from_utf8(&marks).unwrap_or_default())
+        };
+        self.push(i, end, K::Text { val: Some(val), plain: false });
     }
 
     fn line_break(&mut self) -> bool {

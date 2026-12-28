@@ -13,28 +13,41 @@ fn run_len(b: &[u8], i: usize, c: u8) -> usize {
         .map_or(0, |s| s.iter().take_while(|&&x| x == c).count())
 }
 
+/// The first run of exactly `n` backticks from `from` on, where no run goes on. A run of `n` holds every `n`th byte, so
+/// the search looks at those alone.
+fn closing_run(b: &[u8], from: usize, n: usize) -> Option<usize> {
+    if n == 0 {
+        return None;
+    }
+    let mut from = from;
+    while let Some(ahead) = b.get(from..from + n) {
+        let ticks = ahead.iter().rev().take_while(|&&x| x == b'`').count();
+        if ticks == 0 {
+            from += n;
+            continue;
+        }
+        let at = from + n - ticks;
+        let run = run_len(b, at, b'`');
+        if run == n {
+            return Some(at);
+        }
+        from = at + run;
+    }
+    None
+}
+
 /// Reads a code span whose backtick run starts at `i`.
 #[must_use]
 pub fn code_span(t: &str, i: usize) -> CodeSpan<'_> {
     let b = t.as_bytes();
     let n = run_len(b, i, b'`');
     let start = i + n;
-    let mut j = start;
-    while j < b.len() {
-        if b.get(j) == Some(&b'`') {
-            let m = run_len(b, j, b'`');
-            if m == n {
-                let value = trim_code(t.get(start..j).unwrap_or(""));
-                return CodeSpan {
-                    end: j + m,
-                    value,
-                    closed: true,
-                };
-            }
-            j += m;
-        } else {
-            j += 1;
-        }
+    if let Some(at) = closing_run(b, start, n) {
+        return CodeSpan {
+            end: at + n,
+            value: trim_code(t.get(start..at).unwrap_or("")),
+            closed: true,
+        };
     }
     // C2-I-017: unclosed, it runs to the end and trailing whitespace is dropped.
     let value = t
@@ -399,4 +412,39 @@ pub fn label(t: &str, i: usize, comments: bool) -> Label {
         }
     }
     Label::End
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn closing_run_by_byte(b: &[u8], from: usize, n: usize) -> Option<usize> {
+        let mut at = from;
+        while at < b.len() {
+            let run = run_len(b, at, b'`');
+            if run > 0 && run == n {
+                return Some(at);
+            }
+            at += run.max(1);
+        }
+        None
+    }
+
+    #[test]
+    fn the_closing_run_is_the_first_one_of_that_length() {
+        for length in 0..=11 {
+            for bits in 0..1_u32 << length {
+                let is_tick = |at: u32| bits >> at & 1 == 1;
+                let text: Vec<u8> = (0..length).map(|at| if is_tick(at) { b'`' } else { b'a' }).collect();
+                for n in 0..=4 {
+                    assert_eq!(closing_run(&text, 0, n), closing_run_by_byte(&text, 0, n), "{text:?} {n}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_without_a_backtick_gives_no_closed_span() {
+        assert!(!code_span("a `b`", 0).closed);
+    }
 }

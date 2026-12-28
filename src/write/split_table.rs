@@ -98,6 +98,8 @@ pub(in crate::write) fn report_split_tables(w: &mut Writer<'_>, group: Arr<'_>, 
     }
     let tables: AddrSet<usize> = nodes.into_iter().map(id).collect();
     for loss in w.sp.losses.split_off(reported) {
+        #[cfg(test)]
+        crate::write::LOSSES_READ.with(|read| read.set(read.get() + 1));
         let is_replaced =
             |node| comments.contains(&node) || (loss.step.is_none() && tables.contains(&node));
         if !loss.node.is_some_and(is_replaced) {
