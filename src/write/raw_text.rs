@@ -2,7 +2,7 @@
 //! or a comment: that would take in the text or the blocks behind it.
 
 use super::grammar::{self, byte};
-use super::node::{children, kind, s, text};
+use super::node::{children, for_each_slot, id, kind, s, text};
 use super::state::{Writer, lose};
 use crate::ast::NodeKind;
 use crate::syntax::is_fence_word;
@@ -14,14 +14,31 @@ pub(super) fn is_text(node: V<'_>) -> bool {
     kind(node) == NodeKind::RawBlock && !opens_raw(s(node, "format").unwrap_or_default())
 }
 
-/// C2-W-117: loses `node` where it is a raw inline that reads back as a code span and a text, because no marker spells its
-/// format. A loss beside it can end the comparison in front of it.
-pub(super) fn lose_unread_inline(w: &mut Writer<'_>, node: V<'_>) {
-    if kind(node) == NodeKind::RawInline
-        && !is_fence_word(s(node, "format").unwrap_or_default(), true)
-        && !w.is_lost(node)
-    {
-        lose(w, node, None);
+/// C2-W-117: loses each raw inline below `root` that reads back as a code span and a text, because no marker spells its
+/// format. A loss beside it can end the comparison in front of it. `is_written` tells whether the source holds a slot.
+pub(super) fn lose_unread_inlines<'t>(
+    w: &mut Writer<'_>,
+    root: V<'t>,
+    is_written: &dyn Fn(V<'t>, &str) -> bool,
+) {
+    let lost = super::lost::lost_nodes(w);
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        // C2-W-124: below a lost node only that one is reported.
+        if lost.contains(&id(node)) {
+            continue;
+        }
+        if kind(node) == NodeKind::RawInline
+            && !is_fence_word(s(node, "format").unwrap_or_default(), true)
+            && !w.is_lost(node)
+        {
+            lose(w, node, None);
+        }
+        for_each_slot(node, false, &mut |nodes, slot, _| {
+            if !slot.starts_with("fallback") && is_written(node, slot) {
+                pending.extend(nodes.iter());
+            }
+        });
     }
 }
 

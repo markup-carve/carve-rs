@@ -397,3 +397,15 @@ fn a_raw_inline_without_a_marker_is_reported_beside_another_loss() -> Result<(),
         &[(NODE, "/0/0/0"), (NODE, "/0/1")],
     )
 }
+
+/// C2-W-124: below a lost node only that one is reported, also where a later loss is what loses it.
+#[test]
+fn a_raw_inline_in_a_lost_mark_has_no_report_of_its_own() -> Result<(), Error> {
+    let raw_inline = json!({"type": "raw_inline", "format": "=1", "value": "<b>"});
+    let strong = block("strong", &json!([raw_inline, comment("line", "c")]));
+    check(
+        &[block("paragraph", &json!([raw_inline, strong]))],
+        "`<b>`{==1}{*`<b>`{==1} %% c*}\n",
+        &[(NODE, "/0/0"), (NODE, "/0/1"), (FIELD, "/0/1/1/value")],
+    )
+}
