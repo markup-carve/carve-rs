@@ -85,8 +85,15 @@ struct Construct {
     trail: Rc<str>,
     /// The index of the nearest core extension above the node.
     core: Option<usize>,
-    /// Whether it stands in a source that the writer copied.
-    is_copied: bool,
+    origin: Origin,
+}
+
+/// Where the source of a construct comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Written,
+    /// The writer copied it, so it takes no backslash.
+    Copied,
 }
 
 impl Construct {
@@ -445,7 +452,7 @@ impl Constructs {
                 context: String::new(),
                 trail: Rc::from(""),
                 core,
-                is_copied: false,
+                origin: Origin::Written,
             });
         };
         for key in attributes.iter() {

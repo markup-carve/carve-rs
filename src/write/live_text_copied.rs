@@ -1,7 +1,7 @@
 //! The sources of inline extensions and citations, which the writer copies. Where they stand in the written source, no
 //! backslash goes into them: it would change what the tree holds.
 
-use super::{Construct, Constructs, Range, ty};
+use super::{Construct, Constructs, Origin, Range, ty};
 use crate::view::V;
 use crate::write::node::s;
 use std::borrow::Cow;
@@ -241,7 +241,7 @@ impl Copied {
         for &(start, end) in &standing {
             for at in inside(&order, start, end) {
                 if let Some(construct) = constructs.get_mut(at) {
-                    construct.is_copied = true;
+                    construct.origin = Origin::Copied;
                 }
             }
         }

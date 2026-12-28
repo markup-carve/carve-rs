@@ -96,11 +96,11 @@ pub(super) fn lose_behind<'t>(
     let count = nodes.iter().map(blank_lines_in).sum();
     let paragraphs = behind.iter().take(count);
     let read = paragraphs.filter(|block| is_inline_parent(*block));
-    let mut held: HashMap<String, usize> = HashMap::new();
+    let mut held: HashMap<Key<'_>, usize> = HashMap::new();
     for node in read.flat_map(children) {
         *held.entry(key_of(w, node)).or_default() += 1;
     }
-    let mut is_held = |node: N<'_>| {
+    let mut is_held = |node| {
         let left = held.get_mut(&key_of(w, node)).filter(|left| **left > 0);
         left.map(|left| *left -= 1).is_some()
     };
@@ -147,15 +147,13 @@ fn writes_nothing(node: N<'_>) -> bool {
     is_inline_parent(node) && children(node).is_empty()
 }
 
-/// The type of `node` and what tells it from another one of the type, but for its content. An extension that holds
-/// another one at its start can be gone, and then the inner one stands alone.
-fn key_of(w: &Writer<'_>, node: V<'_>) -> String {
-    let fields = ["name", "target", "href", "src", "value"];
-    let fields = fields.into_iter().filter_map(|field| s(node, field));
-    let key = fields.fold(ty(node).to_string(), |key, value| format!("{key} {value}"));
+/// The type of a node, the fields that tell it from another one of the type, and whether it is an extension that starts
+/// with another one. The outer one can be gone, and then the inner one stands alone.
+type Key<'k> = (&'k str, [Option<&'k str>; 5], bool);
+
+fn key_of<'k>(w: &Writer<'_>, node: V<'k>) -> Key<'k> {
+    let fields = ["name", "target", "href", "src", "value"].map(|field| s(node, field));
     let is_extension = |node: V<'_>| kind(node) == NodeKind::InlineExtension && !w.is_lost(node);
-    if is_extension(node) && children(node).first().is_some_and(is_extension) {
-        return key + " [";
-    }
-    key
+    let is_nested = is_extension(node) && children(node).first().is_some_and(is_extension);
+    (ty(node), fields, is_nested)
 }
