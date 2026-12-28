@@ -189,13 +189,13 @@ fn a_mark_of_a_cell_that_a_loss_takes_in_is_reported() -> Result<(), Error> {
     written(
         4,
         &[&twice, &[note(), note(), note()]],
-        &[&[LOST, r"\`c\` ^[n]", LOST, r"\`c` ^[n]"], &[FULL; 3]],
+        &[&[LOST, r"\`c\` \^\[n]", LOST, r"\`c\` \^[n]"], &[FULL; 3]],
         &[
+            (FIELD, "/columns"),
             (NODE, "/0/0/0"),
-            (FIELD, "/0/1/0/0/value"),
-            (NODE, "/0/2"),
-            (FIELD, "/0/3/span"),
-            (FIELD, "/0/3/0/0/value"),
+            (NODE, "/0/1/0"),
+            (NODE, "/0/3"),
+            (FIELD, "/0/3/rowspan"),
         ],
     )
 }
@@ -313,11 +313,7 @@ fn equal_cells_keep_their_own_marks() -> Result<(), Error> {
             &[note(), note(), note()],
         ],
         &[&[LOST, FULL, FULL, FULL], &[FULL, FULL, FULL, "^"]],
-        &[
-            (NODE, "/0/0/0"),
-            (FIELD, "/0/3/rowspan"),
-            (FIELD, "/0/3/0/0/value"),
-        ],
+        &[(NODE, "/0/1"), (FIELD, "/0/3/rowspan")],
     )
 }
 
