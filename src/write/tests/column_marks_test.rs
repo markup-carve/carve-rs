@@ -1,5 +1,5 @@
 //! The marks of a written row that its source lost (carve#8942).
-use super::{WrittenRow, lone_marks, standing_marks};
+use super::{WrittenRow, lone_marks};
 use crate::view::V;
 use crate::write::spans::RowSlot;
 use serde_json::{Value, json};
@@ -26,13 +26,12 @@ fn cells<const N: usize>(values: [&str; N]) -> [Value; N] {
 
 /// The indexes of the marks of the cells `row` that the cells `read` lost.
 fn lost(row: &[Value], read: &[Value]) -> Vec<usize> {
-    let form = |cells: &[Value]| {
-        let row = json!({"type": "table_row", "children": cells});
-        let slots: Vec<_> = (0..cells.len()).map(RowSlot::Cell).collect();
-        WrittenRow::of(V::Json(&row), &slots)
-    };
-    let row = form(row);
-    let standing = standing_marks(&row.slots, &form(read).slots);
+    let row = json!({"type": "table_row", "children": row});
+    let slots = row["children"].as_array().map_or(0, Vec::len);
+    let slots: Vec<_> = (0..slots).map(RowSlot::Cell).collect();
+    let row = WrittenRow::of(V::Json(&row), &slots);
+    let read: Vec<_> = read.iter().map(V::Json).collect();
+    let standing = row.standing(&read);
     let marks = row.marks.iter().map(|mark| mark.slot);
     marks
         .filter(|at| standing.get(*at) == Some(&false))
@@ -62,8 +61,14 @@ fn a_mark_that_a_split_cell_adds_is_none_of_the_row() {
 fn the_marks_beside_a_split_cell_stand() {
     let [a, mark, b, z] = cells(["a", "<", "b", "z"]);
     let [first, second] = [[&a, &mark], [&mark, &mark]].map(|cells| cells.map(Clone::clone));
-    let row = [&first[..], &[tag("a|b")], &second, &[z.clone()]].concat();
-    let read = [&first[..], &[tag("a"), b.clone()], &second, &[z.clone()]].concat();
+    let row = [&first[..], &[tag("a|b")], &second, std::slice::from_ref(&z)].concat();
+    let read = [
+        &first[..],
+        &[tag("a"), b.clone()],
+        &second,
+        std::slice::from_ref(&z),
+    ]
+    .concat();
     assert!(lost(&row, &read).is_empty());
     let last = [z, mark.clone(), b];
     let row = [&first[..], &[tag("a|<|<|b")], &last].concat();
@@ -125,4 +130,19 @@ fn a_mark_in_a_text_stands_alone_between_pipes() {
         assert_eq!(lone_marks(text), 0, "{text:?}");
     }
     assert_eq!(lone_marks("| < | < | r"), 2);
+}
+
+/// The name of the tag holds a `<` that its source does not, and the last text holds one in both.
+#[test]
+fn equal_cells_at_the_ends_of_a_row_keep_their_marks() {
+    let [z, mark, last, name] = cells(["z", "<", " <", "#<"]);
+    let row = [tag("<"), z.clone(), mark.clone(), last.clone()];
+    assert!(lost(&row, &[name, z, mark, last]).is_empty());
+    let row = cells(["a", "<", "b", "<", "c"]);
+    let [a, mark, c] = cells(["a", "<", "c"]);
+    assert_eq!(
+        lost(&row, &[a.clone(), mark.clone(), code("b | < | c")]),
+        [3]
+    );
+    assert_eq!(lost(&row, &[code("a | < | b"), mark, c]), [1]);
 }

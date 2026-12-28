@@ -134,3 +134,25 @@ fn a_mark_behind_a_join_has_no_report() -> Result<(), Error> {
     assert!(written(5, &row)?.1.is_empty());
     Ok(())
 }
+
+/// The tag reads as a text, and the last cell holds a `<` too.
+#[test]
+fn a_mark_beside_other_less_than_signs_has_no_report() -> Result<(), Error> {
+    let row = [tag("<"), wide(text("z"), 2), mark(), text("<")];
+    let (line, spans) = written(4, &row)?;
+    assert_eq!(line, r"| #< | z | < | \< |");
+    assert!(spans.is_empty(), "{spans:?}");
+    Ok(())
+}
+
+/// The report of a cell whose paragraphs are written as one does not name its span.
+#[test]
+fn a_lost_count_of_a_flattened_cell_is_reported() -> Result<(), Error> {
+    let mut first = wide(link(), 4);
+    let blocks = [link_node(), json!({"type": "text", "value": "b"})]
+        .map(|node| json!({"type": "cell_paragraph", "children": [node]}));
+    first["children"] = json!(blocks);
+    let row = [first, link(), text("w"), link(), text("w")];
+    assert_eq!(written(8, &row)?.1, ["0/colspan"]);
+    Ok(())
+}

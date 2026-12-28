@@ -7,7 +7,9 @@ use super::reports::entry_of;
 use crate::ast::NodeKind;
 use crate::view::V;
 use crate::write::independent_losses::ancestors;
-use crate::write::node::{for_each_slot, is_inline_parent, kind, result_fields, s, skipped_in};
+use crate::write::node::{
+    for_each_slot, is_inline_parent, kind, result_fields, s, skipped_in, trees_equal,
+};
 use crate::write::spans::{RowSlot, table_slots};
 use crate::write::stray_code::Written;
 use crate::write::{CodeReadback, Settings, in_document_order};
@@ -123,6 +125,18 @@ fn standing_marks(slots: &[Slot], read: &[Slot]) -> Vec<bool> {
     slots.iter().enumerate().map(&mut stands).collect()
 }
 
+/// Whether the cell `read` of a source is the written slot `form` of the cell `own`, or of an added mark.
+fn is_held(form: Slot, own: Option<V<'_>>, read: V<'_>) -> bool {
+    if form.is_mark() {
+        return Slot::of(read).is_mark();
+    }
+    let is_same = |own: V<'_>| {
+        trees_equal(own.at("span"), read.at("span"))
+            && trees_equal(own.at("children"), read.at("children"))
+    };
+    own.is_some_and(is_same)
+}
+
 /// A mark of a column span in a written row.
 struct ColumnMark {
     slot: usize,
@@ -133,16 +147,19 @@ struct ColumnMark {
 }
 
 /// A row of the tree as it is written.
-struct WrittenRow {
+struct WrittenRow<'t> {
     slots: Vec<Slot>,
+    /// The cell of each slot, or `None` for an added mark.
+    cells: Vec<Option<V<'t>>>,
     marks: Vec<ColumnMark>,
 }
 
-impl WrittenRow {
-    fn of(row: V<'_>, slots: &[RowSlot]) -> Self {
+impl<'t> WrittenRow<'t> {
+    fn of(row: V<'t>, slots: &[RowSlot]) -> Self {
         let cells = list_of(row, "children");
         let mut written = Self {
             slots: Vec::new(),
+            cells: Vec::new(),
             marks: Vec::new(),
         };
         // The cell in front of the next slot, with the marks between them.
@@ -161,8 +178,32 @@ impl WrittenRow {
                 last = own.filter(|at| cells.get(*at).is_some_and(|cell| !is_mark(cell)));
             }
             written.slots.push(form);
+            written.cells.push(own.and_then(|at| cells.get(at)));
         }
         written
+    }
+
+    /// Whether each slot is a mark that the source, which reads as the cells `read`, has too. The cells at both ends of the
+    /// row that read back tell their marks; those between them are matched by their order.
+    fn standing(&self, read: &[V<'_>]) -> Vec<bool> {
+        let own = self.slots.iter().zip(&self.cells);
+        let is_held = |((form, own), read): &((&Slot, &Option<V<'_>>), &V<'_>)| {
+            is_held(**form, **own, **read)
+        };
+        let first = own.clone().zip(read).take_while(is_held).count();
+        let rest = self.slots.len().min(read.len()) - first;
+        let ends = own.rev().zip(read.iter().rev()).take(rest);
+        let last = ends.take_while(is_held).count();
+        let between = |len: usize| first..len - last;
+        let read: Vec<_> = read.iter().map(|cell| Slot::of(*cell)).collect();
+        let mut standing: Vec<_> = self.slots.iter().map(|slot| slot.is_mark()).collect();
+        if let Some(slots) = self.slots.get(between(self.slots.len()))
+            && let Some(read) = read.get(between(read.len()))
+            && let Some(open) = standing.get_mut(between(self.slots.len()))
+        {
+            open.copy_from_slice(&standing_marks(slots, read));
+        }
+        standing
     }
 }
 
@@ -172,7 +213,7 @@ struct SpanRow<'t> {
     index: usize,
     row: V<'t>,
     path: String,
-    written: WrittenRow,
+    written: WrittenRow<'t>,
 }
 
 /// The tables of `doc` in document order, with their paths. The source holds none that stands in a cell or in an include.
@@ -245,8 +286,8 @@ struct Changes<'t, 'k> {
 impl<'t> Changes<'t, '_> {
     /// Compares the column spans of `row` with its source, which reads as `read`.
     fn compare(&mut self, row: &SpanRow<'t>, read: V<'_>) {
-        let read: Vec<_> = list_of(read, "children").iter().map(Slot::of).collect();
-        let standing = standing_marks(&row.written.slots, &read);
+        let read: Vec<_> = list_of(read, "children").iter().collect();
+        let standing = row.written.standing(&read);
         let mut above = std::iter::once(&*row.path).chain(ancestors(&row.path));
         let is_covered = above.any(|path| !path.is_empty() && self.known.contains(path));
         for marks in row.written.marks.chunk_by(|a, b| a.cell == b.cell) {
@@ -269,9 +310,13 @@ impl<'t> Changes<'t, '_> {
     }
 
     /// Reports the marks `lost` of one cell of `row`, once for those that its count gives. The report of a whole cell or
-    /// mark counts for its span.
+    /// mark counts for its span, but not that of a cell whose blocks are written as text.
     fn report(&mut self, row: &SpanRow<'t>, lost: &[&ColumnMark]) {
         let cells = list_of(row.row, "children");
+        let is_whole = |cell: V<'_>| {
+            let block = list_of(cell, "children").single();
+            block.is_some_and(|block| kind(block) == NodeKind::CellParagraph)
+        };
         for (at, mark) in lost.iter().enumerate() {
             let (place, field) = mark.own.map_or((mark.cell, COLSPAN), |own| (own, "span"));
             if mark.own.is_none() {
@@ -282,11 +327,11 @@ impl<'t> Changes<'t, '_> {
                 self.drop_report(row, mark.cell, "span");
             }
             let path = format!("{}/children/{place}", row.path);
-            let is_known = self.known.contains(path.as_str())
-                || self.known.contains(format!("{path}/{field}").as_str())
-                || self
-                    .known
-                    .contains(format!("{}/children/{}", row.path, mark.cell).as_str());
+            let cell = format!("{}/children/{}", row.path, mark.cell);
+            let is_known = self.known.contains(format!("{path}/{field}").as_str())
+                || (mark.own.is_some() && self.known.contains(path.as_str()))
+                || (cells.get(mark.cell).is_some_and(is_whole)
+                    && self.known.contains(cell.as_str()));
             if let Some(node) = cells.get(place).filter(|_| !is_known) {
                 let field = Some(field);
                 self.lost.push((NodeLoss { node, field }, path));
