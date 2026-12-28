@@ -8,6 +8,7 @@ use super::opened_line::repair_opened_line;
 use super::opener_shape::{has_opener_shape, is_pending, nested_opener};
 use super::placed_lines::{lose_split_nodes, splits};
 use super::resume::{resume_ended_leaf, resume_leaf_line};
+use super::split_text::{lose_behind, lost_or_split};
 use super::{
     Check, Chunk, closing_mark, compare_block, escape_at, escape_line_start, exhausted,
     missing_block, opener_offsets, opener_shift, reads_into_closer, refs, run_offset, text_at,
@@ -658,25 +659,6 @@ pub fn escape_openers<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, parsed: V<'_>, 
     }
 }
 
-/// Whether `e` was reported lost, or its inlines hold a lost soft break whose blank line split it (C2-W-124).
-/// No spelling repairs either, and the loss is already reported at the node.
-pub(super) fn lost_or_split(w: &Writer<'_>, e: V<'_>) -> bool {
-    w.is_lost(e) || holds_lost_break(w, e)
-}
-
-/// `lost_or_split`, but not for a code span: one that lost its value (C2-W-016) or its place in a joined run (C2-W-112)
-/// still stands in the source, where the text behind it can turn it into a raw inline.
-pub(super) fn is_unrepairable(w: &Writer<'_>, node: V<'_>) -> bool {
-    kind(node) != NodeKind::Code && lost_or_split(w, node)
-}
-
-pub(super) fn holds_lost_break(w: &Writer<'_>, e: V<'_>) -> bool {
-    super::super::node::is_inline_parent(e)
-        && children(e)
-            .iter()
-            .any(|n| (kind(n) == NodeKind::SoftBreak && w.is_lost(n)) || holds_lost_break(w, n))
-}
-
 /// A paragraph made solely of a CR joins the line ending (C2-W-016).
 /// Its successor still owns the next actual block.
 pub(super) fn disappears_at_lf(node: V<'_>) -> bool {
@@ -732,6 +714,7 @@ fn compare_aligned<'t>(
     let before = c.changes();
     let mut at = 0;
     let mut skipped = 0;
+    let mut further = 0;
     let mut aligned = 0;
     let is_written = super::super::table::written_entries(owner);
     for (index, e) in es.iter().enumerate() {
@@ -755,8 +738,10 @@ fn compare_aligned<'t>(
             }
             return resume_leaf_line(w, c, e, as_, at);
         }
-        resume_ended_leaf(w, c, e, (as_, at), losses);
-        at += 1 + raw_text::further_paragraphs(e);
+        let split = lose_behind(w, c, e, as_.from(at + 1), losses);
+        resume_ended_leaf(w, c, e, as_, at);
+        further += split;
+        at += 1 + split + raw_text::further_paragraphs(e);
         if c.losses.len() > losses && splits(e) {
             // The parse holds an unknown count of parts, so the blocks behind the last split one align at its end.
             let mut splitting = es.iter().enumerate().filter(|(_, e)| splits(*e));
@@ -764,7 +749,7 @@ fn compare_aligned<'t>(
             at = at.max(as_.len().saturating_sub(es.len() - aligned));
         }
     }
-    if es.len() == as_.len() + skipped
+    if es.len() + further == as_.len() + skipped
         || c.changes() > before
         || es.iter().any(|e| lost_or_split(w, e))
     {

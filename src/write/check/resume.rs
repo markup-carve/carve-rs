@@ -28,15 +28,14 @@ pub(super) fn resume_leaf_line<'t>(
 }
 
 /// Behind tree paragraph `e`, whose parsed paragraph `as_[at]` ended on an earlier line, as a block opener
-/// interrupted it. The losses of `c` from `losses` on are those of `e`.
+/// interrupted it.
 pub(super) fn resume_ended_leaf<'t>(
     w: &mut Writer<'t>,
     c: &mut Check<'t>,
     e: N<'t>,
-    (as_, at): (Arr<'_>, usize),
-    losses: usize,
+    as_: Arr<'_>,
+    at: usize,
 ) {
-    super::split_text::lose_behind(w, c, e, as_.from(at + 1), losses);
     let Some(a) = as_.get(at) else { return };
     if kind(a) != NodeKind::Paragraph || at + 1 >= as_.len() {
         return;
