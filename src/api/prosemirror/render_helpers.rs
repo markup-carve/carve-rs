@@ -114,29 +114,6 @@ pub(super) fn task_checked(task: Option<&Value>) -> bool {
     )
 }
 
-/// Whether the table has counts and no mark cells: an imported span
-/// (C2-A-093), which saves back without marks.
-pub(super) fn bare_spans(node: &Node) -> bool {
-    let mut counted = false;
-    for section in list(node.get("children")) {
-        for row in list(section.get("children")) {
-            for cell in list(row.get("children")) {
-                if cell.contains_key("span") {
-                    return false;
-                }
-                let above_one = |key: &str| {
-                    cell.get(key)
-                        .filter(|v| !v.is_null())
-                        .and_then(Value::as_f64)
-                        .is_some_and(|n| n > 1.0)
-                };
-                counted = counted || above_one("colspan") || above_one("rowspan");
-            }
-        }
-    }
-    counted
-}
-
 /// Whether `node` is exactly what a declared entry saves, so loading it as
 /// the host type loses nothing.
 pub(super) fn declared(entry: &Declared, node: &Node, position: Placement, atom: bool) -> bool {

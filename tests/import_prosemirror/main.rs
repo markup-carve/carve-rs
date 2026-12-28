@@ -1,5 +1,6 @@
 mod host_mark_metadata_8186;
 // Integration tests grouped by area to share one Cargo test executable.
+mod colspan_limit_7987;
 mod editor_crlf;
 mod editor_reference_targets;
 mod multiline_media;
