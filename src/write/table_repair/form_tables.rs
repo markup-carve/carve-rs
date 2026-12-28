@@ -46,6 +46,11 @@ fn groups_of(table: V<'_>) -> impl Iterator<Item = V<'_>> {
     groups.filter(|group| kind(*group) != NodeKind::Comment)
 }
 
+/// The rows of `table`, group by group.
+pub(super) fn rows_in(table: V<'_>) -> impl Iterator<Item = V<'_>> {
+    groups_of(table).flat_map(rows_of)
+}
+
 pub(super) fn is_mark(cell: V<'_>) -> bool {
     cell.get("span").is_some() && list_of(cell, "children").is_empty()
 }
@@ -80,7 +85,7 @@ impl<'t> FormTable<'t> {
         back: Option<&FormTable<'t>>,
     ) -> Self {
         let mut rows = Vec::new();
-        for (at, row) in groups_of(table).flat_map(rows_of).enumerate() {
+        for (at, row) in rows_in(table).enumerate() {
             let back = back.and_then(|back| back.rows.get(at));
             let cells = cells_of(row).enumerate().map(|(at, cell)| {
                 let back = back.and_then(|back| back.cells.get(at));

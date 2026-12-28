@@ -16,6 +16,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod cell_forms;
+mod column_marks;
 mod form_tables;
 mod kept;
 mod plain;
@@ -25,6 +26,7 @@ mod row_lines;
 mod span_rows;
 mod written;
 use cell_forms::{CellForms, Item, NodeLoss, is_blank, same_cell};
+pub(super) use column_marks::with_column_spans;
 use form_tables::{
     FormRow, FormTable, NewRow, Part, cell_table, cells_of, keys_of, loses_field, missing_content,
 };

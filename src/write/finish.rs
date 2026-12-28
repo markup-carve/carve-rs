@@ -7,7 +7,7 @@ use super::stray_code::{
     EscapedCode, Hints, Written, lost_texts, other_loss_paths, without_hinted_strays,
     without_stray_code,
 };
-use super::table_repair::{needs_repair, repair_tables};
+use super::table_repair::{needs_repair, repair_tables, with_column_spans};
 use crate::ast::NodeKind;
 use crate::view::V;
 use std::collections::HashSet;
@@ -24,6 +24,17 @@ pub(crate) fn finish_losses(
         let source = without_live_text(doc, first.0, &first.1);
         return without_stray_code(doc, (source, first.1), again);
     }
+    let written = repaired(doc, settings, first, again);
+    with_column_spans(doc, settings, written)
+}
+
+/// `first` with its tables repaired, and with the escapes that lose the fewest texts.
+fn repaired(
+    doc: V<'_>,
+    settings: &Settings,
+    first: Written,
+    again: impl Fn(&EscapedCode) -> Option<Written>,
+) -> Written {
     let repaired = repair_tables(doc, settings, first.clone());
     let lost = lost_texts(doc, &repaired);
     if lost == 0 {
