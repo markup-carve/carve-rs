@@ -68,6 +68,7 @@ mod writer_closer_repairs_rs41;
 mod writer_code_blank_line_8806;
 mod writer_code_span_sibling_7749;
 mod writer_code_value_line_feed_7991;
+mod writer_colspan_limit_8944;
 mod writer_comment_closer_4757;
 mod writer_comment_lines_8620;
 mod writer_content_lines_8727;

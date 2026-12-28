@@ -194,7 +194,7 @@ pub(super) fn span_rows(table: V<'_>) -> Vec<SpanRow<'_>> {
         return Vec::new();
     }
     let slot = |slot| match slot {
-        RowSlot::Cell(at) => Some(Slot::Cell(at)),
+        RowSlot::Cell(at) | RowSlot::Limited(at) => Some(Slot::Cell(at)),
         RowSlot::Mark(span, at) => Some(Slot::Mark(span, table.lookup(&at)?)),
     };
     let mut last = None;
