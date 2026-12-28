@@ -173,6 +173,7 @@ mod writer_quoted_cell_6265;
 mod writer_quoted_footnote_6426;
 mod writer_quoted_footnote_6427;
 mod writer_rare_shapes_php_7729;
+mod writer_raw_fence_text_8919;
 mod writer_read_on_8370;
 mod writer_reference_href_7218;
 mod writer_reference_rounds_6802;

@@ -2,7 +2,7 @@
 
 use super::node::{id, span};
 use super::state::Writer;
-use super::{TEXT_AT, node, state};
+use super::{TEXT_AT, node, raw_text, state};
 use crate::api::{ByteRange, Entry};
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::V;
@@ -37,7 +37,6 @@ pub(super) fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
         .filter(|n| found.contains_key(n))
         .map(|&n| image_loss("image-src-unknown", UNKNOWN_SRC, n))
         .collect();
-    let losses = w.sp.losses.iter().chain(&alt_losses).chain(&src_losses);
     let mut nodes: AddrMap<usize, V<'_>> = AddrMap::default();
     if !wanted.is_empty() {
         let mut all = vec![doc];
@@ -48,6 +47,22 @@ pub(super) fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
             }
         }
     }
+    // C2-W-124: a raw block written as text reads back as a paragraph, so its one report stands at the node. The writer
+    // itself keeps the field: a lost node would excuse what reads back wrong behind it.
+    let raw_losses: AddrMap<usize, state::Loss> = nodes
+        .iter()
+        .filter(|(_, node)| raw_text::is_text(**node))
+        .map(|(&n, node)| (n, state::Loss::of_node(*node)))
+        .collect();
+    let losses = w.sp.losses.iter().filter_map(|loss| {
+        let raw = loss.node.and_then(|n| raw_losses.get(&n));
+        match (raw, loss.step.as_deref()) {
+            (Some(raw), Some("/format")) => Some(raw),
+            (Some(_), Some("/value")) => None,
+            _ => Some(loss),
+        }
+    });
+    let losses = losses.chain(&alt_losses).chain(&src_losses);
     let mut keys = Vec::new();
     let mut entries: Vec<Entry> = losses
         .map(|l| {

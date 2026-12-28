@@ -136,7 +136,7 @@ fn a_block_that_reads_back_as_another_one_leaves_the_escapes_behind_it() -> Resu
     ] {
         let div = block("div", &json!([lost, paragraph(&nodes)]));
         let source = format!(":::\n\\```==1\na\n\\```\n\n{source}\n:::\n");
-        check(&[div], &source, &[(FIELD, "/0/0/format")])?;
+        check(&[div], &source, &[(NODE, "/0/0")])?;
     }
     Ok(())
 }

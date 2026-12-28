@@ -6,25 +6,35 @@ use super::node::{attrs, classes, for_each_slot, key_values, pointer, s, text, t
 use super::pairs::source_form;
 use crate::api::Entry;
 use crate::ast::ExtensionForm;
+use crate::chars::fold_label;
 use crate::view::{Arr, V};
 use std::cell::{OnceCell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 #[path = "live_text_letters.rs"]
 mod letters;
 #[path = "live_text_losses.rs"]
 mod losses;
+#[path = "live_text_marks.rs"]
+mod marks;
 #[path = "live_text_order.rs"]
 mod order;
 #[path = "live_text_places.rs"]
 mod places;
+#[path = "live_text_raw.rs"]
+mod raw;
+#[path = "live_text_surplus.rs"]
+mod surplus;
 #[path = "live_text_taken.rs"]
 mod taken;
 use letters::{Letters, Reads, add_runs};
 use losses::{Host, Losses, is_flattened};
-use order::{Order, OrderPair};
+use marks::Spot;
+use order::Order;
 use places::{Finder, LinkMark};
+pub(super) use raw::all_text;
+use surplus::pointer_of;
 use taken::TakenLines;
 
 const DIV_FENCE: &str = ":::";
@@ -62,6 +72,8 @@ struct Construct {
     own_range: bool,
     /// The index of the node in document order.
     place: usize,
+    /// The key of a reference or a definition, at the node itself.
+    label: Option<String>,
     /// The attributes of the node, one key each.
     attributes: Rc<[String]>,
     in_cell: bool,
@@ -69,6 +81,13 @@ struct Construct {
     context: String,
     /// The last letters up to where the attributes of the node stand. They lead to the same place in the tree.
     trail: Rc<str>,
+}
+
+impl Construct {
+    /// Whether it is a link or an image that names a definition.
+    fn is_reference(&self) -> bool {
+        self.label.is_some() && matches!(self.ty.as_str(), "link" | "image")
+    }
 }
 
 /// `raw html` of the key `raw html <b>`, of which a text only spells the format.
@@ -83,6 +102,7 @@ fn spelling_of(construct: &Construct) -> &str {
 #[derive(Debug, Default)]
 struct Constructs {
     found: Vec<Construct>,
+    spots: Vec<Spot>,
     /// For each node whether a cell holds it and a break below it can split it over two lines of the row (C2-W-098).
     split: Vec<bool>,
     /// The sources that the writer copies, where no node above has one.
@@ -233,6 +253,8 @@ struct Place<'t> {
     slot: Option<usize>,
     /// Whether the write names a loss of the node or of one above it.
     is_reported: bool,
+    /// Where the first of the nodes beside it starts.
+    slot_start: Option<usize>,
 }
 
 impl<'t> Place<'t> {
@@ -246,6 +268,7 @@ impl<'t> Place<'t> {
             reads: Reads::Node,
             slot: None,
             is_reported: false,
+            slot_start: None,
         }
     }
 }
@@ -269,6 +292,7 @@ impl Constructs {
                 constructs.split_above(index, &above);
             }
             let range = node.offsets().or(place.range);
+            let mut spot = Spot::new(node, place.above, range, place.slot_start);
             let is_copied = place.is_copied || constructs.add_source(node, place.above);
             letters.leave(Some(place.above), &mut constructs.found);
             let from = constructs.found.len();
@@ -292,6 +316,7 @@ impl Constructs {
                 let is_losable = is_reported || losses.has_field(node, name);
                 let slot = is_apart.then(|| letters.order.add_slot(is_losable));
                 let reads = add_runs(nodes, losses, &mut runs);
+                let slot_start = nodes.first().and_then(V::offsets).map(|(start, _)| start);
                 pending.extend(nodes.iter().zip(reads).map(|(node, reads)| Place {
                     node,
                     range,
@@ -301,11 +326,14 @@ impl Constructs {
                     reads,
                     slot,
                     is_reported,
+                    slot_start,
                 }));
             });
-            if let Some(below) = pending.get_mut(first..) {
+            if let Some(below) = pending.get_mut(first..).filter(|below| !below.is_empty()) {
                 below.reverse();
+                spot.holds_nodes();
             }
+            constructs.spots.push(spot);
         }
         letters.leave(None, &mut constructs.found);
         for (construct, start) in constructs.found.iter_mut().zip(starts) {
@@ -348,8 +376,11 @@ impl Constructs {
     fn add(&mut self, node: V<'_>, range: Option<Range>, place: usize, in_cell: bool) {
         let ty = ty(node);
         let attributes: Rc<[String]> = attribute_keys(node).into();
+        let labeled = matches!(ty, "link" | "image" | "link_reference_definition");
+        let label = s(node, "key").filter(|_| labeled).map(fold_label);
         let mut add = |key: String, part: Part, active: bool| {
             self.found.push(Construct {
+                label: label.clone().filter(|_| part == Part::Node),
                 key,
                 part,
                 active,
@@ -427,6 +458,10 @@ struct Expected {
     typed: HashSet<(String, String)>,
     /// The letters at each construct.
     contexts: HashSet<(String, String)>,
+    /// How often its nodes point at each thing.
+    pointers: HashMap<String, usize>,
+    /// The keys of its link definitions.
+    definitions: HashSet<String>,
     order: Order,
     /// The last letters up to the end of each code span of the tree.
     code_ends: HashSet<Rc<str>>,
@@ -478,22 +513,29 @@ impl Expected {
     }
 
     fn add(&mut self, Constructs { found, split, .. }: Constructs) {
-        for Construct {
-            key,
-            part,
-            ty,
-            place,
-            context,
-            trail,
-            ..
-        } in found
-        {
+        for construct in found {
+            if let Some(pointer) = pointer_of(&construct) {
+                *self.pointers.entry(pointer).or_default() += 1;
+            }
+            let Construct {
+                key,
+                part,
+                ty,
+                place,
+                label,
+                context,
+                trail,
+                ..
+            } = construct;
             if split.get(place) == Some(&true) {
                 self.split.insert(key.clone());
             }
+            if ty == "link_reference_definition" {
+                self.definitions.extend(label);
+            }
             self.has_footnote |= ty == "footnote";
             self.typed.insert((ty, key.clone()));
-            self.contexts.insert((context, key.clone()));
+            self.add_context(context, key.clone());
             if part == Part::Code {
                 self.code_ends.insert(trail);
             }
@@ -579,71 +621,6 @@ impl Expected {
                 .or_insert_with_key(|text| self.lost.contains(text.as_str()))
         })
     }
-
-    /// The constructs of `found` that the tree does not hold, and how many of the tree `found` lacks.
-    fn compare(
-        &self,
-        Constructs { found, order, .. }: Constructs,
-        source: &str,
-    ) -> (Vec<Construct>, usize) {
-        let orders = OrderPair::of(&self.order, &order);
-        let mut by_key: HashMap<String, Vec<Construct>> = HashMap::new();
-        for construct in found.into_iter().filter(|c| c.part != Part::Reference) {
-            by_key
-                .entry(construct.key.clone())
-                .or_default()
-                .push(construct);
-        }
-        self.code_blocks
-            .get_or_init(|| by_key.get("code_block").map_or(0, Vec::len));
-        let lacks = |(key, &wanted): (&String, &usize)| {
-            wanted.saturating_sub(by_key.get(key).map_or(0, Vec::len))
-        };
-        let missing = self.counts.iter().map(lacks).sum();
-        let live = by_key
-            .into_iter()
-            .flat_map(|(key, same)| self.surplus(&key, same, &orders));
-        let is_live =
-            |c: &Construct| self.comes_from_text(c) && (c.active || !self.is_reported(c, source));
-        (live.filter(is_live).collect(), missing)
-    }
-
-    /// How many constructs of `key` can stay. A fence in a math span gives a code block that stays; an escape gives none.
-    fn allowed(&self, key: &str) -> usize {
-        let is_fenced = key == "code_block"
-            && self.marks.contains(&Mark::CodeFenceInValue)
-            && !self.marks.contains(&Mark::CodeFenceInText);
-        let first = self.code_blocks.get().copied().filter(|_| is_fenced);
-        self.count(key).max(first.unwrap_or_default())
-    }
-
-    fn surplus(
-        &self,
-        key: &str,
-        mut same: Vec<Construct>,
-        orders: &OrderPair<'_>,
-    ) -> Vec<Construct> {
-        let wanted = self.allowed(key);
-        if wanted == 0 {
-            return same;
-        }
-        // The node of the tree that holds the same one can be lost.
-        let is_at_text: Vec<bool> = same.iter().map(|c| orders.is_at_text(c)).collect();
-        if same.len() <= wanted || is_at_text.contains(&true) {
-            let mut at_text = is_at_text.into_iter();
-            same.retain(|_| at_text.next() == Some(true));
-            return same;
-        }
-        // The same construct stands in the tree too: the one at another type of node is the new one, else the one
-        // before other letters, else the last one.
-        let is_elsewhere = |c: &Construct| !self.typed.contains(&(c.ty.clone(), c.key.clone()));
-        if same.iter().any(is_elsewhere) {
-            same.retain(is_elsewhere);
-            return same;
-        }
-        same.sort_by_key(|c| !self.contexts.contains(&(c.context.clone(), c.key.clone())));
-        same.split_off(wanted)
-    }
 }
 
 /// A source with the constructs it gives that the tree does not hold.
@@ -655,11 +632,13 @@ struct Reading {
     active: usize,
     /// How many constructs of the tree it does not give.
     missing: usize,
+    spots: Rc<[Spot]>,
 }
 
 impl Reading {
     fn of(source: String, expected: &Expected) -> Option<Self> {
-        let found = read(&source, &mut Unwatched)?;
+        let mut found = read(&source, &mut Unwatched)?;
+        let spots = std::mem::take(&mut found.spots).into();
         let (live, missing) = expected.compare(found, &source);
         let active = live.iter().filter(|c| c.active).count();
         Some(Self {
@@ -667,6 +646,7 @@ impl Reading {
             live,
             active,
             missing,
+            spots,
         })
     }
 
@@ -675,22 +655,34 @@ impl Reading {
         rank(self) < rank(other)
     }
 
-    /// The reading with a backslash at the constructs that `chosen` takes, or `None` where none of them takes one.
-    fn escaped(&self, expected: &Expected, only_active: bool, mark: LinkMark) -> Option<Self> {
+    /// Where its constructs take a backslash.
+    fn places(&self, expected: &Expected, only_active: bool, mark: LinkMark) -> BTreeSet<usize> {
         let mut finder = Finder::new(&self.source, mark, &expected.copied_tails);
         let chosen = self.live.iter().filter(|c| c.active || !only_active);
-        let places = chosen
+        chosen
             .flat_map(|c| finder.places(c, expected.count(&c.key)))
-            .collect();
+            .collect()
+    }
+
+    /// The reading with a backslash at the constructs that `chosen` takes, or `None` where none of them takes one.
+    fn escaped(&self, expected: &Expected, only_active: bool, mark: LinkMark) -> Option<Self> {
+        let places = self.places(expected, only_active, mark);
         Self::of(places::with_backslashes(&self.source, places)?, expected)
     }
 
-    /// The reading with a backslash at each opener in the paragraphs of its active constructs: brackets that nest deeper
-    /// than a parse reads only show once those above them are escaped.
+    /// The reading with a backslash at each opener that a text holds in the paragraphs of its constructs: brackets that
+    /// nest deeper than a parse reads only show once those above them are escaped. What the tree holds stays.
     fn blanket(&self, expected: &Expected) -> Option<Self> {
-        let active = self.live.iter().filter(|c| c.active);
-        let starts = active.filter_map(|c| Some(c.range?.0)).collect();
-        let places = places::openers(&self.source, starts);
+        let starts = self.live.iter().filter_map(|c| Some(c.range?.0)).collect();
+        let live = self.live.iter().map(|c| c.place).collect();
+        let mut places = marks::text_openers(&self.source, &self.spots, &live, starts);
+        let own = self.places(expected, false, LinkMark::Open);
+        // The `[` behind an escaped `^` could still open a footnote reference.
+        let behind_caret = |at: usize| {
+            let rest = self.source.as_bytes().get(at..).unwrap_or_default();
+            at + usize::from(rest.starts_with(b"^["))
+        };
+        places.extend(own.into_iter().map(behind_caret));
         Self::of(places::with_backslashes(&self.source, places)?, expected)
     }
 
@@ -713,6 +705,34 @@ impl Reading {
                     best = Some(next);
                 }
             }
+        }
+        best
+    }
+
+    fn repaired(self, expected: &Expected) -> Self {
+        let best = self.repeated(|reading| reading.next(expected));
+        best.repeated(|reading| reading.blanket(expected))
+    }
+
+    /// The safest of the readings that `next` gives one after the other. An escaped construct can uncover another one, so
+    /// a round that gains nothing is followed by one more.
+    fn repeated(self, next: impl Fn(&Self) -> Option<Self>) -> Self {
+        let mut reading = self.clone();
+        let mut best = self;
+        let mut idle = 0;
+        for _ in 0..ROUNDS {
+            if idle == 2 || best.live.is_empty() {
+                break;
+            }
+            let Some(next) = next(&reading) else {
+                break;
+            };
+            idle += 1;
+            if next.is_safer_than(&best) {
+                best = next.clone();
+                idle = 0;
+            }
+            reading = next;
         }
         best
     }
@@ -745,31 +765,8 @@ pub(crate) fn without_live_text(doc: V<'_>, source: String, entries: &[Entry]) -
         return source;
     }
     let expected = Expected::of(doc, entries);
-    let Some(mut reading) = Reading::of(source.clone(), &expected) else {
+    let Some(first) = Reading::of(source.clone(), &expected) else {
         return source;
     };
-    let mut best = reading.clone();
-    // An escaped construct can uncover another one, so a round that gains nothing is followed by one more.
-    let mut idle = 0;
-    for _ in 0..ROUNDS {
-        if idle == 2 || best.live.is_empty() {
-            break;
-        }
-        let Some(next) = reading.next(&expected) else {
-            break;
-        };
-        idle += 1;
-        if next.is_safer_than(&best) {
-            best = next.clone();
-            idle = 0;
-        }
-        reading = next;
-    }
-    if best.active > 0
-        && let Some(blanket) = best.blanket(&expected)
-        && blanket.is_safer_than(&best)
-    {
-        best = blanket;
-    }
-    best.source
+    first.repaired(&expected).source
 }

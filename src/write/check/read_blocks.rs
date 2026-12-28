@@ -4,6 +4,7 @@
 use super::super::attrs::plain_block;
 use super::super::inline::{is_blank_content, without_end_breaks, writes_no_content};
 use super::super::node::{N, caption, children, id, list};
+use super::super::raw_text;
 use super::super::read_form::{
     ReadBlock, blank_line_parts, blank_lines, comments_in_front, form, is_split_table,
     leading_comments,
@@ -200,7 +201,7 @@ fn lose_unread_block<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>) -> bool
 
 fn compare_read<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, blocks: &[ReadBlock<'t>], as_: Arr<'_>) {
     let mut read = as_.iter();
-    let mut skipped = 0;
+    let (mut skipped, mut split) = (0, 0);
     for block in blocks {
         if let ReadBlock::Whole(e) = block
             && blocks.len() > as_.len() + skipped
@@ -244,8 +245,13 @@ fn compare_read<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, blocks: &[ReadBlock<'
             c.misaligned = true;
             return;
         }
+        if let ReadBlock::Whole(e) = block {
+            let further = raw_text::further_paragraphs(*e);
+            read.by_ref().take(further).for_each(drop);
+            split += further;
+        }
     }
-    c.misaligned |= blocks.len() != as_.len() + skipped;
+    c.misaligned |= blocks.len() + split != as_.len() + skipped;
 }
 
 /// The counts of what a check asks for, taken before a comparison.

@@ -1,0 +1,56 @@
+//! A source that is text throughout: no construct in it belongs to the tree, so none has to be told from an equal one.
+
+use super::{Expected, Mark, Reading, Unwatched, read};
+use crate::chars::fold_label;
+use std::collections::{BTreeSet, HashSet};
+use std::fmt::Write;
+
+/// The target of the definitions that the source is read with. A text that spells it too can stay a link.
+const TARGET: &str = "x:defined-beside-raw-text";
+
+/// `source` with a backslash at each construct that it gives. `link_keys` are the keys of the link definitions beside
+/// it.
+pub(in crate::write) fn all_text(source: String, link_keys: &HashSet<String>) -> String {
+    // The fence lines around it are escaped.
+    let is_mark = |c: char| c.is_ascii_punctuation() && !matches!(c, '`' | '\\' | '.' | ',' | ';');
+    if !source
+        .split('\n')
+        .skip(1)
+        .any(|line| line.contains(is_mark))
+    {
+        return source;
+    }
+    let definitions = definitions(&source, link_keys);
+    let mut expected = Expected::default();
+    if let Some(found) = read(&definitions, &mut Unwatched) {
+        expected.add(found);
+    }
+    expected
+        .marks
+        .extend([Mark::DivFence, Mark::Footnote, Mark::CodeFenceInText]);
+    let Some(first) = Reading::of(format!("{source}{definitions}"), &expected) else {
+        return source;
+    };
+    let repaired = first.repaired(&expected).source;
+    match repaired.strip_suffix(definitions.as_str()) {
+        Some(text) => text.to_string(),
+        None => source,
+    }
+}
+
+/// A definition for each label in `source` that is one of `link_keys`: `[r]` alone is a link only beside its definition.
+fn definitions(source: &str, link_keys: &HashSet<String>) -> String {
+    let mut definitions = String::new();
+    if link_keys.is_empty() {
+        return definitions;
+    }
+    let labels = source.split('[').skip(1).filter_map(|rest| {
+        let (label, _) = rest.split_once(']')?;
+        Some(fold_label(label))
+    });
+    let labels: BTreeSet<String> = labels.filter(|label| link_keys.contains(label)).collect();
+    for label in labels {
+        let _ = write!(definitions, "\n\n[{label}]: {TARGET}");
+    }
+    definitions
+}

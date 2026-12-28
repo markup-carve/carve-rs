@@ -2,7 +2,7 @@
 
 use super::node::{N, for_each_slot, id};
 use super::state::Writer;
-use crate::hash::AddrMap;
+use crate::hash::{AddrMap, AddrSet};
 
 /// Where the losses of one node were reported: `None` at the node itself, or at a field it has.
 pub type Places = Vec<Option<Box<str>>>;
@@ -10,6 +10,15 @@ pub type Places = Vec<Option<Box<str>>>;
 /// The lost nodes by id. A place is reported once; two places of one node are two losses.
 #[derive(Clone, Debug, Default)]
 pub struct LostNodes(pub AddrMap<usize, Places>);
+
+/// The nodes reported as lost, but for a definition list that does not read back: its content is still written.
+pub fn lost_nodes(w: &Writer<'_>) -> AddrSet<usize> {
+    let losses = w.sp.losses.iter();
+    let lost = losses.filter(|loss| loss.code == "structure-unspellable");
+    lost.filter_map(|loss| loss.node)
+        .filter(|node| !w.read_forms.unread.contains(node))
+        .collect()
+}
 
 /// The losses and lost keys of `owner` and of the nodes at and below `nodes`: a trial write reads no others, and a
 /// copy of the document's would cost the losses so far for each trial.
