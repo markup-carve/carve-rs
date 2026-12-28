@@ -142,6 +142,14 @@ fn a_mark_beside_other_less_than_signs_has_no_report() -> Result<(), Error> {
     let (line, spans) = written(4, &row)?;
     assert_eq!(line, r"| #< | z | < | \< |");
     assert!(spans.is_empty(), "{spans:?}");
+    // A paragraph in place of the cell paragraph is reported, but its text reads back.
+    let mut less = text("<");
+    less["children"][0]["type"] = "paragraph".into();
+    let row = [tag("<"), wide(text("z"), 2), mark(), less.clone()];
+    assert_eq!(written(4, &row)?, (line, Vec::new()));
+    let row = [less, mark(), tag("<"), text("y")];
+    let line = r"| \< | < | #< | y |".to_string();
+    assert_eq!(written(4, &row)?, (line, Vec::new()));
     Ok(())
 }
 
@@ -150,7 +158,7 @@ fn a_mark_beside_other_less_than_signs_has_no_report() -> Result<(), Error> {
 fn a_lost_count_of_a_flattened_cell_is_reported() -> Result<(), Error> {
     let mut first = wide(link(), 4);
     let blocks = [link_node(), json!({"type": "text", "value": "b"})]
-        .map(|node| json!({"type": "cell_paragraph", "children": [node]}));
+        .map(|node| json!({"type": "paragraph", "children": [node]}));
     first["children"] = json!(blocks);
     let row = [first, link(), text("w"), link(), text("w")];
     assert_eq!(written(8, &row)?.1, ["0/colspan"]);

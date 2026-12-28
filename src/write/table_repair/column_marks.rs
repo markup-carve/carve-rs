@@ -125,6 +125,15 @@ fn standing_marks(slots: &[Slot], read: &[Slot]) -> Vec<bool> {
     slots.iter().enumerate().map(&mut stands).collect()
 }
 
+/// The inlines of the only paragraph of `cell`, which a source has as a cell paragraph; its blocks otherwise.
+fn content_of(cell: V<'_>) -> V<'_> {
+    let block = list_of(cell, "children").single();
+    let is_line =
+        |block: &V<'_>| matches!(kind(*block), NodeKind::CellParagraph | NodeKind::Paragraph);
+    let line = block.filter(is_line);
+    line.unwrap_or(cell).at("children")
+}
+
 /// Whether the cell `read` of a source is the written slot `form` of the cell `own`, or of an added mark.
 fn is_held(form: Slot, own: Option<V<'_>>, read: V<'_>) -> bool {
     if form.is_mark() {
@@ -132,7 +141,7 @@ fn is_held(form: Slot, own: Option<V<'_>>, read: V<'_>) -> bool {
     }
     let is_same = |own: V<'_>| {
         trees_equal(own.at("span"), read.at("span"))
-            && trees_equal(own.at("children"), read.at("children"))
+            && trees_equal(content_of(own), content_of(read))
     };
     own.is_some_and(is_same)
 }
