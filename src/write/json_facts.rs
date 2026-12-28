@@ -2,9 +2,9 @@
 //! of written source.
 
 use super::Value;
+use super::blank_scan::is_blank_body;
 use super::{
-    empty_bodies, flatten, is_plain_imp_text, is_plain_text, loss_entry, markers, node, pairs,
-    unhosted_fields,
+    flatten, is_plain_imp_text, is_plain_text, loss_entry, markers, node, pairs, unhosted_fields,
 };
 use crate::api::Entry;
 use crate::ast::NodeKind;
@@ -41,6 +41,8 @@ pub(crate) struct JsonFacts {
     pub(crate) unhosted_fields: bool,
     /// An item, a description or a term holds nothing that is written.
     pub(super) empty_bodies: bool,
+    /// Such a body holds a CR alone at the end of a line.
+    cr_bodies: bool,
     /// An extension has a source, whose fallback may leave such a body.
     extension_sources: bool,
     /// The tree holds a line block.
@@ -163,6 +165,7 @@ impl JsonFacts {
             marker_nodes: false,
             unhosted_fields: false,
             empty_bodies: false,
+            cr_bodies: false,
             extension_sources: false,
             line_blocks: false,
             comments: false,
@@ -210,14 +213,20 @@ impl JsonFacts {
         breaks.is_some_and(|&n| cells.saturating_mul(n as usize) > flatten::EMPTY_CELLS)
     }
 
-    /// Whether [`super::empty_bodies`] may change the tree.
-    pub(crate) const fn may_fill(&self) -> bool {
-        self.empty_bodies || self.extension_sources
+    /// Whether [`super::empty_bodies`] may change the tree. `crs`: whether a line of one CR is blank.
+    pub(crate) const fn may_fill(&self, crs: bool) -> bool {
+        self.has_empty_bodies(crs) || self.extension_sources
+    }
+
+    /// Whether a body is left with no content or has a blank start.
+    pub(crate) const fn has_empty_bodies(&self, crs: bool) -> bool {
+        self.empty_bodies || (crs && self.cr_bodies)
     }
 
     /// The facts of a tree whose empty bodies are filled.
     pub(crate) const fn filled(mut self) -> Self {
         self.empty_bodies = false;
+        self.cr_bodies = false;
         self.extension_sources = false;
         self
     }
@@ -226,6 +235,13 @@ impl JsonFacts {
         counted_at(NodeKind::Code)
             .and_then(|at| self.nodes.get(at))
             .is_some_and(|&n| n != 0)
+    }
+
+    fn read_body(&mut self, node: V<'_>) {
+        if !self.empty_bodies && is_blank_body(node, true) {
+            self.empty_bodies = is_blank_body(node, false);
+            self.cr_bodies |= !self.empty_bodies;
+        }
     }
 
     fn read_text(&mut self, text: &str) {
@@ -260,7 +276,7 @@ impl JsonFacts {
             | NodeKind::DefinitionDescription
             | NodeKind::DefinitionTerm
             | NodeKind::Heading => {
-                self.empty_bodies = self.empty_bodies || empty_bodies::is_blank_body(node);
+                self.read_body(node);
             }
             NodeKind::BlockExtension | NodeKind::InlineExtension => {
                 self.extension_sources |= field("source").is_some();

@@ -8,6 +8,8 @@
 
 mod attrs;
 mod backtick_kind;
+mod blank_lines;
+mod blank_scan;
 mod blocks;
 mod boundaries;
 mod captions;
@@ -168,6 +170,11 @@ pub enum Origin {
 const TEXT_AT: char = '\u{0}';
 
 impl Settings {
+    /// Whether a body of one CR is written as an empty one. `fmt` writes a source back as the clause cases state.
+    pub(crate) fn fills_crs(&self) -> bool {
+        self.origin == Origin::Supplied
+    }
+
     /// The facts of a sidecar JSON value (C2-L-009).
     #[must_use]
     pub fn with_layout(mut self, layout: Option<&Value>) -> Self {

@@ -39,8 +39,9 @@ pub(crate) fn write_value_with(
 ) -> (String, Vec<Entry>) {
     let pool = Pool::new();
     let editable = || doc.clone();
-    if facts.may_fill() {
-        return with_filled_bodies(V::Json(doc), facts.may_pass_row_limit(), |bodies| {
+    let crs = settings.fills_crs();
+    if facts.may_fill(crs) {
+        return with_filled_bodies(V::Json(doc), crs, facts.may_pass_row_limit(), |bodies| {
             let Some(bodies) = bodies else {
                 return write_value_with(doc, settings, facts.filled());
             };
@@ -143,7 +144,7 @@ pub(crate) fn write_imported(
     if facts.attribute_lines
         || facts.adjacent_plain_text
         || facts.unhosted_fields
-        || facts.empty_bodies
+        || facts.has_empty_bodies(settings.fills_crs())
         || facts.line_comments()
         || (facts.spaced_text && trim::has_trim_target(doc))
     {
@@ -175,7 +176,7 @@ pub(crate) struct Spelled {
 pub(crate) fn spell_value(doc: &Value, settings: &Settings) -> Spelled {
     let facts = JsonFacts::of(doc);
     if facts.unhosted_fields
-        || facts.empty_bodies
+        || facts.has_empty_bodies(settings.fills_crs())
         || facts.line_comments()
         || facts.attribute_lines
         || facts.adjacent_plain_text
