@@ -326,6 +326,26 @@ fn a_node_that_a_text_spells_too_is_reported_where_it_is_lost() {
     let source = "a\n\nb :wiki[ab] x:wiki[ab]\n";
     let inlines = [text(" :wiki[ab] x"), core(&[text("ab")])];
     check_behind(&inlines, source, &["/0/2"]);
+    let mention = json!({"type": "mention", "kind": "user", "target": "bob"});
+    let source = "a\n\nb see @bob or see@bob\n";
+    check_behind(&[text(" see @bob or see"), mention], source, &["/0/2"]);
+}
+
+/// The first reading of the text or the lost node has other letters than the tree.
+#[test]
+fn a_node_behind_a_text_or_a_loss_that_reads_differently_is_no_loss() {
+    let mention = || json!({"type": "mention", "kind": "user", "target": "bob"});
+    for (value, source) in [
+        (" [m]{.x} ", "a\n\nb \\[m]\\{.x} @bob\n"),
+        (" ![a](i) ", "a\n\nb !\\[a](i) @bob\n"),
+    ] {
+        check_behind(&[text(value), mention()], source, &[]);
+    }
+    let lost = json!({"type": "inline_extension", "name": "x.y", "version": "1", "children": [],
+        "fallback": [text("q")]});
+    let strong = block("strong", &json!([text("x")]));
+    let inlines = [text(" "), lost, text(" "), strong];
+    check_behind(&inlines, "a\n\nb q *x*\n", &["/0/2"]);
 }
 
 #[test]

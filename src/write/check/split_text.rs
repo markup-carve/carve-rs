@@ -10,8 +10,9 @@ use super::compare::is_leaf_block;
 use super::match_chars::Cursor;
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::grammar;
 use crate::write::node::kind;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 fn is_blank_line(line: &str) -> bool {
     crate::chars::is_blank_line(line.strip_suffix('\r').unwrap_or(line))
@@ -276,31 +277,75 @@ impl<'k> Walk<'k> {
     }
 }
 
-/// The last two of the letters in front of a node. A loss in front can change the others.
-fn near(before: Before) -> [char; 2] {
-    let [.., last, nearest] = before;
-    [last, nearest]
+/// What the texts of a block can spell.
+struct Spelled<'k> {
+    words: HashSet<&'k str>,
+    marks: HashSet<char>,
 }
 
-/// Whether each node of `tree` stands in `read` too, behind the same letters. A text that spells an equal node has it
-/// behind other ones. The `lost` nodes hold none.
-fn held_in(tree: &[Seen<'_>], read: &[Seen<'_>], lost: &[bool]) -> Vec<bool> {
+impl<'k> Spelled<'k> {
+    fn in_text(text: &'k str) -> Self {
+        Self {
+            words: words(text).collect(),
+            marks: text.chars().filter(char::is_ascii_punctuation).collect(),
+        }
+    }
+
+    /// Whether the texts hold a part that each spelling of a node like `node` has.
+    fn can_hold(&self, node: V<'_>) -> bool {
+        let (kind, fields) = key_of(node);
+        let mut fields = fields.into_iter().flatten().peekable();
+        if fields.peek().is_none() {
+            let mark = grammar::delimiter(kind).map(char::from);
+            return self.marks.contains(&mark.unwrap_or('['));
+        }
+        fields.all(|field| {
+            words(field)
+                .next()
+                .is_none_or(|word| self.words.contains(word))
+        })
+    }
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    words.filter(|word| !word.is_empty())
+}
+
+/// Adds the texts of `nodes` to `joined`.
+fn join_texts(nodes: Arr<'_>, joined: &mut String) {
+    for node in nodes {
+        if kind(node) == NodeKind::Text {
+            joined.push_str(text(node));
+        } else if is_inline_parent(node) {
+            join_texts(children(node), joined);
+        }
+    }
+}
+
+/// Whether each node of `tree` stands in `read` too. Of equal nodes, the ones behind the same letters go together. A node
+/// that a text can hold too needs the same letters: the one in `read` can be from that text. The `lost` nodes hold none.
+fn held_in(
+    tree: &[Seen<'_>],
+    read: &[Seen<'_>],
+    lost: &[bool],
+    spelled: &Spelled<'_>,
+) -> Vec<bool> {
     let mut placed: HashMap<(Key<'_>, Before), usize> = HashMap::new();
-    let mut left: HashMap<(Key<'_>, [char; 2]), usize> = HashMap::new();
+    let mut left: HashMap<Key<'_>, usize> = HashMap::new();
     for Seen { node, before, .. } in read {
         let key = key_of(*node);
         *placed.entry((key, *before)).or_default() += 1;
-        *left.entry((key, near(*before))).or_default() += 1;
+        *left.entry(key).or_default() += 1;
     }
     let mut held: Vec<bool> = Vec::with_capacity(tree.len());
     for (Seen { node, before, .. }, is_lost) in tree.iter().zip(lost) {
         let key = key_of(*node);
         let is_placed = !is_lost && take(placed.get_mut(&(key, *before)));
-        held.push(is_placed && take(left.get_mut(&(key, near(*before)))));
+        held.push(is_placed && take(left.get_mut(&key)));
     }
-    for ((Seen { node, before, .. }, is_lost), held) in tree.iter().zip(lost).zip(&mut held) {
-        let mut take_near = || take(left.get_mut(&(key_of(*node), near(*before))));
-        *held = *held || !is_lost && take_near();
+    for ((Seen { node, .. }, is_lost), held) in tree.iter().zip(lost).zip(&mut held) {
+        *held = *held || !is_lost && !spelled.can_hold(*node) && take(left.get_mut(&key_of(*node)));
     }
     held
 }
@@ -372,16 +417,22 @@ pub(super) fn lose_behind<'t>(
             read.seen.clear();
         }
     }
-    lose_unheld(w, c, &tree.seen, &read.seen);
+    let mut joined = String::new();
+    join_texts(nodes, &mut joined);
+    lose_unheld(w, c, (&tree.seen, &read.seen), &Spelled::in_text(&joined));
     paragraphs.further
 }
 
 /// Reports each of the nodes `tree` that `read` does not hold or that is split, but none below another loss.
-fn lose_unheld<'t>(w: &Writer<'t>, c: &mut Check<'t>, tree: &[Seen<'t>], read: &[Seen<'_>]) {
+fn lose_unheld<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    (tree, read): (&[Seen<'t>], &[Seen<'_>]),
+    spelled: &Spelled<'_>,
+) {
+    let held = held_in(tree, read, &lost_in(w, tree), spelled);
     let mut is_below_loss: Vec<bool> = Vec::with_capacity(tree.len());
-    for (Seen { node, above, .. }, is_held) in
-        tree.iter().zip(held_in(tree, read, &lost_in(w, tree)))
-    {
+    for (Seen { node, above, .. }, is_held) in tree.iter().zip(held) {
         let is_below = above.is_some_and(|above| is_below_loss.get(above) == Some(&true));
         let is_lost = !is_below && may_be_lost(w, *node) && (!is_held || is_split(*node));
         if is_lost {
