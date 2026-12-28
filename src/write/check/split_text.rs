@@ -9,10 +9,13 @@ use super::Check;
 use super::compare::is_leaf_block;
 use super::match_chars::Cursor;
 use crate::ast::NodeKind;
-use crate::chars::is_blank_line;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
 use std::collections::HashMap;
+
+fn is_blank_line(line: &str) -> bool {
+    crate::chars::is_blank_line(line.strip_suffix('\r').unwrap_or(line))
+}
 
 /// Whether the text `t` of the leaf block `owner` goes on with a blank line where the parse ended.
 pub(super) fn blank_line_left(t: N<'_>, es: &[N<'_>], at: &Cursor, owner: N<'_>) -> bool {
@@ -70,51 +73,209 @@ fn blank_lines_in(node: N<'_>) -> usize {
     children(node).iter().map(blank_lines_in).sum()
 }
 
+/// Counts the paragraphs that blank lines part, over the texts of a block and what stands between them.
+#[derive(Default)]
+struct Paragraphs {
+    further: usize,
+    /// Whether the line holds something so far, and whether a line before it did.
+    line_has_content: bool,
+    has_content: bool,
+    is_behind_blank_line: bool,
+}
+
+impl Paragraphs {
+    fn add_nodes(&mut self, nodes: Arr<'_>) {
+        for node in nodes {
+            match kind(node) {
+                NodeKind::Text => text(node).chars().for_each(|c| self.add(c)),
+                NodeKind::SoftBreak => self.add('\n'),
+                _ if writes_nothing(node) => {}
+                _ => {
+                    self.add('*');
+                    if is_inline_parent(node) && !has(node, "source") {
+                        self.add_nodes(children(node));
+                        self.add('*');
+                    }
+                }
+            }
+        }
+    }
+
+    fn add(&mut self, c: char) {
+        match c {
+            '\n' => {
+                self.is_behind_blank_line |= self.has_content && !self.line_has_content;
+                self.line_has_content = false;
+            }
+            ' ' | '\t' | '\r' => {}
+            _ => {
+                self.further += usize::from(self.is_behind_blank_line);
+                self.is_behind_blank_line = false;
+                self.line_has_content = true;
+                self.has_content = true;
+            }
+        }
+    }
+}
+
+/// The type of a node and the fields that tell it from another one of the type.
+type Key<'k> = (&'k str, [Option<&'k str>; 5]);
+
+fn key_of(node: V<'_>) -> Key<'_> {
+    let fields = ["name", "target", "href", "src", "value"];
+    (ty(node), fields.map(|field| s(node, field)))
+}
+
+/// The last letters and digits in front of a node. They are the same where a node in front reads back as text.
+type Before = [char; 8];
+
+fn add_letters(before: &mut Before, value: Option<&str>) {
+    let letters = value.unwrap_or_default().chars().rev();
+    let last: Vec<_> = letters
+        .filter(|c| c.is_alphanumeric())
+        .take(before.len())
+        .collect();
+    before.rotate_left(last.len());
+    for (place, letter) in before.iter_mut().rev().zip(last) {
+        *place = letter;
+    }
+}
+
+struct Seen<'k> {
+    node: V<'k>,
+    before: Before,
+    /// The index of the node around it.
+    above: Option<usize>,
+}
+
+/// The nodes of a content, in document order, and the letters up to its end.
+#[derive(Default)]
+struct Walk<'k> {
+    before: Before,
+    seen: Vec<Seen<'k>>,
+}
+
+impl<'k> Walk<'k> {
+    fn add(&mut self, node: V<'k>, above: Option<usize>) {
+        if kind(node) == NodeKind::Text {
+            return add_letters(&mut self.before, Some(text(node)));
+        }
+        let index = self.seen.len();
+        self.seen.push(Seen {
+            node,
+            before: self.before,
+            above,
+        });
+        add_letters(&mut self.before, s(node, "name"));
+        let copied = node.get("source").and_then(|source| s(source, "body"));
+        let copied = copied.or_else(|| s(node, "raw"));
+        if copied.is_some() || !is_inline_parent(node) {
+            add_letters(&mut self.before, copied.or_else(|| s(node, "target")));
+            add_letters(&mut self.before, s(node, "value"));
+        } else {
+            for child in children(node) {
+                self.add(child, Some(index));
+            }
+        }
+        for field in ["href", "src"] {
+            add_letters(&mut self.before, s(node, field));
+        }
+    }
+}
+
+/// Whether each node of `tree` stands in `read` too. Of equal nodes, the ones behind the same letters go together.
+fn held_in(tree: &[Seen<'_>], read: &[Seen<'_>]) -> Vec<bool> {
+    let mut placed: HashMap<(Key<'_>, Before), usize> = HashMap::new();
+    let mut left: HashMap<Key<'_>, usize> = HashMap::new();
+    for seen in read {
+        let key = key_of(seen.node);
+        *placed.entry((key, seen.before)).or_default() += 1;
+        *left.entry(key).or_default() += 1;
+    }
+    let mut held: Vec<bool> = Vec::with_capacity(tree.len());
+    for seen in tree {
+        let key = key_of(seen.node);
+        let is_placed = take(placed.get_mut(&(key, seen.before)));
+        held.push(is_placed && take(left.get_mut(&key)));
+    }
+    for (seen, held) in tree.iter().zip(&mut held) {
+        *held = *held || take(left.get_mut(&key_of(seen.node)));
+    }
+    held
+}
+
+fn take(left: Option<&mut usize>) -> bool {
+    let left = left.filter(|left| **left > 0);
+    left.map(|left| *left -= 1).is_some()
+}
+
+/// The index of the first of `nodes` that is a text over a blank line and lost its value among `losses`.
+fn first_split(losses: &[(N<'_>, Option<String>)], nodes: Arr<'_>) -> Option<usize> {
+    let (split, _) = losses.iter().find(|(node, field)| {
+        field.as_deref() == Some("value") && kind(*node) == NodeKind::Text && is_split(*node)
+    })?;
+    nodes.iter().position(|node| id(node) == id(*split))
+}
+
 /// Reports each node of the block `e` that a text over a blank line splits, and each one behind the first such text that
-/// the paragraphs `behind` do not hold. The losses of `c` from `from` on are those of `e`. Returns how many paragraphs
-/// `e` reads back as behind the first one.
+/// the parse does not hold. That starts with the block for `e` in `as_`. The losses of `c` from `from` on are those of
+/// `e`. Returns how many paragraphs `e` reads back as behind the first one.
 pub(super) fn lose_behind<'t>(
     w: &Writer<'t>,
     c: &mut Check<'t>,
     e: N<'t>,
-    behind: Arr<'_>,
+    as_: Arr<'_>,
     from: usize,
 ) -> usize {
-    let losses = c.losses.get(from..).unwrap_or_default();
-    let split = losses.iter().find(|(node, field)| {
-        field.as_deref() == Some("value")
-            && kind(*node) == NodeKind::Text
-            && blank_lines_in(*node) > 0
-    });
-    let Some(&(split, _)) = split else {
-        return 0;
-    };
     let nodes = children(e);
-    let Some(at) = nodes.iter().position(|node| id(node) == id(split)) else {
+    let Some(at) = first_split(c.losses.get(from..).unwrap_or_default(), nodes) else {
         return 0;
     };
-    let count = nodes.iter().map(blank_lines_in).sum();
-    let paragraphs = behind.iter().take(count);
-    let read = paragraphs.filter(|block| is_inline_parent(*block));
-    let mut held: HashMap<Key<'_>, usize> = HashMap::new();
-    for node in read.flat_map(children) {
-        *held.entry(key_of(w, node)).or_default() += 1;
+    let mut paragraphs = Paragraphs::default();
+    paragraphs.add_nodes(nodes);
+    let in_front = nodes.iter().take(at);
+    let in_front = in_front.filter(|node| is_split(*node) && may_be_lost(w, *node));
+    c.losses.extend(in_front.map(|node| (node, None)));
+    let (mut tree, mut read) = (Walk::default(), Walk::default());
+    for (index, node) in nodes.iter().enumerate() {
+        tree.add(node, None);
+        if index == at {
+            tree.seen.clear();
+        }
     }
-    let mut is_held = |node| {
-        let left = held.get_mut(&key_of(w, node)).filter(|left| **left > 0);
-        left.map(|left| *left -= 1).is_some()
-    };
-    let nodes = nodes.iter().enumerate();
-    let lost = nodes.filter(|&(index, node)| {
-        reads_back_alone(node)
-            && !w.is_lost(node)
-            && (blank_lines_in(node) > 0 || (index > at && !is_held(node)))
-    });
-    c.losses.extend(lost.map(|(_, node)| {
-        let is_comment = kind(node) == NodeKind::Comment;
-        (node, is_comment.then(|| "value".to_string()))
-    }));
-    count
+    for (index, block) in as_.iter().take(paragraphs.further + 1).enumerate() {
+        if is_inline_parent(block) {
+            children(block).iter().for_each(|node| read.add(node, None));
+        }
+        if index == 0 {
+            read.seen.clear();
+        }
+    }
+    lose_unheld(w, c, &tree.seen, &read.seen);
+    paragraphs.further
+}
+
+/// Reports each of the nodes `tree` that `read` does not hold or that is split, but none below another loss.
+fn lose_unheld<'t>(w: &Writer<'t>, c: &mut Check<'t>, tree: &[Seen<'t>], read: &[Seen<'_>]) {
+    let mut is_below_loss: Vec<bool> = Vec::with_capacity(tree.len());
+    for (Seen { node, above, .. }, is_held) in tree.iter().zip(held_in(tree, read)) {
+        let is_below = above.is_some_and(|above| is_below_loss.get(above) == Some(&true));
+        let is_lost = !is_below && may_be_lost(w, *node) && (!is_held || is_split(*node));
+        if is_lost {
+            let is_comment = kind(*node) == NodeKind::Comment;
+            let field = is_comment.then(|| "value".to_string());
+            c.losses.push((*node, field));
+        }
+        is_below_loss.push(is_below || is_lost || w.is_lost(*node));
+    }
+}
+
+fn is_split(node: N<'_>) -> bool {
+    blank_lines_in(node) > 0
+}
+
+fn may_be_lost(w: &Writer<'_>, node: N<'_>) -> bool {
+    reads_back_alone(node) && !w.is_lost(node)
 }
 
 /// Whether `node` has marks of its own and reads back as itself or not at all. The writer joins verbatim spans and copies
@@ -138,22 +299,12 @@ fn reads_back_alone(node: N<'_>) -> bool {
         NodeKind::Link | NodeKind::Image => has(node, "key"),
         _ => false,
     };
-    let is_split = blank_lines_in(node) > 0;
     let is_comment = kind(node) == NodeKind::Comment && !is_line_comment(node);
-    !is_named_elsewhere && (is_comment || is_marked(node)) && (is_split || !writes_nothing(node))
+    !is_named_elsewhere
+        && (is_comment || is_marked(node))
+        && (is_split(node) || !writes_nothing(node))
 }
 
 fn writes_nothing(node: N<'_>) -> bool {
     is_inline_parent(node) && children(node).is_empty()
-}
-
-/// The type of a node, the fields that tell it from another one of the type, and whether it is an extension that starts
-/// with another one. The outer one can be gone, and then the inner one stands alone.
-type Key<'k> = (&'k str, [Option<&'k str>; 5], bool);
-
-fn key_of<'k>(w: &Writer<'_>, node: V<'k>) -> Key<'k> {
-    let fields = ["name", "target", "href", "src", "value"].map(|field| s(node, field));
-    let is_extension = |node: V<'_>| kind(node) == NodeKind::InlineExtension && !w.is_lost(node);
-    let is_nested = is_extension(node) && children(node).first().is_some_and(is_extension);
-    (ty(node), fields, is_nested)
 }

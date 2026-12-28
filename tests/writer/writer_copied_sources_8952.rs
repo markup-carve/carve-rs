@@ -209,3 +209,56 @@ fn a_node_behind_a_text_over_a_blank_line_is_reported_where_it_is_lost() {
         check(&[paragraph(&inlines)], source, &losses).expect("the tree is written");
     }
 }
+
+#[test]
+fn a_core_extension_of_other_text_is_no_copy() {
+    let blocks = [
+        paragraph(&[core(&[text("other")])]),
+        paragraph(&[sourced("hello")]),
+        paragraph(&[text("a\n\nb :wiki[hello]")]),
+    ];
+    let source = ":wiki[other]\n\n:wiki[hello]\n\na\n\nb \\:wiki[hello]\n";
+    check(&blocks, source, &[(FIELD, "/2/0/value")]).expect("the tree is written");
+}
+
+#[test]
+fn the_blocks_behind_a_split_text_keep_their_values() {
+    let blocks = |first: &[Value]| {
+        let texts = ["b", "c"].map(|value| paragraph(&[text(value)]));
+        [&[paragraph(first)], &texts[..]].concat()
+    };
+    let quote = block("block_quote", &json!(blocks(&[text("a\n\n")])));
+    let losses = [(FIELD, "/0/0/0/value")];
+    check(&[quote], "> a\n>\n> b\n>\n> c\n", &losses).expect("the tree is written");
+    let source = "a\n\n[OK](ka)\n\nb\n\nc\n";
+    let inlines = blocks(&[text("a\n\n"), link("ka")]);
+    check(&inlines, source, &[LOST]).expect("the tree is written");
+}
+
+/// Of two equal nodes, the one that reads as text is reported, also in a mark that reads back.
+#[test]
+fn the_glued_one_of_equal_nodes_behind_a_split_text_is_reported() {
+    let mention = || json!({"type": "mention", "kind": "user", "target": "bob"});
+    let strong = |value| block("strong", &json!([text(value), mention()]));
+    for (inlines, source, loss) in [
+        (
+            vec![split(), mention(), text(" "), mention()],
+            "a\n\nb@bob @bob\n",
+            Some("/0/1"),
+        ),
+        (
+            vec![split(), text(" "), strong("x "), text(" "), strong("x")],
+            "a\n\nb *x @bob* *x@bob*\n",
+            Some("/0/4/1"),
+        ),
+        (
+            vec![text("a\n\nb\r\n\r\nc "), mention()],
+            "a\n\nb\r\n\r\nc @bob\n",
+            None,
+        ),
+    ] {
+        let losses = std::iter::once(LOST).chain(loss.map(|path| (NODE, path)));
+        let losses: Vec<_> = losses.collect();
+        check(&[paragraph(&inlines)], source, &losses).expect("the tree is written");
+    }
+}

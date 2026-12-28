@@ -738,7 +738,7 @@ fn compare_aligned<'t>(
             }
             return resume_leaf_line(w, c, e, as_, at);
         }
-        let split = lose_behind(w, c, e, as_.from(at + 1), losses);
+        let split = lose_behind(w, c, e, as_.from(at), losses);
         resume_ended_leaf(w, c, e, as_, at);
         further += split;
         at += 1 + split + raw_text::further_paragraphs(e);

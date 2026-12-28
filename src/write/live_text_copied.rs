@@ -1,7 +1,7 @@
 //! The sources of inline extensions and citations, which the writer copies. Where they stand in the written source, no
 //! backslash goes into them: it would change what the tree holds.
 
-use super::{Construct, Constructs, Origin, Range, ty};
+use super::{Constructs, Origin, Range, ty};
 use crate::view::V;
 use crate::write::node::s;
 use std::borrow::Cow;
@@ -25,16 +25,22 @@ pub(super) struct CopiedSource {
 pub(super) struct Core {
     name: String,
     /// The index of the next one above it.
-    above: Option<usize>,
+    pub(super) above: Option<usize>,
+    /// Where it starts in the source.
+    start: Option<usize>,
+    /// Its letters among those of the tree.
+    pub(super) letters: std::ops::Range<usize>,
 }
 
 impl Core {
-    pub(super) fn of(node: V<'_>, above: Option<usize>) -> Option<Self> {
+    pub(super) fn of(node: V<'_>, above: Option<usize>, count: usize) -> Option<Self> {
         let is_core = ty(node) == "inline_extension" && node.get("source").is_none();
         let name = s(node, "name").filter(|_| is_core)?;
         Some(Self {
             name: name.to_string(),
             above,
+            start: node.offsets().map(|(start, _)| start),
+            letters: count..count,
         })
     }
 }
@@ -42,8 +48,6 @@ impl Core {
 /// A bracket group of a source, with the `:name` in front of it.
 struct Group {
     start: usize,
-    /// Its opening bracket.
-    open: usize,
     end: usize,
 }
 
@@ -59,7 +63,6 @@ fn groups(source: &str) -> Vec<Group> {
             b'[' => open.push(at),
             b']' => groups.extend(open.pop().map(|open| Group {
                 start: name_start(bytes, open),
-                open,
                 end: at + 1,
             })),
             _ => {}
@@ -117,7 +120,7 @@ pub(super) struct Copied {
     /// How often the copied sources hold each group.
     counts: HashMap<String, usize>,
     sizes: HashSet<usize>,
-    /// How often the tree holds a core extension, by its name and the sum of what it holds.
+    /// How often the tree holds a core extension, by its name and what it holds.
     core: HashMap<(String, u64), usize>,
 }
 
@@ -125,7 +128,6 @@ pub(super) struct Copied {
 struct Found {
     key: String,
     start: usize,
-    open: usize,
     end: usize,
 }
 
@@ -145,7 +147,10 @@ impl Copied {
                 *copied.counts.entry(found.key).or_default() += 1;
             }
         }
-        copied.core = core_extensions(tree);
+        for (core, content) in tree.core.iter().zip(core_contents(tree)) {
+            let key = (core.name.clone(), content);
+            *copied.core.entry(key).or_default() += 1;
+        }
         copied
     }
 
@@ -170,12 +175,11 @@ impl Copied {
         let sized = groups(source)
             .into_iter()
             .filter(|group| self.sizes.contains(&size_of(&solid, group)));
-        let known = sized.filter_map(|Group { start, open, end }| {
+        let known = sized.filter_map(|Group { start, end }| {
             let key = plain(source.get(start..end)?);
             self.counts.contains_key(key.as_ref()).then(|| Found {
                 key: key.into_owned(),
                 start,
-                open,
                 end,
             })
         });
@@ -204,38 +208,36 @@ impl Copied {
 
     /// Marks the constructs of `source` that stand in a copied source, and gives where those stand. Where `source` holds a
     /// group more often than the tree gives it, a text can have given one, and none of them counts.
-    pub(super) fn mark(&self, constructs: &mut [Construct], source: &str) -> Vec<Range> {
+    pub(super) fn mark(&self, read: &mut Constructs, source: &str) -> Vec<Range> {
         if self.counts.is_empty() {
             return Vec::new();
         }
+        let starts = read.core.iter().map(|core| core.start);
+        let cores: HashMap<_, _> = starts.zip(core_contents(read)).collect();
+        let constructs = &mut read.found;
         let mut order: Vec<(Range, usize)> = (constructs.iter().enumerate())
             .filter_map(|(at, construct)| Some((construct.range?, at)))
             .collect();
         order.sort_unstable();
-        let mut by_key: HashMap<String, Vec<(Found, u64)>> = HashMap::new();
-        for found in self.found_in(source) {
-            let content = inside(&order, found.open, found.end)
-                .filter_map(|at| constructs.get(at))
-                .fold(0, |sum: u64, construct| {
-                    sum.wrapping_add(hash_of(&construct.key))
-                });
+        let mut by_key: HashMap<String, Vec<Range>> = HashMap::new();
+        for Found { key, start, end } in self.found_in(source) {
             // A group in a code span or a comment reads as nothing.
-            if content != 0 || inside(&order, found.start, found.end).next().is_some() {
-                by_key
-                    .entry(found.key.clone())
-                    .or_default()
-                    .push((found, content));
+            if inside(&order, start, end).next().is_some() {
+                by_key.entry(key).or_default().push((start, end));
             }
         }
         let mut standing = Vec::new();
         for (key, found) in by_key {
             let name = key.strip_prefix(':').and_then(|key| key.split('[').next());
-            let core = found.first().zip(name).and_then(|((_, content), name)| {
-                self.core.get(&(name.to_string(), *content)).copied()
-            });
+            let content = found
+                .first()
+                .and_then(|(start, _)| cores.get(&Some(*start)));
+            let core = name.zip(content);
+            let core =
+                core.and_then(|(name, content)| self.core.get(&(name.to_string(), *content)));
             let given = self.counts.get(&key).copied().unwrap_or_default();
-            if found.len() <= given + core.unwrap_or_default() && given > 0 {
-                standing.extend(found.into_iter().map(|(found, _)| (found.start, found.end)));
+            if found.len() <= given + core.copied().unwrap_or_default() && given > 0 {
+                standing.extend(found);
             }
         }
         for &(start, end) in &standing {
@@ -263,23 +265,46 @@ fn inside(order: &[(Range, usize)], from: usize, to: usize) -> impl Iterator<Ite
         .map(|(_, at)| *at)
 }
 
-/// How often `tree` holds each core extension, by its name and the sum of what it holds.
-fn core_extensions(tree: &Constructs) -> HashMap<(String, u64), usize> {
+/// A hash of what each core extension of `tree` holds: its constructs and its letters.
+fn core_contents(tree: &Constructs) -> Vec<u64> {
     let mut contents = vec![0_u64; tree.core.len()];
     for construct in &tree.found {
-        let mut next = construct.core;
-        while let Some(at) = next
-            && let Some(content) = contents.get_mut(at)
-        {
-            *content = content.wrapping_add(hash_of(&construct.key));
-            next = tree.core.get(at).and_then(|core| core.above);
+        if let Some(sum) = construct.core.and_then(|at| contents.get_mut(at)) {
+            *sum = sum.wrapping_add(hash_of(&construct.key));
         }
     }
-    let mut counts = HashMap::new();
-    for (core, content) in tree.core.iter().zip(contents) {
-        *counts.entry((core.name.clone(), content)).or_default() += 1;
+    // Each one stands behind the one above it.
+    for (at, core) in tree.core.iter().enumerate().rev() {
+        let content = contents.get(at).copied().unwrap_or_default();
+        if let Some(sum) = core.above.and_then(|above| contents.get_mut(above)) {
+            *sum = sum.wrapping_add(content);
+        }
     }
-    counts
+    let letters = letter_hashes(tree).into_iter();
+    let contents = contents.into_iter().zip(letters);
+    contents.map(|(sum, letters)| sum ^ letters).collect()
+}
+
+/// A hash of the letters of each core extension of `tree`. One pass over all letters gives those of nested ones too.
+fn letter_hashes(tree: &Constructs) -> Vec<u64> {
+    const BASE: u64 = 0x9e37_79b9_7f4a_7c15;
+    if tree.core.is_empty() {
+        return Vec::new();
+    }
+    let (mut hash, mut power) = (0_u64, 1_u64);
+    let mut hashes = vec![(hash, power)];
+    hashes.extend(tree.order.letters().iter().map(|letter| {
+        hash = hash.wrapping_mul(BASE).wrapping_add(u64::from(*letter));
+        power = power.wrapping_mul(BASE);
+        (hash, power)
+    }));
+    let at = |count: usize| hashes.get(count).copied().unwrap_or_default();
+    let cores = tree.core.iter().map(|core| {
+        let count = core.letters.end.saturating_sub(core.letters.start);
+        let before = at(core.letters.start).0.wrapping_mul(at(count).1);
+        at(core.letters.end).0.wrapping_sub(before)
+    });
+    cores.collect()
 }
 
 /// `ranges` in order, without those that stand in another one.
