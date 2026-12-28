@@ -53,8 +53,9 @@ fn repaired(
         written: repaired.clone(),
         lost,
     };
-    // A span can join two cells, and only the reports of the repair name those.
-    for found in [&[][..], &repaired.1] {
+    // A span can join two cells, and only the reports of the repair name those. Of two equal writes the one stands that
+    // escapes all of them.
+    for found in [&repaired.1, &[][..]] {
         let mut hints = Hints {
             found,
             held: Vec::new(),
@@ -72,7 +73,7 @@ fn repaired(
     best.written
 }
 
-/// The write that loses the fewest texts, and no more nodes than the first one.
+/// The write that loses the fewest texts, and then the fewest nodes, of those that lose no more nodes than the one before.
 struct Best<'t> {
     doc: V<'t>,
     /// How many reports of nodes a write may have.
@@ -82,14 +83,16 @@ struct Best<'t> {
 }
 
 impl Best<'_> {
-    /// Takes `next` if it loses fewer texts, or gives it back if it loses more nodes.
+    /// Takes `next` if it loses less, or gives it back if it loses more nodes.
     fn take(&mut self, next: Written) -> Option<Written> {
-        if other_loss_paths(&next.1).count() > self.nodes {
+        let nodes = other_loss_paths(&next.1).count();
+        if nodes > self.nodes {
             return Some(next);
         }
         let lost = lost_texts(self.doc, &next);
-        if lost < self.lost {
+        if (lost, nodes) < (self.lost, self.nodes) {
             self.lost = lost;
+            self.nodes = nodes;
             self.written = next;
         }
         None
