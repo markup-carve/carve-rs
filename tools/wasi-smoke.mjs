@@ -198,26 +198,40 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
     }
   }
 }
-// Divs take more of the stack for each level than quotes, and a shift and a note behind a snippet walk the tree again.
+// Divs take more of the stack for each level than quotes, and a shift walks the tree again.
 {
   const [files, depth] = [17, 199];
-  const levels = Array.from({ length: depth }, (_, i) => ":".repeat(depth + 3 - i));
+  const levels = Array.from({ length: depth }, (_, i) => ":".repeat(depth + 2 - i));
   const source = (i) =>
     [
-      ...levels.map((fence) => `${fence} {.a}`),
+      ...levels.map((fence) => `${fence} a`),
       i + 1 < files ? `{{ div-${i + 1}.crv }}` : "= End",
       ...levels.toReversed(),
       "",
     ].join("\n");
   for (let i = 1; i < files; i++) await writeFile(join(root, `div-${i}.crv`), source(i));
   const includes = { root: "/carve-root", file: "main.crv" };
-  for (const [name, options] of [
-    ["render", {}],
-    ["render", { headingShift: 1 }],
-    ["renderView", { headingShift: 1 }],
-    ["parse", {}],
-    ["lint", {}],
-    ["format", {}],
+  const whole = (tree, level) => {
+    let divs = 0;
+    let heading;
+    for (const open = [tree]; open.length; ) {
+      const node = open.pop();
+      if (node.type === "div") divs++;
+      if (node.type === "heading") heading = node.level;
+      open.push(...(node.children ?? []));
+    }
+    return divs === files * depth && heading === level;
+  };
+  // The formatter widens a fence past those of the included files.
+  const fences = (text) => text.trimEnd().replace(/:+/g, ":");
+  const closed = (r) => r.html.split("<div").length > 800 && r.html.split("<div").length === r.html.split("</div>").length;
+  for (const [name, options, ok] of [
+    ["render", {}, closed],
+    ["render", { headingShift: 1 }, closed],
+    ["renderView", { headingShift: 1 }, (r) => whole(r.tree, 2)],
+    ["parse", {}, (r) => whole(r.tree, 1)],
+    ["lint", {}, (r) => Array.isArray(r.diagnostics)],
+    ["format", {}, (r) => fences(r.source) === fences(source(0))],
   ]) {
     let got;
     try {
@@ -226,9 +240,10 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
     } catch (e) {
       got = { trap: String(e) };
     }
-    if (!got.ok) {
+    if (!got.ok || !ok(got.ok)) {
       failed++;
-      console.error("FAIL chain of divs", name, JSON.stringify(options), got.trap ?? JSON.stringify(got.error));
+      const why = got.trap ?? JSON.stringify(got.error) ?? "wrong result";
+      console.error("FAIL chain of divs", name, JSON.stringify(options), why);
     }
   }
 }

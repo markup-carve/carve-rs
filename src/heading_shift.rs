@@ -161,7 +161,7 @@ pub(crate) fn shifted_fact(found: Found, shift: u8, has_transforms: bool) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use super::{apply, apply_owned};
+    use super::{Node, apply, apply_owned};
     use crate::{Arena, RenderOptions};
 
     /// Both walks shift every heading and name the first above level 6 in tree order.
@@ -184,5 +184,37 @@ mod tests {
             .and_then(|rest| rest.lines().next());
         assert_eq!(line, Some("====== B"));
         assert_eq!(apply(doc.children, 0), None);
+    }
+
+    /// The heading in the fallback of an extension comes before the one in a slot.
+    #[test]
+    fn both_walks_read_the_fallback_before_the_slots() {
+        let arena = Arena::new();
+        let heading = |start_offset| {
+            let pos = crate::ast::Pos {
+                start_offset,
+                ..Default::default()
+            };
+            arena.one(Node::Heading(arena.alloc(crate::ast::Heading {
+                level: 6,
+                pos: Some(pos),
+                ..Default::default()
+            })))
+        };
+        let slot = crate::ast::ExtensionSlot {
+            name: "title",
+            nodes: heading(1),
+        };
+        let extension = crate::ast::BlockExtension {
+            fallback: heading(2),
+            slots: Some(arena.slice(std::iter::once(slot))),
+            ..Default::default()
+        };
+        let nodes = arena.one(Node::BlockExtension(arena.alloc(extension)));
+        let mut owned: Vec<_> = nodes.iter().map(Node::owned).collect();
+        for first in [apply(nodes, 1), apply_owned(&mut owned, 1)] {
+            let start = first.and_then(|(pos, _)| pos).map(|pos| pos.start_offset);
+            assert_eq!(start, Some(2));
+        }
     }
 }
