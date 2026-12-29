@@ -7,6 +7,15 @@ use crate::view::V;
 use smallvec::SmallVec;
 use std::ops::Range;
 
+/// Where a node stands in the written letters.
+#[derive(Debug, Clone, Default)]
+pub(super) struct WrittenPlace {
+    /// The letters up to its start, and up to its end without its target and attributes.
+    pub(super) letters: Range<usize>,
+    /// How many signs of the tree stand between the last letter and its start.
+    pub(super) signs: usize,
+}
+
 type Parts<'t> = SmallVec<[&'t str; 2]>;
 
 /// The parts of the source that a node gives by itself: those in front of the nodes in it, and those behind them.
@@ -72,8 +81,9 @@ impl OwnLetters {
 #[derive(Debug, Default)]
 pub(super) struct WrittenLetters<'t> {
     letters: Vec<char>,
-    /// The letters up to the start of each node, and up to its end without its target and attributes.
-    places: Vec<Range<usize>>,
+    /// How many signs stand behind the last letter.
+    signs: usize,
+    places: Vec<WrittenPlace>,
     /// The indexes of the nodes around the place, with the parts behind the nodes in them.
     open: Vec<(usize, Parts<'t>)>,
 }
@@ -84,7 +94,10 @@ impl<'t> WrittenLetters<'t> {
     pub(super) fn enter(&mut self, index: usize, above: usize, node: Option<V<'t>>) -> usize {
         self.leave(Some(above));
         let place = self.letters.len();
-        self.places.push(place..place);
+        self.places.push(WrittenPlace {
+            letters: place..place,
+            signs: self.signs,
+        });
         let OwnParts { before, behind } = node.map(OwnParts::of).unwrap_or_default();
         self.add(&before);
         self.open.push((index, behind));
@@ -94,19 +107,25 @@ impl<'t> WrittenLetters<'t> {
     fn leave(&mut self, above: Option<usize>) {
         while let Some((index, behind)) = self.open.pop_if(|(index, _)| Some(*index) != above) {
             if let Some(place) = self.places.get_mut(index) {
-                place.end = self.letters.len();
+                place.letters.end = self.letters.len();
             }
             self.add(&behind);
         }
     }
 
     fn add(&mut self, parts: &[&str]) {
-        let parts = parts.iter();
-        self.letters.extend(parts.flat_map(|part| kept_chars(part)));
+        for c in parts.iter().flat_map(|part| part.chars()) {
+            if is_kept(c) {
+                self.letters.push(c);
+                self.signs = 0;
+            } else if is_sign(c) {
+                self.signs += 1;
+            }
+        }
     }
 
     /// The letters of the whole walk, which is over, and the places of its nodes.
-    pub(super) fn all(mut self) -> (Vec<char>, Vec<Range<usize>>) {
+    pub(super) fn all(mut self) -> (Vec<char>, Vec<WrittenPlace>) {
         self.leave(None);
         (self.letters, self.places)
     }
@@ -167,6 +186,7 @@ pub(super) fn is_kept(c: char) -> bool {
     c == '%' || c.is_alphanumeric()
 }
 
-fn kept_chars(value: &str) -> impl Iterator<Item = char> + '_ {
-    value.chars().filter(|c| is_kept(*c))
+/// Whether `c` is no letter and stands in the source as often as in the tree, but for the marks of the nodes.
+pub(super) fn is_sign(c: char) -> bool {
+    !is_kept(c) && !c.is_whitespace() && !matches!(c, '\\' | '>')
 }

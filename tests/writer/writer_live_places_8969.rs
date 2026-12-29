@@ -113,6 +113,23 @@ fn a_mark_of_a_sign_keeps_no_other_mark() {
     check_paragraph(&inlines, "a\n\nb \\*x* *!*\n", &[0]);
 }
 
+/// The signs between them tell which one is of the tree.
+#[test]
+fn equal_nodes_without_a_letter_keep_their_places() {
+    let mark = |value| block("strong", &json!([text(value)]));
+    let link = json!({"type": "link", "href": "#", "children": [text("?")]});
+    let inlines = [text("a\n\nb [?](#) ! "), link, text(" ! z")];
+    check_paragraph(&inlines, "a\n\nb \\[?](#) ! [?](#) ! z\n", &[0]);
+    for (spelled, escaped) in [("*!*", "\\*!*"), ("*?*", "\\*?*")] {
+        let inlines = [text(&format!("a\n\nb {spelled} ")), mark("!")];
+        check_paragraph(&inlines, &format!("a\n\nb {escaped} *!*\n"), &[0]);
+        let marks = [text("a\n\nb "), mark("!"), text(" "), mark("!")];
+        let behind = [text(&format!(" {spelled} ")), mark("?")];
+        let inlines = [marks.as_slice(), behind.as_slice()].concat();
+        check_paragraph(&inlines, &format!("a\n\nb *!* *!* {escaped} *?*\n"), &[0]);
+    }
+}
+
 #[test]
 fn a_line_comment_in_front_moves_no_backslash() {
     let line = comment("line", "abc");

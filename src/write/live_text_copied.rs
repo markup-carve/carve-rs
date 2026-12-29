@@ -5,7 +5,7 @@ use super::order::SharedLetters;
 use super::{Construct, Constructs, Origin, Part, Range};
 use crate::ast::NodeKind;
 use crate::write::inline::is_inline_node;
-use crate::write::written_letters::is_kept;
+use crate::write::written_letters::{WrittenPlace, is_kept, is_sign};
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -41,12 +41,16 @@ fn kind_of(construct: &Construct) -> Option<&str> {
 /// A place in the letters that the tree and the source share: how many stand in front of it, and whether one is there.
 type Shared = (usize, bool);
 
-/// Where each letter of a source stands.
+/// Where each letter of a source stands, or each sign.
 struct SourceLetters(Vec<usize>);
 
 impl SourceLetters {
     fn of(source: &str) -> Self {
-        let places = source.char_indices().filter(|(_, c)| is_kept(*c));
+        Self::of_those(source, is_kept)
+    }
+
+    fn of_those(source: &str, is_one: fn(char) -> bool) -> Self {
+        let places = source.char_indices().filter(|(_, c)| is_one(*c));
         Self(places.map(|(at, _)| at).collect())
     }
 
@@ -130,8 +134,8 @@ pub(super) struct Copied {
     sizes: HashSet<usize>,
     /// The places of each group in the written letters.
     places: HashMap<String, Vec<usize>>,
-    /// Those of the inline nodes that the source holds as themselves, from the start to the end, with their kinds.
-    nodes: Vec<(String, std::ops::Range<usize>)>,
+    /// Those of the inline nodes that the source holds as themselves, with their kinds.
+    nodes: Vec<(String, WrittenPlace)>,
     written: Vec<char>,
     /// The written letters beside those of the source. A backslash is no letter, so they are the same in each round.
     shared: OnceCell<SharedLetters>,
@@ -240,6 +244,7 @@ impl Copied {
             copied: self,
             source,
             letters: OnceCell::new(),
+            signs: OnceCell::new(),
         };
         self.mark_nodes(read, wanted, &places);
         if self.counts.is_empty() {
@@ -293,13 +298,15 @@ impl Copied {
         if surplus.is_empty() {
             return;
         }
-        let mut held: HashMap<(&str, Shared), Vec<Shared>> = HashMap::new();
+        let mut held: HashMap<(&str, Shared), Vec<Candidate>> = HashMap::new();
         for (kind, place) in self.nodes.iter().filter(|(kind, _)| surplus.contains(kind)) {
-            let start = places.of_tree(place.start);
-            let ends = held.entry((kind, start)).or_default();
-            ends.push(places.of_tree(place.end));
+            let start = places.of_tree(place.letters.start);
+            held.entry((kind, start)).or_default().push(Candidate {
+                end: places.of_tree(place.letters.end).0,
+                at: place.signs,
+            });
         }
-        let mut found: HashMap<(&str, Shared), Vec<Candidate>> = HashMap::new();
+        let mut found: HashMap<(&str, Shared), Vec<(usize, Candidate)>> = HashMap::new();
         let mut marked = HashSet::new();
         // A text can give one its attributes.
         let bare = read
@@ -312,22 +319,19 @@ impl Copied {
             let Some((start, end)) = construct.range else {
                 continue;
             };
-            let start = places.at(start);
+            let (at, start) = (start, places.at(start));
             // The tree has no letters for a comment that the writer adds, as to an empty body.
             if kind == COMMENT && !start.1 {
                 marked.insert(construct.place);
             } else if held.contains_key(&(kind, start)) {
-                let end = places.at(end);
-                let node = construct.place;
-                found
-                    .entry((kind, start))
-                    .or_default()
-                    .push(Candidate { node, end });
+                let end = places.at(end).0;
+                let node = (construct.place, Candidate { end, at });
+                found.entry((kind, start)).or_default().push(node);
             }
         }
         for (place, candidates) in found {
-            let ends = held.remove(&place).unwrap_or_default();
-            marked.extend(matched(candidates, ends));
+            let tree = held.remove(&place).unwrap_or_default();
+            marked.extend(places.matched(candidates, tree));
         }
         for construct in read.iter_mut().filter(|c| marked.contains(&c.place)) {
             construct.origin = Origin::Tree;
@@ -352,30 +356,13 @@ impl Copied {
     }
 }
 
-/// A node of the source at a place of one of the tree.
+/// A node that starts at the same shared letters as others of its kind.
 struct Candidate {
-    node: usize,
-    end: Shared,
-}
-
-/// The nodes among `candidates`, which start at one place, that stand for those of the tree with `ends`: as many as these,
-/// first the ones with an equal end.
-fn matched(candidates: Vec<Candidate>, mut ends: Vec<Shared>) -> Vec<usize> {
-    let mut nodes = Vec::new();
-    let mut others = Vec::new();
-    let is_clear = candidates.len() <= ends.len();
-    for Candidate { node, end } in candidates {
-        let equal = ends.iter().position(|(count, _)| *count == end.0);
-        if let Some(at) = equal {
-            ends.swap_remove(at);
-            nodes.push(node);
-        } else {
-            others.push(node);
-        }
-    }
-    let left = if is_clear { others.len() } else { ends.len() };
-    nodes.extend(others.into_iter().take(left));
-    nodes
+    /// How many shared letters stand up to its end.
+    end: usize,
+    /// What tells it from one with the same letters: for a node of the source where it starts, and for one of the tree how
+    /// many signs stand behind the last letter in front of it.
+    at: usize,
 }
 
 /// Finds the places of the tree in one source.
@@ -383,6 +370,7 @@ struct SourcePlaces<'c> {
     copied: &'c Copied,
     source: &'c str,
     letters: OnceCell<SourceLetters>,
+    signs: OnceCell<SourceLetters>,
 }
 
 impl SourcePlaces<'_> {
@@ -405,6 +393,68 @@ impl SourcePlaces<'_> {
     /// The shared place of the byte `at` of the source.
     fn at(&self, at: usize) -> Shared {
         self.shared().right_place(self.letters().count_before(at))
+    }
+
+    /// How many signs stand between the last letter in front of the byte `at` of the source and that byte.
+    fn signs_before(&self, at: usize) -> usize {
+        let of_signs = || SourceLetters::of_those(self.source, is_sign);
+        let signs = self.signs.get_or_init(of_signs);
+        let letters = self.letters();
+        let last = letters.count_before(at).checked_sub(1);
+        let from = last.and_then(|last| letters.0.get(last)).copied();
+        signs.count_before(at) - signs.count_before(from.unwrap_or_default())
+    }
+
+    /// The nodes `found` in the source at one place that stand for those of the `tree` there: as many as these, first the
+    /// ones with an equal end. Both are in document order.
+    fn matched(&self, found: Vec<(usize, Candidate)>, tree: Vec<Candidate>) -> Vec<usize> {
+        if found.len() <= tree.len() {
+            return found.into_iter().map(|(node, _)| node).collect();
+        }
+        let mut left = tree.len();
+        let mut by_end: HashMap<usize, (Vec<(usize, usize)>, Vec<usize>)> = HashMap::new();
+        for one in tree {
+            by_end.entry(one.end).or_default().1.push(one.at);
+        }
+        let mut nodes = Vec::new();
+        let mut others = Vec::new();
+        for (node, one) in found {
+            match by_end.get_mut(&one.end) {
+                Some((found, _)) => found.push((node, one.at)),
+                None => others.push(node),
+            }
+        }
+        for (found, signs) in by_end.into_values() {
+            let (own, other) = self.by_signs(found, &signs);
+            left -= own.len();
+            nodes.extend(own);
+            others.extend(other);
+        }
+        others.sort_unstable();
+        nodes.extend(others.into_iter().take(left));
+        nodes
+    }
+
+    /// Splits the nodes `found`, with their starts, into those that stand for one of the tree and the others. Each one of the
+    /// tree has its number of `signs` in front, and the source holds the marks of the nodes there besides.
+    fn by_signs(&self, found: Vec<(usize, usize)>, signs: &[usize]) -> (Vec<usize>, Vec<usize>) {
+        let (mut own, mut others) = (Vec::new(), Vec::new());
+        let mut signs = signs.iter().copied().peekable();
+        let mut left = found.len();
+        let mut marks = 0;
+        for (node, start) in found {
+            let needed = signs.len();
+            let before = self.signs_before(start);
+            match signs.next_if(|signs| left <= needed || signs + marks <= before) {
+                Some(signs) => {
+                    marks = before.saturating_sub(signs);
+                    own.push(node);
+                }
+                None => others.push(node),
+            }
+            left -= 1;
+        }
+        (own, others)
     }
 }
 
