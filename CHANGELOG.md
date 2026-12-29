@@ -19,6 +19,7 @@ which the published crate does not carry.
 - The writer uses the same rules as the parser for delimiters, brackets, punctuation and line starts (#6059, #6061, #6062, #6063). It preserves trailing backslashes in nested text, resolves links against the whole document and keeps adjacent markup separate (#6064, #6067).
 - Deeply nested snippet copies render in full. A refused snippet in an include caption produces one diagnostic at the original caption (#6065, #6066).
 - The lint `rules` option accepts lint codes only. A parse, render-loss or obsolete id is an option error worded as in carve-js and carve-php, and the report counts suppressed findings (#6069).
+- `carve fix` leaves a line alone that is code once the bullets around it are fixed. With `djot-plus-bullet` turned on, it changed a `+` line of a code block in a `+` list item into `-` (markup-carve/carve#8907).
 - Literal text that five default lint rules report keeps exactly one escape when written back (#6072). A bare highlight pair after a comparison sign gets its escape (#6123).
 - The WASM command no longer runs out of stack on long chains of deeply nested included files. It parses, checks and formats chains of up to 17 files in full; HTML still ends at 801 nested blocks, as in native builds (#6412).
 - Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
