@@ -2,7 +2,7 @@
 
 use super::super::check::forms_in_pending_note;
 use super::super::node::{N, descendants, for_each_slot, id, text};
-use super::super::note_pairs::pairs_behind_note;
+use super::super::note_pairs::{lone_caret_opener, pairs_behind_note};
 use super::super::state::NoteRepair;
 use super::super::{SavedGroup, authored, group_node_ids};
 use super::note_form::{asked_beside_labels, leaf_blocks};
@@ -126,6 +126,8 @@ impl<'t> StageB<'_, 't, '_> {
         if waits {
             return false;
         }
+        // The carets of the other pairs take their backslash only where they need it, too.
+        let all = pairs.clone();
         pairs.retain(|pair| is_bare_lone(self.w, pair));
         if pairs.is_empty() {
             return false;
@@ -139,7 +141,7 @@ impl<'t> StageB<'_, 't, '_> {
         // Beside several carets the later rounds know better which of them stay bare.
         let rounds = if pairs.len() == 1 { LONE_ROUNDS } else { 1 };
         if self.reads_back_beside(None, losses, rounds) {
-            self.w.notes.pairs = pairs;
+            self.w.notes.pairs = all;
             return true;
         }
         for (pair, _) in &pairs {
@@ -358,16 +360,12 @@ pub(in crate::write) fn respell_authored_carets<'t>(
     (doc, group, first): (N<'t>, Arr<'t>, bool),
     reads: GroupReads<'_>,
 ) -> bool {
-    if w.notes.case_eight.is_empty() {
-        return false;
-    }
-    let mut pairs = pairs_behind_note(group);
-    pairs.retain(|pair| is_bare_lone(w, pair));
-    let lone: HashSet<_> = pairs.iter().map(|(pair, _)| id(*pair)).collect();
-    let (leaves, nodes) = authored_leaves_with(w, group, &lone);
+    // The candidate that failed last says nothing about these carets, so they come from the tree.
+    let (leaves, nodes, lone) = authored_leaves_with_lone(w, group);
     if leaves.is_empty() {
         return false;
     }
+    let pinned = w.notes.case_eight.clone();
     let authored = w.authored_leaves.clone();
     let saved = SavedGroup::new(w, group);
     let losses = w.sp.losses.len();
@@ -378,48 +376,65 @@ pub(in crate::write) fn respell_authored_carets<'t>(
         w.sp.escapes.remove(node);
         w.forms.remove(node);
     }
-    let lifted: Vec<_> = lone.intersection(&nodes).copied().collect();
-    w.notes.escaped_lone.extend(lifted.iter().copied());
+    w.notes.escaped_lone.extend(lone.iter().copied());
     let mut stage = StageB::new(w, (doc, group, first), reads);
     if stage.reads_back_beside(Some(&nodes), losses, LONE_ROUNDS)
         && !same_but_escapes(&stage.w.lines, saved.lines())
     {
-        pairs.retain(|(pair, _)| nodes.contains(&id(*pair)));
+        let mut pairs = pairs_behind_note(group);
+        pairs.retain(|(pair, _)| lone.contains(&id(*pair)));
         // One caret alone has just failed bare.
         if pairs.len() > 1 {
             stage.write_bare_in_turn(&pairs);
         }
         return true;
     }
-    for pair in &lifted {
+    for pair in &lone {
         w.notes.escaped_lone.remove(pair);
-        w.notes.case_eight.insert(*pair);
     }
+    w.notes.case_eight = pinned;
     w.authored_leaves = authored;
     saved.restore(w, losses, group);
     false
 }
 
-/// The authored leaf blocks of `group` that hold a node of `lone`, and all nodes below them.
-fn authored_leaves_with(
+/// The authored leaf blocks of `group` that hold a lone caret right behind a text `^[`, all nodes below them, and the
+/// links and spans of those carets. A caret that is the key of its link takes no backslash.
+fn authored_leaves_with_lone(
     w: &Writer<'_>,
     group: Arr<'_>,
-    lone: &HashSet<usize>,
-) -> (Vec<usize>, HashSet<usize>) {
+) -> (Vec<usize>, HashSet<usize>, HashSet<usize>) {
     let mut leaves = Vec::new();
     let mut nodes = HashSet::new();
+    let mut lone = HashSet::new();
+    if w.authored_leaves.contents.is_empty() {
+        return (leaves, nodes, lone);
+    }
     for leaf in leaf_blocks(group) {
         if !w.authored_leaves.contents.contains_key(&id(leaf)) {
             continue;
         }
         let mut below = Vec::new();
         descendants(leaf, &mut below);
-        if below.iter().any(|node| lone.contains(&id(*node))) {
+        let known = lone.len();
+        for node in std::iter::once(&leaf).chain(&below) {
+            for_each_slot(*node, false, &mut |slot, _, _| {
+                let behind = slot
+                    .iter()
+                    .zip(slot.iter().skip(1))
+                    .filter(|(before, pair)| {
+                        lone_caret_opener(*pair, Some(*before)).is_some()
+                            && !grammar::content_label(*pair)
+                    });
+                lone.extend(behind.map(|(_, pair)| id(pair)));
+            });
+        }
+        if lone.len() > known {
             leaves.push(id(leaf));
             nodes.extend(below.into_iter().map(id));
         }
     }
-    (leaves, nodes)
+    (leaves, nodes, lone)
 }
 
 /// Whether the pair is a lone caret that every candidate writes bare.

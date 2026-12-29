@@ -179,6 +179,39 @@ fn a_caret_span_behind_an_open_bracket_joins_its_attribute_blocks() -> Checked {
     Ok(())
 }
 
+/// The caret spans of authored blocks are found in the tree, whichever item holds them.
+#[test]
+fn caret_spans_join_their_attribute_blocks_in_every_item() -> Checked {
+    for (source, expected) in [
+        (
+            "- ^[[\\^]{.c}{.d} [^][]\n- ^[[\\^]{.c}{.d} [^][]",
+            "- ^[[\\^]{.c .d} [^][]\n- ^[[\\^]{.c .d} [^][]\n",
+        ),
+        (
+            "- ^[[\\^]{.c}{.d} [^][]\n- plain",
+            "- ^[[\\^]{.c .d} [^][]\n- plain\n",
+        ),
+        (
+            "- plain\n- ^[[\\^]{.c}{.d} [^][]",
+            "- plain\n- ^[[\\^]{.c .d} [^][]\n",
+        ),
+    ] {
+        assert_eq!(format(source)?, clean(expected));
+        assert_eq!(format(expected)?, clean(expected));
+    }
+    Ok(())
+}
+
+/// The caret of another pair in the note stays bare beside the escaped one, and the next format keeps it.
+#[test]
+fn another_caret_pair_stays_bare_beside_an_escaped_lone_caret() -> Checked {
+    let expected = "^[a [^][x]^[]{.c .d} ^[[\\^][x][^][]\n";
+    let source = "^[a [^][x]^[]{.c}{.d} ^[[\\^][x][^][]";
+    assert_eq!(format(source)?, clean(expected));
+    assert_eq!(format(expected)?, clean(expected));
+    Ok(())
+}
+
 /// Without a source, a group of several leaf blocks is written in a form that the next format keeps.
 #[test]
 fn a_caret_span_in_another_item_is_stable_without_a_source() -> Checked {

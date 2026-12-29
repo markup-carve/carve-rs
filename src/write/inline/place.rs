@@ -8,9 +8,10 @@ use crate::chars::{is_flank_space, is_word};
 use crate::hash::{AddrMap, AddrSet};
 use crate::inline::line_comment_openers;
 use crate::write::cell_rows::CellRows;
-use crate::write::grammar::{self, LINE_COMMENT};
+use crate::write::grammar::LINE_COMMENT;
 use crate::write::hidden_losses::is_written_slot;
 use crate::write::node::for_each_slot;
+use crate::write::note_pairs::lone_caret_opener;
 use crate::write::repair::node_ids;
 use crate::write::state::Loss;
 
@@ -305,19 +306,9 @@ fn first_leaf<'a>(w: &mut Writer<'_>, nodes: impl Iterator<Item = V<'a>>) -> Opt
 /// for the bare candidate. Where the opener takes a backslash, or the group reads back in no other form, the caret needs
 /// its own (C2-W-125 case five).
 pub(super) fn settle_caret_in_note<'t>(w: &mut Writer<'t>, node: N<'t>, before: Option<N<'t>>) {
-    if !matches!(kind(node), NodeKind::Link | NodeKind::Span)
-        || !children(node)
-            .single()
-            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "^")
-    {
-        return;
-    }
-    let Some(before) =
-        before.filter(|n| kind(*n) == NodeKind::Text && text(*n).ends_with(grammar::INLINE_NOTE))
-    else {
+    let Some((before, opener)) = before.zip(lone_caret_opener(node, before)) else {
         return;
     };
-    let opener = text(before).len() - grammar::INLINE_NOTE.len();
     if w.notes.escaped_lone.contains(&id(node))
         || w.escapes_of(before).iter().any(|&at| at >= opener)
     {
