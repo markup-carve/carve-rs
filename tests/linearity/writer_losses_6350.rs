@@ -146,3 +146,22 @@ fn many_links_behind_citations_take_linear_work() -> Result<(), Error> {
     assert!(large < small * 12, "{small} bytes for 20, {large} for 160");
     Ok(())
 }
+
+/// The items behind a lone CR read back as the text of its paragraph, so the writer tries their authored source
+/// (carve#8978). A block whose source is its spelling costs no write of the whole group.
+#[test]
+fn items_behind_a_lone_cr_are_written_at_a_linear_cost() -> Result<(), Error> {
+    for line in ["- a\n", "- }\n"] {
+        let bytes = |count: usize| -> Result<usize, Error> {
+            let source = format!("- \r\r\n{}", line.repeat(count));
+            let carve = Carve::new();
+            let before = BYTES.get();
+            let formatted = carve.format_with_diagnostics(&source, &FormatOptions::default())?;
+            assert_eq!(formatted.diagnostics.len(), 1, "{source:?}");
+            Ok(BYTES.get() - before)
+        };
+        let (small, large) = (bytes(100)?, bytes(400)?);
+        assert!(large < small * 6, "{line:?}: {small} to {large} bytes");
+    }
+    Ok(())
+}

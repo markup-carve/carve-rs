@@ -243,6 +243,8 @@ pub(super) struct Starts {
 struct ParagraphStart {
     /// The line its container starts on, -1 for the document.
     container: i64,
+    /// The line it ends on.
+    end: i64,
     column: usize,
     /// The text it reads first, where that is a brace-led text of a paragraph without attributes.
     brace_text: Option<String>,
@@ -320,6 +322,8 @@ impl Starts {
                 line,
                 ParagraphStart {
                     container,
+                    end: super::super::node::pos_field(block, "endLine")
+                        .map_or(line, |end| end - offset),
                     column: cc,
                     brace_text,
                 },
@@ -475,6 +479,8 @@ pub(super) fn escape_nested_openers<'t>(
     }
 }
 
+mod marker_text;
+use marker_text::MarkerText;
 #[path = "nested_line.rs"]
 mod nested_line;
 use nested_line::rest_of_line;
@@ -622,18 +628,22 @@ impl OpenerLines<'_> {
     }
 }
 
-pub(super) fn escape_opener_lines<'t>(
+fn escape_opener_lines<'t>(
     w: &mut Writer<'t>,
     c: &mut Check<'t>,
     e: N<'t>,
     place: usize,
-    starts: &Starts,
+    (starts, marker_text): (&Starts, &MarkerText<'_>),
 ) {
     let top = refs(children(e));
-    if !starts.paragraphs.contains(&place) && has_opener_shape(&top, 0) && !is_pending(c, &top, 0) {
+    let line = i64::try_from(place / PLACE_COLUMNS).unwrap_or(0);
+    if !starts.paragraphs.contains(&place)
+        && has_opener_shape(&top, 0)
+        && !is_pending(c, &top, 0)
+        && !marker_text.holds(w, e, place)
+    {
         escape_line_start(w, c, &top, 0, e);
     }
-    let line = i64::try_from(place / PLACE_COLUMNS).unwrap_or(0);
     let mut lines = OpenerLines {
         starts,
         line,
@@ -652,9 +662,10 @@ pub fn escape_openers<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, parsed: V<'_>, 
     }
     let mut starts = Starts::default();
     starts.read(parsed, offset);
+    let marker_text = MarkerText::read(&starts, &w.starts, parsed, offset);
     for &(node, place) in &w.starts.clone() {
         if !has(node, "attrs") && !has(node, "lang") {
-            escape_opener_lines(w, c, node, place, &starts);
+            escape_opener_lines(w, c, node, place, (&starts, &marker_text));
         }
     }
 }
