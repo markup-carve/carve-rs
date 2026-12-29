@@ -39,36 +39,52 @@ struct OwnParts<'t> {
 
 impl<'t> OwnParts<'t> {
     fn of(node: V<'t>) -> Self {
-        let some = |fields: &[&str]| fields.iter().filter_map(|field| s(node, field)).collect();
-        let first = |fields: [&str; 2]| fields.iter().find_map(|field| s(node, field));
-        let (before, mut behind) = match kind(node) {
-            NodeKind::Text
-            | NodeKind::Code
-            | NodeKind::Math
-            | NodeKind::LiteralInline
-            | NodeKind::CriticComment => (some(&["value"]), Parts::new()),
-            NodeKind::Comment => (comment_parts(node), Parts::new()),
-            NodeKind::CodeBlock => (some(&["syntax", "value"]), Parts::new()),
-            NodeKind::RawInline | NodeKind::RawBlock => (some(&["value", "format"]), Parts::new()),
-            NodeKind::Mention => (some(&["target"]), Parts::new()),
-            NodeKind::Tag | NodeKind::Symbol | NodeKind::SnippetUse => {
-                (some(&["name"]), Parts::new())
-            }
-            NodeKind::FootnoteRef | NodeKind::Abbreviation => (some(&["key"]), Parts::new()),
-            NodeKind::CitationGroup => (some(&["raw"]), Parts::new()),
-            NodeKind::Autolink => (autolink_part(node).into_iter().collect(), Parts::new()),
-            NodeKind::Xref => (first(["key", "href"]).into_iter().collect(), Parts::new()),
-            NodeKind::InlineExtension => (extension_parts(node), Parts::new()),
-            NodeKind::Image => {
-                let target = first(["key", "src"]).into_iter();
-                (some(&["alt"]), target.chain(s(node, "tooltip")).collect())
-            }
-            NodeKind::Link => (Parts::new(), target_parts(node)),
-            _ => (Parts::new(), Parts::new()),
-        };
-        behind.extend(attribute_parts(node));
-        Self { before, behind }
+        Self {
+            before: parts_before(node),
+            behind: parts_behind(node, || holds_nothing(node)),
+        }
     }
+}
+
+fn first_of<'t>(node: V<'t>, fields: [&str; 2]) -> Option<&'t str> {
+    fields.iter().find_map(|field| s(node, field))
+}
+
+fn parts_before(node: V<'_>) -> Parts<'_> {
+    let some = |fields: &[&str]| fields.iter().filter_map(|field| s(node, field)).collect();
+    match kind(node) {
+        NodeKind::Text
+        | NodeKind::Code
+        | NodeKind::Math
+        | NodeKind::LiteralInline
+        | NodeKind::CriticComment => some(&["value"]),
+        NodeKind::Comment => comment_parts(node),
+        NodeKind::CodeBlock => some(&["syntax", "value"]),
+        NodeKind::RawInline | NodeKind::RawBlock => some(&["value", "format"]),
+        NodeKind::Mention => some(&["target"]),
+        NodeKind::Tag | NodeKind::Symbol | NodeKind::SnippetUse => some(&["name"]),
+        NodeKind::FootnoteRef | NodeKind::Abbreviation => some(&["key"]),
+        NodeKind::CitationGroup => some(&["raw"]),
+        NodeKind::Autolink => autolink_part(node).into_iter().collect(),
+        NodeKind::Xref => first_of(node, ["key", "href"]).into_iter().collect(),
+        NodeKind::InlineExtension => extension_parts(node),
+        NodeKind::Image => some(&["alt"]),
+        _ => Parts::new(),
+    }
+}
+
+/// `is_empty_pair` tells whether `node` is a pair whose content writes nothing.
+fn parts_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) -> Parts<'_> {
+    let mut parts = match kind(node) {
+        NodeKind::Image => {
+            let target = first_of(node, ["key", "src"]).into_iter();
+            target.chain(s(node, "tooltip")).collect()
+        }
+        NodeKind::Link => target_parts(node),
+        _ => Parts::new(),
+    };
+    parts.extend(attribute_parts(node, is_empty_pair));
+    parts
 }
 
 /// How many letters stand in front of the nodes in a node, and how many behind them.
@@ -80,17 +96,27 @@ pub(super) struct OwnLetters {
 
 impl OwnLetters {
     pub(super) fn of(node: V<'_>) -> Self {
-        let OwnParts { before, behind } = OwnParts::of(node);
-        let count = |parts: Parts<'_>| parts.into_iter().map(|part| letters(part).count()).sum();
         Self {
-            before: count(before),
-            behind: count(behind),
+            before: letters_before(node),
+            behind: letters_behind(node, || holds_nothing(node)),
         }
     }
 }
 
+/// How many letters stand in front of the nodes in `node`.
+pub(super) fn letters_before(node: V<'_>) -> usize {
+    parts_before(node).into_iter().map(letters).sum()
+}
+
+/// How many letters stand behind the nodes in `node`. `is_empty_pair` tells whether it is a pair whose content writes
+/// nothing.
+pub(super) fn letters_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) -> usize {
+    let parts = parts_behind(node, is_empty_pair);
+    parts.into_iter().map(letters).sum()
+}
+
 /// Whether the writer writes the attribute block of this node (C2-I-036, C2-W-117). The one behind an abbreviation
-/// reads as text, so its letters are in the source.
+/// reads as text, so its letters are in the source. A pair without content has no block either.
 fn holds_attributes(node: V<'_>) -> bool {
     let is_lost_extension = kind(node) == NodeKind::InlineExtension && writes_fallback(node);
     !is_lost_extension
@@ -110,7 +136,6 @@ fn holds_attributes(node: V<'_>) -> bool {
                 | NodeKind::Text
                 | NodeKind::Xref
         )
-        && !holds_nothing(node)
 }
 
 /// Collects what the source holds for the nodes of a walk in document order.
@@ -206,21 +231,25 @@ fn target_parts(link: V<'_>) -> Parts<'_> {
 }
 
 /// The attributes are collected first, as the search for content in a pair costs more.
-fn attribute_parts(node: V<'_>) -> Parts<'_> {
+fn attribute_parts(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) -> Parts<'_> {
     let mut parts: Parts<'_> = s(node, "lang").into_iter().collect();
     if let Some(attrs) = attrs(node) {
         parts.extend(s(attrs, "id"));
         parts.extend(classes(node));
         parts.extend(key_values(node).into_iter().flat_map(<[&str; 2]>::from));
     }
-    if !parts.is_empty() && !holds_attributes(node) {
+    if !parts.is_empty() && (!holds_attributes(node) || is_empty_pair()) {
         parts.clear();
     }
     parts
 }
 
-fn letters(value: &str) -> impl Iterator<Item = char> + '_ {
-    value.chars().filter(|c| c.is_alphanumeric())
+/// How many letters `value` holds.
+fn letters(value: &str) -> usize {
+    if value.is_ascii() {
+        return value.bytes().filter(u8::is_ascii_alphanumeric).count();
+    }
+    value.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
 /// Whether the writer keeps `c` as it is: a letter, or the percent sign that tells an empty comment from what is beside it.

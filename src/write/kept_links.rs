@@ -8,15 +8,17 @@ use super::code_value::holds_blank_line;
 use super::copied_links::Origins;
 use super::independent_losses::{ancestors, lost_field, lost_node};
 use super::lost_names::{LostNames, Names};
-use super::node::{for_each_slot, id, kind, name_field, pointer, s};
+use super::node::{for_each_slot, id, kind, name_field, pointer, s, text};
+use super::note_pairs::writes_fallback;
 use super::respelling::Respelling;
 use super::stray_code::Written;
-use super::written_letters::OwnLetters;
-use super::{Entry, in_document_order};
+use super::written_letters::{letters_before, letters_behind};
+use super::{Entry, grammar, in_document_order};
 use crate::ast::NodeKind;
 use crate::chars::fold_label;
 use crate::view::V;
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::ops::Range;
 
 /// How many letters beside a node tell it from an equal one: `FAR` where equal ones have the same words around them,
@@ -42,6 +44,7 @@ type Key = (NodeKind, Target);
 /// A node that points at something, or defines what others point at.
 struct Pointer<'t> {
     node: V<'t>,
+    /// Where it is in the tree. Empty for a node of a read source.
     path: String,
     /// The identity of the node, or that of the one of the tree which it is known to come from.
     owner: usize,
@@ -119,6 +122,20 @@ fn writes_source(node: V<'_>) -> bool {
     is_extension && node.get("source").is_some()
 }
 
+fn is_pair(node: V<'_>) -> bool {
+    grammar::delimiter(kind(node)).is_some()
+}
+
+/// Whether `node` gives the source more than its content. A pair without content is left out (C2-W-117).
+fn writes_by_itself(node: V<'_>) -> bool {
+    match kind(node) {
+        NodeKind::Text => !text(node).is_empty(),
+        NodeKind::SmallCaps => false,
+        NodeKind::InlineExtension => !writes_fallback(node),
+        _ => !is_pair(node),
+    }
+}
+
 /// The pointers of a tree, and the letters that it shows.
 #[derive(Default)]
 struct Pointers<'t> {
@@ -151,8 +168,15 @@ struct Reader<'t, 'l> {
     origins: Option<&'l Origins>,
     /// Whether it reads the letters. They take the most time, and only a lost pointer needs them.
     with_letters: bool,
+    /// Whether it reads the names. Those of a source count only beside one of the tree.
+    with_names: bool,
     found: Pointers<'t>,
+    /// Where it is in the tree. A read source has no reports, so its paths stay empty.
     path: String,
+    /// How many steps lead to that place.
+    steps: usize,
+    /// How many nodes so far write something by themselves.
+    writing: usize,
     /// What the pointers show, in one string, so that the text of a nested one is a part of it.
     shown: String,
     /// How many pointers are open.
@@ -169,16 +193,23 @@ impl<'t, 'l> Reader<'t, 'l> {
         let reader = Self {
             coverage: Some(coverage),
             with_letters,
+            with_names: true,
             ..Self::default()
         };
         reader.read(root)
     }
 
-    /// The pointers of the parse `root` of a write.
-    fn of_source(root: V<'t>, origins: &'l Origins, with_letters: bool) -> Pointers<'t> {
+    /// The pointers of the parse `root` of a write of the tree with the pointers `wanted`.
+    fn of_source(
+        root: V<'t>,
+        origins: &'l Origins,
+        with_letters: bool,
+        wanted: &Pointers<'_>,
+    ) -> Pointers<'t> {
         let reader = Self {
             origins: Some(origins),
             with_letters,
+            with_names: !wanted.names.is_empty(),
             ..Self::default()
         };
         reader.read(root)
@@ -199,22 +230,31 @@ impl<'t, 'l> Reader<'t, 'l> {
                 return;
             }
             let above = self.path.len();
-            self.path.push('/');
-            self.path.push_str(step);
+            self.step(&step);
             let slot = self.path.len();
             let is_left_out = self.is_left_out;
             self.is_left_out |= step == "title" && self.is_reported();
             for (at, child) in nodes.iter().enumerate() {
                 if !single {
-                    self.path.push('/');
-                    self.path.push_str(&at.to_string());
+                    self.step(&at);
                 }
                 self.enter(child);
+                self.steps -= usize::from(!single);
                 self.path.truncate(slot);
             }
+            self.steps -= 1;
             self.path.truncate(above);
             self.is_left_out = is_left_out;
         });
+    }
+
+    /// Goes one step down.
+    fn step(&mut self, step: &dyn std::fmt::Display) {
+        self.steps += 1;
+        if self.coverage.is_some() {
+            // A write into a string does not fail.
+            let _ = write!(self.path, "/{step}");
+        }
     }
 
     fn is_reported(&self) -> bool {
@@ -222,25 +262,29 @@ impl<'t, 'l> Reader<'t, 'l> {
         coverage.is_some_and(|coverage| coverage.reported.contains(self.path.as_str()))
     }
 
-    /// The letters that the source holds for `node`. Only the fallback stands for a lost extension with a source.
-    fn own_letters(&self, node: V<'t>) -> OwnLetters {
-        let is_gone = writes_source(node) && self.is_reported();
-        if self.is_left_out || is_gone {
-            return OwnLetters::default();
-        }
-        OwnLetters::of(node)
+    /// Whether the source holds the letters of `node`. Only the fallback stands for a lost extension with a source.
+    fn counts_letters(&self, node: V<'t>) -> bool {
+        self.with_names && !self.is_left_out && !(writes_source(node) && self.is_reported())
     }
 
     /// Enters the content of `node`, which shows the letters from `letters` on by itself.
     fn enter_content(&mut self, node: V<'t>, letters: usize) {
-        if !self.is_left_out {
+        if self.with_names && !self.is_left_out {
             let shown = (letters, self.found.letters.len());
-            self.found.names.add(node, &self.path, shown);
+            let at = (self.path.as_str(), self.steps);
+            self.found.names.add(node, at, shown);
         }
-        let own = self.own_letters(node);
-        self.found.names.letters += own.before;
+        let is_counted = self.counts_letters(node);
+        if is_counted {
+            self.found.names.letters += letters_before(node);
+        }
+        self.writing += usize::from(writes_by_itself(node));
+        let writing = self.writing;
         self.enter_slots(node);
-        self.found.names.letters += own.behind;
+        if is_counted {
+            let is_empty_pair = || is_pair(node) && self.writing == writing;
+            self.found.names.letters += letters_behind(node, is_empty_pair);
+        }
     }
 
     fn enter(&mut self, node: V<'t>) {
@@ -251,7 +295,10 @@ impl<'t, 'l> Reader<'t, 'l> {
             self.found.letters.extend(visible);
         }
         if kind(node) == NodeKind::Text && self.depth == 0 {
-            self.found.names.letters += self.own_letters(node).before;
+            self.writing += usize::from(writes_by_itself(node));
+            if self.counts_letters(node) {
+                self.found.names.letters += letters_before(node);
+            }
             return;
         }
         if kind(node) == NodeKind::CitationGroup {
@@ -563,7 +610,7 @@ impl LostLinks {
         } else {
             Origins::of(doc, &wanted.cited, source)
         };
-        let found = Reader::of_source(read, &origins, false);
+        let found = Reader::of_source(read, &origins, false, &wanted);
         if wanted.are_in(&found) {
             let names = LostNames {
                 wrong: (wanted.names).wrong_in(&found.names, &coverage.reported),
@@ -579,7 +626,7 @@ impl LostLinks {
             return Self::between(&wanted, &found, &coverage);
         }
         let wanted = Reader::of_tree(doc, &coverage, true);
-        let found = Reader::of_source(read, &origins, true);
+        let found = Reader::of_source(read, &origins, true, &wanted);
         Self::between(&wanted, &found, &coverage)
     }
 

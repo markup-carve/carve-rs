@@ -14,7 +14,10 @@ pub(super) struct Name<'t> {
     /// The field that holds its value, which tells a mention from a tag.
     field: &'static str,
     value: &'t str,
+    /// Where it is in the tree. Empty for a name of a read source.
     path: String,
+    /// How many steps its path has.
+    depth: usize,
     /// How many letters of the source stand in front of it.
     place: usize,
     /// Where it starts and ends in the letters that the tree shows.
@@ -76,21 +79,22 @@ fn in_front<'p>(name: &Name<'_>) -> Spot<'p> {
 impl Name<'_> {
     /// The name with its place and with how deep it stands, which differs outside a lost node around it.
     fn standing(&self) -> (&str, &str, usize, usize) {
-        let depth = self.path.matches('/').count();
-        (self.field, self.value, self.place, depth)
+        (self.field, self.value, self.place, self.depth)
     }
 }
 
 impl<'t> Names<'t> {
-    /// Adds `node` if it is a mention or a tag. `shown` tells where it stands in the letters that the tree shows.
-    pub(super) fn add(&mut self, node: V<'t>, path: &str, shown: (usize, usize)) {
+    /// Adds `node` if it is a mention or a tag. `at` is its path with the number of its steps, and `shown` tells where it
+    /// stands in the letters that the tree shows.
+    pub(super) fn add(&mut self, node: V<'t>, at: (&str, usize), shown: (usize, usize)) {
         let Some(field) = name_field(node) else {
             return;
         };
         self.list.push(Name {
             field,
             value: s(node, field).unwrap_or_default(),
-            path: path.to_string(),
+            path: at.0.to_string(),
+            depth: at.1,
             place: self.letters,
             shown,
         });
