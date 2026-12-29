@@ -238,7 +238,7 @@ pub(super) struct Starts {
     /// The lines that start a line of a line block, which opened on an earlier line.
     line_block_lines: AddrSet<i64>,
     /// C2-W-016: the lines behind the marker of a lone CR in the paragraph that reads it as text. The markers there are
-    /// text too, so no escape behind them can change what the parse has.
+    /// text too, so no escape behind them gives the items back.
     marker_text_lines: AddrSet<i64>,
 }
 
