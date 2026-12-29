@@ -369,10 +369,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_image_stays_the_same() {
+    /// Every fourth of 3,000 seeds. One test for all of them kept one core busy for minutes after every other test.
+    fn the_image_stays_the_same(first_seed: u64) {
         let mut shorter = 0;
-        for seed in 0..3_000 {
+        for seed in (first_seed..3_000).step_by(4) {
             let mut html = String::new();
             let mut markup = Markup(seed);
             for _ in 0..3 {
@@ -382,9 +382,30 @@ mod tests {
                 "<svg><foreignObject>{html}</foreignObject><title>t<div>u</div></title><rect x=\"1\"/></svg>"
             );
             let short = read(&body).unwrap();
-            shorter += usize::from(short.len() < body.len());
+            // The `u` of the title is always left out.
+            shorter += usize::from(short.len() + 1 < body.len());
             assert_eq!(image_url_of(&short), image_url_of(&body), "{body}");
         }
-        assert!(shorter > 1_000, "{shorter}");
+        assert!(shorter > 250, "{shorter}");
+    }
+
+    #[test]
+    fn the_image_stays_the_same_1_of_4() {
+        the_image_stays_the_same(0);
+    }
+
+    #[test]
+    fn the_image_stays_the_same_2_of_4() {
+        the_image_stays_the_same(1);
+    }
+
+    #[test]
+    fn the_image_stays_the_same_3_of_4() {
+        the_image_stays_the_same(2);
+    }
+
+    #[test]
+    fn the_image_stays_the_same_4_of_4() {
+        the_image_stays_the_same(3);
     }
 }
