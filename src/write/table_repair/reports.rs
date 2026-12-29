@@ -85,6 +85,11 @@ impl<'t> Trees<'t> {
         self.copies.get(&id(node)).cloned().unwrap_or_default()
     }
 
+    /// The supplied node that `node` of the written tree stands for.
+    pub(super) fn supplied_node(&self, node: V<'t>) -> V<'t> {
+        self.origins.get(&id(node)).copied().unwrap_or(node)
+    }
+
     /// `loss` at the supplied node; `None` for a text that the copy made, whose block it reports.
     pub(super) fn supplied_loss(&self, loss: &NodeLoss<'t>) -> Option<NodeLoss<'t>> {
         if self.is_same() {
@@ -109,6 +114,9 @@ pub(super) struct Named<'t> {
     content: AddrSet<usize>,
     /// The lost fields by their node.
     pub(super) fields: AddrMap<usize, Vec<String>>,
+    /// The steps from each supplied node to its lost fields and to the lost values inside one. Unlike `fields`, it has those
+    /// of a node that its copy loses.
+    steps: AddrMap<usize, Vec<String>>,
     /// The nodes with a lost field as a source of their own reads (`kept.rs`).
     pub(super) kept: Kept<'t>,
     identity_v1: bool,
@@ -125,6 +133,9 @@ impl Named<'_> {
             let Some((node, step)) = node_at(trees.supplied, path) else {
                 continue;
             };
+            if let Some(step) = step.strip_prefix('/') {
+                named.steps.entry(id(node)).or_default().push(step.into());
+            }
             let nodes = trees.written_as(node);
             if entry.code == STRUCTURE && step.is_empty() {
                 named.whole.extend(&nodes);
@@ -167,6 +178,11 @@ impl Named<'_> {
     pub(super) fn loses(&self, node: V<'_>, name: &str) -> bool {
         let mut lost = self.fields.get(&id(node)).into_iter().flatten();
         lost.any(|field| field.split('/').next() == Some(name))
+    }
+
+    /// The steps from the supplied `node` to its lost fields and to the lost values inside one.
+    pub(super) fn steps_of(&self, node: V<'_>) -> &[String] {
+        self.steps.get(&id(node)).map_or(&[], Vec::as_slice)
     }
 
     /// The fields of `cell` beside its content and its spans that `back` has otherwise.

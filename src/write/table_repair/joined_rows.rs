@@ -144,6 +144,30 @@ fn held_cells<'t>(
     held.collect()
 }
 
+/// Whether the reports at `steps`, which lead to a field of `cell` or to a value inside one, stand for all that the cell
+/// `read` of the source has otherwise in `field`.
+fn is_named(cell: V<'_>, read: V<'_>, field: &str, steps: &[String]) -> bool {
+    let inside = steps.iter().filter_map(|step| {
+        let below = step.strip_prefix(field)?;
+        (below.is_empty() || below.starts_with('/')).then_some(below)
+    });
+    let inside: Vec<_> = inside.collect();
+    if inside.is_empty() || inside.contains(&"") {
+        return !inside.is_empty();
+    }
+    let without_named = |cell: V<'_>| {
+        let mut value = cell.at(field).to_value();
+        for below in &inside {
+            if let Some(value) = value.pointer_mut(below) {
+                value.take();
+            }
+        }
+        value
+    };
+    let (own, read) = (without_named(cell), without_named(read));
+    trees_equal(V::Json(&own), V::Json(&read))
+}
+
 /// Whether each cell and mark of the row `own`, written with the slots `slots`, stands at its place in the source `read`.
 /// A joined cell and a split one leave the number of cells as it was, but not the pipes in each. The source can have none
 /// of those in what `lost` names.
@@ -317,6 +341,40 @@ impl<'t> TableRepair<'t> {
                 let items = wanted.cells.get(at).map_or(&[][..], Vec::as_slice);
                 if let Some(place) = place {
                     self.report_cell(cell, items, (place, back), &above);
+                }
+            }
+        }
+    }
+
+    /// Notes the lost fields of the cells whose content the source, which reads as `now`, holds at a known place. `places`
+    /// has those of the cells that do not stand at theirs. The reports of a row that was written again can miss some, and
+    /// nothing else compares the fields of the other rows.
+    pub(super) fn read_cell_fields(&mut self, now: &[FormTable<'t>], places: &RowPlaces) {
+        for (at, (table, now)) in self.wanted.iter().zip(now).enumerate() {
+            if table.rows.len() != now.rows.len() {
+                continue;
+            }
+            for (index, (own, back)) in table.rows.iter().zip(&now.rows).enumerate() {
+                let place = (at, index);
+                let joined = places.joined.get(&place).map(Vec::as_slice);
+                // A mark that reads as a text is a cell more, which can move the others.
+                let is_in_place = own.is_same(back) || places.in_place.contains(&place);
+                if joined.is_none() && !is_in_place {
+                    continue;
+                }
+                for (node, read) in held_cells(own, back, joined) {
+                    if self.named.whole.contains(&id(node)) {
+                        continue;
+                    }
+                    let steps = self.named.steps_of(self.trees.supplied_node(node));
+                    let lost = self.named.lost_fields(node, read).into_iter();
+                    // A lost language can read as attributes, which are none that the tree has.
+                    let lost = lost.filter(|field| *field != "attrs" || node.get(field).is_some());
+                    let lost = lost.filter(|field| !is_named(node, read, field, steps));
+                    self.cell_fields.extend(lost.map(|field| NodeLoss {
+                        node,
+                        field: Some(field),
+                    }));
                 }
             }
         }

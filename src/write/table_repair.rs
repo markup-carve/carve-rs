@@ -30,6 +30,7 @@ mod written;
 use cell_forms::{CellForms, Item, NodeLoss, is_blank};
 pub(super) use column_marks::with_column_spans;
 use form_tables::{FormRow, FormTable, NewRow, Part, cell_table, keys_of, missing_content};
+use joined_rows::RowPlaces;
 use kept::Kept;
 pub(super) use plain::needs_repair;
 use recorded::Recorded;
@@ -48,18 +49,20 @@ struct CellSource<'t> {
 }
 
 /// `source`, the written `doc`, with the table rows that now read back and a backslash at each text that a loss turned
-/// into markup, and `entries` with what the tables still lose.
+/// into markup, and `entries` with what the tables still lose. The lost fields of the cells whose content reads back
+/// come on their own too: every source of the document loses them, so they are no reason to choose another one.
 pub(super) fn repair_tables(
     doc: V<'_>,
     settings: &Settings,
     (source, entries): Written,
-) -> Written {
+) -> (Written, Vec<Entry>) {
     let pool = Pool::new();
     let tree = V::Json(pool.json(doc.to_value()));
     let trees = Trees::of(&pool, tree, settings.layout.as_deref());
     let mut repair = TableRepair::new(&pool, trees, settings, &entries);
     let Some(repaired) = repair.source(&source, &entries) else {
-        return (without_live_text(doc, source, &entries), entries);
+        let fields = repair.entries_of(&repair.cell_fields);
+        return ((without_live_text(doc, source, &entries), entries), fields);
     };
     // The texts that the repair reports are escaped too, so this reads only the reports of the write.
     let source = if repaired.is_escaped {
@@ -67,7 +70,16 @@ pub(super) fn repair_tables(
     } else {
         without_live_text(doc, repaired.source, &entries)
     };
-    (source, repair.entries(entries, &repaired.settled))
+    let fields = repair.entries_of(&repair.cell_fields);
+    ((source, repair.entries(entries, &repaired.settled)), fields)
+}
+
+/// `entries` with those of `added` whose path they do not name, in the order of `doc`.
+pub(super) fn with_losses(doc: V<'_>, mut entries: Vec<Entry>, added: Vec<Entry>) -> Vec<Entry> {
+    let mut held: HashSet<_> = entries.iter().filter_map(|e| e.path.clone()).collect();
+    let is_new = |entry: &Entry| entry.path.clone().is_some_and(|path| held.insert(path));
+    entries.extend(added.into_iter().filter(is_new));
+    in_document_order(doc, entries)
 }
 
 /// A source after the repair.
@@ -100,6 +112,8 @@ struct TableRepair<'t> {
     lost_fields: AddrMap<usize, Vec<&'static str>>,
     /// The losses that this pass found, in the order it found them.
     added: Vec<NodeLoss<'t>>,
+    /// The lost fields of the cells whose content the source holds, without those that a report of the write names.
+    cell_fields: Vec<NodeLoss<'t>>,
     /// The cells whose added `^` has no place in a new row.
     loose: Vec<V<'t>>,
 }
@@ -132,6 +146,7 @@ impl<'t> TableRepair<'t> {
             held_spans: AddrSet::default(),
             lost_fields: AddrMap::default(),
             added: Vec::new(),
+            cell_fields: Vec::new(),
             loose: Vec::new(),
         }
     }
@@ -158,6 +173,7 @@ impl<'t> TableRepair<'t> {
         }
         if failed.is_empty() {
             self.read_columns(&read);
+            self.read_cell_fields(&read, &RowPlaces::default());
             return (!self.same_columns.is_empty()).then(|| Repaired {
                 source: source.into(),
                 settled: AddrSet::default(),
@@ -190,6 +206,7 @@ impl<'t> TableRepair<'t> {
         let mut settled = self.settled(&failed, &kept, &now, &places);
         self.read_columns(&now);
         self.report(&failed, &now, &places.joined, &settled);
+        self.read_cell_fields(&now, &places);
         let spans = self.span_reads(&failed, &kept, &now);
         self.report_spans(spans, &mut settled);
         Some(Repaired {
@@ -645,24 +662,25 @@ impl<'t> TableRepair<'t> {
             };
             nodes.is_empty() || !nodes.iter().all(|node| settled.contains(node))
         });
-        let added = self.added.iter();
-        let added: Vec<_> = added
+        with_losses(self.trees.supplied, entries, self.entries_of(&self.added))
+    }
+
+    /// The entries of `losses` at the supplied nodes.
+    fn entries_of(&self, losses: &[NodeLoss<'t>]) -> Vec<Entry> {
+        let losses = losses.iter();
+        let losses: Vec<_> = losses
             .filter_map(|loss| self.trees.supplied_loss(loss))
             .collect();
-        let wanted: AddrSet<_> = added.iter().map(|loss| id(loss.node)).collect();
-        let supplied = self.trees.supplied;
-        let found = places(supplied, &wanted);
-        let mut held: HashSet<_> = entries.iter().filter_map(|e| e.path.clone()).collect();
-        for loss in &added {
-            let Some((path, _)) = found.get(&id(loss.node)) else {
-                continue;
-            };
-            let entry = entry_of(loss, path);
-            if entry.path.clone().is_some_and(|path| held.insert(path)) {
-                entries.push(entry);
-            }
+        let wanted: AddrSet<_> = losses.iter().map(|loss| id(loss.node)).collect();
+        if wanted.is_empty() {
+            return Vec::new();
         }
-        in_document_order(supplied, entries)
+        let found = places(self.trees.supplied, &wanted);
+        let entries = losses.iter().filter_map(|loss| {
+            let (path, _) = found.get(&id(loss.node))?;
+            Some(entry_of(loss, path))
+        });
+        entries.collect()
     }
 
     /// Whether the table `now` holds the new rows of the table `at`, and each other row as `before` or the tree does. A
