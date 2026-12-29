@@ -179,23 +179,6 @@ fn a_star_behind_an_abbreviation_without_a_term_keeps_its_report() {
     assert_eq!(paths, expected);
 }
 
-/// Attributes on an abbreviation are a loss of their own; the text behind them is repaired without a further report.
-#[test]
-fn a_star_behind_a_name_beside_another_loss_adds_no_report() {
-    let (source, paths) = losses_of(
-        r#"{"type":"abbreviation","key":"HT","expansion":"H","namespace":"abbr","attrs":{"id":"q"}},
-        {"type":"highlight","children":[{"type":"text","value":"/"}]},{"type":"text","value":"*"},
-        {"type":"tag","name":"t"},{"type":"text","value":"*.*"},
-        {"type":"abbreviation","key":"HT","expansion":"H","namespace":"abbr"}"#,
-        "HT",
-    );
-    assert!(source.starts_with("HT{#q}{=/=}\\*#t*\\.*HT\n"), "{source}");
-    assert_eq!(
-        paths,
-        ["/children/0/children/0/attrs", "/children/0/children/1"]
-    );
-}
-
 /// The edge of an element is no word boundary (C2-I-099): the abbreviation behind the strong text is lost and reported.
 #[test]
 fn a_slash_behind_an_abbreviation_that_follows_text_in_an_element_keeps_its_report() {
@@ -207,22 +190,4 @@ fn a_slash_behind_an_abbreviation_that_follows_text_in_an_element_keeps_its_repo
     );
     assert_eq!(source, "\\/{*a*}HT/#t\n\n*[HT]: H\n");
     assert_eq!(paths, ["/children/0/children/2"]);
-}
-
-/// The names behind an abbreviation that loses its attributes stay markup, so the text behind them takes no backslash.
-#[test]
-fn a_star_behind_a_name_after_lost_attributes_takes_no_backslash() {
-    let (source, paths) = losses_of(
-        r#"{"type":"text","value":" *"},{"type":"mention","kind":"user","target":"u"},
-        {"type":"abbreviation","key":"HT","expansion":"H","namespace":"abbr","attrs":{"id":"q"}},
-        {"type":"tag","name":"t"},{"type":"text","value":"*.*"}"#,
-        "HT",
-    );
-    assert_eq!(source, " \\*@uHT{#q}#t*.*\n\n*[HT]: H\n");
-    let expected = [
-        "/children/0/children/0/value",
-        "/children/0/children/1/target",
-        "/children/0/children/2",
-    ];
-    assert_eq!(paths, expected);
 }

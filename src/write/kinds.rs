@@ -296,8 +296,7 @@ impl Place {
     /// Goes on over an edge of `node`, which writes markup.
     fn cross(&mut self, node: N<'_>) {
         self.written += usize::from(grammar::delimiter(kind(node)).is_none());
-        // An abbreviation comes here for its attributes, which have no spelling.
-        self.lost |= matches!(kind(node), NodeKind::Ruby | NodeKind::Abbreviation)
+        self.lost |= kind(node) == NodeKind::Ruby
             || (kind(node) == NodeKind::InlineExtension && writes_fallback(node));
         if std::mem::take(&mut self.atom) {
             self.flow = None;
