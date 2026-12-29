@@ -237,9 +237,6 @@ pub(super) struct Starts {
     brace_lines: AddrSet<i64>,
     /// The lines that start a line of a line block, which opened on an earlier line.
     line_block_lines: AddrSet<i64>,
-    /// C2-W-016: the lines behind the marker of a lone CR in the paragraph that reads it as text. The markers there are
-    /// text too, so no escape behind them gives the items back.
-    marker_text_lines: AddrSet<i64>,
 }
 
 /// Where a paragraph of the parse starts.
@@ -331,31 +328,6 @@ impl Starts {
                     brace_text,
                 },
             );
-        }
-    }
-
-    /// Finds the [`Self::marker_text_lines`] of the paragraphs `written` at their places.
-    fn read_marker_text(&mut self, written: &[(N<'_>, usize)]) {
-        let mut empty: Vec<usize> = written
-            .iter()
-            .filter(|(node, place)| place % PLACE_COLUMNS > 0 && disappears_at_lf(*node))
-            .map(|(_, place)| *place)
-            .collect();
-        if empty.is_empty() || written.iter().any(|(node, _)| holds_cr_text(*node)) {
-            return;
-        }
-        empty.sort_unstable();
-        for (&start, paragraph) in &self.paragraph_lines {
-            // A paragraph that starts at the place itself, or behind it, holds no marker in front of it.
-            let Ok(first) = usize::try_from(start) else {
-                continue;
-            };
-            let after = first * PLACE_COLUMNS + paragraph.column;
-            let next = empty.partition_point(|place| *place <= after);
-            if let Some(place) = empty.get(next) {
-                let line = i64::try_from(place / PLACE_COLUMNS).unwrap_or(i64::MAX - 1);
-                self.marker_text_lines.extend(line + 1..=paragraph.end);
-            }
         }
     }
 
@@ -507,6 +479,8 @@ pub(super) fn escape_nested_openers<'t>(
     }
 }
 
+mod marker_text;
+use marker_text::MarkerText;
 #[path = "nested_line.rs"]
 mod nested_line;
 use nested_line::rest_of_line;
@@ -654,40 +628,19 @@ impl OpenerLines<'_> {
     }
 }
 
-/// Whether the written line at `place` opens a block, or a task box, where a list marker stands in front of it.
-fn opens_behind_marker(w: &Writer<'_>, place: usize) -> bool {
-    let line = w.lines.get(place / PLACE_COLUMNS);
-    let Some(line) = line.and_then(|line| line.get(place % PLACE_COLUMNS..)) else {
-        return false;
-    };
-    let chunk = Chunk::new(format!("- {line}\n"));
-    let item = children(chunk.read(w, None))
-        .first()
-        .and_then(|list| children(list).first());
-    item.is_some_and(|item| {
-        let first = children(item).first();
-        has(item, "task") || first.is_some_and(|block| kind(block) != NodeKind::Paragraph)
-    })
-}
-
-pub(super) fn escape_opener_lines<'t>(
+fn escape_opener_lines<'t>(
     w: &mut Writer<'t>,
     c: &mut Check<'t>,
     e: N<'t>,
     place: usize,
-    starts: &Starts,
+    (starts, marker_text): (&Starts, &MarkerText<'_>),
 ) {
     let top = refs(children(e));
     let line = i64::try_from(place / PLACE_COLUMNS).unwrap_or(0);
-    let holds_text = || {
-        starts.marker_text_lines.contains(&line)
-            && !disappears_at_lf(e)
-            && !opens_behind_marker(w, place)
-    };
     if !starts.paragraphs.contains(&place)
         && has_opener_shape(&top, 0)
         && !is_pending(c, &top, 0)
-        && !holds_text()
+        && !marker_text.holds(w, e, place)
     {
         escape_line_start(w, c, &top, 0, e);
     }
@@ -709,10 +662,10 @@ pub fn escape_openers<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, parsed: V<'_>, 
     }
     let mut starts = Starts::default();
     starts.read(parsed, offset);
-    starts.read_marker_text(&w.starts);
+    let marker_text = MarkerText::read(&starts, &w.starts, parsed, offset);
     for &(node, place) in &w.starts.clone() {
         if !has(node, "attrs") && !has(node, "lang") {
-            escape_opener_lines(w, c, node, place, &starts);
+            escape_opener_lines(w, c, node, place, (&starts, &marker_text));
         }
     }
 }
@@ -728,14 +681,6 @@ pub(super) fn disappears_at_lf(node: V<'_>) -> bool {
         && kids
             .first()
             .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
-}
-
-/// Whether the paragraph `node` holds a CR beside other text, which can move the lines of its group.
-fn holds_cr_text(node: V<'_>) -> bool {
-    kind(node) == NodeKind::Paragraph
-        && !disappears_at_lf(node)
-        && (children(node).iter())
-            .any(|kid| kind(kid) == NodeKind::Text && text(kid).contains('\r'))
 }
 
 /// Compares `es` where they do not read back in their own blocks. False where they do.

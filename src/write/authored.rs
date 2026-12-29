@@ -12,6 +12,9 @@ use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use std::collections::HashSet;
 
+mod trials;
+use trials::authored_reads_back;
+
 /// Past this many references a group whose verbatim texts do not read back together keeps the rest from the tree.
 pub(super) const MAX_VERBATIM_TRIALS: usize = 32;
 
@@ -172,91 +175,6 @@ fn settle_restored_leaves<'t>(
     if super::stage_b::respell_authored_carets(w, at, cache) {
         super::lint_marks::finish(w, group, first, cache, true);
     }
-}
-
-/// Writes `leaves` as authored one more at a time, keeping the earlier ones, and tells whether a state reads back;
-/// the lines of that state stay written.
-fn authored_reads_back<'t>(
-    w: &mut Writer<'t>,
-    (group, first): (Arr<'t>, bool),
-    leaves: &[N<'t>],
-    tested: &mut Option<Vec<String>>,
-    cache: GroupReads<'_>,
-    titles: &OmittedTitles<'t>,
-) -> bool {
-    let leaves: Vec<_> = leaves
-        .iter()
-        .filter_map(|&leaf| Some((id(leaf), authored_content(w, leaf)?)))
-        .collect();
-    let mut trials = 0;
-    let mut kept = 0;
-    let mut step = 1;
-    while kept < leaves.len() {
-        if trials >= MAX_VERBATIM_TRIALS {
-            return false;
-        }
-        let end = (kept + step).min(leaves.len());
-        write_authored(w, group, &leaves, end);
-        // A block whose authored source is its spelling changes no byte, so the state is the one tested before. Each
-        // such state doubles the step, so that a long group is not written once for each of its blocks.
-        if tested.as_ref() == Some(&w.lines) {
-            kept = end;
-            step *= 2;
-            continue;
-        }
-        kept = first_changed(w, group, &leaves, (kept, end), tested.as_ref());
-        step = 1;
-        *tested = Some(w.lines.clone());
-        trials += 1;
-        let text = written_text(w, group, first);
-        if titles.read(w, group, text, cache) == Readback::Equal {
-            return true;
-        }
-    }
-    false
-}
-
-/// Writes `group` with the first `count` of the `leaves` as authored.
-fn write_authored<'t>(
-    w: &mut Writer<'t>,
-    group: Arr<'t>,
-    leaves: &[(usize, String)],
-    count: usize,
-) {
-    for (at, (leaf, content)) in leaves.iter().enumerate() {
-        if at >= count {
-            w.authored_leaves.contents.remove(leaf);
-        } else if !w.authored_leaves.contents.contains_key(leaf) {
-            w.authored_leaves.contents.insert(*leaf, content.clone());
-        }
-    }
-    reset_lines(w);
-    blocks::write_blocks(w, group, "", 0, false);
-}
-
-/// The least count of authored `leaves` whose lines differ from `tested`, where `same` of them do not and `end` of
-/// them, which are written, do. The lines of that count stay written.
-fn first_changed<'t>(
-    w: &mut Writer<'t>,
-    group: Arr<'t>,
-    leaves: &[(usize, String)],
-    (mut same, mut end): (usize, usize),
-    tested: Option<&Vec<String>>,
-) -> usize {
-    let mut written = end;
-    while same + 1 < end {
-        written = usize::midpoint(same, end);
-        write_authored(w, group, leaves, written);
-        if tested == Some(&w.lines) {
-            same = written;
-        } else {
-            end = written;
-        }
-    }
-    if written != end {
-        write_authored(w, group, leaves, end);
-    }
-    end
 }
 
 /// A lazy line of an authored paragraph can start a block at the writer's content column. The authored prefixes of

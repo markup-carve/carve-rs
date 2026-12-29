@@ -26,7 +26,7 @@ which the published crate does not carry.
 - The writer joins the attribute blocks of a link or span whose text is a caret behind a text `^[`, also where an open bracket stands before it, and reports no false loss there (#6456).
 - JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
 - The writer escapes every bracket of a text `^[![^[]` before a link whose text is a caret, as carve-js and carve-php do. It used to escape only one closing bracket (markup-carve/carve#8979).
-- An item that holds only a carriage return no longer adds an escape to the items behind it, and only the carriage return is reported as lost (markup-carve/carve#8978).
+- An item that holds only a carriage return no longer adds a needless escape to the items behind it, and only the carriage return is reported as lost (markup-carve/carve#8978).
 - Content written without its `section`, or as the `fallback` of an extension, gets the same escapes as content elsewhere. Text such as `"q"` below a section used to read back as curly quotes without a report (#6451).
 - The writer adds no backslash to a `*` or `/` that stands directly behind a mention, a tag or an abbreviation, where it cannot open: `@u*b* \*d*` stays as written.
 

@@ -60,3 +60,28 @@ fn a_paragraph_below_the_cr_changes_nothing() -> Result<(), Error> {
         &["/0/0/0/0", "/0/1/0/0"],
     )
 }
+
+/// Inline markup the bare text would lose, or gain across two items, keeps its escape: the item is text either way, and
+/// its content stays.
+#[test]
+fn inline_markup_that_reads_otherwise_as_text_keeps_its_escape() -> Result<(), Error> {
+    check("- \r\r\n- \\{#a}\n", "- \r\n- \\{#a}\n", &["/0/0/0/0"])?;
+    for (source, written) in [
+        ("- \r\r\n- `a\n- b`\n", "- \r\n- \\`a\n- b`\n"),
+        ("- \r\r\n- a\n- `b\n- c`\n", "- \r\n- a\n- \\`b\n- c`\n"),
+    ] {
+        let formatted = Carve::new().format_with_diagnostics(source, &FormatOptions::default())?;
+        assert_eq!(formatted.source, written, "{source:?}");
+    }
+    for text in [
+        r"\} [a\](u)](v)",
+        r"\} [x \[a](u)",
+        r"\} #a\_b",
+        r"\} @m\_*",
+    ] {
+        let source = format!("- \r\r\n- {text}\n");
+        let formatted = Carve::new().format_with_diagnostics(&source, &FormatOptions::default())?;
+        assert_eq!(formatted.source, format!("- \r\n- {text}\n"));
+    }
+    check("- \r\r\n- } *a*\n", "- \r\n- } *a*\n", &["/0/0/0/0"])
+}
