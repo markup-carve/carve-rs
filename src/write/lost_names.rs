@@ -22,7 +22,7 @@ pub(super) struct Name<'t> {
     place: usize,
     /// Where it starts in the text that it was read from, or in the letters of its tree. Nothing where that is not known.
     pub(super) start: Option<usize>,
-    /// The number of its sign among the letters and signs that the tree and the source share, where that is known.
+    /// A number that its sign has in the tree and in the source, where that is known.
     spot: Option<usize>,
     /// Where it starts and ends in the letters that the tree shows.
     shown: (usize, usize),
@@ -140,7 +140,12 @@ impl<'t> Names<'t> {
         });
     }
 
-    /// Sets where each one stands in the shared letters.
+    /// Where those with a known start do.
+    pub(super) fn starts(&self) -> impl Iterator<Item = usize> {
+        self.list.iter().filter_map(|name| name.start)
+    }
+
+    /// Sets the spot of each one.
     pub(super) fn set_spots(&mut self, spot_of: impl Fn(&Name<'_>) -> Option<usize>) {
         for name in &mut self.list {
             name.spot = spot_of(name);

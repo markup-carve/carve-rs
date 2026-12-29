@@ -130,7 +130,7 @@ struct Pointers<'t> {
     by_key: HashMap<Key, Vec<Pointer<'t>>>,
     /// The sources of the citations.
     cited: HashSet<&'t str>,
-    /// Whether a node that is no name can give one.
+    /// Whether a node of a tree that is no name can give one.
     gives_names: bool,
     /// The letters and signs of its source, where they are read.
     written: Option<TreeLetters<'t>>,
@@ -286,8 +286,13 @@ impl<'t, 'l> Reader<'t, 'l> {
     /// Counts the letters that the source holds in front of the nodes in `node`.
     fn count_before(&mut self, node: V<'t>) {
         self.found.names.letters += letters_before(node);
+        let (path, coverage) = (self.path.as_str(), self.coverage);
         if let Some(written) = &mut self.found.written {
-            written.add_before(node);
+            // The writer leaves out a syntax that it reports.
+            let syntax = || format!("{path}/syntax");
+            let is_reported = |c: &Coverage<'_>| c.reported.contains(syntax().as_str());
+            let has_syntax = s(node, "syntax").is_some() && !coverage.is_some_and(is_reported);
+            written.add_before(node, has_syntax);
         }
     }
 
@@ -325,7 +330,9 @@ impl<'t, 'l> Reader<'t, 'l> {
             let visible = shown.chars().filter(|c| c.is_alphanumeric());
             self.found.letters.extend(visible);
         }
-        self.found.gives_names |= gives_name(node);
+        if self.coverage.is_some() && !self.found.gives_names {
+            self.found.gives_names = gives_name(node);
+        }
         if kind(node) == NodeKind::Text && self.depth == 0 {
             self.filled.enter(node);
             if self.counts_letters(node) {

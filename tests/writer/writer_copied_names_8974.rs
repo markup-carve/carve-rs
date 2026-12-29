@@ -243,3 +243,41 @@ fn an_equal_name_in_a_block_field_or_a_lost_attribute_is_told_apart() {
         check(&blocks, source, &losses).expect("the tree is written");
     }
 }
+
+/// The value of a raw block, a code block and a cell stands behind parts that the tree holds in another order or lacks.
+#[test]
+fn an_equal_name_in_the_value_of_a_block_does_not_stand_for_a_standing_one() {
+    let raw = json!({"type": "raw_block", "format": "latex", "value": "x @bob\n"});
+    let code = json!({"type": "code_block", "value": "@bob\n", "lang": "bob",
+        "attrs": {"classes": ["x"]}});
+    let with_syntax = json!({"type": "code_block", "value": "@bob\n", "syntax": "@bob",
+        "attrs": {"classes": ["x"]}});
+    let standing = || paragraph(&[mention(), text("@")]);
+    let gone = || paragraph(&[citation("[^1]: q")]);
+    for (block, source, mut losses) in [
+        (raw, "```=latex\nx @bob\n```", vec![]),
+        (code, "{.x :bob}\n```\n@bob\n```", vec![]),
+        (
+            with_syntax,
+            "{.x}\n```\n@bob\n```",
+            vec![(FIELD, "/0/syntax")],
+        ),
+    ] {
+        losses.push((NODE, "/2/0/0"));
+        let source = format!("{source}\n\n@bob@\n\n[^1]: q\n");
+        check(&[block, standing(), gone()], &source, &losses).expect("the tree is written");
+    }
+}
+
+/// The key ends at its bracket, so the source has no note, and the rest of the key reads as a name.
+#[test]
+fn a_name_in_a_broken_key_does_not_hide_a_lost_one() {
+    let note = json!({"type": "footnote", "key": "] @bob", "namespace": "footnote",
+        "children": [paragraph(&[json!({"type": "tag", "name": "bob"}), mention()])]});
+    check(
+        &[note],
+        "[^] @bob]: #bob@bob\n",
+        &[(NODE, "/0/0/0"), (NODE, "/0/0/1")],
+    )
+    .expect("the tree is written");
+}
