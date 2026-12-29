@@ -1,6 +1,6 @@
 use super::{
-    AltForm, IN_CELL, V, Writer, alt_source, children, collapsed_alt, escape_pipes, has, id,
-    lose_broken_title, raw_reference, s, target,
+    AltForm, IN_CELL, IN_NOTE, V, Writer, alt_source, children, collapsed_alt, escape_pipes, has,
+    id, lose_broken_title, raw_reference, s, target,
 };
 use crate::ast::NodeKind;
 use crate::block::{
@@ -24,7 +24,7 @@ pub(super) fn image_node(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String 
     }
     let pipes = flags & IN_CELL != 0;
     lose_broken_title(w, node);
-    let alt = image_alt(w, node);
+    let alt = image_alt(w, node, flags & IN_NOTE != 0);
     let alt = collapsed_alt(w, node, alt);
     let alt = if pipes {
         escape_pipes(&alt)
@@ -60,10 +60,27 @@ fn protect_lines(alt: String) -> String {
     out
 }
 
+/// An image whose alt text did not take the form that C2-W-097 names.
+#[derive(Clone, Copy)]
+pub(in crate::write) struct OtherAlt {
+    pub image: usize,
+    /// An earlier form to try where the image stands.
+    pub form: AltForm,
+    /// Whether the image stands in an inline footnote.
+    pub noted: bool,
+}
+
 /// C2-W-089, C2-W-097: the alt text of an image. The clause's bracket count cannot see every atom (a reference label
 /// after `[^` is taken whole, C2-I-076), so where its spelling does not read back as the image with its alt, the first
-/// of the bare, unswapped and every-bracket forms that does is taken.
-fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
+/// of the bare, unswapped and every-bracket forms that does is taken. Behind an open `^[` an earlier form can read back
+/// (C2-I-089), which `StageB::place_alts` tests.
+fn image_alt(w: &mut Writer<'_>, node: V<'_>, noted: bool) -> String {
+    const FORMS: [AltForm; 4] = [
+        AltForm::Clause,
+        AltForm::Bare,
+        AltForm::Unswapped,
+        AltForm::Every,
+    ];
     let alt = s(node, "alt").unwrap_or("");
     // C2-W-075: a collapsed or shortcut alt is checked against its key by `collapsed_alt`.
     let keyed = grammar::content_label(node);
@@ -72,16 +89,32 @@ fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
     if keyed || !may_misread(alt) {
         return spelled;
     }
-    let tail = if has(node, "key") { "[k]" } else { "()" };
-    if w.notes.clause_alts.contains(&id(node)) || reads_back_alt(w, &spelled, alt, tail) {
-        return spelled;
+    if let Some(form) = w.notes.placed_alts.get(&id(node)) {
+        return alt_source(alt, *form, true);
     }
-    for form in [AltForm::Bare, AltForm::Unswapped, AltForm::Every] {
-        let candidate = alt_source(alt, form, !keyed);
-        if candidate != spelled && reads_back_alt(w, &candidate, alt, tail) {
-            w.notes.other_alts.push(id(node));
+    let tail = if has(node, "key") { "[k]" } else { "()" };
+    let mut earlier: Vec<(AltForm, String)> = Vec::new();
+    for form in FORMS {
+        let candidate = alt_source(alt, form, true);
+        if earlier.iter().any(|(_, other)| *other == candidate) {
+            continue;
+        }
+        if reads_back_alt(w, &candidate, alt, tail, false) {
+            // The content of an inline footnote reads the same wherever the footnote stands, so one read there finds
+            // the form. Behind a text `^[` only the whole group can tell.
+            let place = earlier
+                .iter()
+                .find(|(_, other)| !noted || reads_back_alt(w, other, alt, tail, true));
+            if let Some(&(form, _)) = place {
+                w.notes.other_alts.push(OtherAlt {
+                    image: id(node),
+                    form,
+                    noted,
+                });
+            }
             return candidate;
         }
+        earlier.push((form, candidate));
     }
     spelled
 }
@@ -94,12 +127,23 @@ fn may_misread(alt: &str) -> bool {
             || alt.contains(grammar::ADJACENT_BRACKETS))
 }
 
-/// Whether `![spelled]` with `tail` reads as one image whose alt is `alt` (C2-I-074).
-fn reads_back_alt(w: &mut Writer<'_>, spelled: &str, alt: &str, tail: &str) -> bool {
+/// Whether `![spelled]` with `tail` reads as one image whose alt is `alt` (C2-I-074), on its own or, where `noted`, as
+/// the content of an inline footnote.
+fn reads_back_alt(w: &mut Writer<'_>, spelled: &str, alt: &str, tail: &str, noted: bool) -> bool {
     let keys = std::iter::once("k".to_string()).collect();
-    let chunk = Chunk::new(format!("![{spelled}]{tail}\n"));
-    children(chunk.parse_keys(w, Some(&keys)))
+    let image = format!("![{spelled}]{tail}");
+    let chunk = Chunk::new(if noted {
+        format!("{}{image}]\n", grammar::INLINE_NOTE)
+    } else {
+        format!("{image}\n")
+    });
+    let mut read = children(chunk.parse_keys(w, Some(&keys)))
         .single()
-        .and_then(|p| children(p).single())
-        .is_some_and(|img| kind(img) == NodeKind::Image && s(img, "alt") == Some(alt))
+        .and_then(|p| children(p).single());
+    if noted {
+        read = read
+            .filter(|note| kind(*note) == NodeKind::InlineFootnote)
+            .and_then(|note| children(note).single());
+    }
+    read.is_some_and(|img| kind(img) == NodeKind::Image && s(img, "alt") == Some(alt))
 }

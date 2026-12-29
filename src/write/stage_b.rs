@@ -237,7 +237,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         self.w.settlement.unreadable_break |=
             self.w.authored.is_none() && super::check::holds_unreadable_break(self.w, self.group);
         self.bare_note_carets();
-        self.clause_alts();
+        self.place_alts();
         self.drop_context_blank();
     }
 
