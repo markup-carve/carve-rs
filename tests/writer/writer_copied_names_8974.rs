@@ -752,3 +752,28 @@ fn a_name_in_a_title_that_is_left_out_does_not_stand_for_a_standing_one() {
         check(&blocks, "```\n\n```\n\n\\@b`ob` @bob\n", &losses).expect("the tree is written");
     }
 }
+
+/// An extension that is written from its source has the caption of its fallback behind it.
+#[test]
+fn a_standing_name_behind_the_caption_of_a_copied_fence_is_not_reported() {
+    let empty = json!({"type": "heading", "level": 2, "attrs": {"id": "intro"}, "children": []});
+    for (inlines, spelled) in [
+        (vec![text("@bob")], "\\@bob"),
+        (vec![mention()], "@bob"),
+        (vec![mention(), text(" @bob")], "@bob \\@bob"),
+    ] {
+        let code = json!({"type": "code_block", "value": "x\n", "syntax": "mermaid",
+            "caption": {"type": "caption", "children": [paragraph(&inlines)]}});
+        let extension = json!({"type": "block_extension", "name": "x.y", "version": "1",
+            "children": [], "fallback": [code],
+            "source": {"form": "fence", "name": "mermaid", "body": "x\n"}});
+        let comment = json!({"type": "comment", "form": "line", "value": "@bob"});
+        let place = paragraph(&[mention(), text(" @bob")]);
+        let blocks = [extension.clone(), place.clone(), empty.clone()];
+        let source = format!("```mermaid\nx\n```\n^ {spelled}\n\n@bob \\@bob\n");
+        check(&blocks, &source, &[(NODE, "/2")]).expect("the tree is written");
+        let blocks = [extension, comment, place, empty.clone()];
+        let source = format!("```mermaid\nx\n```\n^ {spelled}\n\n%% @bob\n\n@bob \\@bob\n");
+        check(&blocks, &source, &[(NODE, "/3")]).expect("the tree is written");
+    }
+}

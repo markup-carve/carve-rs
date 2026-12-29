@@ -3,11 +3,13 @@
 //! where both hold as many equal ones, else by the letters that the two share.
 
 use super::blocks::{claimed_fence, has_caption, is_code_title_spelled};
+use super::code_runs::is_spelled_slot;
 use super::inline::is_inline_node;
 use super::live_text::SharedLetters;
 use super::lost_names::{Names, sign_of};
 use super::node::{
-    attrs, children, classes, id, key_values, kind, list, name_field, plain_text, s, title,
+    attrs, caption as caption_of, children, classes, for_each_slot, id, key_values, kind, list,
+    name_field, plain_text, s, title,
 };
 use super::written_letters::{parts_before, parts_behind};
 use crate::ast::NodeKind;
@@ -249,7 +251,8 @@ impl<'t> TreeLetters<'t> {
     fn is_captioned_code(&self, node: V<'t>) -> bool {
         let is_code = match kind(node) {
             NodeKind::CodeBlock | NodeKind::Comment => true,
-            _ => claimed_fence(node).is_some(),
+            // One with a source is written with its caption right behind it.
+            _ => claimed_fence(node).is_some() && node.get("source").is_none(),
         };
         is_code && !self.group_ends.contains(&id(node))
     }
@@ -381,7 +384,28 @@ impl<'t> TreeLetters<'t> {
         }
     }
 
+    /// Adds `node` with the nodes in it, whose names are none of the tree.
+    fn add_copied(&mut self, node: V<'t>) {
+        self.add_before(node, true);
+        if name_field(node).is_some()
+            && let Some(name) = self.signs.last_mut()
+        {
+            (name.is_name, name.gives_name) = (false, true);
+        }
+        for_each_slot(node, true, &mut |nodes, step, _| {
+            if is_spelled_slot(node, step, false) {
+                nodes.iter().for_each(|child| self.add_copied(child));
+            }
+        });
+        self.add_behind(node, false);
+    }
+
     pub(super) fn add_behind(&mut self, node: V<'t>, is_empty_pair: bool) {
+        // An extension with a source writes the caption of its fallback behind that source.
+        let caption = claimed_fence(node).filter(|_| node.get("source").is_some());
+        if let Some(caption) = caption.and_then(caption_of) {
+            self.add_copied(caption);
+        }
         self.leave_caption(node);
         self.in_line &= kind(node) != NodeKind::Line;
         self.wrappers = self.wrappers.saturating_sub(usize::from(is_wrapper(node)));
