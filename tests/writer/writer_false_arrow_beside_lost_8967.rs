@@ -43,3 +43,15 @@ fn a_text_on_each_side_of_a_lost_arrow_reads_back() -> Result<(), Error> {
         ],
     )
 }
+
+/// No source spells a sign behind a text that ends in `>`. The sign stays where the text has the report.
+#[test]
+fn a_sign_behind_a_lost_text_is_kept() -> Result<(), Error> {
+    let sign =
+        json!({"type": "smart_punctuation", "kind": "not_equal", "glyph": "≠", "source": "!="});
+    check(
+        &[block("paragraph", &json!([text("<===>"), sign]))],
+        "\\<\\===>!=\n",
+        &[(NODE, "/0/0")],
+    )
+}

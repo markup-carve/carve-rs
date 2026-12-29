@@ -1,19 +1,21 @@
 //! C2-W-117: which sign of a tree and of its parse is the same one. A text such as `<===>` can read back as a sign too, and
 //! that one stands beside the rest of its text, so it does not make up for a sign of the tree that is lost.
 
-use super::super::node::{kind, s, text};
+use super::super::node::{N, kind, s, text};
+use super::super::smart::source;
 use crate::ast::NodeKind;
 use crate::view::Arr;
 
 /// The longest arrow has no more characters than this, so those farther away tell nothing.
 const NEAR: usize = 4;
 
-/// A sign by its kind and the characters of signs that the texts right beside it hold.
+/// A sign by its kind and the characters of signs right beside it. Those can stand in a text or in another sign: a sign
+/// that is kept has the same ones where the text in front of it reads as a sign.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(in crate::write) struct SignKey<'t> {
     kind: &'t str,
-    before: &'t str,
-    behind: &'t str,
+    before: String,
+    behind: String,
 }
 
 impl<'t> SignKey<'t> {
@@ -22,39 +24,43 @@ impl<'t> SignKey<'t> {
         let sign = nodes
             .get(at)
             .filter(|node| kind(*node) == NodeKind::SmartPunctuation)?;
-        let text_at = |at: usize| {
-            let beside = nodes.get(at).filter(|node| kind(*node) == NodeKind::Text);
-            beside.map(text).unwrap_or_default()
-        };
+        let first = at.saturating_sub(NEAR);
+        let before = (first..at)
+            .rev()
+            .map_while(|at| nodes.get(at).and_then(spelled));
+        let behind = (at + 1..=at + NEAR).map_while(|at| nodes.get(at).and_then(spelled));
+        // A brace in front of a mark or behind it is what a lost wrapper left, as in `{-` and `-}`.
+        let before = near(before.flat_map(|text| text.bytes().rev()), b'{');
         Some(Self {
             kind: s(sign, "kind").unwrap_or_default(),
-            before: at.checked_sub(1).map_or("", |at| tail(text_at(at))),
-            behind: head(text_at(at + 1)),
+            before: before.chars().rev().collect(),
+            behind: near(behind.flat_map(str::bytes), b'}'),
         })
     }
 }
 
-const fn is_part(byte: u8) -> bool {
-    matches!(byte, b'!' | b'<' | b'=' | b'>' | b'-' | b'.' | b'+')
+/// What the source holds for a text or a sign.
+fn spelled(node: N<'_>) -> Option<&str> {
+    match kind(node) {
+        NodeKind::Text => Some(text(node)),
+        NodeKind::SmartPunctuation => Some(source(node)),
+        _ => None,
+    }
 }
 
-/// The end of `text` that can join a sign. The mark behind a brace is what a lost wrapper left, as in `{-`.
-fn tail(text: &str) -> &str {
-    let bytes = text.bytes().rev();
-    let mut count = bytes.take(NEAR).take_while(|byte| is_part(*byte)).count();
-    let start = text.len() - count;
-    if count > 0 && text.get(..start).is_some_and(|text| text.ends_with('{')) {
-        count -= 1;
+/// The first bytes that can join a sign, without the last one where `brace` follows it.
+fn near(mut bytes: impl Iterator<Item = u8>, brace: u8) -> String {
+    let mut found = String::new();
+    while found.len() < NEAR
+        && let Some(byte) = bytes.next()
+    {
+        if byte == brace {
+            found.pop();
+        }
+        if !matches!(byte, b'!' | b'<' | b'=' | b'>' | b'-' | b'.' | b'+') {
+            break;
+        }
+        found.push(char::from(byte));
     }
-    text.get(text.len() - count..).unwrap_or_default()
-}
-
-/// The start of `text` that can join a sign, without the mark in front of a brace.
-fn head(text: &str) -> &str {
-    let bytes = text.bytes();
-    let mut end = bytes.take(NEAR).take_while(|byte| is_part(*byte)).count();
-    if end > 0 && text.get(end..).is_some_and(|text| text.starts_with('}')) {
-        end -= 1;
-    }
-    text.get(..end).unwrap_or_default()
+    found
 }
