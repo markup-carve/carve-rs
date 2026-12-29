@@ -486,3 +486,7 @@ mod nested_claim_lines_8602;
 #[cfg(test)]
 #[path = "tests/nested_collapsed_reference_test.rs"]
 mod nested_collapsed_reference_test;
+
+#[cfg(test)]
+#[path = "tests/read_back_test.rs"]
+mod read_back_test;
