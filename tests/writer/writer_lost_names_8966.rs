@@ -305,3 +305,61 @@ fn attributes_that_are_left_out_do_not_hide_a_lost_name() {
         ),
     ]);
 }
+
+/// The block behind an abbreviation reads as text. A ruby, a pair without content and an extension that
+/// its fallback stands for have none in the source.
+#[test]
+fn letters_count_only_where_the_source_has_them() {
+    let names = [
+        text("x"),
+        named("a"),
+        text(" "),
+        named("a"),
+        text(" "),
+        named("a"),
+    ];
+    let behind = |first: Value| [vec![first], names.to_vec()].concat();
+    let id = json!({"id": "a"});
+    let lost = [(NODE, "/0/0"), (NODE, "/0/2")];
+    let extension = |fallback: Value| {
+        json!({"type": "inline_extension", "name": "x.y", "version": "1",
+        "children": [], "fallback": fallback})
+    };
+    let empty = json!({"type": "emphasis", "children": [], "attrs": id});
+    check_all(&[
+        (
+            &behind(
+                json!({"type": "abbreviation", "key": "HTML", "namespace": "abbr", "attrs": id}),
+            ),
+            "HTML{#a}x@a @a @a\n",
+            &lost,
+        ),
+        (
+            &behind(json!({"type": "ruby", "attrs": id, "pairs": [
+                {"type": "ruby_pair", "base": [text("q")], "annotation": [text("r")]}]})),
+            "q(r)x@a @a @a\n",
+            &lost,
+        ),
+        (
+            &behind(json!({"type": "strong", "children": [], "attrs": id})),
+            "x@a @a @a\n",
+            &lost,
+        ),
+        (&behind(strong(&[empty])), "x@a @a @a\n", &lost),
+        (
+            &behind(extension(json!([text("q")]))),
+            "qx@a @a @a\n",
+            &lost,
+        ),
+        (
+            &behind(with_class(extension(json!([text("q")])))),
+            "qx@a @a @a\n",
+            &lost,
+        ),
+        (
+            &behind(strong(&[extension(json!([]))])),
+            "x@a @a @a\n",
+            &[(NODE, "/0/0"), (NODE, "/0/0/0"), (NODE, "/0/2")],
+        ),
+    ]);
+}
