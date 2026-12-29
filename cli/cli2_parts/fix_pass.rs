@@ -466,6 +466,8 @@ impl Fixer<'_> {
             kept: Some(self.kept.clone()),
         };
         let mut seen = HashSet::from([original.source.clone()]);
+        // Only an edit held back because of a bullet needs the line it comes from.
+        let bullets = original.has(PLUS_BULLET);
         let mut origins: Vec<usize> = (0..original.line_starts.len()).collect();
         for _ in 0..MAX_PASSES {
             let current = run.linted.as_ref().unwrap_or(original);
@@ -492,7 +494,11 @@ impl Fixer<'_> {
             run.maps.push(map);
             let repeated = !seen.insert(pass.source.clone());
             let next = Linted::new(pass.source, self.options)?;
-            origins = next.origins(current, &origins, &places);
+            origins = if bullets {
+                next.origins(current, &origins, &places)
+            } else {
+                Vec::new()
+            };
             run.places.push(places);
             run.linted = Some(next);
             if repeated {
