@@ -8,7 +8,8 @@ use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Frame, V};
 use crate::write::flatten::flatten;
 use crate::write::independent_losses::ancestors;
-use crate::write::node::{id, kind, pointer, span, ty};
+use crate::write::node::{declares_identity, id, kind, pointer, span, trees_equal, ty};
+use crate::write::unhosted_fields::holds_foreign_data;
 use crate::write::{Entry, Pool, facts, loss_entry};
 use serde_json::json;
 
@@ -25,6 +26,20 @@ pub(super) fn frame<'t>(pool: &'t Pool, node: V<'t>, children: &[V<'t>]) -> V<'t
 
 /// The field that holds the content of a leaf.
 pub(super) const CONTENT_FIELDS: [&str; 3] = ["value", "href", "src"];
+
+/// The fields of a cell beside its content and its spans.
+pub(super) const CELL_FIELDS: [&str; 10] = [
+    "header",
+    "align",
+    "valign",
+    "attrs",
+    "lang",
+    "dir",
+    "scope",
+    "headerIds",
+    "metadata",
+    "data",
+];
 
 /// The supplied tree, and the copy of it that is written where a slot holds blocks (`flatten.rs`).
 pub(super) struct Trees<'t> {
@@ -96,11 +111,15 @@ pub(super) struct Named<'t> {
     pub(super) fields: AddrMap<usize, Vec<String>>,
     /// The nodes with a lost field as a source of their own reads (`kept.rs`).
     pub(super) kept: Kept<'t>,
+    identity_v1: bool,
 }
 
 impl Named<'_> {
     pub(super) fn of(trees: &Trees<'_>, entries: &[Entry]) -> Self {
-        let mut named = Self::default();
+        let mut named = Self {
+            identity_v1: declares_identity(trees.supplied),
+            ..Self::default()
+        };
         for entry in entries {
             let path = entry.path.as_deref().unwrap_or("");
             let Some((node, step)) = node_at(trees.supplied, path) else {
@@ -148,6 +167,16 @@ impl Named<'_> {
     pub(super) fn loses(&self, node: V<'_>, name: &str) -> bool {
         let mut lost = self.fields.get(&id(node)).into_iter().flatten();
         lost.any(|field| field.split('/').next() == Some(name))
+    }
+
+    /// The fields of `cell` beside its content and its spans that `back` has otherwise.
+    pub(super) fn lost_fields(&self, cell: V<'_>, back: V<'_>) -> Vec<&'static str> {
+        let mut fields = CELL_FIELDS.to_vec();
+        fields.retain(|field| {
+            (*field != "data" || holds_foreign_data(cell, self.identity_v1))
+                && !trees_equal(cell.at(field), back.at(field))
+        });
+        fields
     }
 
     /// Notes the added `loss`.

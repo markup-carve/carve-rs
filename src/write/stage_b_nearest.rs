@@ -2,15 +2,16 @@
 //! of the texts beside it.
 
 use super::super::groups::loses_less;
-use super::super::node::{N, children, descendants, kind, s};
+use super::super::node::{N, children, for_each_slot};
 use super::super::repair::SavedGroup;
 use super::super::state::Writer;
 use super::super::{GroupReads, group_source};
 use super::budget_covers;
+use super::sign_key::SignKey;
 use super::signs::{escaped_form, keep_field_losses};
-use crate::ast::NodeKind;
-use crate::view::{Arr, V};
+use crate::view::Arr;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Takes the `nearest` spelling of the plain fallback where a text of the settled one reads back as a sign of smart
 /// punctuation and the group keeps more nodes in the other. The steps before this one repair text that reads back as
@@ -52,7 +53,7 @@ pub(in crate::write) fn take_nearest<'t>(
     w.sp.losses.extend(before);
 }
 
-/// Whether the parse of `source` holds more signs of one kind than `group`.
+/// Whether the parse of `source` holds a sign that `group` does not have there.
 fn reads_a_new_sign(
     w: &mut Writer<'_>,
     group: Arr<'_>,
@@ -70,15 +71,16 @@ fn reads_a_new_sign(
     signs.values().any(|count| *count > 0)
 }
 
-fn count_signs(nodes: Arr<'_>, step: i64, signs: &mut HashMap<String, i64>) {
-    let mut below: Vec<V<'_>> = nodes.iter().collect();
-    for node in nodes {
-        descendants(node, &mut below);
-    }
-    for node in below {
-        if kind(node) == NodeKind::SmartPunctuation {
-            let sign = s(node, "kind").unwrap_or_default();
-            *signs.entry(sign.to_owned()).or_default() += step;
+fn count_signs(nodes: Arr<'_>, step: i64, signs: &mut HashMap<u64, i64>) {
+    let mut pending = vec![nodes];
+    while let Some(nodes) = pending.pop() {
+        for (at, node) in nodes.iter().enumerate() {
+            if let Some(key) = SignKey::of(nodes, at) {
+                let mut hasher = DefaultHasher::new();
+                key.hash(&mut hasher);
+                *signs.entry(hasher.finish()).or_default() += step;
+            }
+            for_each_slot(node, false, &mut |slot, _, _| pending.push(slot));
         }
     }
 }

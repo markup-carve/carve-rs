@@ -20,6 +20,7 @@ pub(super) use late::{LateNote, late_note};
 pub(super) use nearest::take_nearest;
 pub(super) use note_carets::{bare_carets_beside_authored, keep_lost_pairs};
 pub(super) use plain::PlainFallback;
+pub(super) use sign_key::SignKey;
 pub(super) use signs::{joined_head, spell_joined_signs};
 
 #[path = "stage_b_alts.rs"]
@@ -65,6 +66,8 @@ mod prune;
 mod reported_openers;
 #[path = "stage_b_siblings.rs"]
 mod siblings;
+#[path = "stage_b_sign_key.rs"]
+mod sign_key;
 #[path = "stage_b_signs.rs"]
 mod signs;
 #[path = "table_cert.rs"]
