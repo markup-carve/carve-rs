@@ -8,6 +8,7 @@ use super::lost_names::{Names, sign_of};
 use super::node::{attrs, caption, classes, key_values, kind, list, name_field, s, title};
 use super::written_letters::{parts_before, parts_behind};
 use crate::ast::NodeKind;
+use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use std::collections::{HashMap, HashSet};
 
@@ -149,13 +150,24 @@ impl<'t> TreeLetters<'t> {
     }
 
     /// Adds those in front of the nodes in `node`. The attributes of a block stand there too.
-    /// Takes the comments right behind the code block `node`. The writer puts them in front of its caption.
-    pub(super) fn see_comments(&mut self, node: V<'t>, behind: impl Iterator<Item = V<'t>>) {
-        if kind(node) == NodeKind::CodeBlock && caption(node).is_some() {
-            let is_line =
-                |node: &V<'t>| kind(*node) == NodeKind::Comment && s(*node, "form") == Some("line");
-            self.comments = behind.take_while(is_line).collect();
+    /// Takes the comments right behind the code block `node`. The writer puts them in front of its caption, but those at the
+    /// end of a group behind the group where that one has a caption.
+    pub(super) fn see_comments(
+        &mut self,
+        node: V<'t>,
+        behind: impl Iterator<Item = V<'t>> + Clone,
+        group: V<'t>,
+    ) {
+        if kind(node) != NodeKind::CodeBlock || caption(node).is_none() {
+            return;
         }
+        let is_group = kind(group) == NodeKind::FigureGroup && caption(group).is_some();
+        let is_comment = |node: V<'t>| kind(node) == NodeKind::Comment;
+        if is_group && behind.clone().all(is_comment) {
+            return;
+        }
+        let is_line = |node: &V<'t>| is_comment(*node) && s(*node, "form") == Some("line");
+        self.comments = behind.take_while(is_line).collect();
     }
 
     /// `has_syntax` tells whether the source holds the syntax of a code block, which is its first part.
@@ -344,7 +356,7 @@ impl<'t> TreeLetters<'t> {
                 && found_starts.all(|start| spots.of_source.contains_key(&start))
         };
         if !is_known(&spots) {
-            let names: HashSet<usize> = found.starts().collect();
+            let names: AddrSet<usize> = found.starts().collect();
             self.add_others_by_letters(&mut spots, (text, &names));
         }
         tree.set_spots(|name| spots.of_tree.get(&name.start?).copied());
@@ -380,7 +392,7 @@ impl<'t> TreeLetters<'t> {
     fn add_others_by_letters(
         &self,
         spots: &mut Spots,
-        (text, names_there): (&str, &HashSet<usize>),
+        (text, names_there): (&str, &AddrSet<usize>),
     ) {
         let kept = text.char_indices().filter(|(_, c)| is_kept(*c));
         let (places, letters): (Vec<usize>, Vec<char>) = kept.unzip();
@@ -390,7 +402,7 @@ impl<'t> TreeLetters<'t> {
             |(spot, is_shared): (usize, bool)| is_shared.then_some(self.letters.len() + spot);
         let is_sign = |(_, (_, c)): &(usize, (usize, &char))| SIGNS.contains(*c);
         let signs = places.into_iter().zip(&letters).enumerate();
-        let found: HashMap<usize, (usize, usize)> = signs
+        let found: AddrMap<usize, (usize, usize)> = signs
             .filter(is_sign)
             .filter_map(|(index, (at, _))| Some((known(shared.right_place(index))?, (index, at))))
             .collect();
@@ -565,11 +577,11 @@ fn are_same((signs, places): &Equal<'_>, text: &str) -> bool {
 #[derive(Default)]
 struct Spots {
     /// Those of the names of the tree by their places in its letters.
-    of_tree: HashMap<usize, usize>,
+    of_tree: AddrMap<usize, usize>,
     /// Those of the source by their places in it.
-    of_source: HashMap<usize, usize>,
+    of_source: AddrMap<usize, usize>,
     /// The spots of the signs that are none of a name of the tree.
-    others: HashSet<usize>,
+    others: AddrSet<usize>,
 }
 
 impl Spots {

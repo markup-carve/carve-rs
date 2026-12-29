@@ -236,7 +236,7 @@ impl<'t, 'l> Reader<'t, 'l> {
                     self.step_to(at);
                 }
                 if let Some(written) = &mut self.found.written {
-                    written.see_comments(child, nodes.iter().skip(at + 1));
+                    written.see_comments(child, nodes.iter().skip(at + 1), node);
                 }
                 self.enter(child);
                 self.go_back(slot);

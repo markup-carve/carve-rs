@@ -582,7 +582,15 @@ fn a_standing_name_that_the_source_holds_in_another_order_is_not_reported() {
     let captioned = json!({"type": "code_block", "value": "x\n", "syntax": "js",
         "caption": {"type": "caption", "children": [paragraph(&[text("by "), mention()])]}});
     let comment = json!({"type": "comment", "form": "line", "value": "ask @bob"});
+    let caption = json!({"type": "caption", "children": [paragraph(&[text("Two")])]});
+    let group =
+        json!({"type": "figure_group", "children": [captioned, comment], "caption": caption});
+    let place = paragraph(&[text("x")]);
     for (blocks, source) in [
+        (
+            vec![group, place, empty.clone()],
+            "::: figure\n```js\nx\n```\n^ by @bob\n:::\n%% ask @bob\n^ Two\n\nx\n",
+        ),
         (
             vec![paragraph(&[link]), table, empty.clone()],
             "[t](#t)\n\n| #t |{#t}\n",
