@@ -28,7 +28,7 @@ pub(super) struct Written {
     pub(super) places: Vec<WrittenPlace>,
 }
 
-pub(super) type Parts<'t> = SmallVec<[&'t str; 2]>;
+type Parts<'t> = SmallVec<[&'t str; 2]>;
 
 fn first_of<'t>(node: V<'t>, fields: [&str; 2]) -> Option<&'t str> {
     fields.iter().find_map(|field| s(node, field))

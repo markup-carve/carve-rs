@@ -22,10 +22,15 @@ pub(super) struct Name<'t> {
     place: usize,
     /// Where it starts in the text that it was read from, or in the letters of its tree. Nothing where that is not known.
     pub(super) start: Option<usize>,
-    /// The number of its first letter among those that the tree and the source share, where that is known.
+    /// The number of its sign among the letters and signs that the tree and the source share, where that is known.
     spot: Option<usize>,
     /// Where it starts and ends in the letters that the tree shows.
     shown: (usize, usize),
+}
+
+/// What a name with the field `field` starts with.
+pub(super) fn sign_of(field: &str) -> char {
+    if field == "name" { '#' } else { '@' }
 }
 
 /// The names of a tree in document order, and the letters that its source holds.
@@ -100,8 +105,7 @@ impl Name<'_> {
     /// Where it starts in the `source` that it was read from, if that spells it as it is.
     pub(super) fn start_in(&self, source: &str) -> Option<usize> {
         let start = self.start?;
-        let sigil = if self.field == "name" { '#' } else { '@' };
-        let name = source.get(start..)?.strip_prefix(sigil)?;
+        let name = source.get(start..)?.strip_prefix(sign_of(self.field))?;
         name.starts_with(self.value).then_some(start)
     }
 
@@ -136,17 +140,18 @@ impl<'t> Names<'t> {
         });
     }
 
-    /// Sets where each one stands in the shared letters. One that does not start with a letter has no such spot.
+    /// Sets where each one stands in the shared letters.
     pub(super) fn set_spots(&mut self, spot_of: impl Fn(&Name<'_>) -> Option<usize>) {
         for name in &mut self.list {
-            let is_lettered = name.value.starts_with(char::is_alphanumeric);
-            name.spot = is_lettered.then(|| spot_of(name)).flatten();
+            name.spot = spot_of(name);
         }
     }
 
-    /// Takes out those with a spot that `is_other` names.
-    pub(super) fn leave_out(&mut self, is_other: impl Fn(usize) -> bool) {
-        self.list.retain(|name| !name.spot.is_some_and(&is_other));
+    /// Takes out those with a spot where `tree` has no name.
+    pub(super) fn leave_out_others(&mut self, tree: &Names<'_>) {
+        let spots: HashSet<usize> = tree.list.iter().filter_map(|name| name.spot).collect();
+        self.list
+            .retain(|name| name.spot.is_none_or(|spot| spots.contains(&spot)));
     }
 
     pub(super) fn is_empty(&self) -> bool {

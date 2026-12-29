@@ -132,7 +132,7 @@ struct Pointers<'t> {
     cited: HashSet<&'t str>,
     /// Whether a node that is no name can give one.
     gives_names: bool,
-    /// The letters that `names` counts, where they are read.
+    /// The letters and signs of its source, where they are read.
     written: Option<TreeLetters>,
 }
 

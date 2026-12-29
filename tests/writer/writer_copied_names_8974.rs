@@ -163,3 +163,48 @@ fn a_name_in_an_attribute_does_not_hide_a_lost_one() {
     )
     .expect("the tree is written");
 }
+
+/// The class, the marker and the note key have the letters of the name behind them.
+#[test]
+fn a_name_behind_equal_letters_is_told_apart() {
+    let named = |name: &str| json!({"type": "mention", "kind": "user", "target": name});
+    let with_class = |name: &str, inlines: &[Value]| {
+        let mut paragraph = paragraph(inlines);
+        paragraph["attrs"] = json!({"classes": [name]});
+        paragraph
+    };
+    let gone = || paragraph(&[citation("[^1]: q")]);
+    for (blocks, source, losses) in [
+        (
+            vec![with_class("bob", &[mention(), text(" @bob")]), gone()],
+            "{.bob}\n@bob \\@bob\n\n[^1]: q\n",
+            vec![(NODE, "/1/0/0")],
+        ),
+        (
+            vec![
+                paragraph(&[citation("[^a]: @a")]),
+                with_class("ab", &[named("ab"), named("a")]),
+            ],
+            "[^a]: @a\n\n{.ab}\n@ab@a\n",
+            vec![(NODE, "/0/0/0"), (NODE, "/1/1")],
+        ),
+        (
+            vec![
+                with_class("bob", &[citation("[@bob]"), text(" x"), mention()]),
+                gone(),
+            ],
+            "{.bob}\n[@bob] x@bob\n\n[^1]: q\n",
+            vec![(NODE, "/0/0"), (NODE, "/0/2"), (NODE, "/1/0/0")],
+        ),
+        (
+            vec![
+                paragraph(&[citation("[@_a]"), text(" x"), named("_a")]),
+                gone(),
+            ],
+            "[@_a] x@_a\n\n[^1]: q\n",
+            vec![(NODE, "/0/0"), (NODE, "/0/2"), (NODE, "/1/0/0")],
+        ),
+    ] {
+        check(&blocks, source, &losses).expect("the tree is written");
+    }
+}
