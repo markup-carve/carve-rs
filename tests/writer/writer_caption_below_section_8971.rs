@@ -300,9 +300,9 @@ fn a_text_in_front_of_a_non_breaking_space_is_reported_once() -> Result<(), Erro
     Ok(())
 }
 
-/// Outside of the section the second bracket has an escape, so only the write below it loses the link.
+/// The second bracket gets its escape below the section too, so the link is kept there.
 #[test]
-fn a_loss_that_an_escape_outside_prevents_stays_reported() -> Result<(), Error> {
+fn an_escape_that_keeps_a_link_is_written_below_a_section() -> Result<(), Error> {
     let link = json!({"type": "link", "href": "u", "children": [text("b c"), soft()]});
     let content = [paragraph(&[
         text("[a][k]"),
@@ -310,17 +310,13 @@ fn a_loss_that_an_escape_outside_prevents_stays_reported() -> Result<(), Error> 
         json!({"type": "non_breaking_space"}),
     ])];
     let last = "/children/0/children/2".to_string();
-    let (source, reports) = caption_reports(&table(&content), "/children/0")?;
-    assert_eq!(source, "| a |\n^ \\[a]\\[k][b c\n  ](u)\u{a0}\n");
-    assert_eq!(reports, [(NODE.to_string(), last.clone())]);
-    let (source, reports) =
-        caption_reports(&section(&[table(&content)]), "/children/0/children/0")?;
-    assert_eq!(source, "| a |\n^ \\[a][k][b c\n  ](u)\u{a0}\n");
-    let link = "/children/0/children/1".to_string();
-    assert_eq!(
-        reports,
-        [(NODE.to_string(), link), (NODE.to_string(), last)]
+    let expected = (
+        "| a |\n^ \\[a]\\[k][b c\n  ](u)\u{a0}\n".to_string(),
+        vec![(NODE.to_string(), last)],
     );
+    assert_eq!(caption_reports(&table(&content), "/children/0")?, expected);
+    let inside = caption_reports(&section(&[table(&content)]), "/children/0/children/0")?;
+    assert_eq!(inside, expected);
     Ok(())
 }
 
