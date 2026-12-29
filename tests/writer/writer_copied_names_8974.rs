@@ -225,7 +225,7 @@ fn an_equal_name_in_a_block_field_or_a_lost_attribute_is_told_apart() {
     for (blocks, source, losses) in [
         (vec![empty, paragraph(&[tag()])], "#t\n", vec![(NODE, "/0")]),
         (
-            vec![gone(), definition, paragraph(&[link.clone()])],
+            vec![gone(), definition, paragraph(std::slice::from_ref(&link))],
             "1. q\n\n[k]: /@bob\n\n[@bob](/@bob)\n",
             vec![(NODE, "/0/0/0")],
         ),
