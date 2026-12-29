@@ -18,7 +18,9 @@ use std::collections::{HashMap, HashSet};
 pub(super) use attribute_quote::restore_attribute_quotes;
 pub(super) use late::{LateNote, late_note};
 pub(super) use nearest::take_nearest;
-pub(super) use note_carets::{bare_carets_beside_authored, keep_lost_pairs, keep_pending_lone};
+pub(super) use note_carets::{
+    bare_carets_beside_authored, keep_lost_pairs, keep_pending_lone, respell_authored_carets,
+};
 pub(super) use plain::PlainFallback;
 pub(super) use sign_key::SignKey;
 pub(super) use signs::{joined_head, spell_joined_signs};

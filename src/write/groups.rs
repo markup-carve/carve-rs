@@ -142,11 +142,11 @@ pub(super) fn write_group_rounds<'t>(
     let rows_lose = !refused && w.beside_note.repair == NoteRepair::Rows;
     if rows_lose {
         repair_with_candidates(w, (doc, from, group), (first, reported), reads);
-        if !refused_from(w, reported)
-            && stage_b::keep_pending_lone(w, (doc, group, first), reported, reads)
-        {
-            settle_kept(w, group, (first, reported), reads);
-        }
+    }
+    if !refused_from(w, reported)
+        && stage_b::keep_pending_lone(w, (doc, group, first), reported, reads)
+    {
+        settle_kept(w, group, (first, reported), reads);
     }
     take_authored_blocks(w, (doc, group), (first, reported), reads);
     let waiting = WaitingSteps {

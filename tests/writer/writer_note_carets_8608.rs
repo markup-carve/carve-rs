@@ -171,6 +171,11 @@ fn a_caret_span_behind_an_open_bracket_joins_its_attribute_blocks() -> Checked {
         assert_eq!(format(expected)?, clean(expected));
         assert_eq!(rewritten(source)?, clean(expected));
     }
+    // The other blocks of the group keep their spelling.
+    let source = "- ^[a [^][x]\n- ^[[\\^]{.c}{.d} [^][]";
+    let expected = "- ^[a [^][x]\n- ^[[\\^]{.c .d} [^][]\n";
+    assert_eq!(format(source)?, clean(expected));
+    assert_eq!(format(expected)?, clean(expected));
     Ok(())
 }
 
@@ -181,6 +186,11 @@ fn a_caret_span_before_another_note_is_stable() -> Checked {
         "^[[\\^]{.c}{.d}a[^][]^[[\\^]{.c}",
         "^[[\\^]{.c}[^][]{[{}[\\^]{.c}{.d}",
         "^[[\\^]{.c}{.d}`k`^[[\\^]{.c}[^][]]",
+        "![a](b)\n^ [ ^[[\\^]{.c}{.d}^[[\\^]{.c}{.d}[^][]",
+        "> ^[[\\^]{.c}{.d}^[[^][]]\n>\n> [ ^[[\\^](u)[^][]",
+        ". [[^]{}\n. ^[[\\^]{}[^b]{}\n[^][]",
+        "|^[[\\^]{}[^][]|^[\\][x][]\\][^][x]|",
+        ". ^[[\\^]{.c}{.d}\\]\\]{[{}[^][x]^[[\\^]{.c}{.d}\n. ^[[\\^]{.c}{.d}[^][]\n[[^b]{}*b*",
     ] {
         let written = format(source)?;
         assert_eq!(format(&written.0)?, written);
