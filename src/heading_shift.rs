@@ -171,7 +171,7 @@ mod tests {
         let arena = Arena::for_input(source);
         let parsed = crate::parse_resolved_in(source, &RenderOptions::default(), &arena);
         assert!(parsed.is_ok());
-        let Ok(mut doc) = parsed else { return };
+        let Ok(doc) = parsed else { return };
         let mut owned = doc.owned();
         let first = apply(doc.children, 1);
         assert_eq!(first, apply_owned(&mut owned.children, 1));
