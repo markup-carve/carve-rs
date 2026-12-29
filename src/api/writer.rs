@@ -7,7 +7,8 @@ use super::{Entry, Error, RenderOptions, Tree};
 use crate::options::HeadingIds;
 use crate::write::empty_bodies::{EmptyBodies, with_filled_bodies};
 use crate::write::line_block_comments::{LineBlockComments, without_line_comments};
-use std::collections::BTreeMap;
+use crate::write::{UnwrappedBlocks, may_unwrap, refused_paths, without_marks};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 #[path = "code_value_repair.rs"]
@@ -295,12 +296,47 @@ impl Writer for CarveWriter {
             let document = tree.document().in_arena(&arena);
             read_layout(crate::view::V::Doc(&document), layout)?;
         }
-        let first = Self::write_named(tree, opts)?;
-        Ok(Self::finish_losses(tree, opts, first))
+        let mut written = Self::write_unwrapped(tree, opts)?;
+        written.diagnostics = without_marks(written.diagnostics);
+        Ok(written)
     }
 }
 
 impl CarveWriter {
+    /// The write of `tree`, in which the blocks in a section or a lost extension are written as outside of it.
+    fn write_unwrapped(tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
+        let write = |tree: &Tree, opts: &WriteOptions| {
+            let first = Self::write_named(tree, opts)?;
+            Ok(Self::finish_losses(tree, opts, first))
+        };
+        if tree.is_core_parse() || !may_unwrap(tree.document()) {
+            return write(tree, opts);
+        }
+        let arena = crate::Arena::new();
+        let doc = tree.document().in_arena(&arena);
+        let doc = crate::view::V::Doc(&doc);
+        let mut refused = HashSet::new();
+        let mut blocks = UnwrappedBlocks::of(doc, &refused);
+        loop {
+            let mut written = if blocks.is_empty() {
+                write(tree, opts)?
+            } else {
+                let mut copy = tree.clone_for_write_repair();
+                copy.document.with_mut(|doc| blocks.put_in_document(doc));
+                let options = Self::with_moved_layout(opts, |record| blocks.put_in_layout(record));
+                write(&copy, &options)?
+            };
+            written.diagnostics = blocks.with_losses(written.diagnostics);
+            // A block extension gives way to its fallback where its source form does not read back.
+            refused.extend(refused_paths(&written.diagnostics));
+            let known = blocks.len();
+            blocks = UnwrappedBlocks::of(doc, &refused);
+            if blocks.len() == known {
+                return Ok(written);
+            }
+        }
+    }
+
     /// The write of `tree` where no text reads back as a construct.
     fn write_once(tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
         let mut written = Self::write_named(tree, opts)?;
