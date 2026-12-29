@@ -606,9 +606,6 @@ impl Expected {
                 !copied.is_lost || expected.copied.can_stand(&copied.text, &groups)
             });
         }
-        if let Some(found) = raw::copied_references(doc, source, &copied, &expected.definitions) {
-            expected.add(found);
-        }
         for CopiedSource {
             text: source,
             is_inline,

@@ -320,17 +320,12 @@ impl Copied {
             .collect();
         order.sort_unstable();
         let mut by_key: HashMap<String, Vec<Range>> = HashMap::new();
-        let mut idle: HashMap<String, usize> = HashMap::new();
         for Found { key, start, end } in self.found_in(source) {
             // A group in a code span or a comment reads as nothing.
             if inside(&order, start, end).next().is_some() {
                 by_key.entry(key).or_default().push((start, end));
-            } else {
-                *idle.entry(key).or_default() += 1;
             }
         }
-        // A label that what stands behind it takes reads as nothing too, and the text that spells it is no copy.
-        by_key.retain(|key, _| !is_label(key) || !idle.contains_key(key));
         let mut standing = self.standing(by_key, read);
         if has_other_cores {
             standing.extend(self.cores_at_places(read));
@@ -420,12 +415,6 @@ impl Copied {
         }
         Vec::new()
     }
-}
-
-/// Whether the group `key` reads as something only where a definition has its label.
-fn is_label(key: &str) -> bool {
-    let label = key.strip_prefix('[').and_then(|key| key.strip_suffix(']'));
-    label.is_some_and(|label| !label.contains(|c: char| c.is_ascii_punctuation()))
 }
 
 /// The name of the extension that the group `key` spells.

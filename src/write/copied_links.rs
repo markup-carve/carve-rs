@@ -106,6 +106,12 @@ impl<'t> Pieces<'t> {
         let is_pointing = is_pointing(kind(node));
         if is_pointing {
             self.add(target_of(node), Owner::Target(id(node)));
+            // The `]` in front can end an accidental link too.
+            if let Some(target) = self.0.last_mut()
+                && matches!(target.owner, Owner::Target(_))
+            {
+                target.around = (1, 0);
+            }
         }
         // The definition of a reference writes its tooltip.
         if !is_pointing || s(node, "key").is_none() {
@@ -147,6 +153,7 @@ fn target_of(node: V<'_>) -> String {
         }
         (Some(_), Some("shortcut")) => String::new(),
         (Some(key), Some("full")) => format!("][{key}"),
+        (Some(_), Some("collapsed")) => "][]".to_string(),
         (Some(_), _) => "][".to_string(),
     }
 }
@@ -293,13 +300,6 @@ impl Origins {
     fn is_copied_at(&self, at: usize) -> bool {
         let placed = self.last_at(at);
         placed.is_some_and(|placed| placed.target.is_none() && placed.end > at)
-    }
-
-    /// Whether a copied source gives the shortcut reference that stands from `start` to `end`.
-    pub(super) fn gives_reference(&self, (start, end): (usize, usize)) -> bool {
-        let last = end.checked_sub(1).and_then(|last| self.last_at(last));
-        let is_target = last.is_some_and(|placed| placed.target.is_some() && placed.end > start);
-        !is_target && (self.is_copied_at(start) || end > 0 && self.is_copied_at(end - 1))
     }
 
     /// The last one in `node`, which holds its target: a copied bracket can open a link that ends in one of the tree.

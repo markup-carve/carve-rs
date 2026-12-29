@@ -158,7 +158,6 @@ fn a_node_that_holds_the_source_of_a_later_citation_has_no_report() -> Result<()
     let attributed = json!({"type": "link", "href": "z", "children": [text("t")],
         "attrs": {"keyValues": [["title", "[@k](u)"]]}});
     for (node, raw) in [
-        (reference("full", "t"), "[r]"),
         (titled, "see [@k]!"),
         (image, "see [@k]!"),
         (attributed, "[@k](u)"),
@@ -172,28 +171,54 @@ fn a_node_that_holds_the_source_of_a_later_citation_has_no_report() -> Result<()
     Ok(())
 }
 
-/// A copied source that is read apart from the definitions of the tree gives no reference, so that one of the tree would
-/// be taken for a text.
+/// The first reference reads back in another form. The target of the second one is no part of it.
 #[test]
-fn a_reference_beside_a_citation_that_reads_as_one_stays() -> Result<(), Error> {
-    let line = paragraph(&[reference("full", "t"), text(" "), cited("[r]")]);
-    let source = "[t][r] [r]\n\n[r]: u\n";
-    check(&[line, definition()], source, &[(NODE, "/0/2")])?;
-    let line = [
-        cited("[@k, [r]]"),
-        named("a", "one"),
-        reference("full", "t"),
+fn a_reference_that_changes_its_form_keeps_its_own_report() -> Result<(), Error> {
+    let two = [reference("shortcut", "r"), reference("collapsed", "r")];
+    let blocks = [
+        paragraph(&[cited("[x](kz)")]),
+        paragraph(&two),
+        definition(),
     ];
-    let source = "\\[@k, [r]][one](a)[t][r]\n\n[r]: u\n";
-    check(&[paragraph(&line), definition()], source, &[(NODE, "/0/0")])
+    let losses = [(NODE, "/0/0"), (FIELD, "/1/0/refForm"), (NODE, "/1/1")];
+    check(&blocks, "[x](kz)\n\n[r][r][]\n\n[r]: u\n", &losses)
 }
 
-/// `[r]` in front of a parenthesis gives no reference, so it does not stand for the one that the text spells.
+/// The other citation gives a reference with the label that the first one takes in.
 #[test]
-fn a_label_in_a_text_behind_a_citation_stays_text() -> Result<(), Error> {
-    let line = paragraph(&[cited("[r]"), text("( [t][r]")]);
-    let source = "[r]( \\[t]\\[r]\n\n[r]: u\n";
-    check(&[line, definition()], source, &[(NODE, "/0/0")])
+fn a_reference_of_another_citation_changes_nothing() -> Result<(), Error> {
+    let line = paragraph(&[cited("![r]"), link("ka")]);
+    let blocks = [
+        line,
+        paragraph(&[text("a "), cited("![x][r]")]),
+        definition(),
+    ];
+    let source = "!\\[r][OK](ka)\n\na ![x][r]\n\n[r]: u\n";
+    check(&blocks, source, &[(NODE, "/0/0"), (NODE, "/1/1")])
+}
+
+/// What a citation takes in is not only links.
+#[test]
+fn a_span_behind_a_citation_stays() -> Result<(), Error> {
+    let image = json!({"type": "image", "src": "ka", "alt": "OK"});
+    let line = [cited("[r]"), span(&[code("c"), image]), cited("[x][r]")];
+    let source = "\\[r][`c`![OK](ka)]{.s}[x][r]\n\n[r]: u\n";
+    check(
+        &[paragraph(&line), definition()],
+        source,
+        &[(NODE, "/0/0"), (NODE, "/0/2")],
+    )
+}
+
+/// The text would give the citation a label and be gone without a report.
+#[test]
+fn a_text_that_spells_a_label_behind_a_citation_stays_text() -> Result<(), Error> {
+    for raw in ["[r]", "[@k]", "[@k, [r]]"] {
+        let line = paragraph(&[cited(raw), text("[r]")]);
+        let source = format!("{raw}\\[r]\n\n[r]: u\n");
+        check(&[line, definition()], &source, &[(NODE, "/0/0")])?;
+    }
+    Ok(())
 }
 
 #[test]
