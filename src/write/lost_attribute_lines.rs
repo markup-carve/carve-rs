@@ -15,7 +15,7 @@ use crate::ast::NodeKind;
 use crate::view::V;
 use std::collections::{HashMap, HashSet};
 
-const STRUCTURE: &str = "structure-unspellable";
+pub(super) const STRUCTURE: &str = "structure-unspellable";
 
 /// A block of the written tree.
 pub(super) struct Block<'t> {

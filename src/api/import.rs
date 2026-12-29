@@ -400,7 +400,7 @@ impl super::Carve {
             let tree = decode_import(imported.tree, imported.from)?;
             written = self.repair_imported_code(&tree, written);
             written = super::CarveWriter::finish_losses(&tree, &self.import_options(), written);
-            diagnostics.extend(written.diagnostics);
+            diagnostics.extend(crate::write::without_marks(written.diagnostics));
             let entries = if assessed.is_empty() {
                 Vec::new()
             } else {
@@ -416,7 +416,7 @@ impl super::Carve {
             (tree, entries)
         } else {
             written = self.finish_losses(&imported.tree, written);
-            diagnostics.extend(written.diagnostics);
+            diagnostics.extend(crate::write::without_marks(written.diagnostics));
             let entries = super::hub::assess::finish(
                 assessed,
                 &diagnostics,

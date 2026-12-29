@@ -194,6 +194,7 @@ mod writer_root_losses_8565;
 mod writer_row_shaped_line_6466;
 mod writer_ruby_owner_readback_7176;
 mod writer_ruby_pair_bracket_7170;
+mod writer_section_escapes_6451;
 mod writer_shortcut_tail_7534;
 mod writer_signs_6140;
 mod writer_silent_link_loss_8945;
