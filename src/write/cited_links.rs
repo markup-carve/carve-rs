@@ -332,7 +332,10 @@ impl<'a, 't, F: Fn(&Respelling<'_>) -> Option<Written>> FreedLinks<'a, 't, F> {
             let keeps = |(kind, count): (&NodeKind, &usize)| {
                 attempt.kept.get(kind).copied().unwrap_or_default() >= *count
             };
-            attempt.lost.paths.len() <= limit && kept.iter().all(keeps)
+            // A freed link is not paid for with another one.
+            attempt.lost.paths.len() <= limit
+                && attempt.lost.paths.is_subset(&lost.paths)
+                && kept.iter().all(keeps)
         };
         let unspelled = Coverage::of(self.doc, &first.1).lost;
         let citations_at =

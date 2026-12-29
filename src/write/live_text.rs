@@ -615,7 +615,12 @@ impl Expected {
         {
             let count = if is_inline { CONTEXT } else { 0 };
             let behind = expected.order.letters_behind(end, count).to_vec();
-            if let Some(found) = read(&source, &behind, &mut expected) {
+            let definitions = raw::inner_definitions(&source, &expected.definitions);
+            let text = format!("{source}{definitions}");
+            if let Some(mut found) = read(&text, &behind, &mut expected) {
+                if !definitions.is_empty() {
+                    raw::keep_inner(&mut found, source.len());
+                }
                 expected.add(found);
             }
             if source.ends_with(']')

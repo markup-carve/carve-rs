@@ -1,6 +1,6 @@
 //! A source that is text throughout: no construct in it belongs to the tree, so none has to be told from an equal one.
 
-use super::{Expected, Mark, Reading, Unwatched, read};
+use super::{Constructs, Expected, Mark, Reading, Unwatched, read};
 use crate::chars::{ByteSet, fold_label};
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write;
@@ -52,4 +52,22 @@ fn definitions(source: &str, link_keys: &HashSet<String>) -> String {
         let _ = write!(definitions, "\n\n[{label}]: {TARGET}");
     }
     definitions
+}
+
+/// The definitions for the labels in a citation that has a backslash in front, or nothing for any other `source`. Without
+/// the backslash its brackets take in what stands beside them, and the label can give no reference.
+pub(super) fn inner_definitions(source: &str, link_keys: &HashSet<String>) -> String {
+    if source.contains("\\[") {
+        definitions(source, link_keys)
+    } else {
+        String::new()
+    }
+}
+
+/// Leaves in `found` what stands in the first `length` bytes, less a reference at their end: what follows can change it.
+pub(super) fn keep_inner(found: &mut Constructs, length: usize) {
+    (found.found).retain(|c| {
+        c.range
+            .is_none_or(|(start, end)| start < length && (end < length || !c.is_reference()))
+    });
 }

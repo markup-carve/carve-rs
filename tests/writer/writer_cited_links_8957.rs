@@ -197,6 +197,26 @@ fn a_reference_of_another_citation_changes_nothing() -> Result<(), Error> {
     check(&blocks, source, &[(NODE, "/0/0"), (NODE, "/1/1")])
 }
 
+/// Behind the backslash the label in the citation gives a reference, which costs no other link.
+#[test]
+fn a_label_in_an_escaped_citation_costs_no_later_link() -> Result<(), Error> {
+    let first = paragraph(&[cited("[[r]]"), link("ka"), link("kb")]);
+    let blocks = [
+        first,
+        paragraph(&[reference("collapsed", "r")]),
+        definition(),
+    ];
+    let source = "\\[[r]][OK](ka)[OK](kb)\n\n[r][]\n\n[r]: u\n";
+    check(&blocks, source, &[(NODE, "/0/0")])?;
+    let held = span(&[link("kc"), code("c")]);
+    let line = [cited("[@k, [r]]"), link("ka"), link("kb"), held];
+    let source = "\\[@k, [r]][OK](ka)[OK](kb)[[OK](kc)`c`]{.s}\n\n[r]: u\n";
+    check(&[paragraph(&line), definition()], source, &[(NODE, "/0/0")])?;
+    let line = [cited("[@k, [r]]"), reference("shortcut", "r")];
+    let source = "\\[@k, [r]][r]\n\n[r]: u\n";
+    check(&[paragraph(&line), definition()], source, &[(NODE, "/0/0")])
+}
+
 /// What a citation takes in is not only links.
 #[test]
 fn a_span_behind_a_citation_stays() -> Result<(), Error> {
