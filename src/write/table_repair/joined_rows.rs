@@ -124,24 +124,43 @@ fn places_of(
     (own.next().is_none() && own_start == start).then_some(places)
 }
 
-/// The cells of the row `wanted` whose content its source, which reads as `back`, holds at their `places`, or at their own
-/// ones where it joins no cells, each with the cell of the source.
-fn held_cells<'t>(
-    wanted: &FormRow<'t>,
-    back: &FormRow<'t>,
-    places: Option<&[Place]>,
-) -> Vec<(V<'t>, V<'t>)> {
+/// A cell of the tree and the one at its place in the source.
+struct PlacedCell<'r, 't> {
+    cell: V<'t>,
+    items: &'r [Item<'t>],
+    read: V<'t>,
+    read_items: &'r [Item<'t>],
+}
+
+impl PlacedCell<'_, '_> {
+    /// Whether the source holds the content of the cell.
+    fn is_held(&self) -> bool {
+        same_cell(self.items, self.read_items)
+    }
+}
+
+/// The cells of the row `wanted` that stand alone in its source, which reads as `back`, at their `places`, or at their own
+/// ones where it joins no cells.
+fn placed_cells<'r, 't>(
+    wanted: &'r FormRow<'t>,
+    back: &'r FormRow<'t>,
+    places: Option<&'r [Place]>,
+) -> impl Iterator<Item = PlacedCell<'r, 't>> {
     let read: Vec<_> = cells_of(back.row).zip(&back.cells).collect();
     let cells = cells_of(wanted.row).zip(&wanted.cells).enumerate();
-    let held = cells.filter_map(|(at, (cell, own))| {
+    cells.filter_map(move |(at, (cell, items))| {
         let place = places.map_or(Some(Place::Alone(at)), |places| places.get(at).copied());
         let Some(Place::Alone(to)) = place else {
             return None;
         };
-        let (other, items) = read.get(to)?;
-        same_cell(own, items).then_some((cell, *other))
-    });
-    held.collect()
+        let (read, read_items) = *read.get(to)?;
+        Some(PlacedCell {
+            cell,
+            items,
+            read,
+            read_items,
+        })
+    })
 }
 
 /// Whether the reports at `steps`, which lead to a field of `cell` or to a value inside one, stand for all that the cell
@@ -270,7 +289,8 @@ impl<'t> TableRepair<'t> {
             }
             let places = rows.joined.get(&(at, index)).map(Vec::as_slice);
             let is_placed = places.is_some() || rows.in_place.contains(&(at, index));
-            for (cell, read) in held_cells(wanted, back, places) {
+            for placed in placed_cells(wanted, back, places).filter(PlacedCell::is_held) {
+                let (cell, read) = (placed.cell, placed.read);
                 settled.extend(written_nodes(cell, &self.named.whole).into_iter().map(id));
                 if is_placed {
                     let lost = self.named.lost_fields(cell, read);
@@ -357,27 +377,45 @@ impl<'t> TableRepair<'t> {
             for (index, (own, back)) in table.rows.iter().zip(&now.rows).enumerate() {
                 let place = (at, index);
                 let joined = places.joined.get(&place).map(Vec::as_slice);
+                // Most cells lose no field, and the comparison of the contents costs the most.
+                let lost = placed_cells(own, back, joined).filter_map(|placed| {
+                    let fields = self.unnamed_fields(placed.cell, placed.read);
+                    (!fields.is_empty()).then_some((placed, fields))
+                });
+                let lost: Vec<_> = lost.collect();
                 // A mark that reads as a text is a cell more, which can move the others.
-                let is_in_place = own.is_same(back) || places.in_place.contains(&place);
-                if joined.is_none() && !is_in_place {
+                let has_places =
+                    || joined.is_some() || places.in_place.contains(&place) || own.is_same(back);
+                if lost.is_empty() || !has_places() {
                     continue;
                 }
-                for (node, read) in held_cells(own, back, joined) {
-                    if self.named.whole.contains(&id(node)) {
-                        continue;
-                    }
-                    let steps = self.named.steps_of(self.trees.supplied_node(node));
-                    let lost = self.named.lost_fields(node, read).into_iter();
-                    // A lost language can read as attributes, which are none that the tree has.
-                    let lost = lost.filter(|field| *field != "attrs" || node.get(field).is_some());
-                    let lost = lost.filter(|field| !is_named(node, read, field, steps));
-                    self.cell_fields.extend(lost.map(|field| NodeLoss {
-                        node,
-                        field: Some(field),
-                    }));
+                for (placed, fields) in lost.into_iter().filter(|(placed, _)| placed.is_held()) {
+                    let node = placed.cell;
+                    self.cell_fields
+                        .extend(fields.into_iter().map(|field| NodeLoss {
+                            node,
+                            field: Some(field),
+                        }));
                 }
             }
         }
+    }
+
+    /// The fields of `cell` that the cell `read` of the source has otherwise and that no report of the write names.
+    fn unnamed_fields(&self, cell: V<'t>, read: V<'t>) -> Vec<&'static str> {
+        if self.named.whole.contains(&id(cell)) {
+            return Vec::new();
+        }
+        let mut lost = self.named.lost_fields(cell, read);
+        if !lost.is_empty() {
+            let steps = self.named.steps_of(self.trees.supplied_node(cell));
+            lost.retain(|field| {
+                // A lost language can read as attributes, which are none that the tree has.
+                (*field != "attrs" || cell.get(field).is_some())
+                    && !is_named(cell, read, field, steps)
+            });
+        }
+        lost
     }
 
     /// Adds the lost fields of the cells of `row` whose content the source holds. A report of the whole cell stood for them

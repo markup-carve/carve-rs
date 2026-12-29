@@ -187,12 +187,12 @@ impl Named<'_> {
 
     /// The fields of `cell` beside its content and its spans that `back` has otherwise.
     pub(super) fn lost_fields(&self, cell: V<'_>, back: V<'_>) -> Vec<&'static str> {
-        let mut fields = CELL_FIELDS.to_vec();
-        fields.retain(|field| {
-            (*field != "data" || holds_foreign_data(cell, self.identity_v1))
-                && !trees_equal(cell.at(field), back.at(field))
-        });
-        fields
+        let is_lost = |field: &&str| match (cell.get(field), back.get(field)) {
+            (None, None) => false,
+            _ if *field == "data" && !holds_foreign_data(cell, self.identity_v1) => false,
+            _ => !trees_equal(cell.at(field), back.at(field)),
+        };
+        CELL_FIELDS.into_iter().filter(is_lost).collect()
     }
 
     /// Notes the added `loss`.
