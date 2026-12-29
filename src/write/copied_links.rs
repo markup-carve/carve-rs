@@ -17,9 +17,6 @@ const BESIDE: usize = 16;
 /// How many bytes a search may read for each one of the source, so that the cost stays linear.
 const EFFORT: usize = 16;
 
-/// What a mention and a tag start with.
-pub(super) const SIGILS: [char; 2] = ['@', '#'];
-
 /// What a piece of the source belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Owner {
@@ -41,17 +38,13 @@ struct Piece<'t> {
 
 /// Reads the pieces of a tree in the order of the source.
 #[derive(Default)]
-struct Pieces<'t> {
-    list: Vec<Piece<'t>>,
-    /// Whether a text that can give a name counts as a copied source.
-    with_texts: bool,
-}
+struct Pieces<'t>(Vec<Piece<'t>>);
 
 impl<'t> Pieces<'t> {
     fn add(&mut self, value: impl Into<Cow<'t, str>>, owner: Owner) {
         let value = value.into();
         if !value.trim().is_empty() {
-            self.list.push(Piece {
+            self.0.push(Piece {
                 value,
                 owner,
                 around: (0, 0),
@@ -62,7 +55,7 @@ impl<'t> Pieces<'t> {
     /// Adds the source of an inline extension, of which the body is copied and the rest gives the node.
     fn add_body(&mut self, source: V<'t>) {
         let [name, body] = ["name", "body"].map(|field| s(source, field).unwrap_or_default());
-        self.list.push(Piece {
+        self.0.push(Piece {
             value: format!(":{name}[{body}]").into(),
             owner: Owner::Copied,
             around: (name.len() + 2, 1),
@@ -103,9 +96,6 @@ impl<'t> Pieces<'t> {
                     self.add_body(source);
                 }
             }
-            NodeKind::Text if self.with_texts && shown_of(node).contains(SIGILS) => {
-                self.add(shown_of(node), Owner::Copied);
-            }
             _ => self.add(shown_of(node), Owner::Other),
         }
         for_each_slot(node, true, &mut |nodes, step, _| {
@@ -117,7 +107,7 @@ impl<'t> Pieces<'t> {
         if is_pointing {
             self.add(target_of(node), Owner::Target(id(node)));
             // The `]` in front can end an accidental link too.
-            if let Some(target) = self.list.last_mut()
+            if let Some(target) = self.0.last_mut()
                 && matches!(target.owner, Owner::Target(_))
             {
                 target.around = (1, 0);
@@ -269,31 +259,18 @@ pub(super) struct Origins {
 impl Origins {
     /// Those of `source`, a write of `doc` whose citations have the sources `copied`.
     pub(super) fn of(doc: V<'_>, copied: &HashSet<&str>, source: &str) -> Self {
-        if can_copy_links(doc, copied) {
-            Self::placed_in(Pieces::default(), doc, source)
-        } else {
-            Self::default()
-        }
-    }
-
-    /// Those of `source`, a write of `doc`, by which its names are told from those that a copied source or a text gives.
-    pub(super) fn of_names(doc: V<'_>, source: &str) -> Self {
-        let pieces = Pieces {
-            with_texts: true,
-            ..Pieces::default()
-        };
-        Self::placed_in(pieces, doc, source)
-    }
-
-    fn placed_in<'t>(mut pieces: Pieces<'t>, doc: V<'t>, source: &str) -> Self {
         let mut origins = Self::default();
+        if !can_copy_links(doc, copied) {
+            return origins;
+        }
+        let mut pieces = Pieces::default();
         pieces.enter(doc);
         let mut search = Search {
             source: source.as_bytes(),
             left: EFFORT * source.len(),
         };
         let (mut from, mut reach) = (0, REACH);
-        for piece in pieces.list {
+        for piece in pieces.0 {
             let Piece { value, owner, .. } = piece;
             // The blanks at the ends of a value can be dropped with its line.
             let value = value.trim().as_bytes();
@@ -328,13 +305,6 @@ impl Origins {
     fn is_copied_at(&self, at: usize) -> bool {
         let placed = self.last_at(at);
         placed.is_some_and(|placed| placed.target.is_none() && placed.end > at)
-    }
-
-    /// Whether the read name `node` starts in a copied source or a text. One of the tree that they lengthen starts
-    /// in front of them.
-    pub(super) fn is_copied_name(&self, node: V<'_>) -> bool {
-        node.offsets()
-            .is_some_and(|(start, _)| self.is_copied_at(start))
     }
 
     /// The last one in `node`, which holds its target: a copied bracket can open a link that ends in one of the tree.

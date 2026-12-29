@@ -5,9 +5,10 @@
 use super::cited_links::FreedLinks;
 use super::code_runs::{JoinedCode, is_spelled_slot};
 use super::code_value::holds_blank_line;
-use super::copied_links::{Origins, SIGILS};
+use super::copied_links::Origins;
 use super::independent_losses::{ancestors, lost_field, lost_node};
 use super::lost_names::{LostNames, Names};
+use super::name_spots::{TreeLetters, gives_name};
 use super::node::{for_each_slot, id, kind, name_field, pointer, s};
 use super::respelling::Respelling;
 use super::stray_code::Written;
@@ -129,8 +130,10 @@ struct Pointers<'t> {
     by_key: HashMap<Key, Vec<Pointer<'t>>>,
     /// The sources of the citations.
     cited: HashSet<&'t str>,
-    /// Whether a text, or a source that the writer copies, can give a name.
+    /// Whether a node that is no name can give one.
     gives_names: bool,
+    /// The letters that `names` counts, where they are read.
+    written: Option<TreeLetters>,
 }
 
 impl<'t> Pointers<'t> {
@@ -153,8 +156,6 @@ struct Reader<'t, 'l> {
     coverage: Option<&'l Coverage<'l>>,
     /// Where the nodes of a read source come from. The pointers of a copied source are left out.
     origins: Option<&'l Origins>,
-    /// The same for the names, which are left out too. Only where the letters differ, as places tell names apart else.
-    name_origins: Option<&'l Origins>,
     /// Whether it reads the letters. They take the most time, and only a lost pointer needs them.
     with_letters: bool,
     /// Whether it reads the names. Those of a source count only beside one of the tree.
@@ -177,13 +178,28 @@ struct Reader<'t, 'l> {
 
 impl<'t, 'l> Reader<'t, 'l> {
     /// The pointers of the tree `root`, whose reports are in `coverage`.
-    fn of_tree(root: V<'t>, coverage: &'l Coverage<'l>, with_letters: bool) -> Pointers<'t> {
+    fn of_tree(root: V<'t>, coverage: &'l Coverage<'l>) -> Pointers<'t> {
         let reader = Self {
             coverage: Some(coverage),
-            with_letters,
             with_names: true,
             ..Self::default()
         };
+        reader.read(root)
+    }
+
+    /// The same with the letters, and with those that the source holds where `is_hiding`.
+    fn of_tree_with_letters(
+        root: V<'t>,
+        coverage: &'l Coverage<'l>,
+        is_hiding: bool,
+    ) -> Pointers<'t> {
+        let mut reader = Self {
+            coverage: Some(coverage),
+            with_letters: true,
+            with_names: true,
+            ..Self::default()
+        };
+        reader.found.written = is_hiding.then(TreeLetters::default);
         reader.read(root)
     }
 
@@ -193,11 +209,9 @@ impl<'t, 'l> Reader<'t, 'l> {
         origins: &'l Origins,
         with_letters: bool,
         wanted: &Pointers<'_>,
-        name_origins: Option<&'l Origins>,
     ) -> Pointers<'t> {
         let reader = Self {
             origins: Some(origins),
-            name_origins,
             with_letters,
             with_names: !wanted.names.is_empty(),
             ..Self::default()
@@ -269,28 +283,33 @@ impl<'t, 'l> Reader<'t, 'l> {
         self.with_names && !self.is_left_out && !(writes_source(node) && self.is_reported())
     }
 
-    /// Whether `node` is a name that a copied source or a text gives.
-    fn is_copied_name(&self, node: V<'t>) -> bool {
-        let origins = self.name_origins.filter(|_| name_field(node).is_some());
-        origins.is_some_and(|origins| origins.is_copied_name(node))
+    /// Counts the letters that the source holds in front of the nodes in `node`.
+    fn count_before(&mut self, node: V<'t>) {
+        self.found.names.letters += letters_before(node);
+        if let Some(written) = &mut self.found.written {
+            written.add_before(node);
+        }
     }
 
     /// Enters the content of `node`, which shows the letters from `letters` on by itself.
     fn enter_content(&mut self, node: V<'t>, letters: usize) {
-        if self.with_names && !self.is_left_out && !self.is_copied_name(node) {
+        if self.with_names && !self.is_left_out {
             let shown = (letters, self.found.letters.len());
             let at = (self.path.as_str(), self.steps);
             self.found.names.add(node, at, shown);
         }
         let is_counted = self.counts_letters(node);
         if is_counted {
-            self.found.names.letters += letters_before(node);
+            self.count_before(node);
         }
         let entered = self.filled.enter(node);
         self.enter_slots(node);
         if is_counted {
             let is_empty_pair = || self.filled.is_empty_pair(node, entered);
             self.found.names.letters += letters_behind(node, is_empty_pair);
+            if let Some(written) = &mut self.found.written {
+                written.add_behind(node, is_empty_pair());
+            }
         }
     }
 
@@ -301,21 +320,16 @@ impl<'t, 'l> Reader<'t, 'l> {
             let visible = shown.chars().filter(|c| c.is_alphanumeric());
             self.found.letters.extend(visible);
         }
-        if matches!(kind(node), NodeKind::Text | NodeKind::CitationGroup) {
-            self.found.gives_names |= shown.contains(SIGILS);
-        }
+        self.found.gives_names |= gives_name(node);
         if kind(node) == NodeKind::Text && self.depth == 0 {
             self.filled.enter(node);
             if self.counts_letters(node) {
-                self.found.names.letters += letters_before(node);
+                self.count_before(node);
             }
             return;
         }
         if kind(node) == NodeKind::CitationGroup {
             self.found.cited.insert(shown);
-        }
-        if let Some(source) = node.get("source").filter(|_| writes_source(node)) {
-            self.found.gives_names |= s(source, "body").is_some_and(|body| body.contains(SIGILS));
         }
         let key = key_of(node);
         let (from, sources) = (self.shown.len(), self.sources);
@@ -607,7 +621,7 @@ impl LostLinks {
     /// What `written`, a write of `doc`, lacks.
     pub(super) fn of(doc: V<'_>, (source, entries): &Written) -> Self {
         let coverage = Coverage::of(doc, entries);
-        let wanted = Reader::of_tree(doc, &coverage, false);
+        let wanted = Reader::of_tree(doc, &coverage);
         if wanted.by_key.is_empty() && wanted.names.is_empty() {
             return Self::default();
         }
@@ -623,7 +637,7 @@ impl LostLinks {
         } else {
             Origins::of(doc, &wanted.cited, source)
         };
-        let found = Reader::of_source(read, &origins, false, &wanted, None);
+        let found = Reader::of_source(read, &origins, false, &wanted);
         if wanted.are_in(&found) {
             let names = LostNames {
                 wrong: (wanted.names).wrong_in(&found.names, &coverage.reported),
@@ -638,14 +652,16 @@ impl LostLinks {
         if wanted.by_key.is_empty() && wanted.names.letters == found.names.letters {
             return Self::between(&wanted, &found, &coverage);
         }
-        // An equal name of a copied source or a text would hide a lost one.
-        let hides_names = wanted.gives_names
+        // An equal name that another node gives would hide a lost one.
+        let is_hiding = wanted.gives_names
             && !wanted.names.is_empty()
             && !found.names.is_empty()
             && wanted.names.letters != found.names.letters;
-        let name_origins = hides_names.then(|| Origins::of_names(doc, source));
-        let wanted = Reader::of_tree(doc, &coverage, true);
-        let found = Reader::of_source(read, &origins, true, &wanted, name_origins.as_ref());
+        let mut wanted = Reader::of_tree_with_letters(doc, &coverage, is_hiding);
+        let mut found = Reader::of_source(read, &origins, true, &wanted);
+        if let Some(written) = wanted.written.take() {
+            written.align(&mut wanted.names, (&mut found.names, source));
+        }
         Self::between(&wanted, &found, &coverage)
     }
 

@@ -265,14 +265,14 @@ impl<'t> Groups<'t> {
 
 /// The letters that two texts share in one order. The cost is linear: each step passes what it looked at.
 #[derive(Debug)]
-pub(super) struct SharedLetters {
+pub(in crate::write) struct SharedLetters {
     /// How many shared letters stand before each letter and before the end.
     left: Vec<usize>,
     right: Vec<usize>,
 }
 
 impl SharedLetters {
-    pub(super) fn of(left: &[char], right: &[char]) -> Self {
+    pub(in crate::write) fn of(left: &[char], right: &[char]) -> Self {
         let mut shared = Self {
             left: vec![0; left.len() + 1],
             right: vec![0; right.len() + 1],
@@ -307,12 +307,12 @@ impl SharedLetters {
     }
 
     /// How many shared letters stand before the place `at` of the left text, and whether one stands there.
-    pub(super) fn left_place(&self, at: usize) -> (usize, bool) {
+    pub(in crate::write) fn left_place(&self, at: usize) -> (usize, bool) {
         place_in(&self.left, at)
     }
 
     /// [`Self::left_place`] for the right text.
-    pub(super) fn right_place(&self, at: usize) -> (usize, bool) {
+    pub(in crate::write) fn right_place(&self, at: usize) -> (usize, bool) {
         place_in(&self.right, at)
     }
 

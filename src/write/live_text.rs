@@ -39,6 +39,7 @@ use letters::{Letters, Reads, add_runs};
 use losses::{Beside, Host, Losses, beside_each, beside_on_line, is_flattened};
 use marks::Spot;
 use order::Order;
+pub(super) use order::SharedLetters;
 pub(super) use raw::all_text;
 use reading::Reading;
 use surplus::pointer_of;

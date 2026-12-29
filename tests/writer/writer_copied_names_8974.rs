@@ -1,5 +1,5 @@
 //! C2-W-117: a name that a copied source gives does not hide the loss of an equal one of the tree (carve#8974).
-use crate::tree_losses::{NODE, block, check, text};
+use crate::tree_losses::{FIELD, NODE, block, check, text};
 use serde_json::{Value, json};
 
 fn paragraph(inlines: &[Value]) -> Value {
@@ -91,4 +91,54 @@ fn a_name_in_a_text_does_not_hide_a_lost_one() {
     ])];
     let losses = [(NODE, "/0/0/0"), (NODE, "/0/3")];
     check(&blocks, "a. q b a @bob b@boba \\@bob b\n", &losses).expect("the tree is written");
+}
+
+/// What the writer leaves out or spells in another way is not found at a name that stands.
+#[test]
+fn a_name_that_stands_is_not_taken_for_one_of_another_node() {
+    let title =
+        json!({"type": "div", "title": [text("@bob\n")], "children": [paragraph(&[mention()])]});
+    let mut span = block("span", &json!([text("q")]));
+    span["attrs"] = json!({"classes": ["@bob"]});
+    let raw = json!({"type": "raw_inline", "value": "<x>", "format": "html"});
+    let html = json!({"type": "tag", "name": "html"});
+    let gone = || paragraph(&[citation("[^1]: q")]);
+    for (blocks, source, losses) in [
+        (
+            vec![title, gone()],
+            ":::\n@bob\n:::\n\n[^1]: q\n",
+            vec![
+                (FIELD, "/0/title"),
+                (FIELD, "/0/title/0/value"),
+                (NODE, "/1/0/0"),
+            ],
+        ),
+        (
+            vec![paragraph(&[span, text(" "), mention(), text("@")]), gone()],
+            "[q]{class=\"@bob\"} @bob@\n\n[^1]: q\n",
+            vec![(NODE, "/1/0/0")],
+        ),
+        (
+            vec![paragraph(&[raw, text(" "), html, text(" # ")]), gone()],
+            "`<x>`{=html} #html #\n\n[^1]: q\n",
+            vec![(NODE, "/1/0/0")],
+        ),
+        (
+            vec![
+                paragraph(&[citation("@bob"), mention()]),
+                gone(),
+                paragraph(&[mention()]),
+                paragraph(&[citation("1. q")]),
+            ],
+            "@bob@bob\n\n[^1]: q\n\n@bob\n\n1. q\n",
+            vec![
+                (NODE, "/0/0"),
+                (NODE, "/0/1"),
+                (NODE, "/1/0/0"),
+                (NODE, "/3/0/0"),
+            ],
+        ),
+    ] {
+        check(&blocks, source, &losses).expect("the tree is written");
+    }
 }

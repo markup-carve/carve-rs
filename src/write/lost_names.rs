@@ -19,7 +19,11 @@ pub(super) struct Name<'t> {
     /// How many steps its path has.
     depth: usize,
     /// How many letters of the source stand in front of it.
-    place: usize,
+    pub(super) place: usize,
+    /// Where its node starts in the text that it was read from.
+    start: Option<usize>,
+    /// The number of its first letter among those that the tree and the source share, where that is known.
+    spot: Option<usize>,
     /// Where it starts and ends in the letters that the tree shows.
     shown: (usize, usize),
 }
@@ -35,6 +39,7 @@ pub(super) struct Names<'t> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Spot<'p> {
     InFront(usize),
+    Shared(usize),
     /// Where the parse drops letters, as the number of a list, only the count of those behind it is the same.
     Behind(usize),
     Beside(&'p str, &'p str),
@@ -92,6 +97,14 @@ fn in_front<'p>(name: &Name<'_>) -> Spot<'p> {
 }
 
 impl Name<'_> {
+    /// Where it starts in the `source` that it was read from, if that spells it as it is.
+    pub(super) fn start_in(&self, source: &str) -> Option<usize> {
+        let start = self.start?;
+        let sigil = if self.field == "name" { '#' } else { '@' };
+        let name = source.get(start..)?.strip_prefix(sigil)?;
+        name.starts_with(self.value).then_some(start)
+    }
+
     /// The name with its place and with how deep it stands, which differs outside a lost node around it.
     fn standing(&self) -> (&str, &str, usize, usize) {
         (self.field, self.value, self.place, self.depth)
@@ -111,8 +124,23 @@ impl<'t> Names<'t> {
             path: at.0.to_string(),
             depth: at.1,
             place: self.letters,
+            start: node.offsets().map(|(start, _)| start),
+            spot: None,
             shown,
         });
+    }
+
+    /// Sets where each one stands in the shared letters. One that does not start with a letter has no such spot.
+    pub(super) fn set_spots(&mut self, spot_of: impl Fn(&Name<'_>) -> Option<usize>) {
+        for name in &mut self.list {
+            let is_lettered = name.value.starts_with(char::is_alphanumeric);
+            name.spot = is_lettered.then(|| spot_of(name)).flatten();
+        }
+    }
+
+    /// Takes out those with a spot that `is_other` names.
+    pub(super) fn leave_out(&mut self, is_other: impl Fn(usize) -> bool) {
+        self.list.retain(|name| !name.spot.is_some_and(&is_other));
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -154,6 +182,7 @@ impl<'t> Names<'t> {
             source: source.list.iter().collect(),
             longer: HashSet::new(),
         };
+        open.pair_shared();
         open.pair(in_front, in_front);
         open.lengthen(in_front, in_front);
         if self.letters != source.letters {
@@ -185,6 +214,19 @@ struct Open<'p, 't, 'r> {
 }
 
 impl<'p> Open<'p, '_, '_> {
+    /// Takes out each name with a known spot that the source holds there, as it is or with more behind it.
+    fn pair_shared(&mut self) {
+        let is_known = |name: &&Name<'_>| name.spot.is_some();
+        let (tree, unknown): (Vec<_>, Vec<_>) = self.tree.drain(..).partition(is_known);
+        let (source, unknown_source): (Vec<_>, Vec<_>) = self.source.drain(..).partition(is_known);
+        (self.tree, self.source) = (tree, source);
+        let shared = |name: &Name<'_>| Spot::Shared(name.spot.unwrap_or_default());
+        self.pair(shared, shared);
+        self.lengthen(shared, shared);
+        self.tree.extend(unknown);
+        self.source.extend(unknown_source);
+    }
+
     /// Takes out each name that stands at the same spot on both sides.
     fn pair(
         &mut self,

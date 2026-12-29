@@ -84,6 +84,21 @@ pub(super) fn letters_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) 
     parts.into_iter().map(letters).sum()
 }
 
+/// Adds the letters that [`letters_before`] counts.
+pub(super) fn add_letters_before(node: V<'_>, all: &mut Vec<char>) {
+    add_letters(&parts_before(node), all);
+}
+
+/// Adds the letters that [`letters_behind`] counts.
+pub(super) fn add_letters_behind(node: V<'_>, is_empty_pair: bool, all: &mut Vec<char>) {
+    add_letters(&parts_behind(node, || is_empty_pair), all);
+}
+
+fn add_letters(parts: &[&str], all: &mut Vec<char>) {
+    let chars = parts.iter().flat_map(|part| part.chars());
+    all.extend(chars.filter(|c| c.is_alphanumeric()));
+}
+
 /// Tells for each pair of a walk in document order whether its content writes nothing, as `holds_nothing` does, without
 /// a second walk of that content.
 #[derive(Debug, Default)]
