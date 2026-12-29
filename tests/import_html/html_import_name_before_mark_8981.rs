@@ -132,25 +132,49 @@ fn a_star_behind_an_abbreviation_stays_bare() {
     assert_eq!(written, source);
 }
 
-/// Two abbreviations side by side are both lost (C2-I-099), and both are reported.
-#[test]
-fn a_star_behind_two_glued_abbreviations_keeps_both_reports() {
-    let term = r#"{"type":"abbreviation","key":"HT","expansion":"H","namespace":"abbr"}"#;
+fn losses_of(inlines: &str, key: &str) -> (String, Vec<String>) {
     let json = format!(
-        r#"{{"astVersion":"3.0","type":"document","children":[{{"type":"paragraph","children":[
-        {{"type":"text","value":"*"}},{term},{term},{{"type":"text","value":"*"}},
-        {{"type":"highlight","children":[{{"type":"text","value":"m"}}]}}]}},
-        {{"type":"abbreviation_def","key":"HT","expansion":"H","namespace":"abbr"}}]}}"#
+        r#"{{"astVersion":"3.0","type":"document","children":[{{"type":"paragraph","children":[{inlines}]}},
+        {{"type":"abbreviation_def","key":"{key}","expansion":"H","namespace":"abbr"}}]}}"#
     );
     let tree = api::decode_tree(&json, &TreeReadOptions::default()).unwrap();
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
-    assert_eq!(written.source, "\\*HTHT*{=m=}\n\n*[HT]: H\n");
-    let paths: Vec<_> = written
-        .diagnostics
-        .iter()
-        .map(|d| d.path.as_deref().unwrap_or_default())
-        .collect();
+    let paths = written.diagnostics.iter();
+    let paths = paths.map(|d| d.path.clone().unwrap_or_default()).collect();
+    (written.source, paths)
+}
+
+/// Two abbreviations side by side are both lost (C2-I-099), and both are reported.
+#[test]
+fn a_star_behind_two_glued_abbreviations_keeps_both_reports() {
+    let term = r#"{"type":"abbreviation","key":"HT","expansion":"H","namespace":"abbr"}"#;
+    let (source, paths) = losses_of(
+        &format!(
+            r#"{{"type":"text","value":"*"}},{term},{term},{{"type":"text","value":"*"}},
+            {{"type":"highlight","children":[{{"type":"text","value":"m"}}]}}"#
+        ),
+        "HT",
+    );
+    assert_eq!(source, "\\*HTHT*{=m=}\n\n*[HT]: H\n");
     assert_eq!(paths, ["/children/0/children/1", "/children/0/children/2"]);
+}
+
+/// A key that no definition can spell (C2-B-084) loses the abbreviation, also beside another loss.
+#[test]
+fn a_star_behind_an_abbreviation_without_a_term_keeps_its_report() {
+    let (source, paths) = losses_of(
+        r#"{"type":"text","value":"*"},{"type":"abbreviation","key":"É","expansion":"H","namespace":"abbr"},
+        {"type":"text","value":"*"},{"type":"tag","name":"t"},{"type":"text","value":" "},
+        {"type":"tag","name":"t","attrs":{"id":"q"}}"#,
+        "É",
+    );
+    assert!(source.starts_with("\\*É*#t #t\n"), "{source}");
+    let expected = [
+        "/children/0/children/1",
+        "/children/0/children/5/attrs",
+        "/children/1",
+    ];
+    assert_eq!(paths, expected);
 }

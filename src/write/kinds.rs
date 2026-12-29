@@ -341,7 +341,7 @@ fn name_end(node: N<'_>) -> Option<char> {
 }
 
 /// Whether `nodes` or the content below them holds a name that does not read back: its own characters make no name, or a
-/// word character stands before its sigil (C2-I-090) or behind it (C2-I-092), or beside an abbreviation. Small caps and ruby are lost themselves and
+/// word character stands before its sigil (C2-I-090) or behind it (C2-I-092), or beside an abbreviation (C2-I-099). Small caps and ruby are lost themselves and
 /// leave their content in their place (C2-A-175).
 fn holds_lost_name<'t>(nodes: impl Iterator<Item = N<'t>>) -> bool {
     let is_word = |shown: Option<char>| shown.is_some_and(is_word_or_mark);
@@ -353,14 +353,17 @@ fn holds_lost_name<'t>(nodes: impl Iterator<Item = N<'t>>) -> bool {
             NodeKind::Abbreviation => s(node, "key"),
             _ => None,
         });
-        if shown == Some("") && name.is_none() {
+        let is_abbreviation = kind(node) == NodeKind::Abbreviation;
+        if shown == Some("") && name.is_none() && !is_abbreviation {
             continue;
         }
         let first = shown.and_then(|shown| shown.chars().next());
-        let is_abbreviation = kind(node) == NodeKind::Abbreviation;
         let is_lost = match name {
             Some(name) => is_word(before) || sigil_name(name, 0) != Some(name.len()),
-            None => (is_behind_name || is_abbreviation && is_word(before)) && is_word(first),
+            None if is_abbreviation => {
+                is_behind_name || is_word(before) || !is_term(shown.unwrap_or_default())
+            }
+            None => is_behind_name && is_word(first),
         };
         if is_lost
             || matches!(kind(node), NodeKind::SmallCaps | NodeKind::Ruby)
@@ -372,6 +375,11 @@ fn holds_lost_name<'t>(nodes: impl Iterator<Item = N<'t>>) -> bool {
         is_behind_name = name.is_some() || is_abbreviation;
     }
     false
+}
+
+/// Whether `key` is a term that a definition can spell (C2-B-084).
+fn is_term(key: &str) -> bool {
+    !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// The first character a node is written with, where its form does not change it.
