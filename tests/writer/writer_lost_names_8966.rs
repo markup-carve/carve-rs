@@ -363,3 +363,48 @@ fn letters_count_only_where_the_source_has_them() {
         ),
     ]);
 }
+
+/// A pair keeps its attributes in the source as soon as something in it is written, however deep it stands.
+#[test]
+fn a_pair_counts_its_attributes_if_anything_in_it_is_written() {
+    let pair = |kind: &str, inlines: &[Value]| json!({"type": kind, "children": inlines, "attrs": {"id": "a"}});
+    let names = [
+        text("x"),
+        named("a"),
+        text(" "),
+        named("a"),
+        text(" "),
+        named("a"),
+    ];
+    let behind = |inlines: &[Value]| [vec![pair("strong", inlines)], names.to_vec()].concat();
+    let filled = pair("emphasis", &[text("q")]);
+    let empty = pair("emphasis", &[]);
+    let code = json!({"type": "code", "value": "q"});
+    check_all(&[
+        (
+            &behind(&[empty.clone(), text("q")]),
+            "*q*{#a}x@a @a @a\n",
+            &[(NODE, "/0/0/0"), (NODE, "/0/2")],
+        ),
+        (
+            &behind(&[filled.clone(), empty.clone()]),
+            "*/q/{#a}*{#a}x@a @a @a\n",
+            &[(NODE, "/0/0/1"), (NODE, "/0/2")],
+        ),
+        (
+            &behind(&[pair("emphasis", &[pair("strong", &[])]), filled]),
+            "*/q/{#a}*{#a}x@a @a @a\n",
+            &[(NODE, "/0/0/0"), (NODE, "/0/2")],
+        ),
+        (
+            &behind(&[small_caps(&[text("")]), empty]),
+            "x@a @a @a\n",
+            &[(NODE, "/0/0"), (NODE, "/0/2")],
+        ),
+        (
+            &behind(&[pair("emphasis", &[code])]),
+            "*/`q`/{#a}*{#a}x@a @a @a\n",
+            &[(NODE, "/0/2")],
+        ),
+    ]);
+}
