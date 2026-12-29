@@ -4,11 +4,12 @@
 use super::for_each_owned_node_mut;
 use super::grammar::content_label;
 use super::live_text::{unescaped, without_live_text};
-use super::node::{for_each_slot, is_inline_parent, kind, pointer, s, text, ty};
+use super::node::{for_each_slot, id, is_inline_parent, kind, pointer, s, text, ty};
 use super::{Settings, write_value};
 use crate::api::{Entry, LayoutRecord};
 use crate::ast::NodeKind;
 use crate::ast::owned::{Document, Node};
+use crate::hash::AddrSet;
 use crate::view::V;
 use std::collections::{HashMap, HashSet};
 
@@ -398,17 +399,38 @@ fn marked(value: &str, mut before_tick: bool, tick: char, slash: char) -> (Strin
     (reversed.into_iter().rev().collect(), before_tick)
 }
 
-/// How many stray spans `written`, a write of `doc`, reads as and how many texts it reports.
+/// How many stray spans `written`, a write of `doc`, reads as and how many texts it reports, with the texts and spans of
+/// the table cells that it reports.
 pub(super) fn lost_texts(doc: V<'_>, written: &Written) -> usize {
     let mut leaves = Leaves::of(doc);
     leaves.add_lost_texts(doc, &written.1);
-    let is_text = |entry: &&Entry| {
-        let path = entry.path.as_deref().and_then(|p| p.strip_suffix("/value"));
-        let node = path.and_then(|path| pointer(doc, path));
-        node.is_some_and(|node| kind(node) == NodeKind::Text)
-    };
-    let reported = written.1.iter().filter(is_text).count();
-    reported + leaves.strays(written, &[]).map_or(0, |strays| strays.count)
+    let mut reported = AddrSet::default();
+    for entry in &written.1 {
+        let path = entry.path.as_deref().unwrap_or("");
+        let named = pointer(doc, path.strip_suffix("/value").unwrap_or(path));
+        let Some(node) = named.filter(|node| {
+            matches!(kind(*node), NodeKind::Text)
+                || entry.code == STRUCTURE && kind(*node) == NodeKind::TableCell
+        }) else {
+            continue;
+        };
+        add_leaves(node, &mut reported);
+    }
+    reported.len() + leaves.strays(written, &[]).map_or(0, |strays| strays.count)
+}
+
+/// Adds the nodes at and below `node` that have none below them.
+fn add_leaves(node: V<'_>, leaves: &mut AddrSet<usize>) {
+    let mut is_leaf = true;
+    for_each_slot(node, false, &mut |nodes, _, _| {
+        for node in nodes {
+            is_leaf = false;
+            add_leaves(node, leaves);
+        }
+    });
+    if is_leaf {
+        leaves.insert(id(node));
+    }
 }
 
 /// The paths of the reports of nodes and of fields other than a value, which an escape must not add to.
@@ -450,7 +472,13 @@ pub(super) fn without_hinted_strays(
         let second = (escaped.spelled(&source), entries);
         let left = leaves.strays(&second, &[])?;
         let keeps_nodes = other_loss_paths(&second.1).count() <= other_loss_paths(&first.1).count();
-        let stands = left.count < strays.count && keeps_nodes;
+        let stands = if hints.found.is_empty() {
+            left.count < strays.count && keeps_nodes
+        } else {
+            // The reports of the repair, which gives such hints, tell what both lose. A span that joins cells can leave
+            // none to count.
+            left.count <= strays.count
+        };
         stands.then_some((second, left))
     };
     let Some((second, left)) = write(&strays.leaves) else {

@@ -311,7 +311,9 @@ impl<'t> Changes<'t, '_> {
             let stands = |mark: &&ColumnMark| standing.get(mark.slot) == Some(&true);
             let (held, lost): (Vec<_>, Vec<_>) = marks.iter().partition(stands);
             for mark in held {
-                self.drop_report(row, mark.own.unwrap_or(mark.cell), "span");
+                if let Some(own) = mark.own {
+                    self.drop_report(row, own, "span");
+                }
             }
             match marks.first() {
                 Some(mark) if lost.is_empty() => {
@@ -350,13 +352,15 @@ impl<'t> Changes<'t, '_> {
                     continue;
                 }
                 is_count_lost = true;
-                // The first write reports a mark that it adds at a `span` that the cell does not have.
-                self.drop_report(row, mark.cell, "span");
-            }
-            if is_cell_known {
-                continue;
             }
             let (place, field) = mark.own.map_or((mark.cell, COLSPAN), |own| (own, "span"));
+            if is_cell_known {
+                // The count of a wider cell than any source has is a loss of its own.
+                if mark.own.is_some() || row.written.limited.binary_search(&mark.cell).is_err() {
+                    self.drop_report(row, place, field);
+                }
+                continue;
+            }
             let path = format!("{}/children/{place}", row.path);
             let is_known = self.known.contains(format!("{path}/{field}").as_str())
                 || (mark.own.is_some() && self.known.contains(path.as_str()));
