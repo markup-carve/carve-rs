@@ -26,24 +26,18 @@ pub(super) struct Definitions<'d> {
 }
 
 impl<'d> Definitions<'d> {
-    /// Those of the document and its sections.
     pub(super) fn of(document: &'d Document) -> Self {
         let mut found = Self {
             by_key: HashMap::new(),
             terms: HashMap::new(),
         };
-        let mut pending: Vec<&Node> = document.children.iter().rev().collect();
-        while let Some(node) = pending.pop() {
+        for node in document.children.iter() {
             let key = match node {
                 Node::LinkReferenceDefinition(link) => {
                     (NodeKind::LinkReferenceDefinition, &*link.key)
                 }
                 Node::Footnote(note) => (NodeKind::Footnote, &*note.key),
                 Node::AbbreviationDef(term) => (NodeKind::AbbreviationDef, &*term.key),
-                Node::Section(section) => {
-                    pending.extend(section.children.iter().rev());
-                    continue;
-                }
                 _ => continue,
             };
             if let Entry::Vacant(place) = found.by_key.entry(key) {
@@ -62,8 +56,9 @@ impl<'d> Definitions<'d> {
         if self.terms.is_empty() {
             return Vec::new();
         }
-        let distinct: HashSet<_> = words(text).collect();
-        let known = distinct.iter().filter_map(|word| self.terms.get(word));
+        let mut seen = HashSet::new();
+        let distinct = words(text).filter(|word| seen.insert(*word));
+        let known = distinct.filter_map(|word| self.terms.get(word));
         let terms = known.flatten().copied();
         terms.filter(|term| text.contains(term)).collect()
     }
@@ -77,15 +72,17 @@ impl<'d> Definitions<'d> {
         descendants(lost.caption, &mut nodes);
         let mut known = HashSet::new();
         let mut found = Vec::new();
+        let mut add = |kind, key| {
+            if let Some(node) = self.by_key.get(&(kind, key))
+                && known.insert((kind, key))
+            {
+                found.push(with_short_content(node));
+            }
+        };
+        // A term can stand across texts, with a node between them that writes nothing.
+        let mut joined = String::new();
         for node in nodes {
             let key = s(node, "key").unwrap_or_default();
-            let mut add = |kind, key| {
-                if let Some(node) = self.by_key.get(&(kind, key))
-                    && known.insert((kind, key))
-                {
-                    found.push(with_short_content(node));
-                }
-            };
             match kind(node) {
                 NodeKind::Link | NodeKind::Image => add(NodeKind::LinkReferenceDefinition, key),
                 NodeKind::FootnoteRef => add(NodeKind::Footnote, key),
@@ -93,9 +90,13 @@ impl<'d> Definitions<'d> {
                 NodeKind::Text => {
                     let terms = self.terms_in(text(node)).into_iter();
                     terms.for_each(|term| add(NodeKind::AbbreviationDef, term));
+                    joined.push_str(text(node));
                 }
                 _ => {}
             }
+        }
+        for term in self.terms_in(&joined) {
+            add(NodeKind::AbbreviationDef, term);
         }
         found
     }

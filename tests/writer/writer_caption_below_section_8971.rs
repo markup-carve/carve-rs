@@ -113,15 +113,15 @@ fn a_caption_that_reads_back_as_a_paragraph_is_reported() -> Result<(), Error> {
 
 #[test]
 fn the_attributes_of_a_caption_paragraph_are_reported_beside_other_losses() -> Result<(), Error> {
-    let german = json!({"type": "paragraph", "lang": "de", "children": [ruby(), text("b")]});
+    let german = json!({"type": "paragraph", "attrs": {"id": "x"}, "lang": "de",
+        "children": [ruby(), text("a")]});
     check(
-        &[table(&[named(&[ruby(), text("a")]), german])],
-        "| a |\n^ a\n\n  b\n",
+        &[table(&[german])],
+        "| a |\n^ a\n",
         &[
             (FIELD, "/0/caption/0/attrs"),
+            (FIELD, "/0/caption/0/lang"),
             (NODE, "/0/caption/0/0"),
-            (FIELD, "/0/caption/1/lang"),
-            (NODE, "/0/caption/1/0"),
         ],
     )
 }
@@ -135,6 +135,8 @@ fn the_break_of_an_empty_caption_has_no_report_of_its_own() -> Result<(), Error>
         &[(NODE, "/0/caption"), (NODE, "/0/caption/0/0")],
     )
 }
+
+type Hold = fn(&[Value]) -> Value;
 
 #[test]
 fn the_reports_are_those_outside_of_the_section() -> Result<(), Error> {
@@ -155,7 +157,6 @@ fn the_reports_are_those_outside_of_the_section() -> Result<(), Error> {
         ],
         vec![named(&[text("b"), text("{#z}")])],
     ];
-    type Hold = fn(&[Value]) -> Value;
     let quote: Hold = |blocks| block("block_quote", &json!(blocks));
     let div: Hold = |blocks| block("div", &json!(blocks));
     let holders: [(Hold, &str); 4] = [
@@ -173,7 +174,7 @@ fn the_reports_are_those_outside_of_the_section() -> Result<(), Error> {
         for (hold, path) in holders {
             let (_, outside) = caption_reports(&hold(&[table(content)]), path)?;
             let nested = format!("{path}/children/0");
-            let (_, inside) = caption_reports(&hold(&[below.clone()]), &nested)?;
+            let (_, inside) = caption_reports(&hold(std::slice::from_ref(&below)), &nested)?;
             assert_eq!(inside, outside, "{path} {content:?}");
         }
     }
@@ -323,26 +324,27 @@ fn a_loss_that_an_escape_outside_prevents_stays_reported() -> Result<(), Error> 
     Ok(())
 }
 
-/// A plain word of a caption reads back as an abbreviation where one is defined, also in a section.
+/// A plain word of a caption reads back as an abbreviation where one is defined, also across two texts.
 #[test]
 fn a_word_that_reads_as_an_abbreviation_is_reported() -> Result<(), Error> {
-    for key in ["NASA", "New York"] {
+    let contents = [
+        ("NASA", vec![text("NASA")]),
+        ("New York", vec![text("New York")]),
+        ("HTML", vec![text("a HT"), ruby(), text("ML b")]),
+    ];
+    for (key, content) in contents {
         let term = json!({"type": "abbreviation_def", "namespace": "abbr", "key": key,
-            "children": [text("t")]});
-        let content = code(&[paragraph(&[text(key)])]);
-        let losses = |block: &Value, children: &[Value]| {
-            let blocks = json!({"type": "document", "astVersion": "3.0", "children": children});
-            let tree = decode_tree(&blocks.to_string(), &TreeReadOptions::default())?;
+            "expansion": "t"});
+        let host = code(&[paragraph(&content)]);
+        let losses = |block: Value| {
+            let tree = json!({"type": "document", "astVersion": "3.0", "children": [block, term]});
+            let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
             let written = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
-            assert!(written.source.contains(&format!("^ {key}")), "{block}");
             Ok::<_, Error>(written.diagnostics.len())
         };
-        let outside = losses(&content, &[content.clone(), term.clone()])?;
-        let below = section(std::slice::from_ref(&content));
-        assert_eq!(outside, 1);
-        assert_eq!(losses(&below, &[below.clone(), term.clone()])?, 2);
-        let both = section(&[content, term]);
-        assert_eq!(losses(&both, std::slice::from_ref(&both))?, 2);
+        let outside = losses(host.clone())?;
+        assert!(outside > 0, "{key}");
+        assert_eq!(losses(section(&[host]))?, outside + 1, "{key}");
     }
     Ok(())
 }

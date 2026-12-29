@@ -392,16 +392,16 @@ pub(crate) fn with_lost_captions(
         .into_values()
         .flat_map(|alone| alone.entries)
         .collect();
-    let named: HashSet<_> = entries
+    let mut named: HashSet<_> = entries
         .iter()
         .filter_map(|entry| entry.path.as_deref())
         .collect();
-    added.retain(|entry| {
-        entry
-            .path
-            .as_deref()
-            .is_none_or(|path| !named.contains(path))
-    });
+    let is_new: Vec<_> = added
+        .iter()
+        .map(|entry| entry.path.as_deref().is_none_or(|path| named.insert(path)))
+        .collect();
+    let mut is_new = is_new.into_iter();
+    added.retain(|_| is_new.next().unwrap_or(true));
     entries.extend(added);
     (source, in_document_order(doc, entries))
 }
