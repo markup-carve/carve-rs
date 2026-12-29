@@ -3,6 +3,7 @@
 
 use super::in_document_order;
 use super::independent_losses::{lost_field, lost_node};
+use super::inline::is_blank_content;
 use super::lost_attribute_lines::{Block, Named};
 use super::lost_captions::caption_at;
 use super::node::{children, has, kind};
@@ -36,7 +37,7 @@ fn lost_in_caption(named: &Named<'_>, block: &Block<'_>, lost: &mut Vec<Entry>) 
 }
 
 /// The report of the break that ends the last paragraph of a caption, where no break of its run has one. The report of
-/// the caption stands for the breaks of a paragraph without other content.
+/// the caption stands for the breaks of a paragraph that writes nothing else.
 fn lost_last_break(named: &Named<'_>, paragraph: V<'_>, path: &str) -> Option<Entry> {
     let inlines = children(paragraph);
     let is_break = |node: &V<'_>| kind(*node) == NodeKind::SoftBreak;
@@ -44,11 +45,8 @@ fn lost_last_break(named: &Named<'_>, paragraph: V<'_>, path: &str) -> Option<En
     let start = inlines.len() - run;
     let path_of = |at: usize| format!("{path}/children/{at}");
     let is_named = (start..inlines.len()).any(|at| named.lost.contains(path_of(at).as_str()));
-    let has_content = inlines
-        .iter()
-        .any(|node| !is_break(&node) && kind(node) != NodeKind::Ruby);
     let last = inlines.iter().next_back().filter(is_break)?;
-    (has_content && !is_named).then(|| lost_node(last, &path_of(inlines.len() - 1)))
+    (!is_blank_content(inlines) && !is_named).then(|| lost_node(last, &path_of(inlines.len() - 1)))
 }
 
 /// `written`, the write of `doc`, with a report for the fields and the last break that a caption loses without one.

@@ -9,6 +9,7 @@ use crate::ast::owned::{
 use crate::ast::{NodeKind, ParagraphRole};
 use crate::write::hard_break_div::HARD_BREAKS_CLASS;
 use crate::write::node::{descendants, kind, s, text};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 /// A document that holds one caption, whose host stands at the path `host`.
@@ -17,26 +18,54 @@ pub(super) struct Small {
     pub(super) host: String,
 }
 
-/// The definitions of a document that its captions can name, by key.
+/// The definitions of a document that its captions can name.
 pub(super) struct Definitions<'d> {
     by_key: HashMap<(NodeKind, &'d str), &'d Node>,
+    /// The keys of the abbreviations by their first word, as the text of a caption has no node for them.
+    terms: HashMap<&'d str, Vec<&'d str>>,
 }
 
 impl<'d> Definitions<'d> {
+    /// Those of the document and its sections.
     pub(super) fn of(document: &'d Document) -> Self {
-        let mut by_key = HashMap::new();
-        for node in document.children.iter() {
+        let mut found = Self {
+            by_key: HashMap::new(),
+            terms: HashMap::new(),
+        };
+        let mut pending: Vec<&Node> = document.children.iter().rev().collect();
+        while let Some(node) = pending.pop() {
             let key = match node {
                 Node::LinkReferenceDefinition(link) => {
                     (NodeKind::LinkReferenceDefinition, &*link.key)
                 }
                 Node::Footnote(note) => (NodeKind::Footnote, &*note.key),
                 Node::AbbreviationDef(term) => (NodeKind::AbbreviationDef, &*term.key),
+                Node::Section(section) => {
+                    pending.extend(section.children.iter().rev());
+                    continue;
+                }
                 _ => continue,
             };
-            by_key.entry(key).or_insert(node);
+            if let Entry::Vacant(place) = found.by_key.entry(key) {
+                place.insert(node);
+                if let (NodeKind::AbbreviationDef, term) = key {
+                    let first = words(term).next().unwrap_or_default();
+                    found.terms.entry(first).or_default().push(term);
+                }
+            }
         }
-        Self { by_key }
+        found
+    }
+
+    /// The keys of the abbreviations that `text` can hold.
+    pub(super) fn terms_in(&self, text: &str) -> Vec<&'d str> {
+        if self.terms.is_empty() {
+            return Vec::new();
+        }
+        let distinct: HashSet<_> = words(text).collect();
+        let known = distinct.iter().filter_map(|word| self.terms.get(word));
+        let terms = known.flatten().copied();
+        terms.filter(|term| text.contains(term)).collect()
     }
 
     /// The definitions that `lost` names. A footnote has other content, as its own can be long.
@@ -62,8 +91,8 @@ impl<'d> Definitions<'d> {
                 NodeKind::FootnoteRef => add(NodeKind::Footnote, key),
                 NodeKind::Abbreviation => add(NodeKind::AbbreviationDef, key),
                 NodeKind::Text => {
-                    let words = text(node).split(|c: char| !c.is_alphanumeric());
-                    words.for_each(|word| add(NodeKind::AbbreviationDef, word));
+                    let terms = self.terms_in(text(node)).into_iter();
+                    terms.for_each(|term| add(NodeKind::AbbreviationDef, term));
                 }
                 _ => {}
             }
@@ -129,6 +158,11 @@ impl<'d> Definitions<'d> {
             host,
         }
     }
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    words.filter(|word| !word.is_empty())
 }
 
 fn with_short_content(definition: &Node) -> Node {

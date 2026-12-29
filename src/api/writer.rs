@@ -338,13 +338,13 @@ impl CarveWriter {
         let settings = Self::settings(opts);
         let first = (finished.output, finished.diagnostics);
         let first = crate::write::with_lost_sections_and_lines(doc, &settings, first);
+        let options = WriteOptions {
+            layout: None,
+            ..opts.clone()
+        };
         let second =
             crate::write::with_lost_captions(tree.document(), doc, &settings, first, |small| {
                 let small = Tree::lazy_view(small, None);
-                let options = WriteOptions {
-                    layout: None,
-                    ..opts.clone()
-                };
                 let first = Self::write_named(&small, &options).ok()?;
                 let second = Self::finish_links(&small, &options, first);
                 Some((second.output, second.diagnostics))

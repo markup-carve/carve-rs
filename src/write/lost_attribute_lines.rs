@@ -102,8 +102,8 @@ impl<'e> Named<'e> {
     }
 }
 
-/// The brace block that ends `line` and stands behind a blank or alone.
-fn ending_block(line: &str) -> Option<&str> {
+/// The brace block of a line that holds only it behind the marks of the blocks around it.
+fn attribute_line(line: &str) -> Option<&str> {
     let line = line.strip_suffix('\r').unwrap_or(line);
     if !line.ends_with('}') {
         return None;
@@ -113,7 +113,15 @@ fn ending_block(line: &str) -> Option<&str> {
             .is_some_and(|before| before.is_empty() || before.ends_with([' ', '\t']))
     };
     let (at, _) = line.match_indices('{').find(|(at, _)| is_start(*at))?;
-    line.get(at..)
+    let mut marks = line.get(..at)?.split_whitespace();
+    marks.all(is_block_mark).then(|| line.get(at..))?
+}
+
+/// Whether `word` can be a mark of a quote, a list item, a description or a footnote.
+fn is_block_mark(word: &str) -> bool {
+    word.bytes().all(|byte| b">-*+:[]xX".contains(&byte))
+        || word.ends_with(['.', ')'])
+        || (word.starts_with("[^") && word.ends_with("]:"))
 }
 
 /// Whether the first line of `lines` that is no comment line is empty.
@@ -129,7 +137,7 @@ fn in_front_of_empty(w: &Writer<'_>, blocks: &[Block<'_>], source: &str) -> Hash
     let lines: Vec<_> = source.split('\n').collect();
     let mut written: HashMap<&str, Vec<usize>> = HashMap::new();
     for (at, line) in lines.iter().enumerate() {
-        if let Some(block) = ending_block(line) {
+        if let Some(block) = attribute_line(line) {
             written.entry(block).or_default().push(at);
         }
     }
@@ -141,7 +149,7 @@ fn in_front_of_empty(w: &Writer<'_>, blocks: &[Block<'_>], source: &str) -> Hash
             hosts.entry(own).or_default().push(Some(number));
         }
         let value = s(block.node, "value").unwrap_or_default();
-        for line in value.split('\n').filter_map(ending_block) {
+        for line in value.split('\n').filter_map(attribute_line) {
             hosts.entry(line.to_string()).or_default().push(None);
         }
     }

@@ -323,6 +323,49 @@ fn a_loss_that_an_escape_outside_prevents_stays_reported() -> Result<(), Error> 
     Ok(())
 }
 
+/// A plain word of a caption reads back as an abbreviation where one is defined, also in a section.
+#[test]
+fn a_word_that_reads_as_an_abbreviation_is_reported() -> Result<(), Error> {
+    for key in ["NASA", "New York"] {
+        let term = json!({"type": "abbreviation_def", "namespace": "abbr", "key": key,
+            "children": [text("t")]});
+        let content = code(&[paragraph(&[text(key)])]);
+        let losses = |block: &Value, children: &[Value]| {
+            let blocks = json!({"type": "document", "astVersion": "3.0", "children": children});
+            let tree = decode_tree(&blocks.to_string(), &TreeReadOptions::default())?;
+            let written = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+            assert!(written.source.contains(&format!("^ {key}")), "{block}");
+            Ok::<_, Error>(written.diagnostics.len())
+        };
+        let outside = losses(&content, &[content.clone(), term.clone()])?;
+        let below = section(std::slice::from_ref(&content));
+        assert_eq!(outside, 1);
+        assert_eq!(losses(&below, &[below.clone(), term.clone()])?, 2);
+        let both = section(&[content, term]);
+        assert_eq!(losses(&both, std::slice::from_ref(&both))?, 2);
+    }
+    Ok(())
+}
+
+/// The report of the caption covers a break beside what writes nothing, and no break beside a written ruby.
+#[test]
+fn the_last_break_is_reported_beside_what_is_written() -> Result<(), Error> {
+    let base = json!({"type": "ruby", "pairs": [{"type": "ruby_pair", "base": [text("x")], "annotation": [text("y")]}]});
+    let content = paragraph(&[soft(), ruby(), soft(), base, soft()]);
+    let (_, reports) = caption_reports(&table(&[content]), "/children/0")?;
+    let last = (NODE.to_string(), "/children/0/children/4".to_string());
+    assert!(reports.contains(&last), "{reports:?}");
+    let empty = paragraph(&[block("emphasis", &json!([])), soft()]);
+    let (_, reports) = caption_reports(&table(&[empty]), "/children/0")?;
+    assert!(
+        !reports
+            .iter()
+            .any(|(_, path)| path == "/children/0/children/1"),
+        "{reports:?}"
+    );
+    Ok(())
+}
+
 fn note(blocks: &[Value]) -> Value {
     json!({"type": "footnote", "namespace": "footnote", "key": "n", "children": blocks})
 }
@@ -384,6 +427,13 @@ fn an_attribute_line_is_told_from_the_same_line_of_another_block() -> Result<(),
         &[note(&[heading("\r"), code(), blank()])],
         &format!("[^n]: = \r\n\n{fence}\n{written}"),
         &[(NODE, "/0/0"), (FIELD, "/0/2/attrs"), (FIELD, &path(2))],
+    )?;
+    // An inline comment can end with the same braces.
+    let comment = paragraph(&[text("a"), comment("line", "hi {.c}")]);
+    check(
+        &[note(&[heading("\r"), blank(), comment])],
+        &format!("[^n]: = \r\n\n{written}\n  a %% hi {{.c}}\n"),
+        &[(NODE, "/0/0"), (FIELD, "/0/1/attrs"), (FIELD, &path(1))],
     )?;
     // The line of the code stands in front of an empty line, and the attribute line does not.
     check(
