@@ -645,3 +645,144 @@ fn a_pipe_in_a_lost_field_hides_no_other_one() -> Result<(), Error> {
         &[(FIELD, "0/0/0/0/metadata"), (FIELD, "0/3/scope")],
     )
 }
+
+/// carve-rs#6450: the content of the second row reads back, so the repair left its lost class without a report. A held
+/// field has none.
+#[test]
+fn a_lost_field_of_a_row_that_keeps_its_content_is_reported() -> Result<(), Error> {
+    let mut named = short("u12");
+    named["lang"] = "de".into();
+    named["attrs"] = json!({"classes": ["x"], "keyValues": [["k", "|"]]});
+    named["scope"] = "row".into();
+    let mut centered = tick();
+    centered["align"] = "center".into();
+    let mut header = note();
+    header["header"] = true.into();
+    header["attrs"] = json!({"keyValues": [["k", "v"]]});
+    for (fields, source, lost) in [
+        (
+            json!({"attrs": {"classes": ["a b"]}}),
+            r#"{class="a b"} u14"#,
+            &["attrs"][..],
+        ),
+        (
+            json!({"attrs": {"id": "i", "classes": ["a b"]}, "scope": "row", "dir": "rtl"}),
+            r#"{#i class="a b"} u14"#,
+            &["attrs", "dir", "scope"],
+        ),
+        (json!({"attrs": {"id": "a b"}}), r#"{id="a b"} u14"#, &[]),
+        (
+            json!({"attrs": {"keyValues": [["k", "a b"]]}}),
+            r#"{k="a b"} u14"#,
+            &[],
+        ),
+        (
+            json!({"lang": "de", "align": "right", "valign": "top"}),
+            "{>^ :de} u14",
+            &[],
+        ),
+        // The report of a value inside the attributes stands for no other loss there.
+        (
+            json!({"attrs": {"classes": ["a b"], "keyValues": [["k", "a\nb"]]}}),
+            r#"{class="a b" k="a b"} u14"#,
+            &["attrs/keyValues/0/1", "attrs"],
+        ),
+        (
+            json!({"attrs": {"classes": ["x"], "keyValues": [["k", "a\nb"]]}}),
+            r#"{.x k="a b"} u14"#,
+            &["attrs/keyValues/0/1"],
+        ),
+    ] {
+        let mut cell = short("u14");
+        for (name, value) in fields.as_object().into_iter().flatten() {
+            cell[name] = value.clone();
+        }
+        let first = vec![
+            note(),
+            short("u01"),
+            short("u02"),
+            link(),
+            short("u04"),
+            link(),
+        ];
+        let second = vec![
+            short("u10"),
+            tick(),
+            named.clone(),
+            centered.clone(),
+            cell,
+            header.clone(),
+        ];
+        let table = json!({
+            "type": "table",
+            "columns": vec![json!({"type": "table_column"}); 6],
+            "children": [{"type": "table_body", "children": [
+                {"type": "table_row", "children": first},
+                {"type": "table_row", "children": second},
+            ]}],
+        });
+        let source = format!(
+            "| {NOTE} | u01 | u02 | {LINK} | u04 | {LINK} |\n\
+             | u10 | {TICK} |{{.x :de k=\"\\|\"}} u12 |{{~}} {TICK} |{source} |={{k=v}} \\`c` \\^[n] |\n"
+        );
+        let paths: Vec<_> = lost
+            .iter()
+            .map(|field| format!("/0/0/1/4/{field}"))
+            .collect();
+        let mut losses = vec![
+            (NODE, "/0/0/0/3/0"),
+            (NODE, "/0/0/0/4"),
+            (NODE, "/0/0/0/5"),
+            (FIELD, "/0/0/1/2/scope"),
+        ];
+        losses.extend(paths.iter().map(|path| (FIELD, &**path)));
+        check(&[table], &source, &losses)?;
+    }
+    Ok(())
+}
+
+/// Every source of this table loses the scope, so its report is no reason to choose another one.
+#[test]
+fn a_lost_field_of_a_row_that_keeps_its_content_changes_no_source() -> Result<(), Error> {
+    let mut scoped = short("`c`3 ^[n]");
+    scoped["scope"] = "row".into();
+    let mut head = short("a*b*");
+    head["header"] = true.into();
+    head["attrs"] = json!({"id": "i`j", "classes": ["x", "y"]});
+    let table = json!({
+        "type": "table",
+        "columns": vec![json!({"type": "table_column"}); 2],
+        "children": [{"type": "table_body", "children": [
+            {"type": "table_row", "children": [head, tick()]},
+            {"type": "table_row", "children": [short("u5"), scoped]},
+        ]}],
+    });
+    check(
+        &[table],
+        "|={id=\"i`j\" .x .y} a*b* | a`b |\n| u5 | \\`c`3 ^\\[n] |\n",
+        &[
+            (NODE, "/0/0"),
+            (NODE, "/0/0/0/1"),
+            (FIELD, "/0/0/1/1/scope"),
+        ],
+    )
+}
+
+/// The first write of the language reads as one with an attribute, which the cell does not have.
+#[test]
+fn a_lost_language_loses_no_attributes_of_a_cell_without_any() -> Result<(), Error> {
+    let mut named = short("u");
+    named["lang"] = "d e".into();
+    let table = json!({
+        "type": "table",
+        "columns": vec![json!({"type": "table_column"}); 2],
+        "children": [{"type": "table_body", "children": [
+            {"type": "table_row", "children": [named, short("w")]},
+        ]}],
+    });
+    check(
+        &[table],
+        "|\\{:d e} u | w |\n",
+        &[(FIELD, "/0/0/0/0"), (FIELD, "/0/0/0/0/lang")],
+    )
+}
