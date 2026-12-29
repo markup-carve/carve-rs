@@ -2,7 +2,6 @@
 //! holds the same as that markup, so equal nodes behind the same letters stand at one place of the source.
 
 use super::grammar::delimiter;
-use super::inline::holds_nothing;
 use super::node::{attrs, classes, key_values, kind, s, text};
 use super::note_pairs::writes_fallback;
 use crate::ast::NodeKind;
@@ -73,22 +72,6 @@ fn parts_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) -> Parts<'_> 
     parts
 }
 
-/// How many letters stand in front of the nodes in a node, and how many behind them.
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct OwnLetters {
-    pub(super) before: usize,
-    pub(super) behind: usize,
-}
-
-impl OwnLetters {
-    pub(super) fn of(node: V<'_>) -> Self {
-        Self {
-            before: letters_before(node),
-            behind: letters_behind(node, || holds_nothing(node)),
-        }
-    }
-}
-
 /// How many letters stand in front of the nodes in `node`.
 pub(super) fn letters_before(node: V<'_>) -> usize {
     parts_before(node).into_iter().map(letters).sum()
@@ -101,7 +84,7 @@ pub(super) fn letters_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) 
     parts.into_iter().map(letters).sum()
 }
 
-/// Tells for each pair of a walk in document order whether its content writes nothing, as [`holds_nothing`] does, without
+/// Tells for each pair of a walk in document order whether its content writes nothing, as `holds_nothing` does, without
 /// a second walk of that content.
 #[derive(Debug, Default)]
 pub(super) struct Filled {
@@ -269,7 +252,6 @@ fn target_parts(link: V<'_>) -> Parts<'_> {
 fn attribute_parts(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) -> Parts<'_> {
     let (lang, attrs) = (s(node, "lang"), attrs(node));
     let has_any = lang.is_some() || attrs.is_some();
-    // The search for content in a pair can cost the most, so it comes last.
     if !has_any || !holds_attributes(node) || is_empty_pair() {
         return Parts::new();
     }
