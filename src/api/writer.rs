@@ -422,6 +422,8 @@ impl CarveWriter {
                 let second = Self::finish_texts(&copy, doc, &options, first, &read_back);
                 Some((second.output, second.diagnostics))
             });
+        let written = (output, diagnostics);
+        let (output, diagnostics) = crate::write::with_false_signs(doc, written, &read_back);
         WriterResult {
             output,
             diagnostics,

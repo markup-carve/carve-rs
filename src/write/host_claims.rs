@@ -67,7 +67,7 @@ fn collect_unclaimed<'a>(claim: V<'a>, names: &mut Vec<&'a str>) {
     });
 }
 
-fn for_each_value<'a>(value: V<'a>, visit: &mut dyn FnMut(&str, V<'a>)) {
+pub(super) fn for_each_value<'a>(value: V<'a>, visit: &mut dyn FnMut(&str, V<'a>)) {
     if let Some(items) = value.as_array() {
         items.iter().for_each(|item| visit("", item));
     } else if value.is_object() {

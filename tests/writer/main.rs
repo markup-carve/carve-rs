@@ -99,6 +99,7 @@ mod writer_extension_follow_4750;
 mod writer_extension_source_8532;
 mod writer_fallback_hosts;
 mod writer_false_arrow_beside_lost_8967;
+mod writer_false_sign_beside_loss_6446;
 mod writer_flattened_caption_5338;
 mod writer_flattened_edges_8416;
 mod writer_fmt_cost_4849;

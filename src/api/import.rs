@@ -484,6 +484,9 @@ impl super::Carve {
             &read_back,
             |joined| Some(joined.write_json(crate::view::V::Imp(tree), &settings)),
         );
+        let last = (output, diagnostics);
+        let (output, diagnostics) =
+            crate::write::with_false_signs(crate::view::V::Imp(tree), last, &read_back);
         super::WriterResult {
             output,
             diagnostics,
