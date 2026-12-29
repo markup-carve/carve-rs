@@ -509,6 +509,8 @@ pub enum DiagnosticCode {
     PlusRefused,
     /// The `deprecated-semantic-name-form` built-in code.
     DeprecatedSemanticNameForm,
+    /// The `markdown-table-separator-row` built-in code.
+    MarkdownTableSeparatorRow,
 }
 
 impl DiagnosticCode {
@@ -709,6 +711,7 @@ const SORTED: &[DiagnosticCode] = &[
     DiagnosticCode::MarkdownStrong,
     DiagnosticCode::MarkdownStrongDoubleStar,
     DiagnosticCode::MarkdownTable,
+    DiagnosticCode::MarkdownTableSeparatorRow,
     DiagnosticCode::MarkdownThematicBreak,
     DiagnosticCode::MarkdownToml,
     DiagnosticCode::MarkdownYaml,

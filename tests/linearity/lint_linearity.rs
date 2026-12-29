@@ -86,6 +86,54 @@ fn control_comments() {
 }
 
 #[test]
+fn separator_rows() {
+    check("pasted tables", "| a | b |\n|---|---|\n| 1 | 2 |\n\n");
+    check("short separator rows", "| a | b |\n|:-|--|\n| 1 | 2 |\n\n");
+    check("rows of one table", "|---|---|\n");
+    check(
+        "comments between the rows",
+        "| a |\n%% note\n+ |\n%% note\n|---|\n\n",
+    );
+}
+
+/// A row of hyphen cells with one other cell took exponential time in the pattern of the rule before carve#8881.
+#[test]
+fn wide_rows_of_hyphens() {
+    let _serial = serial();
+    let mut opts = LintOptions::default();
+    opts.upgrade = true;
+    let shapes: [(&str, fn(usize) -> String); 3] = [
+        ("hyphen cells and one other cell", |n| {
+            format!("| a |\n|{}x|\n", "--|".repeat(n))
+        }),
+        ("many comments between two rows", |n| {
+            format!("| a |\n{}|---|\n", "%% x\n".repeat(n))
+        }),
+        ("many continuation rows between two rows", |n| {
+            format!("| - |\n{}|---|\n", "+ |\n".repeat(n))
+        }),
+    ];
+    for (name, shape) in shapes {
+        let run = || -> Vec<f64> {
+            let times: Vec<f64> = [2048, 4096, 8192, 16384]
+                .iter()
+                .map(|&n| time_of(&shape(n), &opts).as_secs_f64())
+                .collect();
+            times.windows(2).map(|w| w[1] / w[0]).collect()
+        };
+        let first = run();
+        if first.iter().all(|&r| r < LIMIT) {
+            continue;
+        }
+        let second = run();
+        assert!(
+            second.iter().all(|&r| r < LIMIT),
+            "{name}: time ratios per doubling {first:.2?} and {second:.2?}, limit {LIMIT}"
+        );
+    }
+}
+
+#[test]
 fn captions_next_to_tables() {
     check("captions", "Table: numbers\n| a | b |\n\n");
 }
