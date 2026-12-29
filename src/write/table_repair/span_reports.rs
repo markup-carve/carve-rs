@@ -3,11 +3,12 @@
 
 use super::cell_forms::{Item, NodeLoss, list_of, same_cell};
 use super::form_tables::{FormRow, FormTable, NewRow, is_mark, keys_of};
+use super::reports::Named;
 use super::span_rows::{Columns, ROWSPAN, Slot, SpanRow, mark_of, span_rows, widen};
 use super::{Rows, TableRepair};
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::V;
-use crate::write::node::{id, trees_equal};
+use crate::write::node::id;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The marks of a cell in the order of the source: a cell of the tree, or `None` where the writer adds the mark.
@@ -205,18 +206,6 @@ impl<'t> FormTable<'t> {
     }
 }
 
-/// Whether the source holds the fields of `cell` beside its content and its spans.
-pub(super) fn holds_fields(cell: V<'_>, back: V<'_>) -> bool {
-    lost_fields(cell, back).is_empty()
-}
-
-/// The fields of `cell` beside its content and its spans that `back` has otherwise.
-pub(super) fn lost_fields(cell: V<'_>, back: V<'_>) -> Vec<&'static str> {
-    let mut fields = vec!["header", "align", "valign", "attrs"];
-    fields.retain(|field| !trees_equal(cell.at(field), back.at(field)));
-    fields
-}
-
 /// Whether a string of `cell` has a pipe, as the source of a cell that takes in another one does.
 fn has_pipe(cell: V<'_>) -> bool {
     if let Some(text) = cell.as_str() {
@@ -254,6 +243,7 @@ impl<'t> SpanReads<'t> {
         &mut self,
         table: &FormTable<'t>,
         now: &FormTable<'_>,
+        named: &Named<'_>,
         is_new: impl Fn(usize) -> bool,
     ) {
         let first = span_rows(table.table);
@@ -283,7 +273,10 @@ impl<'t> SpanReads<'t> {
                     let is_whole = self.add_marks(marks, (at, *slot), (*cell, *back), &fixed);
                     if is_whole {
                         self.held.push(id(*cell));
-                    } else if self.lost.len() > known && !is_joined && holds_fields(*cell, *back) {
+                    } else if self.lost.len() > known
+                        && !is_joined
+                        && named.lost_fields(*cell, *back).is_empty()
+                    {
                         self.settled.push(id(*cell));
                     }
                 }
@@ -336,7 +329,7 @@ impl<'t> TableRepair<'t> {
         let tables: BTreeSet<_> = failed.keys().map(|(at, _)| *at).collect();
         for at in tables {
             if let Some((table, now)) = self.wanted.get(at).zip(now.get(at)) {
-                reads.add_table(table, now, |row| kept.contains_key(&(at, row)));
+                reads.add_table(table, now, &self.named, |row| kept.contains_key(&(at, row)));
             }
         }
         reads
