@@ -147,11 +147,24 @@ impl<'t> Names<'t> {
         }
     }
 
-    /// Takes out those with a spot where `tree` has no name.
-    pub(super) fn leave_out_others(&mut self, tree: &Names<'_>) {
+    /// Takes out those that `is_other` gives by their spot and their start, where `tree` has no name. The spot of another one
+    /// there is a wrong one.
+    pub(super) fn leave_out_others(
+        &mut self,
+        tree: &Names<'_>,
+        is_other: impl Fn(usize, usize) -> bool,
+    ) {
         let spots: HashSet<usize> = tree.list.iter().filter_map(|name| name.spot).collect();
-        self.list
-            .retain(|name| name.spot.is_none_or(|spot| spots.contains(&spot)));
+        self.list.retain_mut(|name| {
+            let Some((spot, start)) = name.spot.zip(name.start) else {
+                return true;
+            };
+            if !spots.contains(&spot) {
+                name.spot = None;
+                return !is_other(spot, start);
+            }
+            true
+        });
     }
 
     pub(super) fn is_empty(&self) -> bool {

@@ -133,7 +133,7 @@ struct Pointers<'t> {
     /// Whether a node that is no name can give one.
     gives_names: bool,
     /// The letters and signs of its source, where they are read.
-    written: Option<TreeLetters>,
+    written: Option<TreeLetters<'t>>,
 }
 
 impl<'t> Pointers<'t> {

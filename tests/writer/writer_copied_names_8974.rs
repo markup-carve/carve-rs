@@ -208,3 +208,38 @@ fn a_name_behind_equal_letters_is_told_apart() {
         check(&blocks, source, &losses).expect("the tree is written");
     }
 }
+
+/// The source has no attribute of an empty paragraph, and in front of a name it can hold the key, the target and the value
+/// of blocks.
+#[test]
+fn an_equal_name_in_a_block_field_or_a_lost_attribute_is_told_apart() {
+    let mut empty = paragraph(&[]);
+    empty["attrs"] = json!({"id": "t"});
+    let definition = json!({"type": "link_reference_definition", "namespace": "link", "key": "k",
+        "href": "/@bob"});
+    let link = json!({"type": "link", "href": "/@bob", "children": [mention()]});
+    let front = json!({"type": "frontmatter", "format": "yaml", "value": "author: \"@bob\"\n"});
+    let note = json!({"type": "footnote", "key": "bob", "namespace": "footnote",
+        "children": [paragraph(&[mention(), text("@")])]});
+    let gone = || paragraph(&[citation("1. q")]);
+    for (blocks, source, losses) in [
+        (vec![empty, paragraph(&[tag()])], "#t\n", vec![(NODE, "/0")]),
+        (
+            vec![gone(), definition, paragraph(&[link.clone()])],
+            "1. q\n\n[k]: /@bob\n\n[@bob](/@bob)\n",
+            vec![(NODE, "/0/0/0")],
+        ),
+        (
+            vec![front, paragraph(&[link]), gone()],
+            "---\nauthor: \"@bob\"\n---\n\n[@bob](/@bob)\n\n1. q\n",
+            vec![(NODE, "/2/0/0")],
+        ),
+        (
+            vec![gone(), note],
+            "1. q\n\n[^bob]: @bob@\n",
+            vec![(NODE, "/0/0/0")],
+        ),
+    ] {
+        check(&blocks, source, &losses).expect("the tree is written");
+    }
+}
