@@ -331,6 +331,7 @@ fn a_word_that_reads_as_an_abbreviation_is_reported() -> Result<(), Error> {
         ("NASA", vec![text("NASA")]),
         ("New York", vec![text("New York")]),
         ("HTML", vec![text("a HT"), ruby(), text("ML b")]),
+        ("HTML", vec![text("see"), soft(), text("HT"), text("ML")]),
     ];
     for (key, content) in contents {
         let term = json!({"type": "abbreviation_def", "namespace": "abbr", "key": key,

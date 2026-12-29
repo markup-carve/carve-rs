@@ -8,7 +8,8 @@ use crate::ast::owned::{
 };
 use crate::ast::{NodeKind, ParagraphRole};
 use crate::write::hard_break_div::HARD_BREAKS_CLASS;
-use crate::write::node::{descendants, kind, s, text};
+use crate::write::inline::{empty_wrapper, writes_nothing};
+use crate::write::node::{children, descendants, kind, s, text};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
@@ -31,7 +32,7 @@ impl<'d> Definitions<'d> {
             by_key: HashMap::new(),
             terms: HashMap::new(),
         };
-        for node in document.children.iter() {
+        for node in &document.children {
             let key = match node {
                 Node::LinkReferenceDefinition(link) => {
                     (NodeKind::LinkReferenceDefinition, &*link.key)
@@ -83,6 +84,14 @@ impl<'d> Definitions<'d> {
         let mut joined = String::new();
         for node in nodes {
             let key = s(node, "key").unwrap_or_default();
+            // A break or a code ends the word in front of it.
+            if kind(node) != NodeKind::Text
+                && children(node).is_empty()
+                && !writes_nothing(node)
+                && !empty_wrapper(node)
+            {
+                joined.push(' ');
+            }
             match kind(node) {
                 NodeKind::Link | NodeKind::Image => add(NodeKind::LinkReferenceDefinition, key),
                 NodeKind::FootnoteRef => add(NodeKind::Footnote, key),
