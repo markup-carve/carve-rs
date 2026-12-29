@@ -869,7 +869,7 @@ fn trailing_comments(nodes: Arr<'_>) -> usize {
         .count()
 }
 
-fn has_caption(node: V<'_>) -> bool {
+pub(super) fn has_caption(node: V<'_>) -> bool {
     written_caption(node).is_some_and(|cap| !children(cap).is_empty())
 }
 

@@ -717,6 +717,29 @@ fn a_standing_name_in_a_caption_behind_moved_comments_is_not_reported() {
     check(&blocks, source, &losses).expect("the tree is written");
 }
 
+/// The comments at the end of a figure group with a caption stand behind the group.
+#[test]
+fn a_standing_name_in_a_caption_in_front_of_the_comments_of_a_group_is_not_reported() {
+    let empty = json!({"type": "heading", "level": 2, "attrs": {"id": "intro"}, "children": []});
+    let caption = |content: &[Value]| json!({"type": "caption", "children": [paragraph(content)]});
+    let captioned = json!({"type": "code_block", "value": "x\n", "syntax": "js",
+        "caption": caption(&[text("@bob x "), mention()])});
+    let comment = json!({"type": "comment", "form": "line", "value": "@bob"});
+    let blocks = |children: &[Value]| {
+        let group = json!({"type": "figure_group", "children": children,
+            "caption": caption(&[text("Two")])});
+        [group, empty.clone()]
+    };
+    let code = "```js\nx\n```\n";
+    let source = format!("::: figure\n{code}^ \\@bob x @bob\n:::\n%% @bob\n^ Two\n");
+    let group = blocks(&[captioned.clone(), comment.clone()]);
+    check(&group, &source, &[(NODE, "/1")]).expect("the tree is written");
+    // The ones between two blocks move in front of the caption.
+    let source = format!("::: figure\n{code}%% @bob\n^ \\@bob x @bob\n\nq\n:::\n^ Two\n");
+    let group = blocks(&[captioned, comment, paragraph(&[text("q")])]);
+    check(&group, &source, &[(NODE, "/1")]).expect("the tree is written");
+}
+
 /// The writer leaves out a title that the opener of a code block cannot hold.
 #[test]
 fn a_name_in_a_title_that_is_left_out_does_not_stand_for_a_standing_one() {

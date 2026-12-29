@@ -2,11 +2,13 @@
 //! of the names in the tree and in its source tell for each name of the source what of the tree gave it: by their order
 //! where both hold as many equal ones, else by the letters that the two share.
 
-use super::blocks::{claimed_fence, is_code_title_spelled};
+use super::blocks::{claimed_fence, has_caption, is_code_title_spelled};
 use super::inline::is_inline_node;
 use super::live_text::SharedLetters;
 use super::lost_names::{Names, sign_of};
-use super::node::{attrs, classes, key_values, kind, list, name_field, plain_text, s, title};
+use super::node::{
+    attrs, children, classes, id, key_values, kind, list, name_field, plain_text, s, title,
+};
 use super::written_letters::{parts_before, parts_behind};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -153,6 +155,8 @@ pub(super) struct TreeLetters<'t> {
     in_caption: bool,
     /// Where the caption of a code block starts, while only line comments follow. The source has them in front of it.
     caption: Option<usize>,
+    /// The last blocks of the figure groups with a caption but for the comments, which the source has behind the group.
+    group_ends: AddrSet<usize>,
     /// How many inline nodes with content are open in a cell.
     wrappers: usize,
     /// Whether a hard break in a cell stands in a link, a note or the like. The source splits that one, so the order is
@@ -209,6 +213,11 @@ impl<'t> TreeLetters<'t> {
     }
 
     fn enter_caption(&mut self, node: V<'t>) {
+        if kind(node) == NodeKind::FigureGroup && has_caption(node) {
+            let mut blocks = children(node).iter().rev();
+            let end = blocks.find(|block| kind(block) != NodeKind::Comment);
+            self.group_ends.extend(end.map(id));
+        }
         if kind(node) == NodeKind::Caption {
             self.in_caption = true;
             self.caption = Some(self.letters.len());
@@ -222,6 +231,7 @@ impl<'t> TreeLetters<'t> {
     fn leave_caption(&mut self, node: V<'t>) {
         match kind(node) {
             NodeKind::Caption => self.in_caption = false,
+            _ if self.group_ends.contains(&id(node)) => self.caption = None,
             NodeKind::CodeBlock | NodeKind::Comment => {}
             _ if self.in_caption || claimed_fence(node).is_some() => {}
             _ => self.caption = None,
