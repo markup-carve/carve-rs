@@ -31,9 +31,9 @@ fn a_text_on_the_line_behind_a_lost_arrow_reads_back() -> Result<(), Error> {
 fn a_text_on_each_side_of_a_lost_arrow_reads_back() -> Result<(), Error> {
     let lost = block("subscript", &json!([text("<===>"), comment("line", "x")]));
     let behind = block("delete", &json!([arrow(), soft(), text("<===>")]));
-    let last = block("subscript", &json!([soft()]));
+    let end = block("subscript", &json!([soft()]));
     check(
-        &[block("paragraph", &json!([lost, behind, last]))],
+        &[block("paragraph", &json!([lost, behind, end]))],
         &format!("{{,{ARROW} %% x,}}{{-==>\n{ARROW}-}}{{,\n,}}\n"),
         &[
             (NODE, "/0/0"),
@@ -53,5 +53,23 @@ fn a_sign_behind_a_lost_text_is_kept() -> Result<(), Error> {
         &[block("paragraph", &json!([text("<===>"), sign]))],
         "\\<\\===>!=\n",
         &[(NODE, "/0/0")],
+    )
+}
+
+/// The mark that a lost wrapper leaves in front of a long text does not make the sign behind it another one.
+#[test]
+fn a_sign_in_a_lost_wrapper_asks_for_no_escape() -> Result<(), Error> {
+    let lost = block(
+        "delete",
+        &json!([text("---"), arrow(), comment("line", "x")]),
+    );
+    check(
+        &[block("paragraph", &json!([lost, text("<===>")]))],
+        "{-\\-\\-\\-==> %% x-}<===>\n",
+        &[
+            (NODE, "/0/0"),
+            (FIELD, "/0/0/2/value"),
+            (FIELD, "/0/1/value"),
+        ],
     )
 }

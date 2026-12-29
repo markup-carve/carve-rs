@@ -49,15 +49,14 @@ fn spelled(node: N<'_>) -> Option<&str> {
 }
 
 /// The first bytes that can join a sign, without the last one where `brace` follows it.
-fn near(mut bytes: impl Iterator<Item = u8>, brace: u8) -> String {
+fn near(bytes: impl Iterator<Item = u8>, brace: u8) -> String {
     let mut found = String::new();
-    while found.len() < NEAR
-        && let Some(byte) = bytes.next()
-    {
+    for byte in bytes {
         if byte == brace {
             found.pop();
         }
-        if !matches!(byte, b'!' | b'<' | b'=' | b'>' | b'-' | b'.' | b'+') {
+        let is_part = matches!(byte, b'!' | b'<' | b'=' | b'>' | b'-' | b'.' | b'+');
+        if !is_part || found.len() == NEAR {
             break;
         }
         found.push(char::from(byte));
