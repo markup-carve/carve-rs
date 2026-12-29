@@ -122,7 +122,7 @@ pub(crate) use lost_attribute_lines::with_lost_sections_and_lines;
 pub(crate) use lost_caption_ends::with_lost_caption_ends;
 pub(crate) use lost_captions::with_lost_captions;
 pub(crate) use table::display_width;
-pub(crate) use unwrapped_blocks::{UnwrappedBlocks, may_unwrap, take_refused};
+pub(crate) use unwrapped_blocks::{UnwrappedBlocks, may_unwrap, refused_paths, without_marks};
 
 /// The visible Carve spelling of an inline attribute run, empty when there is nothing to write.
 pub(crate) fn visible_attributes<'a>(node: impl Into<V<'a>>) -> String {

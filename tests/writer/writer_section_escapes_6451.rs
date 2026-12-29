@@ -1,7 +1,7 @@
 //! C2-W-117: a section has no spelling, and what is in it is written as outside of it.
 use crate::tree_losses::{NODE, block, check, extension, row, soft, text};
 use carve::api::{
-    Carve, EncodeOptions, Error, RenderOptions, SourceLayout, TreeReadOptions, WriteOptions,
+    Carve, EncodeOptions, Entry, Error, RenderOptions, SourceLayout, TreeReadOptions, WriteOptions,
     decode_tree, encode_tree_with, parse,
 };
 use serde_json::{Value, json};
@@ -175,5 +175,36 @@ fn a_layout_record_follows_the_blocks_of_a_section() -> Result<(), Error> {
     })));
     let written = Carve::new().write_with_diagnostics(&tree, &options)?;
     assert_eq!(written.source, "a\n\n\\\"b\\\"\n\n***\n");
+    Ok(())
+}
+
+/// The report of an extension that gave way to its fallback equals one with the same public fields.
+#[test]
+fn a_report_of_a_refused_source_holds_no_mark_of_the_writer() -> Result<(), Error> {
+    let refused = json!({"type": "inline_extension", "name": "x.y", "version": "1", "props": {"k": "v"},
+        "children": [], "fallback": [text("a")],
+        "source": {"form": "inline", "name": "kbd", "body": "]["}});
+    for blocks in [
+        paragraph(std::slice::from_ref(&refused)),
+        section(&[paragraph(&[refused])]),
+    ] {
+        let tree = decode_tree(
+            &document(&[blocks]).to_string(),
+            &TreeReadOptions::default(),
+        )?;
+        let written = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        assert!(!written.diagnostics.is_empty());
+        for entry in written.diagnostics {
+            let mut public = Entry::new(
+                entry.code.clone(),
+                entry.severity.clone(),
+                entry.channel.clone(),
+                entry.message.clone(),
+            );
+            public.path.clone_from(&entry.path);
+            public.range.clone_from(&entry.range);
+            assert_eq!(entry, public);
+        }
+    }
     Ok(())
 }

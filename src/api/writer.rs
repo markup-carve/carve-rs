@@ -7,7 +7,7 @@ use super::{Entry, Error, RenderOptions, Tree};
 use crate::options::HeadingIds;
 use crate::write::empty_bodies::{EmptyBodies, with_filled_bodies};
 use crate::write::line_block_comments::{LineBlockComments, without_line_comments};
-use crate::write::{UnwrappedBlocks, may_unwrap, take_refused};
+use crate::write::{UnwrappedBlocks, may_unwrap, refused_paths, without_marks};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
@@ -296,7 +296,9 @@ impl Writer for CarveWriter {
             let document = tree.document().in_arena(&arena);
             read_layout(crate::view::V::Doc(&document), layout)?;
         }
-        Self::write_unwrapped(tree, opts)
+        let mut written = Self::write_unwrapped(tree, opts)?;
+        written.diagnostics = without_marks(written.diagnostics);
+        Ok(written)
     }
 }
 
@@ -330,7 +332,7 @@ impl CarveWriter {
             written.diagnostics = blocks.with_losses(written.diagnostics);
             // An extension gives way to its fallback where its source form does not read back.
             let known = refused.len();
-            refused.extend(take_refused(&mut written.diagnostics));
+            refused.extend(refused_paths(&written.diagnostics));
             if refused.len() == known {
                 return Ok(written);
             }

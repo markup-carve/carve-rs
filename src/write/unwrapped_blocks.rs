@@ -208,15 +208,18 @@ struct Blocks<'t> {
     kept: Vec<(V<'t>, String)>,
 }
 
-/// Takes the marks of the extensions that gave way to their fallback from `entries`, and returns the paths of these.
-pub(crate) fn take_refused(entries: &mut [Entry]) -> Vec<String> {
-    let refused = entries.iter_mut().filter(|entry| entry.holds_fallback);
-    let mut paths = Vec::new();
-    for entry in refused {
+/// The paths of the extensions that gave way to their fallback, by the marks of their reports in `entries`.
+pub(crate) fn refused_paths(entries: &[Entry]) -> impl Iterator<Item = String> + '_ {
+    let refused = entries
+        .iter()
+        .filter(|entry| entry.holds_fallback && entry.code == STRUCTURE);
+    refused.filter_map(|entry| entry.path.clone())
+}
+
+/// `entries` without the marks that only the writer reads.
+pub(crate) fn without_marks(mut entries: Vec<Entry>) -> Vec<Entry> {
+    for entry in &mut entries {
         entry.holds_fallback = false;
-        if entry.code == STRUCTURE {
-            paths.extend(entry.path.clone());
-        }
     }
-    paths
+    entries
 }
