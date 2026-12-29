@@ -224,3 +224,27 @@ fn many_bullets_with_code_are_fixed() {
         source.replace("+ + ```", "- - ```")
     );
 }
+
+#[test]
+fn options_that_leave_a_fence_line_are_no_code() {
+    for (source, expected) in [
+        (
+            "- {data-highlight=9}\n  ```js {1}\n  a\n  ```\n",
+            "- {data-highlight=9}\n  ```js\n  a\n  ```\n",
+        ),
+        (
+            "+ {data-highlight=9}\n  ```js {1}\n  + a\n  ```\n",
+            "- {data-highlight=9}\n  ```js\n  + a\n  ```\n",
+        ),
+        (
+            "{.x}\n```js {2} showLineNumbers=3\na\n```\n",
+            "{.x .line-numbers data-highlight=2 data-line-start=3}\n```js\na\n```\n",
+        ),
+        (
+            "{data-highlight=9}\r\n```js {1}\r\na\r\n```\r\n",
+            "{data-highlight=9}\r\n```js\r\na\r\n```\r\n",
+        ),
+    ] {
+        assert_eq!(fix(source, BULLETS).0, expected, "{source:?}");
+    }
+}

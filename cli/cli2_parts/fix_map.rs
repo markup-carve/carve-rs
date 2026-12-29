@@ -30,7 +30,16 @@ impl EditMap {
             .and_then(|last| self.ends.get(last))
             .copied()
             .unwrap_or_default();
-        moved + offset.saturating_sub(end)
+        let ahead = offset.saturating_sub(end);
+        // Within a replaced text, a shorter new text ends before the offset.
+        let limit = self
+            .spans
+            .get(edits)
+            .filter(|(start, _, _)| *start < offset)
+            .map_or(ahead, |(start, _, length)| {
+                start.saturating_sub(end) + length
+            });
+        moved + ahead.min(limit)
     }
 
     /// The offset before anything inserted at it.
