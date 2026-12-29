@@ -138,6 +138,13 @@ fn a_bullet_that_stays_keeps_no_other_rule_back() {
 }
 
 #[test]
+fn a_later_attempt_makes_no_code_of_an_earlier_fix() {
+    let rules = r#"{"djot-plus-bullet":"on","plus-attach":"on"}"#;
+    let (output, _) = fix("1. ```\n+\n```\n+ ```\n+\n**k**\n```\n", rules);
+    assert_eq!(output, "1. ```\n\n   ```\n- ```\n\n  **k**\n  ```\n");
+}
+
+#[test]
 fn an_edit_far_from_an_added_finding_is_made() {
     let rest = "+ ```diff\n  + b\n  ```\n\n<b>x</b>\n\n<i>y</i>\n\nz\n";
     assert_eq!(
@@ -180,6 +187,7 @@ fn a_plus_keeps_what_it_attaches_to() {
             "+ a\n+\n- ```\n  + c\n  ```\n",
             "- a\n\n  - ```\n    + c\n    ```\n",
         ),
+        ("+ ```\n+\n```\n+ c\n", "- ```\n\n  ```\n- c\n"),
         ("+ c\n  ```\n+\nd\n", "- c\n  ```\n\n  d\n"),
         (
             "- a\n+ c\n  ```\n  x\n+\nd\n",

@@ -233,6 +233,7 @@ pub(super) fn fix(bytes: &[u8], options: &LintOptions) -> Result<Fixed, i32> {
         fixer.code_pluses = fixer.pluses_in_code(&linted)?;
     }
     // A plus fix rewrites a whole block, so it runs before the fixes that must keep the labels in it.
+    let mut made = Vec::new();
     let first = linted.has(PLUS_ATTACH).then_some(Some(PLUS_ATTACH));
     for only in first.into_iter().chain([None; MAX_PASSES]) {
         fixer.only = only;
@@ -245,6 +246,9 @@ pub(super) fn fix(bytes: &[u8], options: &LintOptions) -> Result<Fixed, i32> {
             }
             break;
         };
+        if !keeps_from_code(&mut made, &run.applied, &run.places, &next) {
+            break;
+        }
         linted = next;
         for (rule, count) in run.counts {
             add_count(&mut counts, &rule, count);
@@ -258,6 +262,30 @@ pub(super) fn fix(bytes: &[u8], options: &LintOptions) -> Result<Fixed, i32> {
         counts,
         record: linted.record,
     })
+}
+
+/// Adds the edits of a run to those made before it, at their places in the fixed source. `false` where the run turns an
+/// earlier one into code: it is too late to hold that one back, so the run is dropped.
+fn keeps_from_code(
+    made: &mut Vec<Range<usize>>,
+    applied: &[Finding],
+    places: &[EditMap],
+    fixed: &Linted,
+) -> bool {
+    for edit in made.iter_mut() {
+        *edit = moved(edit.clone(), places);
+    }
+    if !made.is_empty() {
+        let code = CodeText::read(fixed.prepared.document().document(), &fixed.source);
+        if made.iter().any(|edit| code.meets(edit)) {
+            return false;
+        }
+    }
+    let edits = applied
+        .iter()
+        .filter(|finding| finding.key.rule != PLUS_ATTACH);
+    made.extend(edits.map(|finding| final_range(finding, places)));
+    true
 }
 
 impl Fixer<'_> {
@@ -536,23 +564,33 @@ impl Fixer<'_> {
     }
 
     /// Holds back each edit in text that is code in the fixed source, or with `all` every edit of its rule. The fix of a
-    /// plus keeps the tree, so only that of a bullet beside or behind it can make code of it.
+    /// plus keeps the tree, so only that of a bullet before it, in its pass or a later one, can make code of it.
     fn exclude_code(&mut self, fixed: &Linted, run: &Run, all: bool) -> bool {
         let code = CodeText::read(fixed.prepared.document().document(), &fixed.source);
         if code.is_empty() {
             return false;
         }
         let before = self.excluded.len() + self.in_code.len();
-        let bullets = run
+        let bullets: Vec<(usize, usize)> = run
             .applied
             .iter()
-            .filter(|finding| finding.key.rule == PLUS_BULLET);
-        let last_bullet = bullets.map(|finding| finding.pass).max();
+            .filter(|finding| finding.key.rule == PLUS_BULLET)
+            .map(|finding| (finding.pass, final_range(finding, &run.places).start))
+            .collect();
+        // Where the first bullet stands that each pass or a later one fixed.
+        let first_bullets: Vec<Option<usize>> = (0..run.places.len())
+            .map(|pass| {
+                let later = bullets.iter().filter(|(own, _)| *own >= pass);
+                later.map(|(_, at)| *at).min()
+            })
+            .collect();
         for finding in &run.applied {
-            if finding.key.rule == PLUS_ATTACH && Some(finding.pass) > last_bullet {
+            let edit = final_range(finding, &run.places);
+            let bullet = first_bullets.get(finding.pass).copied().flatten();
+            if finding.key.rule == PLUS_ATTACH && bullet.is_none_or(|at| at > edit.start) {
                 continue;
             }
-            if !code.meets(&final_range(finding, &run.places)) {
+            if !code.meets(&edit) {
                 continue;
             }
             if all {
@@ -651,8 +689,14 @@ fn edited_range(rule: &str, start: usize, end: usize) -> Range<usize> {
 
 /// Where an edit stands in the fixed source.
 fn final_range(finding: &Finding, places: &[EditMap]) -> Range<usize> {
-    let later = places.iter().skip(finding.pass);
-    later.fold(finding.edit.clone(), |edit, map| {
+    moved(
+        finding.edit.clone(),
+        places.get(finding.pass..).unwrap_or_default(),
+    )
+}
+
+fn moved(edit: Range<usize>, places: &[EditMap]) -> Range<usize> {
+    places.iter().fold(edit, |edit, map| {
         map.before(edit.start)..map.before(edit.end)
     })
 }
