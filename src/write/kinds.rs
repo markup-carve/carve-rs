@@ -3,6 +3,7 @@
 //! run of text, as the parser reads them.
 
 use super::hard_break_div::uses_hard_break_opener;
+use super::inline::NO_HOSTS;
 use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, s, text};
 use super::state::Writer;
 use crate::ast::NodeKind;
@@ -236,10 +237,14 @@ struct Place {
     edge: Edge,
     /// Whether the last leaf was text.
     joined: bool,
-    /// The last character of the inline flow. An element edge does not end the flow, an atom does (C2-I-099).
+    /// The last character of the inline flow, the context of an abbreviation: an element edge does not end the flow,
+    /// an atom does (C2-I-099).
     flow: Option<char>,
-    /// Whether the flow character stands directly before the next node, with no markup between.
-    glued: bool,
+    /// The character written directly before the next node, the context of a mention or a tag (C2-I-090). A braced
+    /// comment does not count, and markup is `None`.
+    beside: Option<char>,
+    /// Whether the flow character ends a mention or a tag. It takes in a word glued to it, and its edge ends the flow.
+    atom: bool,
 }
 
 impl Default for Place {
@@ -248,50 +253,69 @@ impl Default for Place {
             edge: Edge::Line,
             joined: false,
             flow: None,
-            glued: false,
+            beside: None,
+            atom: false,
         }
     }
 }
 
 impl Place {
-    /// Goes on behind the text or bare name `value`.
+    /// Goes on behind the text `value`.
     fn pass(&mut self, value: &str) {
         if let Some(last) = value.chars().next_back() {
             self.flow = Some(last);
-            self.glued = true;
+            self.beside = Some(last);
+            self.atom = false;
         }
     }
 
     /// Goes on behind `node`, which is written as the bare `name`.
     fn pass_name(&mut self, node: N<'_>, name: &str) {
-        if self.reads_back(node, name)
-            && let Some(end) = name.chars().next_back()
-        {
+        let reads_back = self.reads_back(node, name);
+        if reads_back && let Some(end) = name.chars().next_back() {
             self.edge = Edge::Name(end);
         }
         self.pass(name);
+        // A name that does not read back is text.
+        self.atom = reads_back && kind(node) != NodeKind::Abbreviation;
     }
 
     /// Goes on over an edge of `node`, which writes markup.
     fn cross(&mut self, node: N<'_>) {
-        let transparent = !children(node).is_empty() && kind(node) != NodeKind::InlineFootnote
-            || matches!(kind(node), NodeKind::Autolink | NodeKind::Comment);
-        if !transparent {
+        if std::mem::take(&mut self.atom) {
             self.flow = None;
         }
-        self.glued = false;
+        if is_braced_comment(node) {
+            return;
+        }
+        if !is_element(kind(node)) {
+            self.flow = None;
+        }
+        self.beside = None;
     }
 
     /// Whether `name`, the bare name of `node`, reads back as that name here: a name behind a word character is no
     /// name of its own (C2-I-090, C2-I-099).
     fn reads_back(&self, node: N<'_>, name: &str) -> bool {
-        let behind_word = self.flow.is_some_and(is_word);
         if kind(node) == NodeKind::Abbreviation {
-            !behind_word && name.bytes().all(|b| b.is_ascii_alphanumeric())
+            !self.flow.is_some_and(is_word) && name.bytes().all(|b| b.is_ascii_alphanumeric())
         } else {
-            !(behind_word && self.glued) && sigil_name(name, 0) == Some(name.len())
+            !self.beside.is_some_and(is_word) && sigil_name(name, 0) == Some(name.len())
         }
     }
+}
+
+/// Whether the edges of `kind` leave the inline flow open. A note is an element whose edges end it.
+fn is_element(kind: NodeKind) -> bool {
+    grammar::delimiter(kind).is_some()
+        || matches!(
+            kind,
+            NodeKind::Span | NodeKind::Link | NodeKind::InlineExtension
+        )
+}
+
+fn is_braced_comment(node: N<'_>) -> bool {
+    kind(node) == NodeKind::Comment && s(node, "form") == Some("braced")
 }
 
 /// Adds the text runs of `nodes`, which stand at `place`.
@@ -371,7 +395,8 @@ fn collect<'t>(
     }
 }
 
-/// The name of a node that is written as that name alone. An attribute block behind a name is markup.
+/// The name of a node that is written as that name alone. An attribute block behind an abbreviation is markup; the
+/// writer leaves the attributes of a mention or a tag out (C2-I-036).
 fn bare_name(node: N<'_>) -> Option<&str> {
     let field = match kind(node) {
         NodeKind::Mention => "target",
@@ -379,7 +404,8 @@ fn bare_name(node: N<'_>) -> Option<&str> {
         NodeKind::Abbreviation => "key",
         _ => return None,
     };
-    if ["attrs", "lang", "dir"].iter().any(|host| has(node, host)) {
+    let hosts = !NO_HOSTS.contains(&kind(node));
+    if hosts && ["attrs", "lang", "dir"].iter().any(|part| has(node, part)) {
         return None;
     }
     s(node, field)

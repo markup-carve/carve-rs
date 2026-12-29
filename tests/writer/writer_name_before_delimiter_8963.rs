@@ -26,6 +26,9 @@ fn a_delimiter_behind_a_name_stays_bare() {
         "@u*b* \\*d*\n",
         "#u/b/ \\/d/\n",
         "HTML*b* \\*d*\n\n*[HTML]: x\n",
+        "@u[HTML*b* \\*d*](u)\n\n*[HTML]: x\n",
+        "x<https://a.b>HTML*b* \\*d*\n\n*[HTML]: x\n",
+        "w`c`HTML*b* \\*d*\n\n*[HTML]: x\n",
     ] {
         keeps(source);
     }
@@ -76,4 +79,37 @@ fn an_abbreviation_behind_a_word_character_is_no_name() {
     let strong = r#"{"type":"strong","children":[{"type":"text","value":"w"}]}"#;
     writes(&format!("{strong},{ABBREVIATION}"), r"\*{*w*}HTML*-", 1);
     writes(&format!("{TAG},{TAG},{ABBREVIATION}"), r"\*#t#tHTML*-", 2);
+}
+
+/// C2-I-036: the attributes of a mention are left out, so the name stands bare and takes in the word behind it.
+#[test]
+fn a_mention_with_attributes_is_written_as_a_bare_name() {
+    let mention = r#"{"type":"mention","kind":"user","target":"u","attrs":{"classes":["c"]}}"#;
+    writes(&format!("{mention},{ABBREVIATION}"), r"\*@uHTML*-", 3);
+    writes(&format!("{MENTION},{ABBREVIATION}"), r"\*@uHTML*-", 2);
+}
+
+#[test]
+fn a_braced_comment_does_not_part_a_name_from_a_word() {
+    let comment = r#"{"type":"comment","form":"braced","value":"c"}"#;
+    let word = r#"{"type":"text","value":"w"}"#;
+    writes(&format!("{word},{comment},{MENTION}"), r"\*w{% c %}@u*-", 1);
+    writes(&format!("{TAG},{comment},{TAG}"), r"\*#t{% c %}#t*-", 1);
+}
+
+#[test]
+fn an_empty_element_is_no_word_boundary() {
+    let word = r#"{"type":"text","value":"w"}"#;
+    let span = r#"{"type":"span","attrs":{"classes":["a"]},"children":[]}"#;
+    let link = r#"{"type":"link","href":"u","children":[]}"#;
+    writes(
+        &format!("{word},{span},{ABBREVIATION}"),
+        r"\*w[]{.a}HTML*-",
+        1,
+    );
+    writes(
+        &format!("{word},{link},{ABBREVIATION}"),
+        r"\*w[](u)HTML*-",
+        1,
+    );
 }
