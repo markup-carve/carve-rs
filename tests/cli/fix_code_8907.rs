@@ -260,3 +260,23 @@ fn options_that_leave_a_fence_line_are_no_code() {
         assert_eq!(fix(source, BULLETS).0, expected, "{source:?}");
     }
 }
+
+#[test]
+fn a_key_of_an_attribute_line_in_a_bullet_wins_over_the_option() {
+    for (source, expected) in [
+        (
+            "+ {data-highlight=9}\n  ```js {1}\n  + a\n  ```\n",
+            "- {data-highlight=9}\n  ```js\n  + a\n  ```\n",
+        ),
+        (
+            "+ + {.x}\n    ```js {1}\n    a\n    ```\n",
+            "- - {.x data-highlight=1}\n    ```js\n    a\n    ```\n",
+        ),
+        (
+            "+ ```js {1}\n  a\n  ```\n",
+            "- {data-highlight=1}\n  ```js\n  a\n  ```\n",
+        ),
+    ] {
+        assert_eq!(fix(source, BULLETS).0, expected, "{source:?}");
+    }
+}

@@ -13,6 +13,9 @@ use std::rc::Rc;
 
 #[path = "fix_hold.rs"]
 mod fix_hold;
+#[path = "fix_text.rs"]
+mod fix_text;
+use fix_text::{fragment_candidate, plus_replacement};
 
 const MAX_PASSES: usize = 10;
 /// Attempts that each hold back one edit per added finding. After them the number doubles, which bounds the lint runs.
@@ -593,6 +596,7 @@ impl Fixer<'_> {
                 plan.add((start, end), finding, replacement);
             }
         }
+        plan.bullets_before_fences();
         plan
     }
 }
@@ -622,6 +626,14 @@ fn moved(edit: Range<usize>, places: &[EditMap]) -> Range<usize> {
 }
 
 impl Plan {
+    /// An attribute line in a bullet reaches its fence only once the bullet is fixed, and its keys win over the options.
+    fn bullets_before_fences(&mut self) {
+        if self.order.iter().any(|rule| rule == PLUS_BULLET) {
+            self.replacements
+                .retain(|_, found| found.iter().all(|own| own.finding.key.rule != FENCE_TITLE));
+        }
+    }
+
     fn add(
         &mut self,
         range: (usize, usize),
@@ -721,74 +733,5 @@ fn add_count(counts: &mut Counts, rule: &str, count: usize) {
         *total += count;
     } else {
         counts.push((rule.to_string(), count));
-    }
-}
-
-/// C2-W-162: the fix range of a plus is wider than its finding.
-fn plus_replacement(
-    plus: &[(usize, usize, String)],
-    at: usize,
-) -> Option<((usize, usize), String)> {
-    let (start, end, text) = plus.iter().find(|fix| fix.0 == at)?;
-    Some(((*start, *end), text.clone()))
-}
-
-fn fragment_candidate(
-    source: &str,
-    code: &str,
-    start: usize,
-    end: usize,
-) -> Option<((usize, usize), String)> {
-    let slice = source.get(start..end)?;
-    let replacement = fix_fragment(code, slice)?;
-    if replacement == slice {
-        return None;
-    }
-    let start =
-        if code == "heading-closing-hashes" && start > 0 && source.as_bytes()[start - 1] == b' ' {
-            start - 1
-        } else {
-            start
-        };
-    Some(((start, end), replacement))
-}
-
-fn fix_fragment(code: &str, text: &str) -> Option<String> {
-    let paired = |open: &str, close: &str, left: &str, right: &str| {
-        let start = text.find(open)?;
-        let end = text.rfind(close)?;
-        (end >= start + open.len()).then(|| {
-            format!(
-                "{}{}{}{}{}",
-                &text[..start],
-                left,
-                &text[start + open.len()..end],
-                right,
-                &text[end + close.len()..]
-            )
-        })
-    };
-    match code {
-        "markdown-strong-double-star" => paired("**", "**", "*", "*"),
-        "markdown-strikethrough-double-tilde" => paired("~~", "~~", "{~", "~}"),
-        "deprecated-bare-strike" => paired("~", "~", "{~", "~}"),
-        "djot-subscript-tilde" => paired("~", "~", "{,", ",}"),
-        "deprecated-bare-highlight" => paired("=", "=", "{=", "=}"),
-        "djot-emphasis-underscore" => paired("_", "_", "/", "/"),
-        "djot-intraword-underscore" => paired("_", "_", "{/", "/}"),
-        // C2-T-049 permits the edit only if its replacement parses as the
-        // construct it promises. Braces inside a pair need this check.
-        "djot-superscript-caret" => paired("^", "^", "{^", "^}").filter(|replacement| {
-            let tree = crate::tree_json(replacement, &crate::RenderOptions::default());
-            serde_json::from_str::<Value>(&tree)
-                .ok()
-                .is_some_and(|tree| tree["children"][0]["children"][0]["type"] == "superscript")
-        }),
-        "heading-closing-hashes" => Some(String::new()),
-        "thematic-break-spelling" => Some("***".into()),
-        PLUS_BULLET => text
-            .find('+')
-            .map(|at| format!("{}-{}", &text[..at], &text[at + 1..])),
-        _ => None,
     }
 }
