@@ -1,27 +1,28 @@
 //! The last steps of a write with a loss: the rows of the tables, live texts and stray code spans.
 
-use super::live_text::without_live_text;
+use super::live_text::{without_live_text, without_live_text_in};
 use super::node::{kind, pointer};
 use super::stray_code::{
     EscapedCode, Hints, Written, lost_texts, other_loss_paths, without_hinted_strays,
     without_stray_code,
 };
 use super::table_repair::{needs_repair, repair_tables, with_column_spans, with_losses};
-use super::{Entry, Settings};
+use super::{Entry, ReadBack, Settings};
 use crate::ast::NodeKind;
 use crate::view::V;
 use std::collections::HashSet;
 
 /// `first`, a write of `doc`, with what a loss kept from reading back: the rows of its tables, and its texts. `again` is
-/// that of [`without_stray_code`].
+/// that of [`without_stray_code`]. `read_back` keeps the parse of the source for the steps that follow.
 pub(crate) fn finish_losses(
     doc: V<'_>,
     settings: &Settings,
     first: Written,
+    read_back: &ReadBack<'_>,
     again: impl Fn(&EscapedCode) -> Option<Written>,
 ) -> Written {
     if !needs_repair(doc, settings, &first.1) {
-        let source = without_live_text(doc, first.0, &first.1);
+        let source = without_live_text_in(doc, first.0, &first.1, read_back);
         return without_stray_code(doc, (source, first.1), again);
     }
     let ((source, mut entries), fields) = repaired(doc, settings, first, again);

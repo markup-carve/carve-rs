@@ -530,6 +530,10 @@ pub(crate) fn with_filled_bodies<S>(
         let known: HashSet<_> = entries.iter().map(|entry| entry.path.clone()).collect();
         given_way.retain(|entry| !known.contains(&entry.path));
         entries.append(&mut given_way);
+        for entry in &mut entries {
+            let path = entry.path.as_ref();
+            entry.holds_fallback = path.is_some_and(|path| bodies.scan.refused.contains(path));
+        }
         return (source, bodies.with_losses(doc, entries));
     }
 }

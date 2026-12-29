@@ -23,6 +23,7 @@ which the published crate does not carry.
 - Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
 - JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
 - Lint `deprecated-separator-row` no longer reports a row below a head, a row with a colon between hyphens or a no-break space, or a row below a first row of hyphens that has a row attribute. It now sees past a row attribute and a comment line (markup-carve/carve#8881).
+- Content written without its `section`, or as the `fallback` of an extension, gets the same escapes as content elsewhere. Text such as `"q"` below a section used to read back as curly quotes without a report (#6451).
 
 ### Improvements
 

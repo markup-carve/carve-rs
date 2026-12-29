@@ -203,7 +203,8 @@ fn report_line_endings(w: &mut Writer<'_>, group: Arr<'_>) {
             continue;
         }
         let kids = children(node);
-        let is_leaf = kind(node) == NodeKind::Paragraph || is_marked_leaf(node);
+        let is_leaf =
+            matches!(kind(node), NodeKind::Paragraph | NodeKind::Line) || is_marked_leaf(node);
         for (index, child) in kids.iter().enumerate() {
             let next = kids.get(index + 1);
             // The closing mark of a wrapper stands behind its last text.
