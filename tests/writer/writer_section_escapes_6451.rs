@@ -178,6 +178,26 @@ fn a_layout_record_follows_the_blocks_of_a_section() -> Result<(), Error> {
     Ok(())
 }
 
+/// A layout path that names no node of the tree gives no fact to a block that leaves a section.
+#[test]
+fn a_layout_path_without_a_node_stays_without_effect() -> Result<(), Error> {
+    let quote = block("block_quote", &json!([paragraph(&[text("b")])]));
+    let tree = document(&[section(&[paragraph(&[text("a")]), quote])]);
+    let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
+    let fenced_at = |path: &str| {
+        let mut options = WriteOptions::default();
+        options.layout = Some(SourceLayout::from(json!({
+            "version": 2, "encoding": "utf-8", "source": "", "lineEndings": "lf", "bom": false,
+            "nodes": [{"path": path, "startOffset": 0, "endOffset": 0, "fenced": true}],
+        })));
+        let written = Carve::new().write_with_diagnostics(&tree, &options)?;
+        Ok::<_, Error>(written.source)
+    };
+    assert_eq!(fenced_at("/children/1")?, "a\n\n> b\n");
+    assert_ne!(fenced_at("/children/0/children/1")?, "a\n\n> b\n");
+    Ok(())
+}
+
 /// The report of an extension that gave way to its fallback equals one with the same public fields.
 #[test]
 fn a_report_of_a_refused_source_holds_no_mark_of_the_writer() -> Result<(), Error> {

@@ -309,15 +309,12 @@ impl CarveWriter {
             let first = Self::write_named(tree, opts)?;
             Ok(Self::finish_losses(tree, opts, first))
         };
-        if tree.is_core_parse() {
+        if tree.is_core_parse() || !may_unwrap(tree.document()) {
             return write(tree, opts);
         }
         let arena = crate::Arena::new();
         let doc = tree.document().in_arena(&arena);
         let doc = crate::view::V::Doc(&doc);
-        if !may_unwrap(doc) {
-            return write(tree, opts);
-        }
         let mut refused = HashSet::new();
         let mut blocks = UnwrappedBlocks::of(doc, &refused);
         loop {

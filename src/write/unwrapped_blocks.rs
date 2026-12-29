@@ -4,7 +4,7 @@
 
 use super::independent_losses::{ancestors, lost_node};
 use super::lost_attribute_lines::STRUCTURE;
-use super::node::{is_inline_parent, kind, list};
+use super::node::{is_inline_parent, kind, list, pointer};
 use super::{extension, for_each_owned_list_mut, in_document_order};
 use crate::api::{Entry, LayoutRecord};
 use crate::ast::NodeKind;
@@ -48,16 +48,35 @@ fn slot_in_place(node: V<'_>, path: &str, refused: &HashSet<String>) -> Option<&
     }
 }
 
-/// Whether a section or an extension stands below `doc` where its blocks are written.
-pub(crate) fn may_unwrap(doc: V<'_>) -> bool {
-    let mut pending = vec![doc];
-    while let Some(node) = pending.pop() {
-        let blocks = block_slot(node).and_then(|slot| list(node, slot));
-        for child in blocks.into_iter().flatten() {
-            if matches!(kind(child), NodeKind::Section | NodeKind::BlockExtension) {
+/// The blocks that are written where `node` is written, as `block_slot` names them.
+fn owned_blocks(node: &Node) -> Option<&Children> {
+    match node {
+        Node::Admonition(node) => Some(&node.children),
+        Node::BlockQuote(node) => Some(&node.children),
+        Node::DefinitionDescription(node) => Some(&node.children),
+        Node::DefinitionList(node) => Some(&node.children),
+        Node::Directive(node) => Some(&node.children),
+        Node::Div(node) => Some(&node.children),
+        Node::Document(node) => Some(&node.children),
+        Node::FigureGroup(node) => Some(&node.children),
+        Node::Footnote(node) => Some(&node.children),
+        Node::LineBlock(node) => Some(&node.children),
+        Node::List(node) => Some(&node.children),
+        Node::ListItem(node) => Some(&node.children),
+        _ => None,
+    }
+}
+
+/// Whether a section or an extension stands below `doc` where its blocks are written. Reads the tree without a copy,
+/// since most trees hold neither.
+pub(crate) fn may_unwrap(doc: &Document) -> bool {
+    let mut pending = vec![&doc.children];
+    while let Some(blocks) = pending.pop() {
+        for node in blocks {
+            if matches!(node, Node::Section(_) | Node::BlockExtension(_)) {
                 return true;
             }
-            pending.push(child);
+            pending.extend(owned_blocks(node));
         }
     }
     false
@@ -167,18 +186,26 @@ impl<'t> UnwrappedBlocks<'t> {
         });
     }
 
-    /// Moves the facts of a layout record to the copy. A lost block has no place there.
+    /// Moves the facts of a layout record to the copy. A lost block has no place there, and a path that names no node of
+    /// the tree could name one of the copy.
     pub(crate) fn put_in_layout(&self, layout: &mut LayoutRecord) {
         let moved = |path: &mut String| {
             if let Some(moved) = placed(&self.moved, path) {
                 *path = moved;
             }
         };
-        layout.nodes.retain(|node| !self.is_gone(&node.path));
+        let stays = |path: &str| pointer(self.doc, path).is_some() && !self.is_gone(path);
+        layout.nodes.retain(|node| stays(&node.path));
         for node in &mut layout.nodes {
             moved(&mut node.path);
-            for wrap in node.wraps.iter_mut().flatten() {
-                moved(&mut wrap.path);
+            if let Some(wraps) = &mut node.wraps {
+                // C2-L-020: one that contradicts the tree drops all wraps of its cell.
+                if !wraps.iter().all(|wrap| stays(&wrap.path)) {
+                    wraps.clear();
+                }
+                for wrap in wraps {
+                    moved(&mut wrap.path);
+                }
             }
         }
     }
