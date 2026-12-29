@@ -262,6 +262,16 @@ impl Place {
         }
     }
 
+    /// Goes on behind `node`, which is written as the bare `name`.
+    fn pass_name(&mut self, node: N<'_>, name: &str) {
+        if self.reads_back(node, name)
+            && let Some(end) = name.chars().next_back()
+        {
+            self.edge = Edge::Name(end);
+        }
+        self.pass(name);
+    }
+
     /// Goes on over an edge of `node`, which writes markup.
     fn cross(&mut self, node: N<'_>) {
         let transparent = !children(node).is_empty() && kind(node) != NodeKind::InlineFootnote
@@ -342,14 +352,7 @@ fn collect<'t>(
         place.joined = false;
         place.edge = at;
         if let Some(name) = bare_name(node) {
-            if let Some(end) = name
-                .chars()
-                .next_back()
-                .filter(|_| place.reads_back(node, name))
-            {
-                place.edge = Edge::Name(end);
-            }
-            place.pass(name);
+            place.pass_name(node, name);
             continue;
         }
         place.cross(node);
