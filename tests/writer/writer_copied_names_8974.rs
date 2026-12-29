@@ -483,3 +483,50 @@ fn a_standing_name_beside_a_copied_and_a_lost_one_is_not_reported() {
         check(&blocks, source, &losses).expect("the tree is written");
     }
 }
+
+/// The definition holds an equal name, and nothing else gives one.
+#[test]
+fn a_standing_name_behind_a_lost_one_is_not_reported() {
+    let definition = json!({"type": "citation_definition", "namespace": "citation", "key": "k",
+        "children": [text("x"), mention()]});
+    let comment = json!({"type": "comment", "form": "block", "value": " #t"});
+    let lines = json!({"type": "line_block",
+        "children": [{"type": "line", "children": [comment]}]});
+    let critic = json!({"type": "critic_comment", "value": "ask #t"});
+    for (blocks, source, losses) in [
+        (
+            vec![definition.clone(), paragraph(&[mention()])],
+            "@bob\n",
+            vec![(NODE, "/0/0"), (NODE, "/0/1")],
+        ),
+        (
+            vec![
+                paragraph(&[citation("[^1]: q")]),
+                definition,
+                paragraph(&[mention()]),
+            ],
+            "[^1]: q\n\n@bob\n",
+            vec![(NODE, "/0/0/0"), (NODE, "/1/0"), (NODE, "/1/1")],
+        ),
+        (
+            vec![lines, paragraph(&[tag(), critic])],
+            "::: |\n\n:::\n\n#t{#ask #t#}\n",
+            vec![(NODE, "/0/0/0")],
+        ),
+    ] {
+        check(&blocks, source, &losses).expect("the tree is written");
+    }
+}
+
+/// The writer leaves out the comment and the paragraph without content, and the label gives an equal name.
+#[test]
+fn a_standing_name_between_two_that_are_left_out_is_not_reported() {
+    let line = |inline: Value| json!({"type": "line", "children": [inline]});
+    let comment = json!({"type": "comment", "form": "block", "value": " @bob"});
+    let lines = json!({"type": "line_block", "children": [line(comment), line(mention())]});
+    let empty = json!({"type": "paragraph", "children": [], "attrs": {"id": "bob"}});
+    let label = json!({"type": "div", "groupLabel": "@bob", "children": []});
+    let losses = [(NODE, "/0/0/0"), (NODE, "/1")];
+    let source = "::: |\n\n@bob\n:::\n\n::: [@bob]\n\n:::\n";
+    check(&[lines, empty, label], source, &losses).expect("the tree is written");
+}

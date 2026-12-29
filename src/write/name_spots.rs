@@ -5,10 +5,10 @@
 use super::inline::is_inline_node;
 use super::live_text::SharedLetters;
 use super::lost_names::{Names, sign_of};
-use super::node::{attrs, classes, key_values, kind, name_field, s, title};
+use super::node::{attrs, classes, key_values, kind, list, name_field, s, title};
 use super::written_letters::{parts_before, parts_behind};
 use crate::ast::NodeKind;
-use crate::view::V;
+use crate::view::{Arr, V};
 use std::collections::{HashMap, HashSet};
 
 /// What a mention and a tag start with.
@@ -49,7 +49,7 @@ fn block_parts(node: V<'_>) -> impl Iterator<Item = &str> {
     let fields: &[&str] = match kind(node) {
         NodeKind::Admonition => &["kind"],
         NodeKind::AbbreviationDef => &["key", "expansion"],
-        NodeKind::CitationDefinition | NodeKind::Footnote => &["key"],
+        NodeKind::Footnote => &["key"],
         NodeKind::Frontmatter => &["value"],
         NodeKind::Include => &["path"],
         NodeKind::LinkReferenceDefinition => &["key", "href", "tooltip"],
@@ -57,6 +57,15 @@ fn block_parts(node: V<'_>) -> impl Iterator<Item = &str> {
         _ => &[],
     };
     fields.iter().filter_map(move |field| s(node, field))
+}
+
+/// Whether the writer leaves out `node` with its content and attributes.
+fn is_unwritten(node: V<'_>) -> bool {
+    match kind(node) {
+        NodeKind::CitationDefinition => true,
+        NodeKind::Paragraph => list(node, "children").is_none_or(Arr::is_empty),
+        _ => false,
+    }
 }
 
 /// What stands in front of a sign.
@@ -121,16 +130,23 @@ pub(super) struct TreeLetters<'t> {
     signs: Vec<Sign<'t>>,
     /// Where the last name ends.
     name_end: usize,
+    /// How many nodes that the writer leaves out are open.
+    unwritten: usize,
 }
 
 impl<'t> TreeLetters<'t> {
-    pub(super) const fn len(&self) -> usize {
-        self.letters.len()
+    /// Where the next letter stands, if the source holds it.
+    pub(super) fn place(&self) -> Option<usize> {
+        (self.unwritten == 0).then_some(self.letters.len())
     }
 
     /// Adds those in front of the nodes in `node`. The attributes of a block stand there too.
-    /// `has_syntax` tells whether the source holds the syntax of a code block, which is its first part.
-    pub(super) fn add_before(&mut self, node: V<'t>, has_syntax: bool) {
+    /// `leaves_out` tells whether the writer leaves out a comment, or the syntax of a code block, which is its first part.
+    pub(super) fn add_before(&mut self, node: V<'t>, leaves_out: bool) {
+        self.unwritten += usize::from(is_unwritten(node));
+        if self.unwritten > 0 || leaves_out && kind(node) == NodeKind::Comment {
+            return;
+        }
         if let Some(field) = name_field(node) {
             let value = s(node, field).unwrap_or_default();
             self.add_sign(sign_of(field), Before::Any, value);
@@ -144,6 +160,11 @@ impl<'t> TreeLetters<'t> {
         if !is_inline_node(kind(node)) {
             self.add_block(node);
         }
+        self.add_parts(node, leaves_out);
+    }
+
+    /// Adds what a node writes by itself in front of the nodes in it.
+    fn add_parts(&mut self, node: V<'t>, leaves_out: bool) {
         if kind(node) == NodeKind::Comment {
             self.add_attributes(node, comment_attributes(node));
         }
@@ -151,8 +172,15 @@ impl<'t> TreeLetters<'t> {
         if kind(node) == NodeKind::RawBlock {
             parts.reverse();
         }
-        if !has_syntax && kind(node) == NodeKind::CodeBlock && s(node, "syntax").is_some() {
+        if leaves_out && kind(node) == NodeKind::CodeBlock && s(node, "syntax").is_some() {
             parts.remove(0);
+        }
+        // The marks of these have a sign too.
+        if matches!(
+            kind(node),
+            NodeKind::CriticComment | NodeKind::CaptionNumber
+        ) {
+            self.add_sign('#', Before::Any, "");
         }
         if kind(node) == NodeKind::Xref {
             self.add_sign(
@@ -175,10 +203,15 @@ impl<'t> TreeLetters<'t> {
         for part in parts.into_iter().chain(copied_parts(node)) {
             self.add(part, Before::Any);
         }
+        if kind(node) == NodeKind::CriticComment {
+            self.add_sign('#', Before::Any, "");
+        }
     }
 
     pub(super) fn add_label(&mut self, node: V<'t>) {
-        self.add(s(node, "groupLabel").unwrap_or_default(), Before::Any);
+        if self.unwritten == 0 {
+            self.add(s(node, "groupLabel").unwrap_or_default(), Before::Any);
+        }
     }
 
     fn add_block(&mut self, node: V<'t>) {
@@ -202,7 +235,9 @@ impl<'t> TreeLetters<'t> {
     }
 
     pub(super) fn add_behind(&mut self, node: V<'t>, is_empty_pair: bool) {
-        if is_inline_node(kind(node)) {
+        if self.unwritten > 0 {
+            self.unwritten -= usize::from(is_unwritten(node));
+        } else if is_inline_node(kind(node)) {
             let attributes = parts_behind(node, || is_empty_pair);
             self.add_attributes(node, attributes);
         }
@@ -332,6 +367,9 @@ impl<'t> TreeLetters<'t> {
             }
             placed.extend(place.map(|place| (sign, place)));
         }
+        // Only where the source has a name of something else, the letters tell more than the places of the names.
+        placed.sort_by_key(|(sign, _)| sign.is_name);
+        let mut left_out = HashSet::new();
         for (sign, (spot, (index, at))) in placed {
             let equal = names.get(&sign.key());
             let equal = equal.filter(|(_, is_open)| *is_open);
@@ -341,17 +379,15 @@ impl<'t> TreeLetters<'t> {
                 source: &letters,
                 index,
             };
-            if sign.is_name && beside.has_better(sign.at, &fit) {
-                continue;
-            }
-            if !sign.is_name && beside.stands_for(sign.at, &fit) {
-                continue;
-            }
-            spots.of_source.entry(at).or_insert(spot);
             if sign.is_name {
-                spots.of_tree.insert(sign.at, spot);
-            } else {
+                if left_out.contains(&sign.key()) && !beside.has_better(sign.at, &fit) {
+                    spots.of_source.entry(at).or_insert(spot);
+                    spots.of_tree.insert(sign.at, spot);
+                }
+            } else if !beside.stands_for(sign.at, &fit) {
+                spots.of_source.entry(at).or_insert(spot);
                 spots.others.insert(spot);
+                left_out.insert(sign.key());
             }
         }
     }
