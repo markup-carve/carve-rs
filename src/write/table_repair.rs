@@ -186,10 +186,10 @@ impl<'t> TableRepair<'t> {
             .placed(source, &read, rows)
             .unwrap_or_else(|| (source.to_string(), read, Rows::new()));
         let (source, now, is_escaped) = self.escaped(source, now, &failed, entries);
-        let places = self.joined_places(&failed, &kept, &now);
+        let places = self.row_places(&failed, &kept, &now);
         let mut settled = self.settled(&failed, &kept, &now, &places);
         self.read_columns(&now);
-        self.report(&failed, &now, &places, &settled);
+        self.report(&failed, &now, &places.joined, &settled);
         let spans = self.span_reads(&failed, &kept, &now);
         self.report_spans(spans, &mut settled);
         Some(Repaired {

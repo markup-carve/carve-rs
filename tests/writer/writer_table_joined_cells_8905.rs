@@ -596,3 +596,52 @@ fn a_lost_field_in_a_row_that_joins_no_cells_any_more_is_reported() -> Result<()
         &[(FIELD, "0/3/scope")],
     )
 }
+
+/// The writer adds the mark of a count to the row, whose cells stand at their places all the same.
+#[test]
+fn a_mark_that_the_writer_adds_hides_no_lost_field() -> Result<(), Error> {
+    let mut last = short("w");
+    last["scope"] = "row".into();
+    let wide = over(note(), "colspan", 2);
+    let second = words("p q r s t");
+    let counted = vec![tick(), wide.clone(), link(), last.clone()];
+    let marked = vec![tick(), wide, mark("colspan"), link(), last];
+    let source: [&[&str]; 2] = [
+        &[TICK, r"\`c\` \^[n]", "<", LINK, "w"],
+        &["p", "q", "r", "s", "t"],
+    ];
+    written(
+        5,
+        &[counted, second.clone()],
+        &source,
+        &[(FIELD, "0/3/scope")],
+    )?;
+    written(5, &[marked, second], &source, &[(FIELD, "0/4/scope")])
+}
+
+/// The pipes of the last cell split it, so the row has as many cells as the tree, but not at their places.
+#[test]
+fn a_split_cell_behind_a_joined_one_moves_no_field_report() -> Result<(), Error> {
+    let mut named = short("w");
+    named["lang"] = "de".into();
+    let code = cell(&json!({"type": "code", "value": "c|d|e"}));
+    let cells = [link(), link(), short("w"), named, link(), code];
+    let (_, paths) = reported(&cells)?;
+    assert!(!paths.iter().any(|path| path == "/2/lang"), "{paths:?}");
+    Ok(())
+}
+
+/// The source has no pipe for one in a lost field, which moves no cell of a row that joins none.
+#[test]
+fn a_pipe_in_a_lost_field_hides_no_other_one() -> Result<(), Error> {
+    let mut last = short("w");
+    last["scope"] = "row".into();
+    let mut titled = text("a`b");
+    titled["metadata"] = json!({"title": [text("a|b")]});
+    written(
+        4,
+        &[vec![cell(&titled), note(), link(), last], words("p q r s")],
+        &[&[TICK, r"\`c\` \^[n]", LINK, "w"], &["p", "q", "r", "s"]],
+        &[(FIELD, "0/0/0/0/metadata"), (FIELD, "0/3/scope")],
+    )
+}

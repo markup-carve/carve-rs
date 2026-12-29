@@ -28,8 +28,8 @@ pub(super) enum Place {
     Taken,
 }
 
-/// The number of pipes in the strings of `value`, without those in the attributes that a report of `lost` names. The source
-/// has the pipe of a name that reads as another one.
+/// The number of pipes in the strings of `value`, without those in the fields beside the content that a report of
+/// `lost` names. The source has the pipe of a name that reads as another one.
 fn pipes_in(value: V<'_>, lost: Option<&Named<'_>>) -> usize {
     if let Some(text) = value.as_str() {
         return text.matches('|').count();
@@ -41,7 +41,8 @@ fn pipes_in(value: V<'_>, lost: Option<&Named<'_>>) -> usize {
     if value.is_object() {
         value.each(&mut |name, field| {
             let is_lost = lost.is_some_and(|lost| lost.loses(value, name));
-            if !(is_lost && HOSTED.contains(&name)) {
+            let is_beside = HOSTED.contains(&name) || matches!(name, "metadata" | "data");
+            if !(is_lost && is_beside) {
                 count += pipes_in(field, lost);
             }
         });
@@ -143,22 +144,53 @@ fn held_cells<'t>(
     held.collect()
 }
 
-/// Whether each cell of `back` stands at the place of its cell in `wanted`, as in a row that joins none.
-fn has_same_cells(wanted: &FormRow<'_>, back: &FormRow<'_>) -> bool {
-    let count = |row: &FormRow<'_>| list_of(row.row, "children").len();
-    wanted.cells.len() == back.cells.len() && count(wanted) == count(back)
+/// Whether each cell and mark of the row `own`, written with the slots `slots`, stands at its place in the source `read`.
+/// A joined cell and a split one leave the number of cells as it was, but not the pipes in each. The source can have none
+/// of those in what `lost` names.
+fn is_in_place(
+    own: &FormRow<'_>,
+    slots: Option<&[Slot<'_>]>,
+    read: &FormRow<'_>,
+    lost: &Named<'_>,
+) -> bool {
+    let cells = written_cells(own, slots);
+    let backs = list_of(read.row, "children");
+    let mut contents = own.cells.iter().zip(&read.cells);
+    cells.len() == backs.len()
+        && own.cells.len() == read.cells.len()
+        && cells.iter().zip(backs).all(|(cell, back)| {
+            let Some(cell) = cell else {
+                return is_mark(back);
+            };
+            let is_held = contents
+                .next()
+                .is_some_and(|(own, items)| same_cell(own, items));
+            let has_pipes_of = |lost| {
+                let content = |cell: V<'_>| pipes_in(cell.at("children"), lost);
+                content(*cell) == content(back)
+            };
+            !is_mark(back) && (is_held || has_pipes_of(None) || has_pipes_of(Some(lost)))
+        })
+}
+
+/// The rows of a source whose cells have a known place.
+#[derive(Default)]
+pub(super) struct RowPlaces {
+    /// The places of the cells in the rows that join some.
+    pub(super) joined: Rows<Vec<Place>>,
+    /// The rows with each cell at its own place.
+    in_place: BTreeSet<(usize, usize)>,
 }
 
 impl<'t> TableRepair<'t> {
-    /// The places of the cells of those rows of `failed` whose source, which has the new rows `kept` and reads as `now`,
-    /// joins cells.
-    pub(super) fn joined_places(
+    /// The places of the cells in the tables of the rows `failed` in their source, which has the new rows `kept` and reads as `now`.
+    pub(super) fn row_places(
         &self,
         failed: &Rows<FormRow<'t>>,
         kept: &Rows<NewRow<'t>>,
         now: &[FormTable<'t>],
-    ) -> Rows<Vec<Place>> {
-        let mut found = Rows::new();
+    ) -> RowPlaces {
+        let mut found = RowPlaces::default();
         for at in failed.keys().map(|(at, _)| *at).collect::<BTreeSet<_>>() {
             let Some((table, now)) = self.wanted.get(at).zip(now.get(at)) else {
                 continue;
@@ -173,6 +205,9 @@ impl<'t> TableRepair<'t> {
                 let places = places_of(own, slots, read, None);
                 let places = places.or_else(|| places_of(own, slots, read, Some(&self.named)));
                 let Some(mut places) = places else {
+                    if is_in_place(own, slots, read, &self.named) {
+                        found.in_place.insert((at, index));
+                    }
                     continue;
                 };
                 let read: Vec<_> = cells_of(read.row).collect();
@@ -184,20 +219,20 @@ impl<'t> TableRepair<'t> {
                         *place = Place::Grown;
                     }
                 }
-                found.insert((at, index), places);
+                found.joined.insert((at, index), places);
             }
         }
         found
     }
 
     /// The nodes that the rows `failed` and the new rows `kept` hold in the source, which reads as `now` and has the cells
-    /// of its joined rows at `places`.
+    /// of its rows at `rows`.
     pub(super) fn settled(
         &mut self,
         failed: &Rows<FormRow<'t>>,
         kept: &Rows<NewRow<'t>>,
         now: &[FormTable<'t>],
-        places: &Rows<Vec<Place>>,
+        rows: &RowPlaces,
     ) -> AddrSet<usize> {
         let mut settled = AddrSet::default();
         for &&(at, index) in &failed.keys().chain(kept.keys()).collect::<BTreeSet<_>>() {
@@ -209,8 +244,8 @@ impl<'t> TableRepair<'t> {
             if wanted.is_same(back) {
                 settled.insert(id(wanted.row));
             }
-            let places = places.get(&(at, index)).map(Vec::as_slice);
-            let is_placed = places.is_some() || has_same_cells(wanted, back);
+            let places = rows.joined.get(&(at, index)).map(Vec::as_slice);
+            let is_placed = places.is_some() || rows.in_place.contains(&(at, index));
             for (cell, read) in held_cells(wanted, back, places) {
                 settled.extend(written_nodes(cell, &self.named.whole).into_iter().map(id));
                 if is_placed {
