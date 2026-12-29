@@ -568,3 +568,30 @@ fn a_standing_name_behind_a_reported_comment_is_not_reported() {
     let source = "- one\n\n%% todo @bob\n\n@bob `@bob`\n";
     check(&blocks, source, &[(NODE, "/1"), (NODE, "/3/0")]).expect("the tree is written");
 }
+
+/// The source holds the attributes of a row behind its cells, and the comment behind a code block in front of its caption.
+#[test]
+fn a_standing_name_that_the_source_holds_in_another_order_is_not_reported() {
+    let cell = json!({"type": "table_cell", "header": false,
+        "children": [{"type": "cell_paragraph", "children": [tag()]}]});
+    let table = json!({"type": "table", "columns": [{"type": "table_column"}],
+        "children": [{"type": "table_body",
+            "children": [{"type": "table_row", "attrs": {"id": "t"}, "children": [cell]}]}]});
+    let link = json!({"type": "link", "href": "#t", "children": [text("t")]});
+    let empty = json!({"type": "heading", "level": 2, "attrs": {"id": "intro"}, "children": []});
+    let captioned = json!({"type": "code_block", "value": "x\n", "syntax": "js",
+        "caption": {"type": "caption", "children": [paragraph(&[text("by "), mention()])]}});
+    let comment = json!({"type": "comment", "form": "line", "value": "ask @bob"});
+    for (blocks, source) in [
+        (
+            vec![paragraph(&[link]), table, empty.clone()],
+            "[t](#t)\n\n| #t |{#t}\n",
+        ),
+        (
+            vec![captioned, comment, empty],
+            "```js\nx\n```\n%% ask @bob\n^ by @bob\n",
+        ),
+    ] {
+        check(&blocks, source, &[(NODE, "/2")]).expect("the tree is written");
+    }
+}

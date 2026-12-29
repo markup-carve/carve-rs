@@ -5,7 +5,7 @@
 use super::inline::is_inline_node;
 use super::live_text::SharedLetters;
 use super::lost_names::{Names, sign_of};
-use super::node::{attrs, classes, key_values, kind, list, name_field, s, title};
+use super::node::{attrs, caption, classes, key_values, kind, list, name_field, s, title};
 use super::written_letters::{parts_before, parts_behind};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -134,6 +134,12 @@ pub(super) struct TreeLetters<'t> {
     unwritten: usize,
     /// Whether it is in a line of a line block.
     in_line: bool,
+    /// The line comments behind a code block with a caption.
+    comments: Vec<V<'t>>,
+    /// How many of the next nodes are comments that stand in front of the caption, and so are counted.
+    counted: usize,
+    /// How many of them stand in front of the open caption.
+    placed: usize,
 }
 
 impl<'t> TreeLetters<'t> {
@@ -143,8 +149,27 @@ impl<'t> TreeLetters<'t> {
     }
 
     /// Adds those in front of the nodes in `node`. The attributes of a block stand there too.
+    /// Takes the comments right behind the code block `node`. The writer puts them in front of its caption.
+    pub(super) fn see_comments(&mut self, node: V<'t>, behind: impl Iterator<Item = V<'t>>) {
+        if kind(node) == NodeKind::CodeBlock && caption(node).is_some() {
+            let is_line =
+                |node: &V<'t>| kind(*node) == NodeKind::Comment && s(*node, "form") == Some("line");
+            self.comments = behind.take_while(is_line).collect();
+        }
+    }
+
     /// `has_syntax` tells whether the source holds the syntax of a code block, which is its first part.
     pub(super) fn add_before(&mut self, node: V<'t>, has_syntax: bool) {
+        if self.counted > 0 {
+            self.counted -= 1;
+            return;
+        }
+        if kind(node) == NodeKind::Caption {
+            for comment in std::mem::take(&mut self.comments) {
+                self.add_before(comment, false);
+                self.placed += 1;
+            }
+        }
         self.unwritten += usize::from(is_unwritten(node));
         self.in_line |= kind(node) == NodeKind::Line;
         // A line keeps only a braced comment.
@@ -232,7 +257,10 @@ impl<'t> TreeLetters<'t> {
         if s(node, "lang").is_some() && !attributes.is_empty() {
             attributes.rotate_left(1);
         }
-        self.add_attributes(node, attributes);
+        // Those of a row stand behind its cells.
+        if kind(node) != NodeKind::TableRow {
+            self.add_attributes(node, attributes);
+        }
         for part in block_parts(node) {
             self.add(part, Before::Any);
         }
@@ -246,9 +274,12 @@ impl<'t> TreeLetters<'t> {
 
     pub(super) fn add_behind(&mut self, node: V<'t>, is_empty_pair: bool) {
         self.in_line &= kind(node) != NodeKind::Line;
+        if kind(node) == NodeKind::Caption {
+            self.counted = std::mem::take(&mut self.placed);
+        }
         if self.unwritten > 0 {
             self.unwritten -= usize::from(is_unwritten(node));
-        } else if is_inline_node(kind(node)) {
+        } else if is_inline_node(kind(node)) || kind(node) == NodeKind::TableRow {
             let attributes = parts_behind(node, || is_empty_pair);
             self.add_attributes(node, attributes);
         }
