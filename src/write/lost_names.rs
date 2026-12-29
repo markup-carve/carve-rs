@@ -1,7 +1,7 @@
 //! C2-W-117: beside another loss a mention or a tag can read back as text, or with the letters behind it, without a report.
 //! The names of a tree are compared with those of its source by the letters of the source in front of them.
 
-use super::node::{name_field, s};
+use super::node::{for_each_slot, is_pointer, name_field, s};
 use crate::view::V;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
@@ -85,6 +85,17 @@ impl LostNames {
         };
         paths.retain(is_open);
     }
+}
+
+/// Whether a node that is compared with the source stands in the content of `node`. Most trees need no more than this.
+pub(super) fn holds_compared(node: V<'_>) -> bool {
+    let mut is_found = false;
+    for_each_slot(node, true, &mut |nodes, _, _| {
+        is_found = is_found
+            || (nodes.iter())
+                .any(|node| is_pointer(node) || name_field(node).is_some() || holds_compared(node));
+    });
+    is_found
 }
 
 fn in_front<'p>(name: &Name<'_>) -> Spot<'p> {

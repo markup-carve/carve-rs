@@ -17,12 +17,15 @@ impl CanonicalSpeller for Standard {
         let settings = crate::write::Settings::default();
         let first = crate::write::write_value(&doc, &settings);
         let view = crate::view::V::Json(&doc);
-        let finished = crate::write::finish_losses(view, &settings, first, |escaped| {
+        let arena = std::cell::OnceCell::new();
+        let read_back = crate::write::ReadBack::new(&arena);
+        let finished = crate::write::finish_losses(view, &settings, first, &read_back, |escaped| {
             Some(escaped.write_json(document(), &settings))
         });
-        let (source, entries) = crate::write::with_kept_links(view, finished, |joined| {
-            Some(joined.write_json(view, &settings))
-        });
+        let (source, entries) =
+            crate::write::with_kept_links(view, finished, &read_back, |joined| {
+                Some(joined.write_json(view, &settings))
+            });
         let losses = entries
             .into_iter()
             .filter_map(|entry| {
