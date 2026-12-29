@@ -46,6 +46,34 @@ fn an_alt_that_reads_back_behind_an_open_note_stays() -> Result<(), Error> {
     Ok(())
 }
 
+/// C2-I-089, C2-W-166: in an inline footnote a `[^` opens no label, so an alt whose brackets pair stays bare (carve#8980).
+#[test]
+fn a_paired_alt_in_an_inline_footnote_stays_bare() -> Result<(), Error> {
+    for source in [
+        "^[![[^[b] c] d](u)]",
+        "x ^[a *![[^[b] c] d](u)* z] y",
+        "- ^[![[^[b] c] d][k] ![[^ x][^y[x]]](u)]\n\n[k]: /u",
+        "| ^[![[^[b] c] d](u)] |",
+        "^[![[^[b] c] d](u)] ![b](u)",
+    ] {
+        formats_as(source, source)?;
+    }
+    // Outside the note the same alt needs its escapes.
+    formats_as(
+        r"^[![[^[b] c] d](u)] ![\[^\[b\] c\] d](u)",
+        r"^[![[^[b] c] d](u)] ![\[^\[b\] c\] d](u)",
+    )
+}
+
+/// C2-W-097: an alt whose named form does not read back takes the next one that does in the note, as outside of one.
+#[test]
+fn an_alt_in_an_inline_footnote_takes_its_first_form_that_reads_back() -> Result<(), Error> {
+    formats_as(
+        r"^[![\[^ \[x \[\]\]\]\[k\]\[\[\]\]{.c}\]{.c}](u)]",
+        r"^[![[^ [x []]][k][[]]{.c}\]{.c}](u)]",
+    )
+}
+
 /// C2-W-024: a lazy line may leave out a quote mark; a line that keeps all of them takes the content column.
 #[test]
 fn only_a_line_without_all_its_quote_marks_keeps_its_prefix() -> Result<(), Error> {
