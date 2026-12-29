@@ -221,12 +221,16 @@ impl<'t> TreeLetters<'t> {
             let title = title(node).into_iter().flatten();
             parts.extend(title.filter_map(|text| s(text, "value")));
         }
-        self.gives_name = matches!(
+        self.gives_name = !matches!(
             kind(node),
-            NodeKind::Text
-                | NodeKind::CitationGroup
-                | NodeKind::Abbreviation
-                | NodeKind::BlockExtension
+            NodeKind::Code
+                | NodeKind::CodeBlock
+                | NodeKind::Comment
+                | NodeKind::CriticComment
+                | NodeKind::Math
+                | NodeKind::RawInline
+                | NodeKind::RawBlock
+                | NodeKind::Xref
         );
         for part in parts.into_iter().chain(copied_parts(node)) {
             self.add(part, Before::Any);

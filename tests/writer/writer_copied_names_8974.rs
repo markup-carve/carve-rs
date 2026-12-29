@@ -637,11 +637,10 @@ fn a_standing_name_beside_a_cell_with_a_hard_break_is_not_reported() {
         check(&blocks, source, &[(NODE, "/0/0")]).expect("the tree is written");
     }
     // The second name of the cell is the lost one.
-    let lost = "/1/0/0/0/0/2";
-    let blocks = [
-        definition,
-        table([cell(&[hard, mention(), mention()]), cell(&[mention()])]),
-    ];
+    let definition = json!({"type": "citation_definition", "namespace": "citation", "key": "k",
+        "children": [text("x"), mention()]});
+    let cells = [cell(&[hard, mention(), mention()]), cell(&[mention()])];
+    let losses = [(NODE, "/0/0"), (NODE, "/0/1"), (NODE, "/1/0/0/0/0/2")];
     let source = "| \\ | @bob |\n+ @bob@bob | |\n";
-    check(&blocks, source, &[(NODE, "/0/0"), (NODE, lost)]).expect("the tree is written");
+    check(&[definition, table(cells)], source, &losses).expect("the tree is written");
 }
