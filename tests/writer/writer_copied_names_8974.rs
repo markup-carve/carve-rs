@@ -549,3 +549,22 @@ fn a_standing_name_behind_the_label_of_a_code_block_is_not_reported() {
         check(&blocks, &source, &[(NODE, "/0")]).expect("the tree is written");
     }
 }
+
+/// The comment behind the list is reported, but its text stands in the source.
+#[test]
+fn a_standing_name_behind_a_reported_comment_is_not_reported() {
+    let list = json!({"type": "list", "marker": {"kind": "bullet", "char": "-"}, "spacing": "tight",
+        "children": [{"type": "list_item", "children": [paragraph(&[text("one")])]}]});
+    let comment = json!({"type": "comment", "form": "line", "value": "todo @bob"});
+    let code = json!({"type": "code", "value": "@bob"});
+    let definition = json!({"type": "citation_definition", "namespace": "citation", "key": "k",
+        "children": [mention()]});
+    let blocks = [
+        list,
+        comment,
+        paragraph(&[mention(), text(" "), code]),
+        definition,
+    ];
+    let source = "- one\n\n%% todo @bob\n\n@bob `@bob`\n";
+    check(&blocks, source, &[(NODE, "/1"), (NODE, "/3/0")]).expect("the tree is written");
+}

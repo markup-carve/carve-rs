@@ -132,6 +132,8 @@ pub(super) struct TreeLetters<'t> {
     name_end: usize,
     /// How many nodes that the writer leaves out are open.
     unwritten: usize,
+    /// Whether it is in a line of a line block.
+    in_line: bool,
 }
 
 impl<'t> TreeLetters<'t> {
@@ -141,10 +143,13 @@ impl<'t> TreeLetters<'t> {
     }
 
     /// Adds those in front of the nodes in `node`. The attributes of a block stand there too.
-    /// `leaves_out` tells whether the writer leaves out a comment, or the syntax of a code block, which is its first part.
-    pub(super) fn add_before(&mut self, node: V<'t>, leaves_out: bool) {
+    /// `has_syntax` tells whether the source holds the syntax of a code block, which is its first part.
+    pub(super) fn add_before(&mut self, node: V<'t>, has_syntax: bool) {
         self.unwritten += usize::from(is_unwritten(node));
-        if self.unwritten > 0 || leaves_out && kind(node) == NodeKind::Comment {
+        self.in_line |= kind(node) == NodeKind::Line;
+        // A line keeps only a braced comment.
+        let is_left_out = self.in_line && kind(node) == NodeKind::Comment;
+        if self.unwritten > 0 || is_left_out && s(node, "form") != Some("braced") {
             return;
         }
         if let Some(field) = name_field(node) {
@@ -160,11 +165,11 @@ impl<'t> TreeLetters<'t> {
         if !is_inline_node(kind(node)) {
             self.add_block(node);
         }
-        self.add_parts(node, leaves_out);
+        self.add_parts(node, has_syntax);
     }
 
     /// Adds what a node writes by itself in front of the nodes in it.
-    fn add_parts(&mut self, node: V<'t>, leaves_out: bool) {
+    fn add_parts(&mut self, node: V<'t>, has_syntax: bool) {
         if kind(node) == NodeKind::Comment {
             self.add_attributes(node, comment_attributes(node));
         }
@@ -172,7 +177,7 @@ impl<'t> TreeLetters<'t> {
         if kind(node) == NodeKind::RawBlock {
             parts.reverse();
         }
-        if leaves_out && kind(node) == NodeKind::CodeBlock && s(node, "syntax").is_some() {
+        if !has_syntax && kind(node) == NodeKind::CodeBlock && s(node, "syntax").is_some() {
             parts.remove(0);
         }
         // The marks of these have a sign too.
@@ -240,6 +245,7 @@ impl<'t> TreeLetters<'t> {
     }
 
     pub(super) fn add_behind(&mut self, node: V<'t>, is_empty_pair: bool) {
+        self.in_line &= kind(node) != NodeKind::Line;
         if self.unwritten > 0 {
             self.unwritten -= usize::from(is_unwritten(node));
         } else if is_inline_node(kind(node)) {

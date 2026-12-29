@@ -293,13 +293,9 @@ impl<'t, 'l> Reader<'t, 'l> {
             return;
         }
         let is_code = kind(node) == NodeKind::CodeBlock;
-        let leaves_out = match kind(node) {
-            NodeKind::CodeBlock => self.is_field_reported("syntax"),
-            NodeKind::Comment => s(node, "form") != Some("braced") && self.is_reported(),
-            _ => false,
-        };
+        let has_syntax = is_code && !self.is_field_reported("syntax");
         if let Some(written) = &mut self.found.written {
-            written.add_before(node, leaves_out);
+            written.add_before(node, has_syntax);
         }
         // The title of a code block is no slot.
         if !is_inline_node(kind(node)) && (is_code || title(node).is_none_or(Arr::is_empty)) {
