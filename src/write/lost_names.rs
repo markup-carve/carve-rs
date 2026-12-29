@@ -1,8 +1,7 @@
 //! C2-W-117: beside another loss a mention or a tag can read back as text, or with the letters behind it, without a report.
 //! The names of a tree are compared with those of its source by the letters of the source in front of them.
 
-use super::node::{kind, name_field, s};
-use crate::ast::NodeKind;
+use super::node::{name_field, s};
 use crate::view::V;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
@@ -12,8 +11,9 @@ const SIDES: [(usize, usize); 6] = [(64, 64), (8, 8), (8, 0), (0, 8), (2, 0), (0
 
 /// A mention or a tag.
 pub(super) struct Name<'t> {
-    kind: NodeKind,
-    name: &'t str,
+    /// The field that holds its value, which tells a mention from a tag.
+    field: &'static str,
+    value: &'t str,
     path: String,
     /// How many letters of the source stand in front of it.
     place: usize,
@@ -44,10 +44,6 @@ struct Side<'p, 't> {
 }
 
 impl<'p> Side<'p, '_> {
-    fn in_front(&self, name: &Name<'_>) -> Spot<'p> {
-        Spot::InFront(name.place)
-    }
-
     fn behind(&self, name: &Name<'_>) -> Spot<'p> {
         Spot::Behind(self.names.letters.saturating_sub(name.place))
     }
@@ -69,17 +65,30 @@ pub(super) struct LostNames {
     pub(super) paths: HashSet<String>,
     /// Those of them that the source holds with more behind them.
     pub(super) longer: HashSet<String>,
+    /// Where a report of a name that the source holds at its place would be.
+    pub(super) wrong: HashSet<String>,
+}
+
+impl Name<'_> {
+    fn in_front<'p>(&self) -> Spot<'p> {
+        Spot::InFront(self.place)
+    }
+
+    /// The paths of the reports that say that it is lost.
+    fn reports(&self) -> [String; 2] {
+        [self.path.clone(), format!("{}/{}", self.path, self.field)]
+    }
 }
 
 impl<'t> Names<'t> {
     /// Adds `node` if it is a mention or a tag. `shown` tells where it stands in the letters that the tree shows.
     pub(super) fn add(&mut self, node: V<'t>, path: &str, shown: (usize, usize)) {
-        let Some(name) = name_field(node).and_then(|field| s(node, field)) else {
+        let Some(field) = name_field(node) else {
             return;
         };
         self.list.push(Name {
-            kind: kind(node),
-            name,
+            field,
+            value: s(node, field).unwrap_or_default(),
             path: path.to_string(),
             place: self.letters,
             shown,
@@ -93,13 +102,21 @@ impl<'t> Names<'t> {
     /// Whether `source` holds each of them at its place.
     pub(super) fn stand_in(&self, source: &Names<'_>) -> bool {
         let is_at_place = |(name, read): (&Name<'_>, &Name<'_>)| {
-            let is_same = name.kind == read.kind && name.name == read.name;
+            let is_same = name.field == read.field && name.value == read.value;
             is_same && name.place == read.place
         };
         self.is_empty()
             || self.letters == source.letters
                 && self.list.len() == source.list.len()
                 && self.list.iter().zip(&source.list).all(is_at_place)
+    }
+
+    /// What there is to say if the source holds each of them at its place.
+    pub(super) fn standing(&self) -> LostNames {
+        LostNames {
+            wrong: self.list.iter().flat_map(Name::reports).collect(),
+            ..LostNames::default()
+        }
     }
 
     /// Those that `source` does not hold. Both come with the letters that they show.
@@ -114,11 +131,15 @@ impl<'t> Names<'t> {
             source: source.list.iter().collect(),
             longer: HashSet::new(),
         };
-        open.pair(|name| tree.in_front(name), |name| read.in_front(name));
-        open.lengthen(|name| tree.in_front(name), |name| read.in_front(name));
+        open.pair(|name| name.in_front(), |name| name.in_front());
+        open.lengthen(|name| name.in_front(), |name| name.in_front());
         if self.letters != source.letters {
             open.pair(|name| tree.behind(name), |name| read.behind(name));
             open.lengthen(|name| tree.behind(name), |name| read.behind(name));
+        }
+        let mut unsure: HashSet<_> = open.tree.iter().map(|name| name.path.clone()).collect();
+        unsure.extend(open.longer.iter().cloned());
+        if self.letters != source.letters {
             for sides in SIDES {
                 open.pair(
                     |name| tree.beside(name, sides),
@@ -130,7 +151,10 @@ impl<'t> Names<'t> {
         let mut lost = LostNames {
             paths: paths.collect(),
             longer: open.longer,
+            wrong: HashSet::new(),
         };
+        let standing = self.list.iter().filter(|name| !unsure.contains(&name.path));
+        lost.wrong.extend(standing.flat_map(Name::reports));
         lost.paths.extend(lost.longer.iter().cloned());
         lost
     }
@@ -155,12 +179,12 @@ impl<'p> Open<'p, '_, '_> {
         }
         let mut there: HashMap<_, usize> = HashMap::new();
         for name in &self.source {
-            let key = (name.kind, name.name, in_source(name));
+            let key = (name.field, name.value, in_source(name));
             *there.entry(key).or_default() += 1;
         }
         let mut taken: HashMap<_, usize> = HashMap::new();
         self.tree.retain(|name| {
-            let key = (name.kind, name.name, in_tree(name));
+            let key = (name.field, name.value, in_tree(name));
             let is_there = take(&mut there, &key);
             if is_there {
                 *taken.entry(key).or_default() += 1;
@@ -168,7 +192,7 @@ impl<'p> Open<'p, '_, '_> {
             !is_there
         });
         self.source
-            .retain(|name| !take(&mut taken, &(name.kind, name.name, in_source(name))));
+            .retain(|name| !take(&mut taken, &(name.field, name.value, in_source(name))));
     }
 
     /// Takes out each name of the tree that the source holds with more behind it, with that one.
@@ -182,20 +206,20 @@ impl<'p> Open<'p, '_, '_> {
         }
         let mut names: HashMap<_, BTreeMap<&str, Vec<usize>>> = HashMap::new();
         for (index, name) in self.source.iter().enumerate() {
-            let at = names.entry((name.kind, in_source(name))).or_default();
-            at.entry(name.name).or_default().push(index);
+            let at = names.entry((name.field, in_source(name))).or_default();
+            at.entry(name.value).or_default().push(index);
         }
         let mut taken = HashSet::new();
         self.tree.retain(|name| {
-            let Some(there) = names.get_mut(&(name.kind, in_tree(name))) else {
+            let Some(there) = names.get_mut(&(name.field, in_tree(name))) else {
                 return true;
             };
             // Those that start with the name are the next ones behind it.
-            let behind = (Bound::Excluded(name.name), Bound::Unbounded);
+            let behind = (Bound::Excluded(name.value), Bound::Unbounded);
             let mut next = there.range_mut::<str, _>(behind);
             let longer = next
                 .next()
-                .filter(|(longer, _)| longer.starts_with(name.name));
+                .filter(|(longer, _)| longer.starts_with(name.value));
             let index = longer.and_then(|(_, places)| places.pop());
             if let Some(index) = index {
                 taken.insert(index);

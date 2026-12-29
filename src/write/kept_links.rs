@@ -450,6 +450,14 @@ impl<'e> Coverage<'e> {
         coverage
     }
 
+    /// `names` with only those wrong reports that there are.
+    fn with_wrong(&self, mut names: LostNames) -> LostNames {
+        names
+            .wrong
+            .retain(|path| self.reported.contains(path.as_str()));
+        names
+    }
+
     /// Whether a report is at `pointer` or its target, or stands for it at a node above.
     fn covers(&self, pointer: &Pointer<'_>) -> bool {
         let path = pointer.path.as_str();
@@ -502,7 +510,11 @@ impl LostLinks {
         };
         let read = V::Doc(arena.alloc(read));
         if wanted.are_in(&Reader::read(read, None, false)) {
-            return Self::default();
+            let names = coverage.with_wrong(wanted.names.standing());
+            return Self {
+                names,
+                ..Self::default()
+            };
         }
         let wanted = Reader::read(doc, Some(&coverage), true);
         let found = Reader::read(read, None, true);
@@ -512,7 +524,7 @@ impl LostLinks {
     fn between(wanted: &Pointers<'_>, found: &Pointers<'_>, coverage: &Coverage<'_>) -> Self {
         let names = (wanted.names).lost_in(&wanted.letters, (&found.names, &found.letters));
         let mut lost = Self {
-            names,
+            names: coverage.with_wrong(names),
             ..Self::default()
         };
         let mut above = coverage.above.clone();
@@ -548,7 +560,8 @@ impl LostLinks {
 
     /// `written` with a report for each silent loss.
     fn report(&self, doc: V<'_>, (source, mut entries): Written) -> Written {
-        if self.silent.is_empty() && self.names.paths.is_empty() {
+        let LostNames { paths, wrong, .. } = &self.names;
+        if self.silent.is_empty() && paths.is_empty() && wrong.is_empty() {
             return (source, entries);
         }
         self.report_names(doc, &mut entries);
@@ -559,13 +572,14 @@ impl LostLinks {
         (source, in_document_order(doc, entries))
     }
 
-    /// Adds a report for each lost name without one. One that the source holds with more behind it loses only its field.
+    /// Adds a report for each lost name without one, and takes out that of a name that stands. One that the source holds with more behind it loses only its field.
     fn report_names(&self, doc: V<'_>, entries: &mut Vec<Entry>) {
-        let is_longer = |entry: &Entry| {
+        let is_wrong = |entry: &Entry| {
             let path = entry.path.as_deref().unwrap_or_default();
-            entry.code == STRUCTURE && self.names.longer.contains(path)
+            self.names.wrong.contains(path)
+                || entry.code == STRUCTURE && self.names.longer.contains(path)
         };
-        entries.retain(|entry| !is_longer(entry));
+        entries.retain(|entry| !is_wrong(entry));
         let reported: HashSet<_> = entries.iter().filter_map(|x| x.path.clone()).collect();
         let lost = self.names.paths.iter().filter_map(|path| {
             let node = pointer(doc, path)?;
@@ -573,9 +587,12 @@ impl LostLinks {
             let is_reported =
                 reported.contains(path) || reported.contains(&format!("{path}/{field}"));
             let is_longer = self.names.longer.contains(path);
-            (!is_reported).then(|| match is_longer {
-                true => lost_field(node, path, field),
-                false => lost_node(node, path),
+            (!is_reported).then(|| {
+                if is_longer {
+                    lost_field(node, path, field)
+                } else {
+                    lost_node(node, path)
+                }
             })
         });
         entries.extend(lost);

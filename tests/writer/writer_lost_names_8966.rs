@@ -28,6 +28,10 @@ fn strong(inlines: &[Value]) -> Value {
     block("strong", &json!(inlines))
 }
 
+fn small_caps(inlines: &[Value]) -> Value {
+    block("small_caps", &json!(inlines))
+}
+
 fn split() -> Value {
     text("a\n\nb")
 }
@@ -217,10 +221,45 @@ fn only_a_name_glued_to_its_neighbor_is_reported_in_a_title_that_is_left_out() {
             vec![strong(&[text("a"), tag()]), soft()],
             vec![(NODE, "/0/title/0/1")],
         ),
+        (
+            vec![text("a"), small_caps(&[mention()]), soft()],
+            vec![(NODE, "/0/title/1"), (NODE, "/0/title/1/0")],
+        ),
+        (
+            vec![small_caps(&[mention()]), text("a"), soft()],
+            vec![(NODE, "/0/title/0"), (FIELD, "/0/title/0/0/target")],
+        ),
+        (
+            vec![small_caps(&[text("a")]), mention(), soft()],
+            vec![(NODE, "/0/title/0"), (NODE, "/0/title/1")],
+        ),
     ] {
         let div = json!({"type": "div", "attrs": {"classes": ["note"]}, "title": title,
             "children": [paragraph(&[mention()])]});
         let losses = [vec![(FIELD, "/0/title")], losses].concat();
         check(&[div], "{.note}\n:::\n@bob\n:::\n", &losses).expect("the tree is written");
     }
+}
+
+/// Another loss on its line or an equal name that is lost does not make it one.
+#[test]
+fn a_name_at_its_place_is_not_reported() {
+    check_all(&[
+        (
+            &[
+                text("q\n\n2. w "),
+                mention(),
+                text(" "),
+                mention(),
+                text("a"),
+            ],
+            "q\n\n2\\. w @bob @boba\n",
+            &[(FIELD, "/0/0/value"), (FIELD, "/0/3/target")],
+        ),
+        (
+            &[text("a\n\n# x"), soft(), mention()],
+            "a\n\n\\# x\n@bob\n",
+            &[(FIELD, "/0/0/value")],
+        ),
+    ]);
 }
