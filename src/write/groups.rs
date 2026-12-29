@@ -288,20 +288,23 @@ pub(super) fn loses_less(
 }
 
 /// How many nodes of `group` the parse of `source` misses or adds. Nodes are the same where their kind and their
-/// strings are, so a link with another key counts as changed.
+/// strings are, so a link with another key counts as changed. A sign needs the same characters beside it too.
 fn node_changes(w: &mut Writer<'_>, group: Arr<'_>, source: String, reads: GroupReads<'_>) -> u64 {
     let count = |nodes: Arr<'_>, step: i64, counts: &mut HashMap<u64, i64>| {
-        let mut pending: Vec<_> = nodes.iter().collect();
-        while let Some(node) = pending.pop() {
-            let mut hasher = DefaultHasher::new();
-            (kind(node) as usize).hash(&mut hasher);
-            node.each(&mut |name, value| {
-                if let Some(value) = value.as_str() {
-                    (name, value).hash(&mut hasher);
-                }
-            });
-            *counts.entry(hasher.finish()).or_default() += step;
-            for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+        let mut pending = vec![nodes];
+        while let Some(nodes) = pending.pop() {
+            for (at, node) in nodes.iter().enumerate() {
+                let mut hasher = DefaultHasher::new();
+                (kind(node) as usize).hash(&mut hasher);
+                node.each(&mut |name, value| {
+                    if let Some(value) = value.as_str() {
+                        (name, value).hash(&mut hasher);
+                    }
+                });
+                stage_b::SignKey::of(nodes, at).hash(&mut hasher);
+                *counts.entry(hasher.finish()).or_default() += step;
+                for_each_slot(node, false, &mut |slot, _, _| pending.push(slot));
+            }
         }
     };
     let mut counts = HashMap::new();
