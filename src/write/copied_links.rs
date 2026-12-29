@@ -193,6 +193,11 @@ impl Search<'_> {
         let count = reach.saturating_add(1).min(self.left);
         let end = from.saturating_add(count).min(self.source.len());
         let near = self.source.get(from..end)?;
+        // Reads many bytes at once, and most pieces that the writer dropped end here.
+        if !near.contains(first) {
+            self.left -= near.len();
+            return None;
+        }
         let mut read = 0;
         for (at, _) in near.iter().enumerate().filter(|(_, byte)| *byte == first) {
             self.left = self.left.saturating_sub(at - read);

@@ -135,14 +135,14 @@ fn many_links_behind_citations_take_linear_work() -> Result<(), Error> {
         json!({"type": "citation_group", "raw": "[@k, \\] [OK](ka)]", "children": [citation]});
     let ok = json!({"type": "text", "value": "OK"});
     let link = json!({"type": "link", "href": "ka", "children": [ok]});
-    let line = json!({"type": "paragraph", "children": [group, link]});
-    let (small, source, losses) = write(&vec![line.clone(); 20])?;
+    let paragraph = json!({"type": "paragraph", "children": [group, link]});
+    let (small, source, losses) = write(&vec![paragraph.clone(); 20])?;
     assert!(
         source.starts_with("\\[@k, \\] [OK](ka)][OK](ka)\n"),
         "{source}"
     );
     assert_eq!(losses.len(), 20);
-    let (large, ..) = write(&vec![line; 160])?;
+    let (large, ..) = write(&vec![paragraph; 160])?;
     assert!(large < small * 12, "{small} bytes for 20, {large} for 160");
     Ok(())
 }
