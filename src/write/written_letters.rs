@@ -1,11 +1,55 @@
-//! How many letters the source holds for an inline node, without those of the nodes in it. A text that reads as markup
-//! holds as many as that markup, so equal nodes behind equally many letters stand at one place of the source.
+//! The letters that the source holds for an inline node, without those of the nodes in it. A text that reads as markup
+//! holds the same as that markup, so equal nodes behind the same letters stand at one place of the source.
 
 use super::node::{attrs, classes, key_values, kind, s};
 use crate::ast::NodeKind;
 use crate::view::V;
+use smallvec::SmallVec;
 
-/// The letters in front of the nodes in a node, and those behind them.
+type Parts<'t> = SmallVec<[&'t str; 2]>;
+
+/// The parts of the source that a node gives by itself: those in front of the nodes in it, and those behind them.
+#[derive(Debug, Default)]
+struct OwnParts<'t> {
+    before: Parts<'t>,
+    behind: Parts<'t>,
+}
+
+impl<'t> OwnParts<'t> {
+    fn of(node: V<'t>) -> Self {
+        let some = |fields: &[&str]| fields.iter().filter_map(|field| s(node, field)).collect();
+        let first = |fields: [&str; 2]| fields.iter().find_map(|field| s(node, field));
+        let (before, mut behind) = match kind(node) {
+            NodeKind::Text
+            | NodeKind::Code
+            | NodeKind::Math
+            | NodeKind::LiteralInline
+            | NodeKind::CriticComment => (some(&["value"]), Parts::new()),
+            NodeKind::Comment => (comment_parts(node), Parts::new()),
+            NodeKind::CodeBlock => (some(&["syntax", "value"]), Parts::new()),
+            NodeKind::RawInline | NodeKind::RawBlock => (some(&["value", "format"]), Parts::new()),
+            NodeKind::Mention => (some(&["target"]), Parts::new()),
+            NodeKind::Tag | NodeKind::Symbol | NodeKind::SnippetUse => {
+                (some(&["name"]), Parts::new())
+            }
+            NodeKind::FootnoteRef | NodeKind::Abbreviation => (some(&["key"]), Parts::new()),
+            NodeKind::CitationGroup => (some(&["raw"]), Parts::new()),
+            NodeKind::Autolink => (autolink_part(node).into_iter().collect(), Parts::new()),
+            NodeKind::Xref => (first(["key", "href"]).into_iter().collect(), Parts::new()),
+            NodeKind::InlineExtension => (extension_parts(node), Parts::new()),
+            NodeKind::Image => {
+                let target = first(["key", "src"]).into_iter();
+                (some(&["alt"]), target.chain(s(node, "tooltip")).collect())
+            }
+            NodeKind::Link => (Parts::new(), target_parts(node)),
+            _ => (Parts::new(), Parts::new()),
+        };
+        add_attributes(node, &mut behind);
+        Self { before, behind }
+    }
+}
+
+/// How many letters stand in front of the nodes in a node, and how many behind them.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct OwnLetters {
     pub(super) before: usize,
@@ -14,99 +58,101 @@ pub(super) struct OwnLetters {
 
 impl OwnLetters {
     pub(super) fn of(node: V<'_>) -> Self {
-        let count = |fields: &[&str]| fields.iter().map(|field| letters(s(node, field))).sum();
-        let first = |fields: [&str; 2]| letters(fields.iter().find_map(|field| s(node, field)));
-        let (before, behind) = match kind(node) {
-            NodeKind::Text
-            | NodeKind::Code
-            | NodeKind::Math
-            | NodeKind::LiteralInline
-            | NodeKind::Comment
-            | NodeKind::CriticComment => (count(&["value"]), 0),
-            NodeKind::CodeBlock => (count(&["syntax", "value"]), 0),
-            NodeKind::RawInline | NodeKind::RawBlock => (count(&["value", "format"]), 0),
-            NodeKind::Mention => (count(&["target"]), 0),
-            NodeKind::Tag | NodeKind::Symbol | NodeKind::SnippetUse => (count(&["name"]), 0),
-            NodeKind::FootnoteRef | NodeKind::Abbreviation => (count(&["key"]), 0),
-            NodeKind::CitationGroup => (count(&["raw"]), 0),
-            NodeKind::Autolink => (autolink_letters(node), 0),
-            NodeKind::Xref => (first(["key", "href"]), 0),
-            NodeKind::InlineExtension => (extension_letters(node), 0),
-            NodeKind::Image => (count(&["alt"]), first(["key", "src"]) + count(&["tooltip"])),
-            NodeKind::Link => (0, target_letters(node)),
-            _ => (0, 0),
-        };
+        let OwnParts { before, behind } = OwnParts::of(node);
+        let count = |parts: Parts<'_>| parts.into_iter().map(|part| letters(part).count()).sum();
         Self {
-            before,
-            behind: behind + attribute_letters(node),
+            before: count(before),
+            behind: count(behind),
         }
     }
 }
 
-/// The letters up to a place of a walk in document order.
+/// The letters, and the percent signs, that the source holds for the nodes of a walk in document order.
 #[derive(Debug, Default)]
-pub(super) struct LetterCount {
-    count: usize,
-    /// The indexes of the nodes around the place, with the letters behind the nodes in them.
-    open: Vec<(usize, usize)>,
+pub(super) struct WrittenLetters<'t> {
+    letters: Vec<char>,
+    /// The indexes of the nodes around the place, with the parts behind the nodes in them.
+    open: Vec<(usize, Parts<'t>)>,
 }
 
-impl LetterCount {
-    /// Leaves each node below `above` and gives the place of the node `index`, which has the letters `own`.
-    pub(super) fn enter(&mut self, index: usize, above: usize, own: OwnLetters) -> usize {
+impl<'t> WrittenLetters<'t> {
+    /// Leaves each node below `above` and gives the place of the node `index`. The source holds the letters of `node`, or
+    /// none by itself.
+    pub(super) fn enter(&mut self, index: usize, above: usize, node: Option<V<'t>>) -> usize {
         while let Some((_, behind)) = self.open.pop_if(|(index, _)| *index != above) {
-            self.count += behind;
+            self.add(&behind);
         }
-        let place = self.count;
-        self.count += own.before;
-        self.open.push((index, own.behind));
+        let place = self.letters.len();
+        let OwnParts { before, behind } = node.map(OwnParts::of).unwrap_or_default();
+        self.add(&before);
+        self.open.push((index, behind));
         place
     }
 
-    /// The letters of the whole walk, which is over.
-    pub(super) fn total(self) -> usize {
-        let behind: usize = self.open.into_iter().map(|(_, behind)| behind).sum();
-        self.count + behind
+    fn add(&mut self, parts: &[&str]) {
+        let parts = parts.iter();
+        self.letters.extend(parts.flat_map(|part| kept_chars(part)));
     }
+
+    /// The letters of the whole walk, which is over.
+    pub(super) fn all(mut self) -> Vec<char> {
+        while let Some((_, behind)) = self.open.pop() {
+            self.add(&behind);
+        }
+        self.letters
+    }
+}
+
+/// The value of a comment between its percent signs.
+fn comment_parts(node: V<'_>) -> Parts<'_> {
+    let value = s(node, "value").unwrap_or_default();
+    ["%", value, "%"].into_iter().collect()
 }
 
 /// A mail address stands without its scheme where the link has a text.
-fn autolink_letters(link: V<'_>) -> usize {
+fn autolink_part(link: V<'_>) -> Option<&str> {
     let href = s(link, "href");
     let address = href.and_then(|href| href.strip_prefix("mailto:"));
-    letters(address.filter(|_| s(link, "text").is_some()).or(href))
+    address.filter(|_| s(link, "text").is_some()).or(href)
 }
 
 /// The writer copies a source, so the letters of the body are the ones of the nodes that it reads as.
-fn extension_letters(node: V<'_>) -> usize {
+fn extension_parts(node: V<'_>) -> Parts<'_> {
     let source = node.get("source");
-    let body = source.map_or(0, |source| letters(s(source, "body")));
-    letters(s(source.unwrap_or(node), "name")) + body
+    let body = source.and_then(|source| s(source, "body"));
+    let name = s(source.unwrap_or(node), "name");
+    name.into_iter().chain(body).collect()
 }
 
 /// A link by its own text has no target in the source.
-fn target_letters(link: V<'_>) -> usize {
-    match (s(link, "key"), s(link, "refForm")) {
-        (Some(_), Some("collapsed" | "shortcut")) => 0,
-        (Some(key), _) => letters(Some(key)),
-        (None, _) => letters(s(link, "href")) + letters(s(link, "tooltip")),
-    }
-}
-
-fn attribute_letters(node: V<'_>) -> usize {
-    let lang = letters(s(node, "lang"));
-    let Some(attrs) = attrs(node) else {
-        return lang;
+fn target_parts(link: V<'_>) -> Parts<'_> {
+    let parts = match (s(link, "key"), s(link, "refForm")) {
+        (Some(_), Some("collapsed" | "shortcut")) => [None, None],
+        (Some(key), _) => [Some(key), None],
+        (None, _) => ["href", "tooltip"].map(|field| s(link, field)),
     };
-    let classes: usize = classes(node).into_iter().map(|c| letters(Some(c))).sum();
-    let values = key_values(node).into_iter();
-    let values: usize = values
-        .map(|(key, value)| letters(Some(key)) + letters(Some(value)))
-        .sum();
-    lang + letters(s(attrs, "id")) + classes + values
+    parts.into_iter().flatten().collect()
 }
 
-fn letters(value: Option<&str>) -> usize {
-    let letters = value.unwrap_or_default().chars();
-    letters.filter(|c| c.is_alphanumeric()).count()
+fn add_attributes<'t>(node: V<'t>, parts: &mut Parts<'t>) {
+    parts.extend(s(node, "lang"));
+    let Some(attrs) = attrs(node) else {
+        return;
+    };
+    parts.extend(s(attrs, "id"));
+    parts.extend(classes(node));
+    parts.extend(key_values(node).into_iter().flat_map(<[&str; 2]>::from));
+}
+
+fn letters(value: &str) -> impl Iterator<Item = char> + '_ {
+    value.chars().filter(|c| c.is_alphanumeric())
+}
+
+/// Whether the writer keeps `c` as it is: a letter, or the percent sign that tells an empty comment from what is beside it.
+pub(super) fn is_kept(c: char) -> bool {
+    c == '%' || c.is_alphanumeric()
+}
+
+fn kept_chars(value: &str) -> impl Iterator<Item = char> + '_ {
+    value.chars().filter(|c| is_kept(*c))
 }

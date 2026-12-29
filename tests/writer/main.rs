@@ -140,6 +140,7 @@ mod writer_link_text_closers_4792;
 mod writer_lint_8355;
 mod writer_lint_controls;
 mod writer_list_comment_opener_6673;
+mod writer_live_places_8969;
 mod writer_live_text_8839;
 mod writer_live_text_8851;
 mod writer_live_text_8861;

@@ -1,6 +1,6 @@
 //! Where a construct that the parse gave takes the backslash that turns it back into text.
 
-use super::{Construct, Part, Range, verbatim_key};
+use super::{COMMENT_CLOSE, COMMENT_OPEN, Construct, Part, Range, comment_key, verbatim_key};
 use crate::ast::owned::Attrs;
 use crate::attr::BlockMemo;
 use memchr::memchr_iter;
@@ -203,6 +203,18 @@ fn places_by_key(source: &str, range: Range) -> Places {
             for key in keys {
                 add(key, at);
             }
+        }
+        let mut rest = from;
+        while let Some(comment) = source.get(rest..to)
+            && let Some(at) = comment.find(COMMENT_OPEN)
+            && let Some(value) = comment.get(at + COMMENT_OPEN.len()..)
+            && let Some(length) = value.find(COMMENT_CLOSE)
+        {
+            add(
+                comment_key(value.get(..length).unwrap_or_default()),
+                rest + at,
+            );
+            rest += at + COMMENT_OPEN.len() + length + COMMENT_CLOSE.len();
         }
         for (at, _) in open.match_indices("](") {
             let target = key_start(open.get(at + 2..).unwrap_or_default());

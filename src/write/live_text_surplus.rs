@@ -97,10 +97,10 @@ impl Expected {
         held
     }
 
-    /// Which of the constructs that point at one thing the tree holds first: those in a copied source, else the ones with
+    /// Which of the constructs that point at one thing the tree holds first: those that stand for it, else the ones with
     /// the least distance.
     fn rank(&self, construct: &Construct) -> usize {
-        if construct.origin == Origin::Copied {
+        if construct.origin == Origin::Tree {
             0
         } else {
             self.distance(construct) + 1
@@ -137,7 +137,7 @@ impl Expected {
     ) -> Vec<Construct> {
         let mut wanted = self.allowed(key);
         let all = same.len();
-        same.retain(|c| c.origin != Origin::Copied);
+        same.retain(|c| c.origin != Origin::Tree);
         wanted = wanted.saturating_sub(all - same.len());
         if wanted == 0 {
             return same;

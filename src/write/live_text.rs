@@ -4,11 +4,12 @@
 use super::extension::source_spelling;
 use super::node::{attrs, classes, for_each_slot, key_values, pointer, s, text, ty};
 use super::pairs::source_form;
-use super::written_letters::{LetterCount, OwnLetters};
+use super::written_letters::WrittenLetters;
 use crate::api::Entry;
 use crate::ast::ExtensionForm;
 use crate::chars::fold_label;
 use crate::view::{Arr, V};
+use crate::write::grammar::{COMMENT_CLOSE, COMMENT_OPEN, LINE_COMMENT};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -33,7 +34,7 @@ mod reading;
 mod surplus;
 #[path = "live_text_taken.rs"]
 mod taken;
-use copied::{Copied, CopiedSource, Core};
+use copied::{Copied, CopiedSource, Standing};
 use letters::{Letters, Reads, add_runs};
 use losses::{Beside, Host, Losses, beside_each, beside_on_line, is_flattened};
 use marks::Spot;
@@ -57,6 +58,7 @@ enum Part {
     Target,
     /// The target of a reference, which its definition gives.
     Reference,
+    Comment,
     Node,
 }
 
@@ -84,8 +86,6 @@ struct Construct {
     context: String,
     /// The last letters up to where the attributes of the node stand. They lead to the same place in the tree.
     trail: Rc<str>,
-    /// The index of the nearest core extension above the node.
-    core: Option<usize>,
     origin: Origin,
 }
 
@@ -93,8 +93,8 @@ struct Construct {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Origin {
     Written,
-    /// The writer copied it, so it takes no backslash.
-    Copied,
+    /// A node of the tree or a source that the writer copied, so it takes no backslash.
+    Tree,
 }
 
 impl Construct {
@@ -121,13 +121,12 @@ struct Constructs {
     split: Vec<bool>,
     /// The sources that the writer copies, where no node above has one.
     sources: Vec<CopiedSource>,
-    core: Vec<Core>,
-    /// The last one that the walk has not left.
-    open_core: Option<usize>,
+    /// The core extensions, comments and marks of a tree that is written.
+    standing: Vec<Standing>,
     /// The index of the node above the inline node that gave the last source, if no other node follows it.
     last_source: Option<usize>,
-    /// How many letters the source holds for the nodes.
-    written: usize,
+    /// The letters that the source holds for the nodes of a tree that is written.
+    written: Vec<char>,
     order: Order,
 }
 
@@ -210,6 +209,12 @@ fn verbatim_key(kind: &str, value: &str) -> String {
     format!("{kind} {value}")
 }
 
+/// The key of a comment, whose value ends at the first closer.
+fn comment_key(value: &str) -> String {
+    let value = value.split(COMMENT_CLOSE).next().unwrap_or_default();
+    verbatim_key("comment", value)
+}
+
 /// The key of a target. A reference that is not resolved has none, an image without a source an empty one.
 fn target_key(node: V<'_>, ty: &str) -> Option<String> {
     let (kind, target) = match ty {
@@ -274,8 +279,6 @@ struct Place<'t> {
     is_reported: bool,
     /// Where the first of the nodes beside it starts.
     slot_start: Option<usize>,
-    /// The index of the nearest core extension above.
-    core: Option<usize>,
     is_in_citation: bool,
 }
 
@@ -291,7 +294,6 @@ impl<'t> Place<'t> {
             slot: None,
             is_reported: false,
             slot_start: None,
-            core: None,
             is_in_citation: false,
         }
     }
@@ -302,29 +304,29 @@ impl<'t> Place<'t> {
         (is_body, if is_body { Reads::Body } else { self.reads })
     }
 
-    /// The letters that the source holds for the node. It holds none where the writer spells `only` one slot, and those of
-    /// a citation stand in the source of its group.
-    fn own_letters(&self, only: Option<&str>) -> OwnLetters {
-        if self.is_in_citation || only.is_some() {
-            return OwnLetters::default();
-        }
-        OwnLetters::of(self.node)
+    /// The node if the source holds letters for it by itself. It holds none where the writer spells `only` one slot, and
+    /// those of a citation stand in the source of its group.
+    fn written(&self, only: Option<&str>) -> Option<V<'t>> {
+        (!self.is_in_citation && only.is_none()).then_some(self.node)
     }
 }
 
 impl Constructs {
-    /// The constructs below `root`, whose write reports `losses`. The letters `behind` stand behind it.
-    fn of(root: V<'_>, losses: &Losses, behind: &[char], watch: &mut dyn Watch) -> Self {
+    /// The constructs below `root`. The letters `behind` stand behind it. The write of a tree reports `losses`; a parse has
+    /// none.
+    fn of(root: V<'_>, losses: Option<&Losses>, behind: &[char], watch: &mut dyn Watch) -> Self {
+        let mut written = losses.map(|_| WrittenLetters::default());
+        let no_losses = Losses::default();
+        let losses = losses.unwrap_or(&no_losses);
         let mut constructs = Self::default();
         let mut above: Vec<Option<usize>> = Vec::new();
         let (mut letters, mut starts) = (Letters::default(), Vec::new());
         let mut runs: Vec<String> = Vec::new();
-        let (mut taken_lines, mut written) = (TakenLines::default(), LetterCount::default());
+        let mut taken_lines = TakenLines::default();
         let mut pending = vec![Place::root(root)];
         while let Some(place) = pending.pop() {
             let node = place.node;
             let index = above.len();
-            constructs.end_cores(place.core, letters.order.len());
             let in_cell = place.host == Host::Cell;
             above.push(in_cell.then_some(place.above));
             constructs.split.push(false);
@@ -334,25 +336,28 @@ impl Constructs {
             let range = node.offsets().or(place.range);
             let mut spot = Spot::new(node, place.above, range, place.slot_start);
             let only = losses.only_slot(node);
-            let written_place = written.enter(index, place.above, place.own_letters(only));
-            let is_source = !place.is_copied && constructs.add_source(node, place.above, losses);
+            let written_place = (written.as_mut())
+                .map(|written| written.enter(index, place.above, place.written(only)));
+            let is_source =
+                !place.is_copied && constructs.add_source(node, place.above, losses, written_place);
             let is_copied = place.is_copied || is_source;
             let (is_body, reads) = place.reads_body(is_source, only);
             letters.leave(Some(place.above), &mut constructs.found);
             let from = constructs.found.len();
-            constructs.add(node, range, index, (in_cell, place.core));
+            constructs.add(node, range, index, in_cell);
             let start = letters.order.len();
             starts.resize(constructs.found.len(), start);
             let own = (from..constructs.found.len(), constructs.found.as_slice());
             let taken = taken_lines.read(&place, losses);
             letters.enter(node, (index, place.slot), (reads, &runs), own, taken);
-            constructs.end_source(is_source, letters.order.len(), written_place);
+            constructs.end_source(is_source, letters.order.len());
+            let standing_place = written_place.filter(|_| only.is_none());
+            let standing = standing_place.and_then(|place| Standing::of(node, place));
+            constructs.standing.extend(standing);
             let first = pending.len();
             let is_reported = place.is_reported || losses.has(node);
             let is_inline = place.host != Host::Block;
             let host = place.host.below(ty(node));
-            let core = Core::of(node, place.core, letters.order.len(), written_place);
-            let core = constructs.add_core(core, place.core);
             let is_in_citation = place.is_in_citation || ty(node) == "citation_group";
             for_each_slot(node, is_inline, &mut |nodes, name, _| {
                 if nodes.is_empty() || is_body || only.is_some_and(|only| only != name) {
@@ -374,7 +379,6 @@ impl Constructs {
                     slot,
                     is_reported,
                     slot_start,
-                    core,
                     is_in_citation,
                 }));
             });
@@ -384,8 +388,7 @@ impl Constructs {
             }
             constructs.spots.push(spot);
         }
-        constructs.end_cores(None, letters.order.len());
-        constructs.written = written.total();
+        constructs.written = written.map(WrittenLetters::all).unwrap_or_default();
         letters.leave(None, &mut constructs.found);
         letters.order.add(behind.iter().copied());
         for (construct, start) in constructs.found.iter_mut().zip(starts) {
@@ -395,8 +398,14 @@ impl Constructs {
         constructs
     }
 
-    /// Adds the source that the writer copies for `node`, if it has one. Those of inline neighbors read as one.
-    fn add_source(&mut self, node: V<'_>, above: usize, losses: &Losses) -> bool {
+    /// Adds the source that the writer copies for `node` at `place`, if it has one. Those of inline neighbors read as one.
+    fn add_source(
+        &mut self,
+        node: V<'_>,
+        above: usize,
+        losses: &Losses,
+        place: Option<usize>,
+    ) -> bool {
         let is_inline = ty(node) != "block_extension";
         let last = self.last_source.take();
         let Some(text) = copied_source(node, ty(node)) else {
@@ -412,38 +421,17 @@ impl Constructs {
                 is_inline,
                 is_lost,
                 end: 0,
-                place: 0,
+                place: place.unwrap_or_default(),
             }),
         }
         self.last_source = is_inline.then_some(above);
         true
     }
 
-    /// Notes that `count` letters stand up to the end of the last source, if the node there `is_source`, and its `place`.
-    fn end_source(&mut self, is_source: bool, count: usize, place: usize) {
+    /// Notes that `count` letters stand up to the end of the last source, if the node there `is_source`.
+    fn end_source(&mut self, is_source: bool, count: usize) {
         if let Some(source) = self.sources.last_mut().filter(|_| is_source) {
             source.end = count;
-            source.place = place;
-        }
-    }
-
-    /// Adds `core`, if the node is one, and gives the index of the nearest one for the nodes below it.
-    fn add_core(&mut self, core: Option<Core>, above: Option<usize>) -> Option<usize> {
-        let Some(core) = core else {
-            return above;
-        };
-        self.core.push(core);
-        self.open_core = Some(self.core.len() - 1);
-        self.open_core
-    }
-
-    /// Ends the open core extensions up to `above`, the nearest one above the next node, behind `count` letters.
-    fn end_cores(&mut self, above: Option<usize>, count: usize) {
-        while self.open_core != above
-            && let Some(core) = self.open_core.and_then(|at| self.core.get_mut(at))
-        {
-            core.letters.end = count;
-            self.open_core = core.above;
         }
     }
 
@@ -462,13 +450,7 @@ impl Constructs {
     }
 
     /// Adds the constructs of `node` alone, which has the nearest range `range`.
-    fn add(
-        &mut self,
-        node: V<'_>,
-        range: Option<Range>,
-        place: usize,
-        (in_cell, core): (bool, Option<usize>),
-    ) {
+    fn add(&mut self, node: V<'_>, range: Option<Range>, place: usize, in_cell: bool) {
         let ty = ty(node);
         let attributes: Rc<[String]> = attribute_keys(node).into();
         let labeled = matches!(ty, "link" | "image" | "link_reference_definition");
@@ -487,7 +469,6 @@ impl Constructs {
                 in_cell,
                 context: String::new(),
                 trail: Rc::from(""),
-                core,
                 origin: Origin::Written,
             });
         };
@@ -510,6 +491,10 @@ impl Constructs {
         match ty {
             "raw_inline" => {}
             "code" => add(verbatim_key("code", text(node)), Part::Code, false),
+            // The writer adds one without a value to an empty body.
+            "comment" if text(node).is_empty() && s(node, "form") == Some("line") => {}
+            // It takes its letters off the page.
+            "comment" => add(comment_key(text(node)), Part::Comment, true),
             _ if is_plain(ty) => {}
             _ => {
                 let active = is_active(ty);
@@ -531,7 +516,7 @@ fn read(source: &str, behind: &[char], watch: &mut dyn Watch) -> Option<Construc
     let (doc, _, _) = crate::prepare(source, &options, &arena, &mut Vec::new()).ok()?;
     Some(Constructs::of(
         V::Doc(arena.alloc(doc)),
-        &Losses::default(),
+        None,
         behind,
         watch,
     ))
@@ -545,6 +530,7 @@ enum Mark {
     /// In a value of several lines, as a math span or a data cell.
     CodeFenceInValue,
     Footnote,
+    Comment,
 }
 
 /// What the tree holds.
@@ -595,9 +581,9 @@ impl Expected {
             lost: lost.collect::<Vec<_>>().join("\n"),
             ..Self::default()
         };
-        let mut found = Constructs::of(doc, &Losses::of(doc, entries), &[], &mut expected);
+        let mut found = Constructs::of(doc, Some(&Losses::of(doc, entries)), &[], &mut expected);
         let mut copied = std::mem::take(&mut found.sources);
-        expected.copied = Copied::of(&copied, &found);
+        expected.copied = Copied::of(&copied, &mut found);
         expected.order = std::mem::take(&mut found.order);
         expected.add(found);
         if copied.iter().any(|copied| copied.is_lost) {
@@ -673,6 +659,10 @@ impl Expected {
         self.mark(Mark::DivFence, joined.contains(DIV_FENCE));
         self.mark(Mark::CodeFenceInText, joined.contains(CODE_FENCE));
         self.mark(Mark::Footnote, joined.contains('^'));
+        let is_comment = [COMMENT_OPEN, LINE_COMMENT]
+            .iter()
+            .any(|open| joined.contains(open));
+        self.mark(Mark::Comment, is_comment);
         let runs = places::backtick_runs(&joined);
         for pair in runs.windows(2) {
             if let [(at, length), (close, other)] = *pair
@@ -706,6 +696,7 @@ impl Expected {
             Part::Code => {
                 self.quoted.contains(&construct.key) && !self.code_ends.contains(&construct.trail)
             }
+            Part::Comment => self.marks.contains(&Mark::Comment),
             Part::Node => match construct.ty.as_str() {
                 "definition_term" => self.count(&construct.key) == 0,
                 "div" => self.marks.contains(&Mark::DivFence),

@@ -105,10 +105,6 @@ impl Order {
         rest.get(..count).unwrap_or(rest)
     }
 
-    pub(super) fn letters(&self) -> &[char] {
-        &self.letters
-    }
-
     fn of(&self, key: &str) -> &[Mark] {
         self.marks.get(key).map_or(&[], Vec::as_slice)
     }
@@ -269,14 +265,14 @@ impl<'t> Groups<'t> {
 
 /// The letters that two texts share in one order. The cost is linear: each step passes what it looked at.
 #[derive(Debug)]
-struct SharedLetters {
+pub(super) struct SharedLetters {
     /// How many shared letters stand before each letter and before the end.
     left: Vec<usize>,
     right: Vec<usize>,
 }
 
 impl SharedLetters {
-    fn of(left: &[char], right: &[char]) -> Self {
+    pub(super) fn of(left: &[char], right: &[char]) -> Self {
         let mut shared = Self {
             left: vec![0; left.len() + 1],
             right: vec![0; right.len() + 1],
@@ -308,6 +304,16 @@ impl SharedLetters {
             }
         }
         shared
+    }
+
+    /// How many shared letters stand before the place `at` of the left text, and whether one stands there.
+    pub(super) fn left_place(&self, at: usize) -> (usize, bool) {
+        place_in(&self.left, at)
+    }
+
+    /// [`Self::left_place`] for the right text.
+    pub(super) fn right_place(&self, at: usize) -> (usize, bool) {
+        place_in(&self.right, at)
     }
 
     fn share(&mut self, at: usize, place: usize) {
@@ -365,6 +371,11 @@ impl SharedLetters {
             left = self.share_start(texts, next);
         }
     }
+}
+
+fn place_in(counts: &[usize], at: usize) -> (usize, bool) {
+    let count = counts.get(at).copied().unwrap_or_default();
+    (count, counts.get(at + 1).is_some_and(|next| *next > count))
 }
 
 /// `marks` by the number of shared letters before them.

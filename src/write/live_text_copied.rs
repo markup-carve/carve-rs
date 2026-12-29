@@ -1,65 +1,15 @@
-//! The sources of inline extensions and citations, which the writer copies. Where they stand in the written source, no
-//! backslash goes into them: it would change what the tree holds.
+//! The sources of inline extensions and citations, which the writer copies, and the core extensions and comments that it
+//! writes. Where they stand in the written source, no backslash goes into them: it would change what the tree holds.
 
-use super::{Construct, Constructs, Origin, Range, ty};
+use super::order::SharedLetters;
+use super::{Construct, Constructs, Origin, Part, Range, s, ty, verbatim_key};
+use crate::ast::NodeKind;
 use crate::view::V;
-use crate::write::node::s;
+use crate::write::grammar::delimiter;
+use crate::write::written_letters::is_kept;
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
-
-/// What the place of an extension is counted in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Measure {
-    /// The letters of the source in front of it.
-    InFront,
-    /// Those from its start on.
-    Behind,
-    /// The letters that the nodes show up to its end.
-    Shown,
-}
-
-impl Measure {
-    const ALL: [Self; 3] = [Self::Behind, Self::InFront, Self::Shown];
-
-    /// The measures to try for a source with `written` letters whose parse holds `read` ones. Where the parse drops some,
-    /// as the number of a list, only the places on one side of them are the same.
-    fn all_for(written: usize, read: usize) -> &'static [Self] {
-        if written == read {
-            &[Self::InFront]
-        } else {
-            &Self::ALL
-        }
-    }
-}
-
-type Places = HashSet<(Measure, usize)>;
-
-/// Where an extension stands: the letters of the source in front of it and from its start on, and the shown ones up to
-/// its end.
-#[derive(Debug, Clone, Copy)]
-struct Position {
-    in_front: usize,
-    behind: usize,
-    shown: usize,
-}
-
-impl Position {
-    fn at(self, measure: Measure) -> (Measure, usize) {
-        let count = match measure {
-            Measure::InFront => self.in_front,
-            Measure::Behind => self.behind,
-            Measure::Shown => self.shown,
-        };
-        (measure, count)
-    }
-
-    fn places(self) -> [(Measure, usize); 3] {
-        Measure::ALL.map(|measure| self.at(measure))
-    }
-}
 
 /// A source that the writer copies. Those of inline neighbors are one.
 #[derive(Debug, Clone)]
@@ -70,50 +20,68 @@ pub(super) struct CopiedSource {
     pub(super) is_lost: bool,
     /// How many letters of the tree stand up to its end.
     pub(super) end: usize,
-    /// How many letters of the source stand in front of it.
+    /// How many written letters stand in front of it.
     pub(super) place: usize,
 }
 
-/// An inline extension that is written from its children.
+/// The kind of all comments: the writer can change the value of one.
+const COMMENT: &str = "comment";
+
+/// A core extension, a comment or a mark such as strong of the tree.
 #[derive(Debug)]
-pub(super) struct Core {
-    name: String,
-    /// The index of the next one above it.
-    pub(super) above: Option<usize>,
-    /// Where it starts in the source.
-    start: Option<usize>,
-    /// How many letters of the source stand in front of it, those that a text spells markup with too.
+pub(super) struct Standing {
+    /// What the construct at its place in the source is.
+    kind: String,
+    /// How many written letters stand in front of it.
     place: usize,
-    /// Its letters among those of the tree.
-    pub(super) letters: std::ops::Range<usize>,
 }
 
-impl Core {
-    /// `node` if it is one. `count` letters of the tree and `place` letters of the source stand in front of it.
-    pub(super) fn of(
-        node: V<'_>,
-        above: Option<usize>,
-        count: usize,
-        place: usize,
-    ) -> Option<Self> {
-        let is_core = ty(node) == "inline_extension" && node.get("source").is_none();
-        let name = s(node, "name").filter(|_| is_core)?;
-        Some(Self {
-            name: name.to_string(),
-            above,
-            start: node.offsets().map(|(start, _)| start),
-            place,
-            letters: count..count,
-        })
+impl Standing {
+    /// `node` if it is one, behind `place` written letters.
+    pub(super) fn of(node: V<'_>, place: usize) -> Option<Self> {
+        let kind = match ty(node) {
+            COMMENT => COMMENT.to_string(),
+            "inline_extension" if node.get("source").is_none() => extension_kind(s(node, "name")?),
+            mark if is_mark(mark) => mark.to_string(),
+            _ => return None,
+        };
+        Some(Self { kind, place })
+    }
+}
+
+fn is_mark(ty: &str) -> bool {
+    delimiter(NodeKind::from_name(ty)).is_some()
+}
+
+fn extension_kind(name: &str) -> String {
+    verbatim_key("inline_extension", &name.to_lowercase())
+}
+
+/// The kind that a [`Standing`] node at the place of `construct` has.
+fn kind_of(construct: &Construct) -> Option<&str> {
+    match construct.part {
+        Part::Comment => Some(COMMENT),
+        Part::Node if construct.ty == "inline_extension" || is_mark(&construct.ty) => {
+            Some(&construct.key)
+        }
+        _ => None,
+    }
+}
+
+/// A place in the letters that the tree and the source share: how many stand in front of it, and whether one is there.
+type Shared = (usize, bool);
+
+/// Where each letter of a source stands.
+struct SourceLetters(Vec<usize>);
+
+impl SourceLetters {
+    fn of(source: &str) -> Self {
+        let places = source.char_indices().filter(|(_, c)| is_kept(*c));
+        Self(places.map(|(at, _)| at).collect())
     }
 
-    /// Where it stands among the `written` letters of the source.
-    fn position(&self, written: usize) -> Position {
-        Position {
-            in_front: self.place,
-            behind: written.saturating_sub(self.place),
-            shown: self.letters.end,
-        }
+    fn count_before(&self, at: usize) -> usize {
+        self.0.partition_point(|place| *place < at)
     }
 }
 
@@ -180,28 +148,19 @@ fn solid_counts(text: &str) -> Vec<usize> {
     counts
 }
 
-fn hash_of(key: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    hasher.finish()
-}
-
 /// What the tree copies, and what else of it can have the same spelling.
 #[derive(Debug, Default)]
 pub(super) struct Copied {
     /// How often the copied sources hold each group.
     counts: HashMap<String, usize>,
     sizes: HashSet<usize>,
-    /// The places of each source that is one group, in each measure.
-    places: HashMap<String, Places>,
-    /// Those of each core extension, by its name and what it holds.
-    core: HashMap<(String, u64), Places>,
-    /// How many letters the source holds for the tree.
-    written: usize,
-    /// How many core extensions the tree has.
-    own_core_count: usize,
-    /// How many extensions the core ones and the copied sources give at least.
-    core_count: usize,
+    /// The places of each group in the written letters.
+    places: HashMap<String, Vec<usize>>,
+    /// Those of the standing nodes, by their kind.
+    standing: HashMap<String, Vec<usize>>,
+    written: Vec<char>,
+    /// The written letters beside those of the source. A backslash is no letter, so they are the same in each round.
+    shared: OnceCell<SharedLetters>,
 }
 
 /// A group of a source that has the spelling of a copied one.
@@ -213,38 +172,24 @@ struct Found {
 
 impl Copied {
     /// `sources`, which the writer copies for the tree with the constructs `tree`.
-    pub(super) fn of(sources: &[CopiedSource], tree: &Constructs) -> Self {
+    pub(super) fn of(sources: &[CopiedSource], tree: &mut Constructs) -> Self {
         let mut copied = Self {
-            written: tree.written,
-            own_core_count: tree.core.len(),
+            written: std::mem::take(&mut tree.written),
             ..Self::default()
         };
-        for (core, content) in tree.core.iter().zip(core_contents(tree)) {
-            let key = (core.name.clone(), content);
-            let places = copied.core.entry(key).or_default();
-            places.extend(core.position(tree.written).places());
+        for Standing { kind, place } in std::mem::take(&mut tree.standing) {
+            copied.standing.entry(kind).or_default().push(place);
         }
         let sources: Vec<_> = sources.iter().filter(|source| source.is_inline).collect();
-        let standing = sources.iter().filter(|source| !source.is_lost);
-        let extensions = standing.filter(|source| source.text.starts_with(':'));
-        copied.core_count = tree.core.len() + extensions.count();
-        if sources.is_empty() {
-            return copied;
-        }
         for source in &sources {
             copied.add_keys(&source.text);
         }
         for source in sources.iter().filter(|source| !source.is_lost) {
+            let letters = SourceLetters::of(&source.text);
             for found in copied.found_in(&source.text) {
-                if (found.start, found.end) == (0, source.text.len()) {
-                    let places = copied.places.entry(found.key.clone()).or_default();
-                    let position = Position {
-                        in_front: source.place,
-                        behind: tree.written.saturating_sub(source.place),
-                        shown: source.end,
-                    };
-                    places.extend(position.places());
-                }
+                let place = source.place + letters.count_before(found.start);
+                let places = copied.places.entry(found.key.clone()).or_default();
+                places.push(place);
                 *copied.counts.entry(found.key).or_default() += 1;
             }
         }
@@ -303,15 +248,25 @@ impl Copied {
         groups
     }
 
-    /// Marks the constructs of `source` that stand in a copied source, and gives where those stand. Where `source` holds a
-    /// group more often than the tree gives it, a text can have given one, and only those at their places count. So do
-    /// the core extensions there.
-    pub(super) fn mark(&self, read: &mut Constructs, source: &str) -> Vec<Range> {
-        let has_other_cores = !self.core.is_empty() && read.core.len() > self.core_count;
-        if self.counts.is_empty() && !has_other_cores {
+    /// Marks the constructs of `source` that stand in a copied source or for a node of the tree, and gives where the copied
+    /// sources stand. Where `source` holds a group or a kind more often than the tree gives it, a text can have given one, and only
+    /// those at their places count. The tree holds each construct `wanted` times.
+    pub(super) fn mark(
+        &self,
+        read: &mut [Construct],
+        source: &str,
+        wanted: &HashMap<String, usize>,
+    ) -> Vec<Range> {
+        let places = SourcePlaces {
+            copied: self,
+            source,
+            letters: OnceCell::new(),
+        };
+        self.mark_nodes(read, wanted, &places);
+        if self.counts.is_empty() {
             return Vec::new();
         }
-        let mut order: Vec<(Range, usize)> = (read.found.iter().enumerate())
+        let mut order: Vec<(Range, usize)> = (read.iter().enumerate())
             .filter_map(|(at, construct)| Some((construct.range?, at)))
             .collect();
         order.sort_unstable();
@@ -322,119 +277,112 @@ impl Copied {
                 by_key.entry(key).or_default().push((start, end));
             }
         }
-        let mut standing = self.standing(by_key, read);
-        if has_other_cores {
-            standing.extend(self.cores_at_places(read));
-        }
-        let standing = joined(standing);
+        let standing = joined(self.copies(by_key, &places));
         for &(start, end) in &standing {
             for at in inside(&order, start, end) {
-                if let Some(construct) = read.found.get_mut(at) {
-                    construct.origin = Origin::Copied;
+                if let Some(construct) = read.get_mut(at) {
+                    construct.origin = Origin::Tree;
                 }
             }
         }
         standing
     }
 
-    /// The core extensions of `read` that stand at the places of the same ones of the tree.
-    fn cores_at_places(&self, read: &Constructs) -> Vec<Range> {
-        let cores: Vec<_> = read.core.iter().zip(core_contents(read)).collect();
-        let held_by = |measure: &Measure| -> HashSet<usize> {
-            let held = cores.iter().filter(|(core, content)| {
-                let places = self.core.get(&(core.name.clone(), *content));
-                let at = core.position(read.written).at(*measure);
-                places.is_some_and(|places| places.contains(&at))
-            });
-            held.filter_map(|(core, _)| core.start).collect()
-        };
-        let measures = Measure::all_for(self.written, read.written);
-        let mut held = HashSet::new();
-        for measure in measures {
-            held = held_by(measure);
-            if held.len() == self.own_core_count {
-                break;
+    /// The kinds of standing nodes of which `read` holds a construct more often than it is `wanted`.
+    fn surplus_kinds<'c>(
+        &self,
+        read: &'c [Construct],
+        wanted: &HashMap<String, usize>,
+    ) -> HashSet<&'c str> {
+        let is_known = |kind: &&str| *kind == COMMENT || self.standing.contains_key(*kind);
+        let mut counts: HashMap<&str, (usize, &str)> = HashMap::new();
+        for construct in read {
+            if let Some(kind) = kind_of(construct).filter(is_known) {
+                counts.entry(&construct.key).or_insert((0, kind)).0 += 1;
             }
         }
-        // A text can give one its attributes.
-        let is_bare = |c: &&Construct| c.ty == "inline_extension" && c.attributes.is_empty();
-        let ranges = read.found.iter().filter(is_bare).filter_map(|c| c.range);
-        ranges.filter(|(start, _)| held.contains(start)).collect()
+        let surplus = counts.into_iter().filter(|(key, (count, _))| {
+            let wanted = wanted.get(*key).copied().unwrap_or_default();
+            *count > wanted
+        });
+        surplus.map(|(_, (_, kind))| kind).collect()
     }
 
-    /// Those of the groups `by_key` of the source `read` that a copied source gave.
-    fn standing(&self, by_key: HashMap<String, Vec<Range>>, read: &Constructs) -> Vec<Range> {
-        let cores = OnceCell::new();
-        let mut standing = Vec::new();
+    /// Marks the nodes of `read` that stand for one of the tree. A text in such a node can still spell something.
+    fn mark_nodes(
+        &self,
+        read: &mut [Construct],
+        wanted: &HashMap<String, usize>,
+        places: &SourcePlaces<'_>,
+    ) {
+        let surplus = self.surplus_kinds(read, wanted).into_iter();
+        let held: HashMap<String, HashSet<Shared>> = surplus
+            .map(|kind| (kind.to_string(), places.of(self.standing.get(kind))))
+            .collect();
+        if held.is_empty() {
+            return;
+        }
+        // A text can give one its attributes.
+        let bare = read
+            .iter_mut()
+            .filter(|c| c.own_range && c.attributes.is_empty());
+        for construct in bare {
+            let place = construct.range.map(|(start, _)| start);
+            if let Some(held) = kind_of(construct).and_then(|kind| held.get(kind))
+                && let Some(place) = place.map(|start| places.at(start))
+                // The tree has no letters for a comment that the writer adds, as to an empty body.
+                && (held.contains(&place) || (construct.part == Part::Comment && !place.1))
+            {
+                construct.origin = Origin::Tree;
+            }
+        }
+    }
+
+    /// Those of the groups `by_key` that a copied source gave.
+    fn copies(&self, by_key: HashMap<String, Vec<Range>>, places: &SourcePlaces<'_>) -> Vec<Range> {
+        let mut copies = Vec::new();
         for (key, found) in by_key {
             let given = self.counts.get(&key).copied().unwrap_or_default();
             if found.len() <= given {
-                standing.extend(found);
+                copies.extend(found);
             } else if given > 0 {
-                let cores = cores.get_or_init(|| ReadCores::of(read));
-                standing.extend(self.copies_among(&key, found, given, cores));
+                let held = places.of(self.places.get(&key));
+                let found = found.into_iter();
+                copies.extend(found.filter(|(start, _)| held.contains(&places.at(*start))));
             }
         }
-        standing
-    }
-
-    /// Those of the groups `found` with the text `key` that are copies, of which the tree has `given`. A core extension
-    /// can have the text too.
-    fn copies_among(
-        &self,
-        key: &str,
-        found: Vec<Range>,
-        given: usize,
-        cores: &ReadCores,
-    ) -> Vec<Range> {
-        let first = found.first().and_then(|(start, _)| cores.found.get(start));
-        let core = first.zip(name_of(key));
-        let core =
-            core.and_then(|((_, content), name)| self.core.get(&(name.to_string(), *content)));
-        let core = core.into_iter().flatten().copied();
-        let core: Vec<_> = core.collect();
-        let copies = self.places.get(key).into_iter().flatten();
-        let places: Places = copies.chain(&core).copied().collect();
-        for measure in Measure::all_for(self.written, cores.written) {
-            let core_count = core.iter().filter(|(of, _)| of == measure).count();
-            if found.len() <= given + core_count {
-                return found;
-            }
-            let is_at_place = |(start, _): &&Range| {
-                let core = cores.found.get(start);
-                core.is_some_and(|(position, _)| places.contains(&position.at(*measure)))
-            };
-            let at_places: Vec<_> = found.iter().filter(is_at_place).copied().collect();
-            if at_places.len() == given + core_count {
-                return at_places;
-            }
-        }
-        Vec::new()
+        copies
     }
 }
 
-/// The name of the extension that the group `key` spells.
-fn name_of(key: &str) -> Option<&str> {
-    key.strip_prefix(':')?.split('[').next()
+/// Finds the places of the tree in one source.
+struct SourcePlaces<'c> {
+    copied: &'c Copied,
+    source: &'c str,
+    letters: OnceCell<SourceLetters>,
 }
 
-/// The place of each core extension of a source and what it holds, by where it starts.
-struct ReadCores {
-    found: HashMap<usize, (Position, u64)>,
-    /// How many letters the source holds for its nodes.
-    written: usize,
-}
+impl SourcePlaces<'_> {
+    fn letters(&self) -> &SourceLetters {
+        self.letters.get_or_init(|| SourceLetters::of(self.source))
+    }
 
-impl ReadCores {
-    fn of(read: &Constructs) -> Self {
-        let cores = read.core.iter().zip(core_contents(read));
-        let cores = cores.filter_map(|(core, content)| {
-            Some((core.start?, (core.position(read.written), content)))
-        });
-        Self {
-            found: cores.collect(),
-            written: read.written,
-        }
+    fn shared(&self) -> &SharedLetters {
+        self.copied.shared.get_or_init(|| {
+            let source: Vec<char> = self.source.chars().filter(|c| is_kept(*c)).collect();
+            SharedLetters::of(&self.copied.written, &source)
+        })
+    }
+
+    /// The shared places of `places` in the written letters.
+    fn of(&self, places: Option<&Vec<usize>>) -> HashSet<Shared> {
+        let places = places.into_iter().flatten();
+        places.map(|at| self.shared().left_place(*at)).collect()
+    }
+
+    /// The shared place of the byte `at` of the source.
+    fn at(&self, at: usize) -> Shared {
+        self.shared().right_place(self.letters().count_before(at))
     }
 }
 
@@ -450,48 +398,6 @@ fn inside(order: &[(Range, usize)], from: usize, to: usize) -> impl Iterator<Ite
     rest.take_while(move |((start, _), _)| *start < to)
         .filter(move |((_, end), _)| *end <= to)
         .map(|(_, at)| *at)
-}
-
-/// A hash of what each core extension of `tree` holds: its constructs and its letters.
-fn core_contents(tree: &Constructs) -> Vec<u64> {
-    let mut contents = vec![0_u64; tree.core.len()];
-    for construct in &tree.found {
-        if let Some(sum) = construct.core.and_then(|at| contents.get_mut(at)) {
-            *sum = sum.wrapping_add(hash_of(&construct.key));
-        }
-    }
-    // Each one stands behind the one above it.
-    for (at, core) in tree.core.iter().enumerate().rev() {
-        let content = contents.get(at).copied().unwrap_or_default();
-        if let Some(sum) = core.above.and_then(|above| contents.get_mut(above)) {
-            *sum = sum.wrapping_add(content);
-        }
-    }
-    let letters = letter_hashes(tree).into_iter();
-    let contents = contents.into_iter().zip(letters);
-    contents.map(|(sum, letters)| sum ^ letters).collect()
-}
-
-/// A hash of the letters of each core extension of `tree`. One pass over all letters gives those of nested ones too.
-fn letter_hashes(tree: &Constructs) -> Vec<u64> {
-    const BASE: u64 = 0x9e37_79b9_7f4a_7c15;
-    if tree.core.is_empty() {
-        return Vec::new();
-    }
-    let (mut hash, mut power) = (0_u64, 1_u64);
-    let mut hashes = vec![(hash, power)];
-    hashes.extend(tree.order.letters().iter().map(|letter| {
-        hash = hash.wrapping_mul(BASE).wrapping_add(u64::from(*letter));
-        power = power.wrapping_mul(BASE);
-        (hash, power)
-    }));
-    let at = |count: usize| hashes.get(count).copied().unwrap_or_default();
-    let cores = tree.core.iter().map(|core| {
-        let count = core.letters.end.saturating_sub(core.letters.start);
-        let before = at(core.letters.start).0.wrapping_mul(at(count).1);
-        at(core.letters.end).0.wrapping_sub(before)
-    });
-    cores.collect()
 }
 
 /// `ranges` in order, without those that stand in another one.
