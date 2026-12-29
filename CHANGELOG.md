@@ -21,6 +21,7 @@ which the published crate does not carry.
 - The lint `rules` option accepts lint codes only. A parse, render-loss or obsolete id is an option error worded as in carve-js and carve-php, and the report counts suppressed findings (#6069).
 - Literal text that five default lint rules report keeps exactly one escape when written back (#6072). A bare highlight pair after a comparison sign gets its escape (#6123).
 - Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
+- The writer reports a lost mention or tag when an equal one in a copied citation or in a text stands elsewhere in the source.
 - JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
 
 ### Documentation
