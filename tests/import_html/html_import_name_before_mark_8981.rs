@@ -2,7 +2,7 @@
 //! opens nothing (C2-I-047) and takes no backslash with the kind that the first delimiter reports (C2-W-088). The
 //! expected bytes are carve-php's.
 
-use carve::api::{self, Carve, FormatOptions, ImportOptions};
+use carve::api::{self, Carve, FormatOptions, ImportOptions, TreeReadOptions, WriteOptions};
 
 const MENTION: &str = "<span class=\"mention\"><strong>@u</strong></span>";
 
@@ -130,4 +130,27 @@ fn a_star_behind_an_abbreviation_stays_bare() {
         .format(source, &FormatOptions::default())
         .unwrap();
     assert_eq!(written, source);
+}
+
+/// Two abbreviations side by side are both lost (C2-I-099), and both are reported.
+#[test]
+fn a_star_behind_two_glued_abbreviations_keeps_both_reports() {
+    let term = r#"{"type":"abbreviation","key":"HT","expansion":"H","namespace":"abbr"}"#;
+    let json = format!(
+        r#"{{"astVersion":"3.0","type":"document","children":[{{"type":"paragraph","children":[
+        {{"type":"text","value":"*"}},{term},{term},{{"type":"text","value":"*"}},
+        {{"type":"highlight","children":[{{"type":"text","value":"m"}}]}}]}},
+        {{"type":"abbreviation_def","key":"HT","expansion":"H","namespace":"abbr"}}]}}"#
+    );
+    let tree = api::decode_tree(&json, &TreeReadOptions::default()).unwrap();
+    let written = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap();
+    assert_eq!(written.source, "\\*HTHT*{=m=}\n\n*[HT]: H\n");
+    let paths: Vec<_> = written
+        .diagnostics
+        .iter()
+        .map(|d| d.path.as_deref().unwrap_or_default())
+        .collect();
+    assert_eq!(paths, ["/children/0/children/1", "/children/0/children/2"]);
 }
