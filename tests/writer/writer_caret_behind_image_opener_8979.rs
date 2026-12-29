@@ -54,7 +54,8 @@ fn a_nested_note_keeps_its_escaped_closer() -> Checked {
     )
 }
 
-/// Case eight keeps a caret bare behind an escaped closer, and a collapsed reference spells its caret through its key.
+/// Case eight keeps a caret bare behind an escaped closer, a collapsed reference spells its caret through its key, and
+/// `![^]` holds no label.
 #[test]
 fn another_repair_of_the_caret_stays() -> Checked {
     for source in [
@@ -62,8 +63,18 @@ fn another_repair_of_the_caret_stays() -> Checked {
         "^[\\][![^][^]()]\n",
         "^[^[^[\\[[![^][^]{}]\n",
         "^[![^[]\\^[^][]]\n",
+        "\\[^][]^[![^]\\^[^]{}![\\[^\\]]()\n",
     ] {
         check(source, source)?;
     }
     Ok(())
+}
+
+/// The text `![^` in the label of another `[^` opens no image, so the paragraph keeps its canonical form.
+#[test]
+fn a_bang_in_a_label_opens_no_image() -> Checked {
+    check(
+        "^[[^![^][^]()\\^[]{k=\"b\"}\n",
+        "\\^\\[\\[\\^!\\[\\^][\\^]()\\^[]{k=b}\n",
+    )
 }
