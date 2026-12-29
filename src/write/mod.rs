@@ -71,6 +71,7 @@ mod live_text;
 mod located;
 mod lost;
 mod lost_attribute_lines;
+mod lost_caption_ends;
 mod lost_captions;
 mod lost_names;
 mod read_form;
@@ -116,7 +117,8 @@ pub(crate) use blocks::include_spelling;
 pub(crate) use extension::div_record;
 pub(crate) use finish::finish_losses;
 pub(crate) use kept_links::with_kept_links;
-pub(crate) use lost_attribute_lines::with_lost_attribute_lines;
+pub(crate) use lost_attribute_lines::with_lost_sections_and_lines;
+pub(crate) use lost_caption_ends::with_lost_caption_ends;
 pub(crate) use lost_captions::with_lost_captions;
 pub(crate) use table::display_width;
 

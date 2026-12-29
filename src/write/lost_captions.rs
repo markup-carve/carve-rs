@@ -46,7 +46,7 @@ struct Place {
 
 impl Place {
     /// The place of the content of `node`, which is written and stands here.
-    fn below<'t>(self, w: &Writer<'t>, node: V<'t>) -> Self {
+    fn below(self, w: &Writer<'_>, node: V<'_>) -> Self {
         let holder = match kind(node) {
             NodeKind::BlockQuote => Holder::Quote,
             NodeKind::ListItem | NodeKind::Footnote | NodeKind::DefinitionDescription => {
@@ -78,15 +78,15 @@ struct LostCaption<'t> {
 }
 
 /// Finds the captions of a tree below its lost sections and extensions.
-struct Finder<'e, 't> {
-    w: Writer<'t>,
+struct Finder<'e, 't, 'p> {
+    w: Writer<'p>,
     doc: V<'t>,
     /// The paths of the lost nodes.
     lost: HashSet<&'e str>,
 }
 
-impl<'e, 't> Finder<'e, 't> {
-    fn new(doc: V<'t>, entries: &'e [Entry], settings: &Settings, pool: &'t Pool) -> Self {
+impl<'e, 't, 'p> Finder<'e, 't, 'p> {
+    fn new(doc: V<'t>, entries: &'e [Entry], settings: &Settings, pool: &'p Pool) -> Self {
         let mut w = Writer::new(pool, false);
         entry::configure_extensions(&mut w, settings);
         let lost = entries.iter().filter(|entry| entry.code == STRUCTURE);
@@ -166,16 +166,22 @@ impl<'e, 't> Finder<'e, 't> {
     }
 }
 
-/// The caption of the block `node` at `path`, if it can lose something.
-fn lost_caption<'t>(node: V<'t>, path: &str, place: Place) -> Option<LostCaption<'t>> {
+/// The caption that the block `node` at `path` is written with, and its path.
+pub(super) fn caption_at<'t>(node: V<'t>, path: &str) -> Option<(V<'t>, String)> {
     let found = blocks::written_caption(node)?;
     let path = match caption(node) {
         Some(_) => format!("{path}/caption"),
         None => format!("{path}/fallback/0/caption"),
     };
-    (!children(found).is_empty() && !is_plain(found)).then(|| LostCaption {
+    Some((found, path))
+}
+
+/// The caption of the block `node` at `path`, if it can lose something.
+fn lost_caption<'t>(node: V<'t>, path: &str, place: Place) -> Option<LostCaption<'t>> {
+    let (caption, path) = caption_at(node, path)?;
+    (!children(caption).is_empty() && !is_plain(caption)).then(|| LostCaption {
         path,
-        caption: found,
+        caption,
         host: kind(node),
         place,
     })
@@ -223,21 +229,53 @@ fn is_plain(caption: V<'_>) -> bool {
             .all(|word| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_alphanumeric()))
 }
 
-/// The content of a line behind its indent and quote marks, and without its escapes: the whole write can have more of them.
-fn unescaped(line: &str) -> String {
-    line.trim_start_matches([' ', '\t', '>']).replace('\\', "")
+/// The lines of a source without indent and quote marks, by what they are without their escapes.
+struct Lines<'s>(HashMap<String, HashSet<&'s str>>);
+
+impl<'s> Lines<'s> {
+    fn of(source: &'s str) -> Self {
+        let mut lines: HashMap<_, HashSet<_>> = HashMap::new();
+        for line in source.split('\n').map(content) {
+            lines
+                .entry(line.replace('\\', ""))
+                .or_default()
+                .insert(line);
+        }
+        Self(lines)
+    }
+
+    /// Whether `line` is among them, with its escapes and maybe more. One without an escape can read differently.
+    fn have(&self, line: &str) -> bool {
+        let same = self.0.get(&line.replace('\\', ""));
+        same.is_some_and(|same| {
+            same.contains(line) || same.iter().any(|own| has_escapes(own, line))
+        })
+    }
+
+    /// Whether they have each line of the only caption of `source`.
+    fn have_caption(&self, source: &str, place: Place) -> bool {
+        let is_closer = |line: &str| line.len() > 2 && line.bytes().all(|byte| byte == b':');
+        let mut own = source.split('\n').map(content);
+        let Some(first) = own.find(|line| line.starts_with('^')) else {
+            return false;
+        };
+        std::iter::once(first)
+            .chain(own.filter(|line| place.holder.is_none() || !is_closer(line)))
+            .all(|line| self.have(line))
+    }
 }
 
-/// Whether each line of the only caption of `source` is among `lines`.
-fn are_caption_lines_in(source: &str, place: Place, lines: &HashSet<String>) -> bool {
-    let is_closer = |line: &str| line.len() > 2 && line.bytes().all(|byte| byte == b':');
-    let mut own = source.split('\n').map(unescaped);
-    let Some(first) = own.find(|line| line.starts_with('^')) else {
-        return false;
-    };
-    std::iter::once(first)
-        .chain(own.filter(|line| place.holder.is_none() || !is_closer(line)))
-        .all(|line| lines.contains(&line))
+/// The content of a line behind its indent and quote marks.
+fn content(line: &str) -> &str {
+    line.trim_start_matches([' ', '\t', '>'])
+}
+
+/// Whether `line` has each escape of `other`, which differs from it only in escapes.
+fn has_escapes(line: &str, other: &str) -> bool {
+    let mut rest = line.bytes();
+    other
+        .bytes()
+        .all(|byte| rest.by_ref().find(|own| *own == byte || *own != b'\\') == Some(byte))
 }
 
 /// The reports of the write of a caption alone, at their places in the whole tree.
@@ -320,7 +358,7 @@ pub(crate) fn with_lost_captions(
         return written;
     }
     let (source, mut entries) = written;
-    let lines: HashSet<String> = source.split('\n').map(unescaped).collect();
+    let lines = Lines::of(&source);
     let definitions = Definitions::of(document);
     let mut owned = owned_captions(document, &captions);
     let mut found = HashMap::new();
@@ -330,7 +368,7 @@ pub(crate) fn with_lost_captions(
         };
         let small = definitions.document_of(document, lost, caption);
         if let Some((own, reports)) = write(small.document)
-            && are_caption_lines_in(&own, lost.place, &lines)
+            && lines.have_caption(&own, lost.place)
         {
             let alone = Alone::new(doc, &lost.path, &small.host, reports);
             found.insert(lost.path.as_str(), alone);

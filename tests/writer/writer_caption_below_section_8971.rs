@@ -96,7 +96,43 @@ fn a_caption_that_reads_back_as_a_paragraph_is_reported() -> Result<(), Error> {
             (NODE, "/0/0/caption"),
             (NODE, "/0/0/caption/0/0"),
             (NODE, "/0/0/caption/0/1"),
+            (NODE, "/0/0/caption/0/4"),
         ],
+    )?;
+    check(
+        &[table(&content)],
+        source,
+        &[
+            (NODE, "/0/caption"),
+            (NODE, "/0/caption/0/0"),
+            (NODE, "/0/caption/0/1"),
+            (NODE, "/0/caption/0/4"),
+        ],
+    )
+}
+
+#[test]
+fn the_attributes_of_a_caption_paragraph_are_reported_beside_other_losses() -> Result<(), Error> {
+    let german = json!({"type": "paragraph", "lang": "de", "children": [ruby(), text("b")]});
+    check(
+        &[table(&[named(&[ruby(), text("a")]), german])],
+        "| a |\n^ a\n\n  b\n",
+        &[
+            (FIELD, "/0/caption/0/attrs"),
+            (NODE, "/0/caption/0/0"),
+            (FIELD, "/0/caption/1/lang"),
+            (NODE, "/0/caption/1/0"),
+        ],
+    )
+}
+
+/// The report of the caption stands for a break beside nothing that is written.
+#[test]
+fn the_break_of_an_empty_caption_has_no_report_of_its_own() -> Result<(), Error> {
+    check(
+        &[code(&[paragraph(&[ruby(), soft()])])],
+        "```\nx\n```\n^\n",
+        &[(NODE, "/0/caption"), (NODE, "/0/caption/0/0")],
     )
 }
 
@@ -129,17 +165,44 @@ fn the_reports_are_those_outside_of_the_section() -> Result<(), Error> {
         (hardbreaks, "/children/0/children/0"),
     ];
     for content in &contents {
-        let outside = caption_reports(&table(content), "/children/0")?;
+        // An escape that the text does not need can stand in only one of the sources.
+        let (_, outside) = caption_reports(&table(content), "/children/0")?;
         let below = section(&[table(content)]);
-        let inside = caption_reports(&below, "/children/0/children/0")?;
+        let (_, inside) = caption_reports(&below, "/children/0/children/0")?;
         assert_eq!(inside, outside, "{content:?}");
         for (hold, path) in holders {
-            let outside = caption_reports(&hold(&[table(content)]), path)?;
-            let inside = caption_reports(&hold(&[below.clone()]), &format!("{path}/children/0"))?;
+            let (_, outside) = caption_reports(&hold(&[table(content)]), path)?;
+            let nested = format!("{path}/children/0");
+            let (_, inside) = caption_reports(&hold(&[below.clone()]), &nested)?;
             assert_eq!(inside, outside, "{path} {content:?}");
         }
     }
     Ok(())
+}
+
+/// The losses below a section are no reason to leave out its own.
+#[test]
+fn a_section_is_reported_beside_the_losses_in_it() -> Result<(), Error> {
+    let breaks = || paragraph(&[text("a"), soft(), soft()]);
+    check(
+        &[section(&[table(&[breaks()])])],
+        "| a |\n^ a\n",
+        &[
+            (NODE, "/0"),
+            (NODE, "/0/0/caption/0/1"),
+            (NODE, "/0/0/caption/0/2"),
+        ],
+    )?;
+    check(
+        &[section(&[section(&[breaks()])])],
+        "a\n",
+        &[
+            (NODE, "/0"),
+            (NODE, "/0/0"),
+            (NODE, "/0/0/0/1"),
+            (NODE, "/0/0/0/2"),
+        ],
+    )
 }
 
 #[test]
@@ -233,6 +296,30 @@ fn a_text_in_front_of_a_non_breaking_space_is_reported_once() -> Result<(), Erro
         let inside = caption_reports(&section(&[code(&content)]), "/children/0/children/0")?;
         assert_eq!(inside, outside, "{value:?}");
     }
+    Ok(())
+}
+
+/// Outside of the section the second bracket has an escape, so only the write below it loses the link.
+#[test]
+fn a_loss_that_an_escape_outside_prevents_stays_reported() -> Result<(), Error> {
+    let link = json!({"type": "link", "href": "u", "children": [text("b c"), soft()]});
+    let content = [paragraph(&[
+        text("[a][k]"),
+        link,
+        json!({"type": "non_breaking_space"}),
+    ])];
+    let last = "/children/0/children/2".to_string();
+    let (source, reports) = caption_reports(&table(&content), "/children/0")?;
+    assert_eq!(source, "| a |\n^ \\[a]\\[k][b c\n  ](u)\u{a0}\n");
+    assert_eq!(reports, [(NODE.to_string(), last.clone())]);
+    let (source, reports) =
+        caption_reports(&section(&[table(&content)]), "/children/0/children/0")?;
+    assert_eq!(source, "| a |\n^ \\[a][k][b c\n  ](u)\u{a0}\n");
+    let link = "/children/0/children/1".to_string();
+    assert_eq!(
+        reports,
+        [(NODE.to_string(), link), (NODE.to_string(), last)]
+    );
     Ok(())
 }
 

@@ -1,10 +1,11 @@
-//! C2-W-117: an attribute line in front of an empty line reads as text, so the paragraph it belongs to loses its
-//! attributes. The comparison of a group with its parse does not reach such a paragraph behind another lost block.
+//! C2-W-117: what the comparison of a group with its parse leaves out. A section has no spelling. An attribute line in
+//! front of an empty line reads as text, so the paragraph it belongs to loses its attributes, and the comparison does
+//! not reach it behind another lost block.
 
 use super::Settings;
 use super::blocks::following_attributes;
 use super::entry::configure_extensions;
-use super::independent_losses::lost_field;
+use super::independent_losses::{lost_field, lost_node};
 use super::node::{has, is_inline_parent, kind, list, s};
 use super::state::Writer;
 use super::stray_code::Written;
@@ -17,21 +18,21 @@ use std::collections::{HashMap, HashSet};
 const STRUCTURE: &str = "structure-unspellable";
 
 /// A block of the written tree.
-struct Block<'t> {
-    node: V<'t>,
-    path: String,
+pub(super) struct Block<'t> {
+    pub(super) node: V<'t>,
+    pub(super) path: String,
     /// Whether the report of a lost block around it covers what is in it.
-    is_covered: bool,
+    pub(super) is_covered: bool,
 }
 
 /// The paths that `entries` name, and those of the lost nodes among them.
-struct Named<'e> {
-    all: HashSet<&'e str>,
-    lost: HashSet<&'e str>,
+pub(super) struct Named<'e> {
+    pub(super) all: HashSet<&'e str>,
+    pub(super) lost: HashSet<&'e str>,
 }
 
 impl<'e> Named<'e> {
-    fn of(entries: &'e [Entry]) -> Self {
+    pub(super) fn of(entries: &'e [Entry]) -> Self {
         let paths = |only_lost: bool| {
             let entries = entries.iter();
             let kept = entries.filter(move |entry| !only_lost || entry.code == STRUCTURE);
@@ -58,7 +59,7 @@ impl<'e> Named<'e> {
     }
 
     /// The blocks below `doc` in the order of the source, without those in a caption or a table.
-    fn blocks_of<'t>(&self, doc: V<'t>) -> Vec<Block<'t>> {
+    pub(super) fn blocks_of<'t>(&self, doc: V<'t>) -> Vec<Block<'t>> {
         let mut found = Vec::new();
         let mut pending = vec![Block {
             node: doc,
@@ -158,33 +159,48 @@ fn in_front_of_empty(w: &Writer<'_>, blocks: &[Block<'_>], source: &str) -> Hash
     found
 }
 
-/// `written`, the write of `doc`, with a report for each attribute line that reads as text.
-pub(crate) fn with_lost_attribute_lines(
+/// The reports of the attribute lines of `blocks` that read as text and that no entry names.
+fn lost_lines(
+    named: &Named<'_>,
+    blocks: &[Block<'_>],
+    settings: &Settings,
+    source: &str,
+) -> Vec<Entry> {
+    let mut open = blocks.iter().flat_map(|block| named.open_fields(block));
+    if open.next().is_none() {
+        return Vec::new();
+    }
+    let pool = Pool::new();
+    let mut w = Writer::new(&pool, false);
+    configure_extensions(&mut w, settings);
+    let in_front = in_front_of_empty(&w, blocks, source);
+    let numbered = blocks.iter().enumerate();
+    let lost = numbered.filter(|(number, _)| in_front.contains(number));
+    lost.flat_map(|(_, block)| {
+        let fields = named.open_fields(block);
+        fields.map(|field| lost_field(block.node, &block.path, field))
+    })
+    .collect()
+}
+
+/// `written`, the write of `doc`, with a report for each section and for each attribute line that reads as text. No
+/// source spells a section, and the write leaves out the report of one with losses below it.
+pub(crate) fn with_lost_sections_and_lines(
     doc: V<'_>,
     settings: &Settings,
     (source, mut entries): Written,
 ) -> Written {
     let named = Named::of(&entries);
     let blocks = named.blocks_of(doc);
-    if !blocks
-        .iter()
-        .any(|block| named.open_fields(block).next().is_some())
-    {
-        return (source, entries);
-    }
-    let pool = Pool::new();
-    let mut w = Writer::new(&pool, false);
-    configure_extensions(&mut w, settings);
-    let in_front = in_front_of_empty(&w, &blocks, &source);
-    let lost: Vec<_> = blocks
-        .iter()
-        .enumerate()
-        .filter(|(number, _)| in_front.contains(number))
-        .flat_map(|(_, block)| {
-            let fields = named.open_fields(block);
-            fields.map(|field| lost_field(block.node, &block.path, field))
-        })
+    let sections = blocks.iter().filter(|block| {
+        kind(block.node) == NodeKind::Section
+            && !block.is_covered
+            && !named.lost.contains(block.path.as_str())
+    });
+    let mut lost: Vec<_> = sections
+        .map(|block| lost_node(block.node, &block.path))
         .collect();
+    lost.extend(lost_lines(&named, &blocks, settings, &source));
     if lost.is_empty() {
         return (source, entries);
     }

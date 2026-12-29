@@ -337,8 +337,8 @@ impl CarveWriter {
         let doc = crate::view::V::Doc(&doc);
         let settings = Self::settings(opts);
         let first = (finished.output, finished.diagnostics);
-        let first = crate::write::with_lost_attribute_lines(doc, &settings, first);
-        let (output, diagnostics) =
+        let first = crate::write::with_lost_sections_and_lines(doc, &settings, first);
+        let second =
             crate::write::with_lost_captions(tree.document(), doc, &settings, first, |small| {
                 let small = Tree::lazy_view(small, None);
                 let options = WriteOptions {
@@ -349,6 +349,7 @@ impl CarveWriter {
                 let second = Self::finish_links(&small, &options, first);
                 Some((second.output, second.diagnostics))
             });
+        let (output, diagnostics) = crate::write::with_lost_caption_ends(doc, second);
         WriterResult {
             output,
             diagnostics,
