@@ -22,10 +22,10 @@ impl CanonicalSpeller for Standard {
         let finished = crate::write::finish_losses(view, &settings, first, &read_back, |escaped| {
             Some(escaped.write_json(document(), &settings))
         });
-        let (source, entries) =
-            crate::write::with_kept_links(view, finished, &read_back, |joined| {
-                Some(joined.write_json(view, &settings))
-            });
+        let written = crate::write::with_kept_links(view, finished, &read_back, |joined| {
+            Some(joined.write_json(view, &settings))
+        });
+        let (source, entries) = crate::write::with_false_signs(view, written, &read_back);
         let losses = entries
             .into_iter()
             .filter_map(|entry| {

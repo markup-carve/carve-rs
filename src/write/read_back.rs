@@ -19,6 +19,11 @@ impl<'a> ReadBack<'a> {
         }
     }
 
+    /// Whether [`Self::of`] has a parse of `source` already.
+    pub(super) fn holds(&self, source: &str) -> bool {
+        self.first.get().is_some_and(|(held, _)| *held == source)
+    }
+
     /// The parse of `source`, or `None` where it does not parse or the first source was another one.
     pub(super) fn of(&self, source: &str) -> Option<V<'a>> {
         if self.first.get().is_none() {
