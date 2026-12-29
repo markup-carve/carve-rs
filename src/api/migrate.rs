@@ -902,7 +902,7 @@ fn read(document: &Value, envelope: Option<&Value>) -> Result<Tree, Error> {
         .map_err(|error| refuse(TreeErrorReason::InvalidExtension, error.to_string()))?;
     Ok(Tree {
         document: typed_document.into(),
-        json: crate::tree_number::to_string(&wire).into(),
+        json: crate::api::value_json(&wire).into(),
         canonical: true,
         top: None,
         sources: std::collections::HashMap::new(),

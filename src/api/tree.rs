@@ -164,11 +164,12 @@ impl Tree {
         if let Some(json) = self.json.get() {
             return writer::tree_value(json);
         }
-        let mut value = crate::ast::owned::to_value(self.document()).map_err(|e| Error::Write {
-            target: "carve".into(),
-            message: e.to_string(),
-            diagnostics: Vec::new(),
-        })?;
+        let mut value =
+            crate::ast::owned::owned_to_value(self.document()).map_err(|e| Error::Write {
+                target: "carve".into(),
+                message: e.to_string(),
+                diagnostics: Vec::new(),
+            })?;
         if let Some(map) = value.as_object_mut() {
             map.insert("type".into(), "document".into());
         }
@@ -269,11 +270,11 @@ impl Tree {
                             &mut d,
                             envelope.get("extensions"),
                         );
-                        crate::tree_number::to_string(&d)
+                        crate::api::value_json(&d)
                     }),
                 true,
             ),
-            Ok(value) if nul => (crate::tree_number::to_string(&value), false),
+            Ok(value) if nul => (crate::api::value_json(&value), false),
             _ => (json.trim().to_string(), false),
         };
         Ok(Self {
@@ -366,7 +367,7 @@ impl Tree {
         top: Option<String>,
         keep_wire: bool,
     ) -> Result<Self, Error> {
-        let json = keep_wire.then(|| crate::tree_number::to_string(&value));
+        let json = keep_wire.then(|| crate::api::value_json(&value));
         if let Some(map) = value.as_object_mut() {
             map.remove("type");
         }
@@ -392,14 +393,14 @@ impl Tree {
     /// The host needs the tree as an AST for rendering and as canonical JSON
     /// for the public boundary; this avoids decoding that JSON back to an AST.
     pub(crate) fn from_owned(document: Document, top: Option<String>) -> Result<Self, Error> {
-        let mut value = crate::ast::owned::to_value(&document)
+        let mut value = crate::ast::owned::owned_to_value(&document)
             .map_err(|e| Error::option("tree", e.to_string()))?;
         if let Some(map) = value.as_object_mut() {
             map.insert("type".into(), "document".into());
         }
         Ok(Self {
             document: document.into(),
-            json: crate::tree_number::to_string(&value).into(),
+            json: crate::api::value_json(&value).into(),
             canonical: true,
             top,
             sources: std::collections::HashMap::new(),

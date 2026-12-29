@@ -34,22 +34,31 @@ pub(crate) fn json_any<'a, S: Default>(
     read: &impl Fn(&mut S, &str, &'a Value),
     hit: &impl Fn(&S) -> bool,
 ) -> bool {
-    match value {
-        Value::Array(items) => items
-            .iter()
-            .any(|v| holds_objects(v) && json_any(v, read, hit)),
-        Value::Object(map) => {
-            let mut state = S::default();
-            for (key, v) in map {
-                read(&mut state, key, v);
-                if holds_objects(v) && json_any(v, read, hit) {
+    // A list and not the stack: the tree of a chain of includes nests past the depth of one file.
+    let mut open = vec![value];
+    while let Some(value) = open.pop() {
+        match value {
+            Value::Array(items) => open.extend(items.iter().rev().filter(|v| holds_objects(v))),
+            Value::Object(map) => {
+                let mut state = S::default();
+                let at = open.len();
+                for (key, v) in map {
+                    read(&mut state, key, v);
+                    if holds_objects(v) {
+                        open.push(v);
+                    }
+                }
+                if hit(&state) {
                     return true;
                 }
+                if let Some(inner) = open.get_mut(at..) {
+                    inner.reverse();
+                }
             }
-            hit(&state)
+            _ => {}
         }
-        _ => false,
     }
+    false
 }
 
 const fn holds_objects(value: &Value) -> bool {

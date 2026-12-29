@@ -184,31 +184,26 @@ pub(crate) fn registry_walk<'a>(
 
 /// Whether `nodes` hold a snippet use anywhere, the named slots of an extension included.
 pub(crate) fn holds_use(nodes: &[Node<'_>]) -> bool {
-    nodes.iter().any(|n| {
+    let mut open: Vec<&Node<'_>> = nodes.iter().collect();
+    while let Some(n) = open.pop() {
         let slots = match n {
             Node::SnippetUse(_) => return true,
             Node::BlockExtension(e) => e.slots.as_deref(),
             Node::InlineExtension(e) => e.slots.as_deref(),
             _ => None,
         };
-        if slots.into_iter().flatten().any(|slot| holds_use(slot.nodes)) {
-            return true;
-        }
-        let mut found = false;
-        n.for_each_child(&mut |c| found = found || holds_use(std::slice::from_ref(c)));
-        found
-    })
+        open.extend(slots.into_iter().flatten().flat_map(|slot| slot.nodes.iter()));
+        n.for_each_child(&mut |c| open.push(c));
+    }
+    false
 }
 
 fn json_holds_use(value: &Value) -> bool {
-    match value {
-        Value::Array(items) => items.iter().any(json_holds_use),
-        Value::Object(fields) => {
-            fields.get("type").and_then(Value::as_str) == Some("snippet_use")
-                || fields.values().any(json_holds_use)
-        }
-        _ => false,
-    }
+    crate::view::json_any(
+        value,
+        &|found: &mut bool, key, v| *found |= key == "type" && v.as_str() == Some("snippet_use"),
+        &|found| *found,
+    )
 }
 
 pub(crate) const NODE_COST: usize = 32;
@@ -731,7 +726,7 @@ pub(crate) fn expand<'a>(
     } else {
         holds_use(doc.children)
     } || (settings.origins
-        && serde_json::to_value(&*doc).is_ok_and(|v| json_holds_use(&v)));
+        && ast::owned::arena_to_value(doc).is_ok_and(|v| json_holds_use(&v)));
     if !uses {
         // C2-H-216: a template still marks the definitions of an included file.
         return settings
