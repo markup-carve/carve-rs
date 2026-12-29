@@ -498,7 +498,7 @@ fn mark_reported_line_kinds(w: &Writer<'_>, check: &mut Check<'_>, group: Arr<'_
     if !paragraph_lost || check.escapes.is_empty() {
         return;
     }
-    let blocks = super::kinds::KindBlocks::new(w, group);
+    let blocks = super::kinds::KindBlocks::new(w, group, true);
     for (node, at) in &check.escapes {
         if text(*node).as_bytes().get(*at) == Some(&byte::LBRACE)
             && blocks.line_key(*node, *at).is_some()

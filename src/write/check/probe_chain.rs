@@ -482,7 +482,8 @@ pub(super) fn escape_probe_kinds<'t>(
     if reported.is_empty() {
         return;
     }
-    let blocks = blocks.get_or_insert_with(|| KindBlocks::content(expected));
+    let has_loss = !c.losses.is_empty();
+    let blocks = blocks.get_or_insert_with(|| KindBlocks::content(w, expected, has_loss));
     let mut done = HashSet::new();
     for (n, at) in reported {
         let line = c.line_escapes.contains(&(id(n), at));

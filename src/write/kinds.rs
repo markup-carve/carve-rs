@@ -70,28 +70,29 @@ pub struct KindBlocks<'t> {
     owners: AddrMap<usize, (usize, usize, usize)>,
     /// Whether each block holds a reference whose spelling C2-W-075 may restore after the rounds.
     references: Vec<bool>,
-    /// Whether a block holds a name that is lost.
-    loses_name: bool,
+    /// Whether a node of the blocks is lost, or a field of one.
+    has_loss: bool,
 }
 
 impl<'t> KindBlocks<'t> {
     /// The text runs of each leaf block of `group`.
-    pub fn new(w: &Writer<'_>, group: Arr<'t>) -> Self {
+    pub fn new(w: &Writer<'_>, group: Arr<'t>, has_loss: bool) -> Self {
         let mut blocks = Self {
             blocks: Vec::new(),
             owners: AddrMap::default(),
             references: Vec::new(),
-            loses_name: false,
+            has_loss,
         };
         let mut pending: Vec<(N<'t>, bool)> = group.iter().map(|n| (n, false)).collect();
         while let Some((node, bare)) = pending.pop() {
+            blocks.has_loss |= w.is_lost(node);
             let (title, caption) = outer_text(node);
             if let Some(title) = title {
-                blocks.add(title.iter(), bare);
+                blocks.add(w, title.iter(), bare);
             }
             pending.extend(caption.map(|n| (n, bare)));
             if is_inline_parent(node) {
-                blocks.add(children(node).iter(), bare);
+                blocks.add(w, children(node).iter(), bare);
                 continue;
             }
             // C2-W-080: below a hard-break opener and in a line block a hard break is the bare line ending.
@@ -106,22 +107,22 @@ impl<'t> KindBlocks<'t> {
 
     /// The text runs of `nodes`, the inline content of one construct inside a
     /// leaf block: markup stands on either side of it.
-    pub fn content(nodes: &[N<'t>]) -> Self {
+    pub fn content(w: &Writer<'_>, nodes: &[N<'t>], has_loss: bool) -> Self {
         let mut blocks = Self {
             blocks: Vec::new(),
             owners: AddrMap::default(),
             references: Vec::new(),
-            loses_name: false,
+            has_loss,
         };
-        blocks.add(nodes.iter().copied(), false);
+        blocks.add(w, nodes.iter().copied(), false);
         blocks.forget_names();
         blocks
     }
 
-    /// A lost name keeps the group from reading back. The repairs beside a loss need each delimiter behind a name as an
+    /// A loss keeps the group from reading back. The repairs beside it need each delimiter behind a name as an
     /// opener of its kind, to tell it from the repair of a node (C2-W-117).
     fn forget_names(&mut self) {
-        if !self.loses_name {
+        if !self.has_loss {
             return;
         }
         for run in self.blocks.iter_mut().flatten() {
@@ -132,7 +133,12 @@ impl<'t> KindBlocks<'t> {
     }
 
     /// Adds the inline content `nodes` as one block.
-    fn add(&mut self, nodes: impl Iterator<Item = N<'t>> + Clone, bare_breaks: bool) {
+    fn add(
+        &mut self,
+        w: &Writer<'_>,
+        nodes: impl Iterator<Item = N<'t>> + Clone,
+        bare_breaks: bool,
+    ) {
         let mut runs = Vec::new();
         let (mut edge, mut joined) = (Edge::Line, false);
         collect(
@@ -151,7 +157,10 @@ impl<'t> KindBlocks<'t> {
             }
         }
         self.blocks.push(runs);
-        self.loses_name = self.loses_name || holds_lost_name(nodes.clone());
+        if !self.has_loss {
+            let mut scan = LossScan::new(w);
+            self.has_loss = nodes.clone().any(|node| scan.finds_loss(node));
+        }
         self.references.push(has_reference(nodes));
     }
 
@@ -331,56 +340,109 @@ fn name_end(node: N<'_>) -> Option<char> {
         _ => name_field(node)?,
     };
     // An attribute block ends the spelling of a name that has one.
-    if ["attrs", "lang", "dir"]
-        .iter()
-        .any(|field| has(node, field))
-    {
+    if holds_attributes(node) {
         return None;
     }
     s(node, field)?.chars().next_back()
 }
 
-/// Whether `nodes` or the content below them holds a name that does not read back: its own characters make no name, or a
-/// word character stands before its sigil (C2-I-090) or behind it (C2-I-092), or beside an abbreviation (C2-I-099). Small caps and ruby are lost themselves and
-/// leave their content in their place (C2-A-175).
-fn holds_lost_name<'t>(nodes: impl Iterator<Item = N<'t>>) -> bool {
-    let (mut before, mut is_behind_name) = (None, false);
-    for node in nodes.filter(|node| kind(*node) != NodeKind::Comment) {
-        let is_name = name_field(node).is_some() || kind(node) == NodeKind::Abbreviation;
-        let shown = match (name_field(node), kind(node)) {
-            (Some(field), _) => Some(s(node, field).unwrap_or_default()),
-            (None, NodeKind::Text) => Some(text(node)),
-            (None, NodeKind::Abbreviation) => Some(s(node, "key").unwrap_or_default()),
-            _ => None,
-        };
-        if shown == Some("") && !is_name {
-            continue;
+/// Looks for a node that does not read back in the inline content of one block, in the order of the source: a reported
+/// loss, or a name whose own characters or neighbors make it another text.
+struct LossScan<'w, 'a> {
+    w: &'w Writer<'a>,
+    /// The character written directly before the node. It keeps a sigil from opening a name (C2-I-090).
+    before: Option<char>,
+    /// The last character of the text before the node, across the edges of elements (C2-I-099).
+    flow: Option<char>,
+    /// Whether a mention or a tag stands directly before the node: a word character goes on in its name (C2-I-092).
+    is_behind_name: bool,
+    is_behind_term: bool,
+}
+
+impl<'w, 'a> LossScan<'w, 'a> {
+    fn new(w: &'w Writer<'a>) -> Self {
+        Self {
+            w,
+            before: None,
+            flow: None,
+            is_behind_name: false,
+            is_behind_term: false,
         }
-        let is_glued =
-            is_behind_name && shown.is_some_and(|shown| shown.starts_with(is_word_or_mark));
-        let is_lost = is_glued
-            || is_name
-                && (before.is_some_and(is_word_or_mark)
-                    || !is_spellable_name(node, shown.unwrap_or_default()));
-        if is_lost || is_lost_wrapper(node) || holds_lost_name(children(node).iter()) {
+    }
+
+    fn finds_loss(&mut self, node: N<'_>) -> bool {
+        // Small caps and ruby leave their content in their place (C2-A-175).
+        if self.w.is_lost(node) || matches!(kind(node), NodeKind::SmallCaps | NodeKind::Ruby) {
             return true;
         }
-        before = shown.and_then(|shown| shown.chars().next_back());
-        is_behind_name = is_name;
+        if let Some(field) = name_field(node) {
+            return self.loses_name(s(node, field).unwrap_or_default());
+        }
+        match kind(node) {
+            NodeKind::Comment => false,
+            NodeKind::Text => self.loses_word(text(node), false),
+            NodeKind::Abbreviation => {
+                let key = s(node, "key").unwrap_or_default();
+                !is_term(key) || holds_attributes(node) || self.loses_word(key, true)
+            }
+            _ => self.loses_below(node),
+        }
     }
-    false
+
+    fn loses_name(&mut self, name: &str) -> bool {
+        let is_lost =
+            self.before.is_some_and(is_word_or_mark) || sigil_name(name, 0) != Some(name.len());
+        self.pass(name.chars().next_back(), None);
+        self.is_behind_name = true;
+        is_lost
+    }
+
+    /// Whether the text or the term `word` goes on in the name or the term before it, or a term goes on in the text
+    /// before it.
+    fn loses_word(&mut self, word: &str, is_term: bool) -> bool {
+        let Some(last) = word.chars().next_back() else {
+            return false;
+        };
+        let is_glued = self.is_behind_name
+            || self.is_behind_term
+            || is_term && self.flow.is_some_and(is_word_or_mark);
+        self.pass(Some(last), Some(last));
+        self.is_behind_term = is_term;
+        is_glued && word.starts_with(is_word_or_mark)
+    }
+
+    fn loses_below(&mut self, node: N<'_>) -> bool {
+        let is_apart = children(node).is_empty()
+            || matches!(kind(node), NodeKind::Image | NodeKind::InlineFootnote);
+        self.enter(is_apart);
+        let is_lost = children(node).iter().any(|child| self.finds_loss(child));
+        self.enter(is_apart);
+        is_lost
+    }
+
+    /// Passes the edge of an element, where the text goes on unless the element stands apart from it.
+    fn enter(&mut self, is_apart: bool) {
+        (self.before, self.is_behind_name) = (None, false);
+        if is_apart {
+            self.pass(None, None);
+        }
+    }
+
+    fn pass(&mut self, before: Option<char>, flow: Option<char>) {
+        (self.before, self.flow) = (before, flow);
+        (self.is_behind_name, self.is_behind_term) = (false, false);
+    }
 }
 
-fn is_lost_wrapper(node: N<'_>) -> bool {
-    matches!(kind(node), NodeKind::SmallCaps | NodeKind::Ruby)
+fn holds_attributes(node: N<'_>) -> bool {
+    ["attrs", "lang", "dir"]
+        .iter()
+        .any(|field| has(node, field))
 }
 
-/// Whether the characters of `name` make the name of `node`, or a term that a definition can spell (C2-B-084).
-fn is_spellable_name(node: N<'_>, name: &str) -> bool {
-    if kind(node) == NodeKind::Abbreviation {
-        return !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric());
-    }
-    sigil_name(name, 0) == Some(name.len())
+/// Whether a definition can spell `key` as its term (C2-B-084).
+fn is_term(key: &str) -> bool {
+    !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// The first character a node is written with, where its form does not change it.
