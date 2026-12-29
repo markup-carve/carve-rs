@@ -398,17 +398,21 @@ impl CarveWriter {
         if written.diagnostics.is_empty() {
             return written;
         }
-        let finished = Self::finish_texts(tree, opts, written);
+        let read_arena = crate::Arena::for_input(&written.output);
+        let read_back = crate::write::ReadBack::new(&read_arena);
+        let finished = Self::finish_texts(tree, opts, written, &read_back);
         let arena = crate::Arena::new();
         let doc = tree.document().in_arena(&arena);
         let first = (finished.output, finished.diagnostics);
         let (output, diagnostics) =
-            crate::write::with_kept_links(crate::view::V::Doc(&doc), first, |joined| {
+            crate::write::with_kept_links(crate::view::V::Doc(&doc), first, &read_back, |joined| {
                 let mut copy = tree.clone_for_write_repair();
                 copy.document.with_mut(|doc| joined.put_in_document(doc));
                 let options = Self::with_moved_layout(opts, |record| joined.put_in_layout(record));
                 let first = Self::write_named(&copy, &options).ok()?;
-                let second = Self::finish_texts(&copy, &options, first);
+                let arena = crate::Arena::for_input(&first.output);
+                let read_back = crate::write::ReadBack::new(&arena);
+                let second = Self::finish_texts(&copy, &options, first, &read_back);
                 Some((second.output, second.diagnostics))
             });
         WriterResult {
@@ -436,7 +440,12 @@ impl CarveWriter {
     }
 
     /// `written` with the rows of its tables and its texts as in `tree`.
-    fn finish_texts(tree: &Tree, opts: &WriteOptions, written: WriterResult) -> WriterResult {
+    fn finish_texts(
+        tree: &Tree,
+        opts: &WriteOptions,
+        written: WriterResult,
+        read_back: &crate::write::ReadBack<'_>,
+    ) -> WriterResult {
         if written.diagnostics.is_empty() {
             return written;
         }
@@ -444,14 +453,19 @@ impl CarveWriter {
         let doc = tree.document().in_arena(&arena);
         let first = (written.output, written.diagnostics);
         let settings = Self::settings(opts);
-        let (output, diagnostics) =
-            crate::write::finish_losses(crate::view::V::Doc(&doc), &settings, first, |escaped| {
+        let (output, diagnostics) = crate::write::finish_losses(
+            crate::view::V::Doc(&doc),
+            &settings,
+            first,
+            read_back,
+            |escaped| {
                 let mut copy = tree.clone_for_write_repair();
                 copy.document.with_mut(|doc| escaped.put_in_document(doc));
                 let options = Self::with_moved_layout(opts, |record| escaped.put_in_layout(record));
                 let second = Self::write_once(&copy, &options).ok()?;
                 Some((second.output, second.diagnostics))
-            });
+            },
+        );
         WriterResult {
             output,
             diagnostics,

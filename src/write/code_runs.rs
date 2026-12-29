@@ -8,7 +8,7 @@ use super::inline::joins_next_code;
 use super::node::{for_each_slot, has, kind, pointer, text};
 use super::stray_code::{Written, unused_character};
 use super::{
-    Coalesced, Settings, finish_losses, for_each_owned_list_mut, for_each_owned_node_mut,
+    Coalesced, ReadBack, Settings, finish_losses, for_each_owned_list_mut, for_each_owned_node_mut,
     in_document_order, write_value,
 };
 use crate::api::LayoutRecord;
@@ -275,7 +275,9 @@ impl JoinedCode {
             }
         }
         let first = write_value(&joined, settings);
-        finish_losses(V::Json(&joined), settings, first, |escaped| {
+        let arena = crate::Arena::for_input(&first.0);
+        let read_back = ReadBack::new(&arena);
+        finish_losses(V::Json(&joined), settings, first, &read_back, |escaped| {
             Some(escaped.write_json(joined.clone(), settings))
         })
     }

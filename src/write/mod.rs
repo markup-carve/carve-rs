@@ -46,6 +46,7 @@ pub(crate) mod node;
 mod note_pairs;
 mod pairs;
 mod raw_text;
+mod read_back;
 mod reference_href;
 mod scope;
 mod selected_edges;
@@ -121,6 +122,7 @@ pub(crate) use kept_links::with_kept_links;
 pub(crate) use lost_attribute_lines::with_lost_sections_and_lines;
 pub(crate) use lost_caption_ends::with_lost_caption_ends;
 pub(crate) use lost_captions::with_lost_captions;
+pub(crate) use read_back::ReadBack;
 pub(crate) use table::display_width;
 pub(crate) use unwrapped_blocks::{UnwrappedBlocks, may_unwrap, refused_paths, without_marks};
 

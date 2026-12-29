@@ -469,13 +469,19 @@ impl super::Carve {
         }
         let first = (written.output, written.diagnostics);
         let settings = self.import_settings();
-        let (output, diagnostics) =
-            crate::write::finish_losses(crate::view::V::Imp(tree), &settings, first, |escaped| {
-                Some(escaped.write_json(tree.to_json(), &settings))
-            });
+        let arena = crate::Arena::for_input(&first.0);
+        let read_back = crate::write::ReadBack::new(&arena);
+        let (output, diagnostics) = crate::write::finish_losses(
+            crate::view::V::Imp(tree),
+            &settings,
+            first,
+            &read_back,
+            |escaped| Some(escaped.write_json(tree.to_json(), &settings)),
+        );
         let (output, diagnostics) = crate::write::with_kept_links(
             crate::view::V::Imp(tree),
             (output, diagnostics),
+            &read_back,
             |joined| Some(joined.write_json(crate::view::V::Imp(tree), &settings)),
         );
         super::WriterResult {
