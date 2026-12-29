@@ -179,6 +179,15 @@ fn a_caret_span_behind_an_open_bracket_joins_its_attribute_blocks() -> Checked {
     Ok(())
 }
 
+/// Without a source, a group of several leaf blocks is written in a form that the next format keeps.
+#[test]
+fn a_caret_span_in_another_item_is_stable_without_a_source() -> Checked {
+    let written = rewritten("- [[^][x]\n- ^[[\\^]{.d}[^][]")?;
+    assert_eq!(written, clean("- [\\[^][x]\n- ^[[\\^]{.d}[^][]\n"));
+    assert_eq!(format(&written.0)?, written);
+    Ok(())
+}
+
 /// C2-W-088: a source that differs only in its escapes keeps those of its author, so the next format is the same.
 #[test]
 fn a_caret_span_before_another_note_is_stable() -> Checked {

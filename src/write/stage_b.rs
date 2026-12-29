@@ -454,7 +454,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             self.prune_verified_carets(&verified.escapes);
             return;
         }
-        if self.escape_lone_carets(original, losses) {
+        if self.escape_lone_carets_early(original, losses) {
             return;
         }
         // carve#8862: `stray_code` escapes the backticks beside a node that is lost.

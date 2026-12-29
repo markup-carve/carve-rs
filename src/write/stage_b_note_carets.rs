@@ -107,10 +107,10 @@ impl<'t> StageB<'_, 't, '_> {
     /// C2-W-125 case five: a lone caret right behind a text `^[` stays bare in every candidate. Where none reads back,
     /// the bare group is written with those carets escaped, and with what its parses then report. True where that reads
     /// back; otherwise the group is left as it was.
-    pub(super) fn escape_lone_carets(&mut self, bare: &SavedGroup<'t>, losses: usize) -> bool {
+    fn escape_lone_carets(&mut self, bare: &SavedGroup<'t>, losses: usize) -> bool {
         // In a group of several leaf blocks, the authored blocks come first ([`respell_authored_carets`]).
         if self.w.notes.case_eight.is_empty()
-            || (self.w.authored.is_some() && leaf_blocks(self.group).len() > 1)
+            || (self.w.authored.is_some() && self.holds_more_leaves())
         {
             return false;
         }
@@ -179,6 +179,20 @@ impl<'t> StageB<'_, 't, '_> {
             }
         }
         false
+    }
+
+    /// [`StageB::escape_lone_carets`] for a group of one leaf block. In one of several the other steps come first
+    /// ([`keep_pending_lone`]).
+    pub(super) fn escape_lone_carets_early(
+        &mut self,
+        bare: &SavedGroup<'t>,
+        losses: usize,
+    ) -> bool {
+        !self.holds_more_leaves() && self.escape_lone_carets(bare, losses)
+    }
+
+    fn holds_more_leaves(&self) -> bool {
+        !self.w.notes.case_eight.is_empty() && leaf_blocks(self.group).len() > 1
     }
 
     /// The pairs whose label reads as no footnote key.
