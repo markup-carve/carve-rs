@@ -1,7 +1,9 @@
 //! The letters that the source holds for an inline node, without those of the nodes in it. A text that reads as markup
 //! holds the same as that markup, so equal nodes behind the same letters stand at one place of the source.
 
+use super::inline::holds_nothing;
 use super::node::{attrs, classes, key_values, kind, s};
+use super::note_pairs::writes_fallback;
 use crate::ast::NodeKind;
 use crate::view::V;
 use smallvec::SmallVec;
@@ -64,7 +66,7 @@ impl<'t> OwnParts<'t> {
             NodeKind::Link => (Parts::new(), target_parts(node)),
             _ => (Parts::new(), Parts::new()),
         };
-        add_attributes(node, &mut behind);
+        behind.extend(attribute_parts(node));
         Self { before, behind }
     }
 }
@@ -85,6 +87,30 @@ impl OwnLetters {
             behind: count(behind),
         }
     }
+}
+
+/// Whether the writer writes the attribute block of this node (C2-I-036, C2-W-117). The one behind an abbreviation
+/// reads as text, so its letters are in the source.
+fn holds_attributes(node: V<'_>) -> bool {
+    let is_lost_extension = kind(node) == NodeKind::InlineExtension && writes_fallback(node);
+    !is_lost_extension
+        && !matches!(
+            kind(node),
+            NodeKind::CitationGroup
+                | NodeKind::Comment
+                | NodeKind::HardBreak
+                | NodeKind::Mention
+                | NodeKind::NonBreakingSpace
+                | NodeKind::RawInline
+                | NodeKind::Ruby
+                | NodeKind::SmallCaps
+                | NodeKind::SmartPunctuation
+                | NodeKind::SoftBreak
+                | NodeKind::Tag
+                | NodeKind::Text
+                | NodeKind::Xref
+        )
+        && !holds_nothing(node)
 }
 
 /// Collects what the source holds for the nodes of a walk in document order.
@@ -157,8 +183,12 @@ fn autolink_part(link: V<'_>) -> Option<&str> {
     address.filter(|_| s(link, "text").is_some()).or(href)
 }
 
-/// The writer copies a source, so the letters of the body are the ones of the nodes that it reads as.
+/// Only the fallback stands for an extension without a source. The writer copies a source, so the letters of the body
+/// are the ones of the nodes that it reads as.
 fn extension_parts(node: V<'_>) -> Parts<'_> {
+    if writes_fallback(node) {
+        return Parts::new();
+    }
     let source = node.get("source");
     let body = source.and_then(|source| s(source, "body"));
     let name = s(source.unwrap_or(node), "name");
@@ -175,14 +205,18 @@ fn target_parts(link: V<'_>) -> Parts<'_> {
     parts.into_iter().flatten().collect()
 }
 
-fn add_attributes<'t>(node: V<'t>, parts: &mut Parts<'t>) {
-    parts.extend(s(node, "lang"));
-    let Some(attrs) = attrs(node) else {
-        return;
-    };
-    parts.extend(s(attrs, "id"));
-    parts.extend(classes(node));
-    parts.extend(key_values(node).into_iter().flat_map(<[&str; 2]>::from));
+/// The attributes are collected first, as the search for content in a pair costs more.
+fn attribute_parts(node: V<'_>) -> Parts<'_> {
+    let mut parts: Parts<'_> = s(node, "lang").into_iter().collect();
+    if let Some(attrs) = attrs(node) {
+        parts.extend(s(attrs, "id"));
+        parts.extend(classes(node));
+        parts.extend(key_values(node).into_iter().flat_map(<[&str; 2]>::from));
+    }
+    if !parts.is_empty() && !holds_attributes(node) {
+        parts.clear();
+    }
+    parts
 }
 
 fn letters(value: &str) -> impl Iterator<Item = char> + '_ {

@@ -149,6 +149,7 @@ mod writer_lone_cr_bodies_8954;
 mod writer_loss_followers;
 mod writer_lost_break_text_8742;
 mod writer_lost_breaks_6376;
+mod writer_lost_names_8966;
 mod writer_marker_openers_6450_6451;
 mod writer_marks_around_nothing_8847;
 mod writer_multiline_opener_5797;

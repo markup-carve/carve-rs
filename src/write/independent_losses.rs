@@ -122,14 +122,7 @@ fn line_feed_losses(node: V<'_>, path: &str, losses: &mut Vec<Entry>) {
     if kind(node) == NodeKind::Text {
         let value = node.get("value");
         if value.is_some_and(|value| value.as_str().is_some_and(|value| value.contains('\n'))) {
-            let message =
-                "Carve source cannot spell the value field of a text node here".to_string();
-            losses.push(loss_entry(
-                "field-unspellable",
-                message,
-                format!("{path}/value"),
-                range_of(node),
-            ));
+            losses.push(lost_field(node, path, "value"));
         }
         return;
     }
@@ -213,6 +206,13 @@ fn structural(entries: &[Entry]) -> HashSet<String> {
 pub(super) fn lost_node(node: V<'_>, path: &str) -> Entry {
     let message = format!("Carve source cannot spell a {} node here", ty(node));
     loss_entry(STRUCTURE, message, path.to_string(), range_of(node))
+}
+
+pub(super) fn lost_field(node: V<'_>, path: &str, field: &str) -> Entry {
+    let kind = ty(node);
+    let message = format!("Carve source cannot spell the {field} field of a {kind} node here");
+    let path = format!("{path}/{field}");
+    loss_entry("field-unspellable", message, path, range_of(node))
 }
 
 fn range_of(node: V<'_>) -> Option<ByteRange> {

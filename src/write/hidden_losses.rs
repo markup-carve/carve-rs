@@ -51,6 +51,7 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
                 let line = scan.below(w, node, line);
                 scan.lose_crossed(w, node);
                 scan.lose_title_texts(w, node);
+                scan.lose_marked_texts(w, node, line);
                 scan.push_content(node, line, &mut pending);
                 pending.get_mut(from..).unwrap_or_default().reverse();
             }

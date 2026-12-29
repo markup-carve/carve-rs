@@ -254,6 +254,15 @@ fn pointer_index(raw: &str) -> Option<usize> {
     raw.parse().ok()
 }
 
+/// The field that names a mention or a tag.
+pub fn name_field(node: V<'_>) -> Option<&'static str> {
+    match kind(node) {
+        NodeKind::Mention => Some("target"),
+        NodeKind::Tag => Some("name"),
+        _ => None,
+    }
+}
+
 pub fn is_inline_parent<'t>(n: impl Into<V<'t>>) -> bool {
     // No wildcard: a node type added to the schema fails this match until it is classified.
     match kind(n) {

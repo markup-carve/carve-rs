@@ -230,7 +230,7 @@ fn the_other_losses_beside_a_line_feed_keep_their_reports() -> Result<(), Error>
             text("\nb"),
         ])],
         "\\[z]\\[a][OK](legit)\n\nb\n",
-        &[(NODE, "/0/3")],
+        &[(FIELD, "/0/3/value")],
     )?;
     let nodes = [text("[z][a]"), ok.clone(), text("a\n\n"), text(" b")];
     check(
