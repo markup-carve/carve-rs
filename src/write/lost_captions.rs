@@ -1,0 +1,347 @@
+//! C2-W-117: the comparison of a group with its parse ends at a lost section or extension, so a caption below one is
+//! written once more in a small document of its own, and gets the reports that it has there.
+
+use super::Settings;
+use super::hard_break_div::{HARD_BREAKS_CLASS, uses_hard_break_opener};
+use super::independent_losses::ancestors;
+use super::node::{caption, children, classes, kind, list, pointer, text};
+use super::state::Writer;
+use super::stray_code::Written;
+use super::{Pool, blocks, entry, for_each_owned_node, in_document_order};
+use crate::api::Entry;
+use crate::ast::NodeKind;
+use crate::ast::owned::{Document, Node};
+use crate::view::V;
+use std::collections::{HashMap, HashSet};
+
+#[path = "lost_captions_alone.rs"]
+mod alone;
+use alone::Definitions;
+
+const STRUCTURE: &str = "structure-unspellable";
+
+/// What closes the block around a caption.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holder {
+    Quote,
+    /// The block ends with its last line.
+    Item,
+    /// The block has a closing line.
+    Fenced,
+}
+
+/// The form of a `hardbreaks` div. Its opener makes each line end below it a hard break.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HardBreaks {
+    Opener,
+    Class,
+}
+
+/// Where a block stands.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    holder: Option<Holder>,
+    hard_breaks: Option<HardBreaks>,
+}
+
+impl Place {
+    /// The place of the content of `node`, which is written and stands here.
+    fn below<'t>(self, w: &Writer<'t>, node: V<'t>) -> Self {
+        let holder = match kind(node) {
+            NodeKind::BlockQuote => Holder::Quote,
+            NodeKind::ListItem | NodeKind::Footnote | NodeKind::DefinitionDescription => {
+                Holder::Item
+            }
+            _ => Holder::Fenced,
+        };
+        let is_hard = kind(node) == NodeKind::Div && classes(node).contains(&HARD_BREAKS_CLASS);
+        let hard_breaks = match self.hard_breaks {
+            Some(HardBreaks::Opener) => self.hard_breaks,
+            _ if !is_hard => self.hard_breaks,
+            _ if uses_hard_break_opener(w, node) => Some(HardBreaks::Opener),
+            _ => Some(HardBreaks::Class),
+        };
+        Self {
+            holder: Some(holder),
+            hard_breaks,
+        }
+    }
+}
+
+/// A caption below a lost block.
+struct LostCaption<'t> {
+    path: String,
+    caption: V<'t>,
+    /// The kind of the block that it stands below.
+    host: NodeKind,
+    place: Place,
+}
+
+/// Finds the captions of a tree below its lost sections and extensions.
+struct Finder<'e, 't> {
+    w: Writer<'t>,
+    doc: V<'t>,
+    /// The paths of the lost nodes.
+    lost: HashSet<&'e str>,
+}
+
+impl<'e, 't> Finder<'e, 't> {
+    fn new(doc: V<'t>, entries: &'e [Entry], settings: &Settings, pool: &'t Pool) -> Self {
+        let mut w = Writer::new(pool, false);
+        entry::configure_extensions(&mut w, settings);
+        let lost = entries.iter().filter(|entry| entry.code == STRUCTURE);
+        Self {
+            w,
+            doc,
+            lost: lost.filter_map(|entry| entry.path.as_deref()).collect(),
+        }
+    }
+
+    /// The slot that is written in the place of `node`, which is lost.
+    fn slot_in_place(&self, node: V<'_>, path: &str) -> Option<&'static str> {
+        match kind(node) {
+            NodeKind::Section => Some("children"),
+            NodeKind::BlockExtension if self.lost.contains(path) => Some("fallback"),
+            _ => None,
+        }
+    }
+
+    /// The place of the block at `path`, or `None` where it is written as text or not at all.
+    fn place_of(&self, path: &str) -> Option<Place> {
+        let mut above: Vec<_> = ancestors(path).filter(|path| !path.is_empty()).collect();
+        above.reverse();
+        let mut place = Place::default();
+        for path in above {
+            let node = pointer(self.doc, path)?;
+            if node.as_array().is_some() || self.slot_in_place(node, path).is_some() {
+                continue;
+            }
+            if !holds_blocks(node) {
+                return None;
+            }
+            place = place.below(&self.w, node);
+        }
+        Some(place)
+    }
+
+    /// The captions below the lost blocks that can lose something.
+    fn captions(&self) -> Vec<LostCaption<'t>> {
+        let wrappers: HashMap<&str, V<'t>> = self
+            .lost
+            .iter()
+            .filter_map(|path| Some((*path, pointer(self.doc, path)?)))
+            .filter(|(path, node)| self.slot_in_place(*node, path).is_some())
+            .collect();
+        let mut found = Vec::new();
+        for (path, node) in &wrappers {
+            if !ancestors(path).any(|above| wrappers.contains_key(above))
+                && let Some(place) = self.place_of(path)
+            {
+                self.below(*node, path, place, &mut found);
+            }
+        }
+        found
+    }
+
+    /// Adds the captions below the lost block `root` at `path`.
+    fn below(&self, root: V<'t>, path: &str, place: Place, found: &mut Vec<LostCaption<'t>>) {
+        let mut pending = vec![(root, path.to_string(), place)];
+        while let Some((node, path, place)) = pending.pop() {
+            let in_place = self.slot_in_place(node, &path);
+            if in_place.is_none() {
+                found.extend(lost_caption(node, &path, place));
+                if !holds_blocks(node) {
+                    continue;
+                }
+            }
+            let inside = match in_place {
+                Some(_) => place,
+                None => place.below(&self.w, node),
+            };
+            let slot = in_place.unwrap_or("children");
+            for (at, child) in list(node, slot).into_iter().flatten().enumerate() {
+                pending.push((child, format!("{path}/{slot}/{at}"), inside));
+            }
+        }
+    }
+}
+
+/// The caption of the block `node` at `path`, if it can lose something.
+fn lost_caption<'t>(node: V<'t>, path: &str, place: Place) -> Option<LostCaption<'t>> {
+    let found = blocks::written_caption(node)?;
+    let path = match caption(node) {
+        Some(_) => format!("{path}/caption"),
+        None => format!("{path}/fallback/0/caption"),
+    };
+    (!children(found).is_empty() && !is_plain(found)).then(|| LostCaption {
+        path,
+        caption: found,
+        host: kind(node),
+        place,
+    })
+}
+
+/// Whether the blocks in `node` are written as blocks.
+fn holds_blocks(node: V<'_>) -> bool {
+    matches!(
+        kind(node),
+        NodeKind::BlockQuote
+            | NodeKind::List
+            | NodeKind::ListItem
+            | NodeKind::DefinitionList
+            | NodeKind::DefinitionDescription
+            | NodeKind::Div
+            | NodeKind::Admonition
+            | NodeKind::Directive
+            | NodeKind::FigureGroup
+            | NodeKind::Footnote
+    )
+}
+
+/// Whether the caption is one text of plain words, which every source gives back.
+fn is_plain(caption: V<'_>) -> bool {
+    let only_child = |node: V<'_>, content: &str| {
+        let mut is_bare = true;
+        node.each(&mut |field, _| {
+            is_bare &= field == content || matches!(field, "type" | "pos" | "segments");
+        });
+        is_bare
+    };
+    let Some(block) = children(caption).single() else {
+        return false;
+    };
+    let Some(inline) = children(block).single() else {
+        return false;
+    };
+    kind(block) == NodeKind::Paragraph
+        && kind(inline) == NodeKind::Text
+        && only_child(caption, "children")
+        && only_child(block, "children")
+        && only_child(inline, "value")
+        && text(inline)
+            .split(' ')
+            .all(|word| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+}
+
+/// The content of a line behind its indent and quote marks, and without its escapes: the whole write can have more of them.
+fn unescaped(line: &str) -> String {
+    line.trim_start_matches([' ', '\t', '>']).replace('\\', "")
+}
+
+/// Whether each line of the only caption of `source` is among `lines`.
+fn are_caption_lines_in(source: &str, place: Place, lines: &HashSet<String>) -> bool {
+    let is_closer = |line: &str| line.len() > 2 && line.bytes().all(|byte| byte == b':');
+    let mut own = source.split('\n').map(unescaped);
+    let Some(first) = own.find(|line| line.starts_with('^')) else {
+        return false;
+    };
+    std::iter::once(first)
+        .chain(own.filter(|line| place.holder.is_none() || !is_closer(line)))
+        .all(|line| lines.contains(&line))
+}
+
+/// The reports of the write of a caption alone, at their places in the whole tree.
+struct Alone {
+    entries: Vec<Entry>,
+    /// The nodes whose reports of the whole write these ones replace, or `None` for all below the caption. A report on
+    /// what is around the caption stands for losses in it that have none of their own.
+    replaced: Option<HashSet<String>>,
+}
+
+impl Alone {
+    /// `entries` are those of a write where the caption stands below `host`, and `path` is its place in `doc`.
+    fn new(doc: V<'_>, path: &str, host: &str, entries: Vec<Entry>) -> Self {
+        let count = entries.len();
+        let own: Vec<_> = entries
+            .into_iter()
+            .filter_map(|mut entry| {
+                let below = entry.path.as_deref()?.strip_prefix(host)?;
+                let below = below.strip_prefix("/caption")?;
+                let is_below = below.is_empty() || below.starts_with('/');
+                let moved = is_below.then(|| format!("{path}{below}"))?;
+                entry.path = Some(moved);
+                Some(entry)
+            })
+            .collect();
+        let is_lost =
+            |entry: &Entry| entry.code == STRUCTURE && entry.path.as_deref() == Some(path);
+        let is_whole = own.len() == count || own.iter().any(is_lost);
+        let replaced = (!is_whole).then(|| {
+            let paths = own.iter().filter_map(|entry| entry.path.as_deref());
+            paths.map(|path| node_path(doc, path).to_string()).collect()
+        });
+        Self {
+            entries: own,
+            replaced,
+        }
+    }
+
+    fn replaces(&self, doc: V<'_>, path: &str) -> bool {
+        let nodes = self.replaced.as_ref();
+        nodes.is_none_or(|nodes| nodes.contains(node_path(doc, path)))
+    }
+}
+
+/// The path of the node that a report at `path` names, itself or with one of its fields.
+fn node_path<'p>(doc: V<'_>, path: &'p str) -> &'p str {
+    let is_node =
+        |path: &&str| pointer(doc, path).is_some_and(|value| kind(value) != NodeKind::Unknown);
+    std::iter::once(path)
+        .chain(ancestors(path))
+        .find(is_node)
+        .unwrap_or_default()
+}
+
+/// The captions at the paths of `captions`, from the owned tree.
+fn owned_captions(document: &Document, captions: &[LostCaption<'_>]) -> HashMap<String, Node> {
+    let mut wanted: HashSet<&str> = captions.iter().map(|lost| lost.path.as_str()).collect();
+    let mut found = HashMap::new();
+    for_each_owned_node(document, &mut |node, path| {
+        if wanted.remove(path) {
+            found.insert(path.to_string(), node.clone());
+        }
+        wanted.is_empty()
+    });
+    found
+}
+
+/// `written`, the write of `document` with the view `doc`, where each caption below a lost block has the reports that it
+/// has outside of that block. `write` writes a small document.
+pub(crate) fn with_lost_captions(
+    document: &Document,
+    doc: V<'_>,
+    settings: &Settings,
+    written: Written,
+    write: impl Fn(Document) -> Option<Written>,
+) -> Written {
+    let pool = Pool::new();
+    let captions = Finder::new(doc, &written.1, settings, &pool).captions();
+    if captions.is_empty() {
+        return written;
+    }
+    let (source, mut entries) = written;
+    let lines: HashSet<String> = source.split('\n').map(unescaped).collect();
+    let definitions = Definitions::of(document);
+    let mut owned = owned_captions(document, &captions);
+    let mut found = HashMap::new();
+    for lost in &captions {
+        let Some(caption) = owned.remove(&lost.path) else {
+            continue;
+        };
+        let small = definitions.document_of(document, lost, caption);
+        if let Some((own, reports)) = write(small.document)
+            && are_caption_lines_in(&own, lost.place, &lines)
+        {
+            let alone = Alone::new(doc, &lost.path, &small.host, reports);
+            found.insert(lost.path.as_str(), alone);
+        }
+    }
+    entries.retain(|entry| {
+        let path = entry.path.as_deref().unwrap_or("");
+        let mut above = std::iter::once(path).chain(ancestors(path));
+        let alone = above.find_map(|at| found.get(at));
+        alone.is_none_or(|alone| !alone.replaces(doc, path))
+    });
+    entries.extend(found.into_values().flat_map(|alone| alone.entries));
+    (source, in_document_order(doc, entries))
+}

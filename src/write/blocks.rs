@@ -1018,7 +1018,8 @@ pub(super) fn claimed_fence(node: V<'_>) -> Option<V<'_>> {
         .then_some(code)
 }
 
-fn written_caption(node: V<'_>) -> Option<V<'_>> {
+/// The caption that is written below `node`.
+pub(super) fn written_caption(node: V<'_>) -> Option<V<'_>> {
     caption(node).or_else(|| claimed_fence(node).and_then(caption))
 }
 

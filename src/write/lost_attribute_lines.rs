@@ -1,0 +1,193 @@
+//! C2-W-117: an attribute line in front of an empty line reads as text, so the paragraph it belongs to loses its
+//! attributes. The comparison of a group with its parse does not reach such a paragraph behind another lost block.
+
+use super::Settings;
+use super::blocks::following_attributes;
+use super::entry::configure_extensions;
+use super::independent_losses::lost_field;
+use super::node::{has, is_inline_parent, kind, list, s};
+use super::state::Writer;
+use super::stray_code::Written;
+use super::{Pool, in_document_order};
+use crate::api::Entry;
+use crate::ast::NodeKind;
+use crate::view::V;
+use std::collections::{HashMap, HashSet};
+
+const STRUCTURE: &str = "structure-unspellable";
+
+/// A block of the written tree.
+struct Block<'t> {
+    node: V<'t>,
+    path: String,
+    /// Whether the report of a lost block around it covers what is in it.
+    is_covered: bool,
+}
+
+/// The paths that `entries` name, and those of the lost nodes among them.
+struct Named<'e> {
+    all: HashSet<&'e str>,
+    lost: HashSet<&'e str>,
+}
+
+impl<'e> Named<'e> {
+    fn of(entries: &'e [Entry]) -> Self {
+        let paths = |only_lost: bool| {
+            let entries = entries.iter();
+            let kept = entries.filter(move |entry| !only_lost || entry.code == STRUCTURE);
+            kept.filter_map(|entry| entry.path.as_deref()).collect()
+        };
+        Self {
+            all: paths(false),
+            lost: paths(true),
+        }
+    }
+
+    /// The fields that an attribute line holds, which `block` has and which no entry names.
+    fn open_fields<'f>(&'f self, block: &'f Block<'_>) -> impl Iterator<Item = &'static str> + 'f {
+        let is_open = !block.is_covered
+            && kind(block.node) == NodeKind::Paragraph
+            && !self.lost.contains(block.path.as_str());
+        ["attrs", "lang"].into_iter().filter(move |field| {
+            is_open
+                && has(block.node, field)
+                && !self
+                    .all
+                    .contains(format!("{}/{field}", block.path).as_str())
+        })
+    }
+
+    /// The blocks below `doc` in the order of the source, without those in a caption or a table.
+    fn blocks_of<'t>(&self, doc: V<'t>) -> Vec<Block<'t>> {
+        let mut found = Vec::new();
+        let mut pending = vec![Block {
+            node: doc,
+            path: String::new(),
+            is_covered: false,
+        }];
+        while let Some(block) = pending.pop() {
+            let is_lost = self.lost.contains(block.path.as_str());
+            let slot = match kind(block.node) {
+                NodeKind::Section => Some("children"),
+                NodeKind::BlockExtension => is_lost.then_some("fallback"),
+                NodeKind::Table | NodeKind::Include => None,
+                _ if is_inline_parent(block.node) => None,
+                _ => Some("children"),
+            };
+            let is_in_place = matches!(
+                kind(block.node),
+                NodeKind::Section | NodeKind::BlockExtension | NodeKind::Document
+            );
+            let is_covered = block.is_covered || (is_lost && !is_in_place);
+            if let Some((slot, nodes)) = slot.and_then(|slot| Some((slot, list(block.node, slot)?)))
+            {
+                let path = &block.path;
+                let below = nodes.iter().enumerate().map(|(at, node)| Block {
+                    node,
+                    path: format!("{path}/{slot}/{at}"),
+                    is_covered,
+                });
+                let from = pending.len();
+                pending.extend(below);
+                if let Some(added) = pending.get_mut(from..) {
+                    added.reverse();
+                }
+            }
+            if kind(block.node) != NodeKind::Document {
+                found.push(block);
+            }
+        }
+        found
+    }
+}
+
+/// The brace block that ends `line` and stands behind a blank or alone.
+fn ending_block(line: &str) -> Option<&str> {
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    if !line.ends_with('}') {
+        return None;
+    }
+    let is_start = |at: usize| {
+        line.get(..at)
+            .is_some_and(|before| before.is_empty() || before.ends_with([' ', '\t']))
+    };
+    let (at, _) = line.match_indices('{').find(|(at, _)| is_start(*at))?;
+    line.get(at..)
+}
+
+/// Whether the first line of `lines` that is no comment line is empty.
+fn starts_empty(lines: &[&str]) -> bool {
+    let content = |line: &&str| line.trim_start_matches([' ', '\t', '>']).to_string();
+    let mut contents = lines.iter().map(content);
+    let first = contents.find(|line| !line.starts_with("%%"));
+    first.is_none_or(|line| line.trim_end_matches([' ', '\t', '\r']).is_empty())
+}
+
+/// The numbers of the `blocks` whose attribute line stands in front of an empty line of `source`.
+fn in_front_of_empty(w: &Writer<'_>, blocks: &[Block<'_>], source: &str) -> HashSet<usize> {
+    let lines: Vec<_> = source.split('\n').collect();
+    let mut written: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (at, line) in lines.iter().enumerate() {
+        if let Some(block) = ending_block(line) {
+            written.entry(block).or_default().push(at);
+        }
+    }
+    // A line of a copied value can look like an attribute line.
+    let mut hosts: HashMap<String, Vec<Option<usize>>> = HashMap::new();
+    for (number, block) in blocks.iter().enumerate() {
+        let own = following_attributes(w, Some(block.node));
+        if !own.is_empty() {
+            hosts.entry(own).or_default().push(Some(number));
+        }
+        let value = s(block.node, "value").unwrap_or_default();
+        for line in value.split('\n').filter_map(ending_block) {
+            hosts.entry(line.to_string()).or_default().push(None);
+        }
+    }
+    let mut found = HashSet::new();
+    for (block, hosts) in hosts {
+        // The lines are known where each block that ends with this one has its own.
+        let places = written
+            .get(block.as_str())
+            .filter(|places| places.len() == hosts.len());
+        for (place, host) in places.into_iter().flatten().zip(hosts) {
+            let below = lines.get(place + 1..).unwrap_or_default();
+            found.extend(host.filter(|_| starts_empty(below)));
+        }
+    }
+    found
+}
+
+/// `written`, the write of `doc`, with a report for each attribute line that reads as text.
+pub(crate) fn with_lost_attribute_lines(
+    doc: V<'_>,
+    settings: &Settings,
+    (source, mut entries): Written,
+) -> Written {
+    let named = Named::of(&entries);
+    let blocks = named.blocks_of(doc);
+    if !blocks
+        .iter()
+        .any(|block| named.open_fields(block).next().is_some())
+    {
+        return (source, entries);
+    }
+    let pool = Pool::new();
+    let mut w = Writer::new(&pool, false);
+    configure_extensions(&mut w, settings);
+    let in_front = in_front_of_empty(&w, &blocks, &source);
+    let lost: Vec<_> = blocks
+        .iter()
+        .enumerate()
+        .filter(|(number, _)| in_front.contains(number))
+        .flat_map(|(_, block)| {
+            let fields = named.open_fields(block);
+            fields.map(|field| lost_field(block.node, &block.path, field))
+        })
+        .collect();
+    if lost.is_empty() {
+        return (source, entries);
+    }
+    entries.extend(lost);
+    (source, in_document_order(doc, entries))
+}
