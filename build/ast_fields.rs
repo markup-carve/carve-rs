@@ -558,6 +558,9 @@ fn serde_attrs(f: &Field, fam: Fam) -> Vec<String> {
     if !owned && matches!(f.kind, FieldKind::Ext(Ext::Slots)) {
         attrs.push("serialize_with = \"crate::ast::extension::serialize_slots\"".into());
     }
+    if !owned && f.required && f.json == "children" && matches!(f.kind, FieldKind::Nodes) {
+        attrs.push("serialize_with = \"crate::ast::deep::serialize_children\"".into());
+    }
     if !f.required {
         if owned {
             attrs.push("default".into());

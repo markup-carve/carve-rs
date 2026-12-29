@@ -63,12 +63,19 @@ impl TextNotes {
     }
 
     fn get(&self, start: usize) -> Option<&TextNote> {
+        // Most places stand behind all of them.
+        if self.0.last()?.start < start {
+            return None;
+        }
         let number = self.0.binary_search_by_key(&start, |note| note.start).ok()?;
         self.0.get(number)
     }
 
     /// Whether `at` stands inside a span.
     fn covers(&self, at: usize) -> bool {
+        if self.0.last().is_none_or(|note| note.reach <= at) {
+            return false;
+        }
         let behind = self.0.partition_point(|note| note.start < at);
         let last = behind.checked_sub(1).and_then(|number| self.0.get(number));
         last.is_some_and(|note| note.reach > at)
@@ -223,5 +230,40 @@ impl Notes {
     /// The next pass reads as the last one did.
     pub(super) const fn replay(&mut self) {
         self.replays = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TextNotes;
+
+    /// The spans may nest, touch and stay open.
+    #[test]
+    fn text_notes_answer_for_each_place_as_a_look_at_all_of_them() {
+        let ends = [None, Some(2), Some(5), Some(9)];
+        let mut four = vec![Vec::new()];
+        for start in [0, 2, 4, 6] {
+            four = four
+                .iter()
+                .flat_map(|spans: &Vec<(usize, Option<usize>)>| {
+                    ends.map(|len| [spans.as_slice(), &[(start, len.map(|len| start + len))]].concat())
+                })
+                .collect();
+        }
+        for spans in four {
+            let mut notes = TextNotes::default();
+            let mut pushed = Vec::new();
+            for (start, end) in spans {
+                notes.push(start, end);
+                pushed.push((start, end));
+                for at in 0..20 {
+                    let covered = pushed.iter().any(|&(start, end)| start < at && end > Some(at));
+                    assert_eq!(notes.covers(at), covered, "{pushed:?} at {at}");
+                    let found = notes.get(at).map(|note| (note.start, note.end));
+                    let expected = pushed.iter().copied().find(|note| note.0 == at);
+                    assert_eq!(found, expected, "{pushed:?} at {at}");
+                }
+            }
+        }
     }
 }

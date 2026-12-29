@@ -7,6 +7,7 @@ use super::{
     Attrs, Children, Document, ExtensionPayload, ExtensionSlot, ExtensionSlots, ExtensionSource, Marker, Node,
     Pos, Task,
 };
+use crate::ast::deep::{IN_PARTS, Key, Leaving, List, Lists, lists, steps};
 use serde::ser::SerializeMap;
 use serde::de::MapAccess;
 use serde::de::{Deserialize, Deserializer, SeqAccess, Visitor};
@@ -55,6 +56,72 @@ pub fn deserialize<'de, T: Wire, D: Deserializer<'de>>(d: D) -> Result<T, D::Err
 /// `serde_json::to_value` of an owned value.
 pub fn to_value<T: WireSer + ?Sized>(v: &T) -> Result<serde_json::Value, serde_json::Error> {
     serde_json::to_value(Ser(v))
+}
+
+/// The JSON form of the tree.
+pub(crate) fn arena_to_value(doc: &crate::ast::Document<'_>) -> serde_json::Result<serde_json::Value> {
+    if IN_PARTS {
+        in_parts(doc.children, |nodes| serde_json::to_value(nodes), || serde_json::to_value(doc))
+    } else {
+        serde_json::to_value(doc)
+    }
+}
+
+/// The JSON form of the owned tree.
+pub(crate) fn owned_to_value(doc: &Document) -> serde_json::Result<serde_json::Value> {
+    if IN_PARTS {
+        in_parts(&doc.children, to_value, || to_value(doc))
+    } else {
+        to_value(doc)
+    }
+}
+
+pub(in crate::ast) fn in_parts<N: Lists>(
+    children: &[N],
+    list: impl Fn(&[N]) -> serde_json::Result<serde_json::Value>,
+    document: impl FnOnce() -> serde_json::Result<serde_json::Value>,
+) -> serde_json::Result<serde_json::Value> {
+    let lists = lists(children);
+    if lists.is_empty() {
+        return document();
+    }
+    let _leaving = Leaving::over(&lists);
+    let mut values: Vec<serde_json::Value> = Vec::with_capacity(lists.len());
+    for part in &lists {
+        values.push(if part.is_part() {
+            list(part.nodes)?
+        } else {
+            serde_json::Value::Null
+        });
+    }
+    for number in (1..lists.len()).rev() {
+        if lists.get(number).is_some_and(List::is_part)
+            && let Some(value) = values.get_mut(number).map(serde_json::Value::take)
+            && let Some(place) = place(&lists, &mut values, number)
+        {
+            *place = value;
+        }
+    }
+    let mut document = document()?;
+    if let (Some(place), Some(value)) = (document.get_mut("children"), values.first_mut()) {
+        *place = value.take();
+    }
+    Ok(document)
+}
+
+/// Where the list `number` stands in the value of the part around it.
+fn place<'v, N>(lists: &[List<'_, N>], values: &'v mut [serde_json::Value], number: usize) -> Option<&'v mut serde_json::Value> {
+    let (part, steps) = steps(lists, number)?;
+    let mut value = values.get_mut(part)?;
+    for (at, key) in steps {
+        let node = value.get_mut(at)?;
+        value = match key {
+            Key::Children => node.get_mut("children"),
+            Key::Whole(key) => node.get_mut(key),
+            Key::Slot(name) => node.get_mut("slots")?.get_mut(name),
+        }?;
+    }
+    Some(value)
 }
 
 /// `serde_json::from_value` into an owned value.
@@ -225,6 +292,9 @@ impl Wire for Box<[Pos]> {
 
 impl WireSer for Children {
     fn ser<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if crate::ast::deep::left_out(self.as_ptr().addr()) {
+            return s.serialize_seq(Some(0))?.end();
+        }
         self.as_slice().ser(s)
     }
 }

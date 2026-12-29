@@ -204,7 +204,7 @@ impl StreamingSession {
             })
             .collect();
         let arena = Arena::new();
-        let doc = tree.document().in_arena(&arena);
+        let doc = tree.document().in_arena_deep(&arena);
         let fragments = crate::html::IndependentFragments { previous }.render(&doc, &self.options);
         let html = fragments.join("\n");
         let values = nodes.iter().cloned().zip(fragments).collect();
@@ -386,7 +386,7 @@ fn independent_inline(node: &Node, depth: usize) -> bool {
 
 fn block_values(tree: &Tree, options: &RenderOptions) -> Vec<(Node, String)> {
     let arena = Arena::new();
-    let mut doc = tree.document().in_arena(&arena);
+    let mut doc = tree.document().in_arena_deep(&arena);
     crate::heading_shift::apply(doc.children, options.heading_shift);
     let _snippets = crate::expand_tree(&mut doc, options, &arena, &mut Vec::new());
     let _files = crate::resolve_tree(&mut doc, options, &arena);

@@ -2,7 +2,7 @@
 use std::fmt::Write;
 
 /// The slot walk of the owned family: each node-bearing slot as one list, a single node or JSON.
-pub(super) fn emit_owned_slots(out: &mut String, lists: &str) {
+pub(super) fn emit_owned_slots(out: &mut String, lists: &str, walk: &str) {
     let _ = write!(
         out,
         "
@@ -11,6 +11,20 @@ pub(super) fn emit_owned_slots(out: &mut String, lists: &str) {
 pub fn for_each_slot_mut(&mut self, f: &mut dyn FnMut(crate::ast::owned::SlotMut<'_>)) {{
     match self {{
 {lists}            _ => {{}}
+    }}
+}}
+
+/// [`Self::for_each_slot_mut`] with slots that a walk can keep in a list of its own.
+pub(crate) fn lend_slots_mut<'s>(&'s mut self, f: &mut dyn FnMut(crate::ast::owned::SlotMut<'s>)) {{
+    match self {{
+{lists}            _ => {{}}
+    }}
+}}
+
+/// [`Self::for_each_child`] with nodes that a walk can keep in a list of its own.
+pub(crate) fn lend_children<'s>(&'s self, f: &mut dyn FnMut(&'s Node)) {{
+    match self {{
+{walk}            _ => {{}}
     }}
 }}
 "

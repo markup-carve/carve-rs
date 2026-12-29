@@ -367,10 +367,10 @@ impl CarveWriter {
         if written.diagnostics.is_empty() {
             return written;
         }
-        let finished = Self::finish_links(tree, opts, written);
         let arena = crate::Arena::new();
         let doc = tree.document().in_arena(&arena);
         let doc = crate::view::V::Doc(&doc);
+        let finished = Self::finish_links(tree, doc, opts, written);
         let settings = Self::settings(opts);
         let first = (finished.output, finished.diagnostics);
         let first = crate::write::with_lost_sections_and_lines(doc, &settings, first);
@@ -382,7 +382,9 @@ impl CarveWriter {
             crate::write::with_lost_captions(tree.document(), doc, &settings, first, |small| {
                 let small = Tree::lazy_view(small, None);
                 let first = Self::write_named(&small, &options).ok()?;
-                let second = Self::finish_links(&small, &options, first);
+                let arena = crate::Arena::new();
+                let doc = small.document().in_arena(&arena);
+                let second = Self::finish_links(&small, crate::view::V::Doc(&doc), &options, first);
                 Some((second.output, second.diagnostics))
             });
         let (output, diagnostics) = crate::write::with_lost_caption_ends(doc, second);
@@ -393,22 +395,31 @@ impl CarveWriter {
         }
     }
 
-    /// `written` with the rows of its tables, its texts and its links as in `tree`.
-    fn finish_links(tree: &Tree, opts: &WriteOptions, written: WriterResult) -> WriterResult {
+    /// `written` with the rows of its tables, its texts and its links as in `tree`. `doc` is its view.
+    fn finish_links(
+        tree: &Tree,
+        doc: crate::view::V<'_>,
+        opts: &WriteOptions,
+        written: WriterResult,
+    ) -> WriterResult {
         if written.diagnostics.is_empty() {
             return written;
         }
-        let finished = Self::finish_texts(tree, opts, written);
-        let arena = crate::Arena::new();
-        let doc = tree.document().in_arena(&arena);
+        let read_arena = std::cell::OnceCell::new();
+        let read_back = crate::write::ReadBack::new(&read_arena);
+        let finished = Self::finish_texts(tree, doc, opts, written, &read_back);
         let first = (finished.output, finished.diagnostics);
         let (output, diagnostics) =
-            crate::write::with_kept_links(crate::view::V::Doc(&doc), first, |joined| {
+            crate::write::with_kept_links(doc, first, &read_back, |joined| {
                 let mut copy = tree.clone_for_write_repair();
                 copy.document.with_mut(|doc| joined.put_in_document(doc));
                 let options = Self::with_moved_layout(opts, |record| joined.put_in_layout(record));
                 let first = Self::write_named(&copy, &options).ok()?;
-                let second = Self::finish_texts(&copy, &options, first);
+                let (arena, read_arena) = (crate::Arena::new(), std::cell::OnceCell::new());
+                let doc = copy.document().in_arena(&arena);
+                let doc = crate::view::V::Doc(&doc);
+                let read_back = crate::write::ReadBack::new(&read_arena);
+                let second = Self::finish_texts(&copy, doc, &options, first, &read_back);
                 Some((second.output, second.diagnostics))
             });
         WriterResult {
@@ -435,17 +446,21 @@ impl CarveWriter {
         }
     }
 
-    /// `written` with the rows of its tables and its texts as in `tree`.
-    fn finish_texts(tree: &Tree, opts: &WriteOptions, written: WriterResult) -> WriterResult {
+    /// `written` with the rows of its tables and its texts as in `tree`. `doc` is its view.
+    fn finish_texts(
+        tree: &Tree,
+        doc: crate::view::V<'_>,
+        opts: &WriteOptions,
+        written: WriterResult,
+        read_back: &crate::write::ReadBack<'_>,
+    ) -> WriterResult {
         if written.diagnostics.is_empty() {
             return written;
         }
-        let arena = crate::Arena::new();
-        let doc = tree.document().in_arena(&arena);
         let first = (written.output, written.diagnostics);
         let settings = Self::settings(opts);
         let (output, diagnostics) =
-            crate::write::finish_losses(crate::view::V::Doc(&doc), &settings, first, |escaped| {
+            crate::write::finish_losses(doc, &settings, first, read_back, |escaped| {
                 let mut copy = tree.clone_for_write_repair();
                 copy.document.with_mut(|doc| escaped.put_in_document(doc));
                 let options = Self::with_moved_layout(opts, |record| escaped.put_in_layout(record));
@@ -714,9 +729,7 @@ fn read_layout(doc: crate::view::V<'_>, layout: &super::SourceLayout) -> Result<
 
 /// The JSON value of a tree's wire form; trees nest past the default recursion limit.
 pub(crate) fn tree_value(json: &str) -> Result<serde_json::Value, Error> {
-    let mut de = serde_json::Deserializer::from_str(json);
-    de.disable_recursion_limit();
-    serde::Deserialize::deserialize(&mut de).map_err(|e: serde_json::Error| Error::Write {
+    super::json_text::read(json).map_err(|e| Error::Write {
         target: "carve".into(),
         message: e.to_string(),
         diagnostics: Vec::new(),

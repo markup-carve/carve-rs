@@ -214,9 +214,13 @@ impl Arena {
     }
 
     pub(crate) fn nodes_from<'a>(&'a self, v: &[owned::Node]) -> &'a mut [Node<'a>] {
-        if v.is_empty() {
+        if v.is_empty() || crate::ast::deep::left_out(v.as_ptr().addr()) {
             return &mut [];
         }
+        self.copies(v)
+    }
+
+    pub(crate) fn copies<'a>(&'a self, v: &[owned::Node]) -> &'a mut [Node<'a>] {
         self.bump
             .alloc_slice_fill_iter(v.iter().map(|n| n.in_arena(self)))
     }

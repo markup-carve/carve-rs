@@ -391,9 +391,17 @@ pub(crate) fn flatten<'a>(doc: &mut Document<'a>, arena: &'a Arena) -> Kept {
     if let Some(new) = flatten_list(doc.children, arena, &mut kept) {
         doc.children = new;
     }
+    let mut open = vec![&mut *doc.children];
+    while let Some(nodes) = open.pop() {
+        for n in nodes.iter_mut() {
+            flatten_node(n, arena, &mut kept, &mut open);
+        }
+    }
     kept
 }
 
+/// The list with the children of its expanded includes in their place, `None` where it holds none. Only includes
+/// that stand directly in an include recurse, one level for each file of the chain.
 fn flatten_list<'a>(
     nodes: &mut [Node<'a>],
     arena: &'a Arena,
@@ -401,15 +409,13 @@ fn flatten_list<'a>(
 ) -> Option<&'a mut [Node<'a>]> {
     let mut any = false;
     for n in nodes.iter_mut() {
-        if let Node::Include(i) = n {
-            if let Some(children) = i.children.as_deref_mut() {
-                any = true;
-                if let Some(new) = flatten_list(children, arena, kept) {
-                    i.children = Some(new);
-                }
+        if let Node::Include(i) = n
+            && let Some(children) = i.children.as_deref_mut()
+        {
+            any = true;
+            if let Some(new) = flatten_list(children, arena, kept) {
+                i.children = Some(new);
             }
-        } else {
-            flatten_node(n, arena, kept);
         }
     }
     if !any {
@@ -452,9 +458,16 @@ fn flatten_list<'a>(
     Some(new)
 }
 
-fn flatten_node<'a>(n: &mut Node<'a>, arena: &'a Arena, kept: &mut Kept) {
+/// Flattens the lists of a node and leaves the blocks they hold in `open`: a chain of includes nests past the depth
+/// of one file, and the host sizes the stack on WASM.
+fn flatten_node<'r, 'a>(
+    n: &'r mut Node<'a>,
+    arena: &'a Arena,
+    kept: &mut Kept,
+    open: &mut Vec<&'r mut [Node<'a>]>,
+) {
     if matches!(n, Node::List(_) | Node::DefinitionList(_)) {
-        n.for_each_child_mut(&mut |c| flatten_node(c, arena, kept));
+        open.extend(n.children_mut());
         return;
     }
     if !expand::holds_blocks(n) {
@@ -471,6 +484,12 @@ fn flatten_node<'a>(n: &mut Node<'a>, arena: &'a Arena, kept: &mut Kept) {
     if let Some(new) = new {
         n.set_children(new);
     }
+    if let Node::BlockExtension(ext) = n {
+        open.push(ext.children);
+        open.push(ext.fallback);
+    } else {
+        open.extend(n.children_mut());
+    }
 }
 
 /// The include a loss names.
@@ -484,15 +503,19 @@ pub(crate) struct Place {
 
 /// Whether an include of the tree was expanded.
 pub(crate) fn has_expanded(nodes: &[Node<'_>]) -> bool {
-    nodes.iter().any(|n| match n {
-        Node::Include(i) => i.children.is_some(),
-        _ if expand::holds_blocks(n) || matches!(n, Node::List(_) | Node::DefinitionList(_)) => {
-            let mut found = false;
-            n.for_each_child(&mut |c| found = found || has_expanded(std::slice::from_ref(c)));
-            found
+    let mut open: Vec<&Node<'_>> = nodes.iter().collect();
+    while let Some(n) = open.pop() {
+        match n {
+            Node::Include(i) if i.children.is_some() => return true,
+            _ if expand::holds_blocks(n)
+                || matches!(n, Node::List(_) | Node::DefinitionList(_)) =>
+            {
+                n.for_each_child(&mut |c| open.push(c));
+            }
+            _ => {}
         }
-        _ => false,
-    })
+    }
+    false
 }
 
 /// Collects the address of each extension with an expanded include below a named slot, which
@@ -565,48 +588,140 @@ pub(crate) fn stamped_include(
     Box::new(include)
 }
 
+/// The nodes wait in a list: an include can hold the files of a whole chain.
 fn stamp_owned(node: &mut crate::ast::owned::Node, file: &crate::ast::owned::Str) {
-    if let Some(Some(pos)) = node.pos_slot()
-        && pos.file.is_none()
-    {
-        pos.file = Some(file.clone());
-    }
-    node.for_each_slot_mut(&mut |slot| match slot {
-        crate::ast::owned::SlotMut::List(nodes) => {
-            nodes.iter_mut().for_each(|n| stamp_owned(n, file));
+    let mut open = vec![std::slice::from_mut(node)];
+    while let Some(nodes) = open.pop() {
+        for node in nodes {
+            if let Some(Some(pos)) = node.pos_slot()
+                && pos.file.is_none()
+            {
+                pos.file = Some(file.clone());
+            }
+            node.lend_slots_mut(&mut |slot| match slot {
+                crate::ast::owned::SlotMut::List(nodes) => open.push(nodes),
+                crate::ast::owned::SlotMut::One(n) => open.push(std::slice::from_mut(n)),
+                _ => {}
+            });
         }
-        crate::ast::owned::SlotMut::One(n) => stamp_owned(n, file),
-        _ => {}
-    });
+    }
 }
 
-/// C2-N-019: every positioned node an included file produced carries `pos.file`.
-pub(crate) fn stamp_files(v: &mut serde_json::Value, file: Option<&str>) {
-    match v {
-        serde_json::Value::Object(m) => {
-            if let (Some(f), Some(serde_json::Value::Object(p))) = (file, m.get_mut("pos")) {
-                p.insert("file".into(), f.into());
-            }
-            let inner = (m.get("type").and_then(serde_json::Value::as_str) == Some("include"))
-                .then(|| {
-                    m.get("file")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_string)
-                })
-                .flatten();
-            for (k, c) in m.iter_mut() {
-                if k == "pos" {
-                    continue;
+/// C2-N-019: every positioned node an included file produced carries `pos.file`. The values wait in a list, as the
+/// tree of a chain of includes nests past the depth of one file.
+pub(crate) fn stamp_files(v: &mut serde_json::Value) {
+    use serde_json::Value;
+    let mut open: Vec<(&mut Value, Option<std::rc::Rc<str>>)> = vec![(v, None)];
+    while let Some((v, file)) = open.pop() {
+        match v {
+            Value::Object(m) => {
+                if let (Some(f), Some(Value::Object(p))) = (&file, m.get_mut("pos")) {
+                    p.insert("file".into(), (**f).into());
                 }
-                let f = if k == "children" && inner.is_some() {
-                    inner.as_deref()
-                } else {
-                    file
-                };
-                stamp_files(c, f);
+                let inner = (m.get("type").and_then(Value::as_str) == Some("include"))
+                    .then(|| m.get("file").and_then(Value::as_str).map(std::rc::Rc::from))
+                    .flatten();
+                for (k, c) in m.iter_mut() {
+                    if k == "pos" || !(c.is_object() || c.is_array()) {
+                        continue;
+                    }
+                    let f = if k == "children" && inner.is_some() {
+                        &inner
+                    } else {
+                        &file
+                    };
+                    open.push((c, f.clone()));
+                }
             }
+            Value::Array(a) => open.extend(a.iter_mut().map(|c| (c, file.clone()))),
+            _ => {}
         }
-        serde_json::Value::Array(a) => a.iter_mut().for_each(|c| stamp_files(c, file)),
-        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{flatten, shift, stamp_files};
+    use crate::Arena;
+    use crate::ast::{BlockQuote, Document, Heading, Include, Node};
+
+    const LEVELS: usize = 10_000;
+
+    /// Block quotes in block quotes with an include on every hundredth level and a heading in the innermost.
+    fn chain<'a>(arena: &'a Arena, shift: &'a serde_json::Value) -> Document<'a> {
+        let heading = Heading {
+            level: 1,
+            ..Default::default()
+        };
+        let mut nodes = arena.one(Node::Heading(arena.alloc(heading)));
+        for level in 0..LEVELS {
+            let node = if level % 100 == 0 {
+                Node::Include(arena.alloc(Include {
+                    children: Some(nodes),
+                    options: (level == 0).then_some(shift),
+                    ..Default::default()
+                }))
+            } else {
+                Node::BlockQuote(arena.alloc(BlockQuote {
+                    children: nodes,
+                    ..Default::default()
+                }))
+            };
+            nodes = arena.one(node);
+        }
+        Document {
+            children: nodes,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn walks_of_a_chain_take_none_of_the_stack() {
+        let thread = std::thread::Builder::new().stack_size(1 << 18);
+        let run = thread.spawn(|| {
+            let by = serde_json::json!({ "shift": 2 });
+            let arena = Arena::new();
+            let mut doc = chain(&arena, &by);
+            shift::apply(doc.children, &mut Vec::new());
+            assert!(!crate::snippet::expand::holds_use(doc.children));
+            assert!(super::has_expanded(doc.children));
+            flatten(&mut doc, &arena);
+            assert!(!super::has_expanded(doc.children));
+            crate::heading_shift::apply(doc.children, 1);
+            let (mut quotes, mut level) = (0, 0);
+            let mut nodes: &[Node<'_>] = doc.children;
+            while let [node] = nodes {
+                quotes += usize::from(matches!(node, Node::BlockQuote(_)));
+                if let Node::Heading(h) = node {
+                    level = h.level;
+                }
+                assert!(!matches!(node, Node::Include(_)));
+                nodes = node.children().unwrap_or_default();
+            }
+            (quotes, level)
+        });
+        let found = run.ok().and_then(|t| t.join().ok());
+        assert_eq!(found, Some((LEVELS - LEVELS / 100, 4)));
+    }
+
+    #[test]
+    fn an_included_node_names_the_innermost_file() {
+        let mut v = serde_json::json!({ "type": "document", "pos": {}, "children": [
+            { "type": "include", "file": "a", "pos": {}, "children": [
+                { "type": "x", "pos": {}, "children": [
+                    { "type": "include", "file": "b", "pos": {}, "children": [{ "type": "y", "pos": {} }],
+                      "caption": { "type": "caption", "pos": {} } }
+                ] }
+            ] }
+        ] });
+        stamp_files(&mut v);
+        let file = |at: &str| v.pointer(&format!("{at}/pos/file")).and_then(serde_json::Value::as_str);
+        assert_eq!(file(""), None);
+        assert_eq!(file("/children/0"), None);
+        let x = "/children/0/children/0";
+        assert_eq!(file(x), Some("a"));
+        assert_eq!(file(&format!("{x}/children/0")), Some("a"));
+        assert_eq!(file(&format!("{x}/children/0/caption")), Some("a"));
+        assert_eq!(file(&format!("{x}/children/0/children/0")), Some("b"));
     }
 }

@@ -57,6 +57,7 @@ pub mod incremental;
 mod info;
 pub mod json;
 mod json_payload;
+mod json_text;
 pub(crate) mod layout;
 mod merge;
 #[cfg(feature = "fs")]
@@ -127,7 +128,6 @@ pub use crate::options::{
     SoftBreak, UrlPolicy,
 };
 pub use crate::reader::TreeError;
-pub(crate) use calls::deep_json;
 use calls::{
     check_length, clear_node_positions, finish_render, limit, parse_collecting,
     parse_with_diagnostics_full, parse_with_layout_for, refuse_losses,
@@ -156,6 +156,7 @@ pub use import::{
 };
 #[cfg(feature = "fs")]
 pub(crate) use import::{heading_aliases, rendered_ids};
+pub(crate) use json_text::{read as deep_json, write as value_json};
 // The directory migration of the command line; the engine's tests reach it.
 #[cfg(all(not(carve_internal), feature = "fs"))]
 pub(crate) use import::try_migrate_markdown_for_directory;
