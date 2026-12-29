@@ -1,0 +1,107 @@
+//! carve#8981: a delimiter behind a mention, a tag or an abbreviation stands behind the last letter of its name, so it
+//! opens nothing (C2-I-047) and takes no backslash with the kind that the first delimiter reports (C2-W-088). The
+//! expected bytes are carve-php's.
+
+use carve::api::{self, Carve, FormatOptions, ImportOptions};
+
+const MENTION: &str = "<span class=\"mention\"><strong>@u</strong></span>";
+
+fn check(html: &str, expected: &str) {
+    let imported = api::import_document(html, &ImportOptions::default()).unwrap();
+    assert_eq!(imported.source, expected, "{html}");
+    assert!(
+        imported.diagnostics.is_empty(),
+        "{html}: {:?}",
+        imported.diagnostics
+    );
+}
+
+#[test]
+fn the_document_of_the_ticket_writes_no_backslash_behind_the_mention() {
+    let html = r##"<p>^ –*[^f]<a id="fnref1" href="#fn1" role="doc-noteref"><sup>1</sup></a>
+- [x] word%% c
+&gt; word<span id="i">s</span>–<em>i</em><sub>s</sub><span class="mention"><strong>@uword</strong></span>*<mark>m</mark>
+&gt; <strong>b</strong>_e_<sub>s</sub><a href="https://a.b">https://a.b</a>
+^ <span id="i">s</span>%% c</p>
+<table>
+  <thead>
+    <tr><th scope="col">a</th><th scope="col">b</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>*<a href="u">l</a></td><td>x</td></tr>
+  </tbody>
+</table>
+<p>term
+:</p>
+<section role="doc-endnotes" aria-label="Footnotes">
+  <hr>
+  <ol>
+    <li id="fn1">
+      <p>note<a href="#fnref1" role="doc-backlink" aria-label="Back to reference">↩</a></p>
+    </li>
+  </ol>
+</section>
+"##;
+    let expected = r"\^ –\*\[^f][^1]
+- \[x] word%% c
+> word[s]{#i}–/i/{,s,}@uword*{=m=}
+> *b*\_e_{,s,}[https://a.b](https://a.b)
+\^ [s]{#i}%% c
+
+|= a |= b |
+| *[l](u) | x |
+
+term
+:
+
+[^1]: note
+";
+    check(html, expected);
+}
+
+#[test]
+fn a_star_behind_a_mention_or_a_tag_stays_bare() {
+    check(
+        &format!("<p>*{MENTION}*<mark>m</mark></p>"),
+        "\\*@u*{=m=}\n",
+    );
+    check(
+        "<p>*<span class=\"tag\"><strong>#t</strong></span>*<i>e</i></p>",
+        "\\*#t*/e/\n",
+    );
+}
+
+#[test]
+fn a_slash_behind_a_mention_stays_bare() {
+    check(
+        &format!("<p>/{MENTION}/<a href=\"u\">l</a></p>"),
+        "\\/@u/[l](u)\n",
+    );
+}
+
+#[test]
+fn a_star_behind_a_name_or_a_pair_that_ends_in_punctuation_takes_its_backslash() {
+    check(
+        "<p>*<span class=\"mention\"><strong>@u_</strong></span>*<mark>m</mark></p>",
+        "\\*@u_\\*{=m=}\n",
+    );
+    check("<p>*<i>a</i>*<mark>m</mark></p>", "\\*/a/\\*{=m=}\n");
+}
+
+/// A letter before the sigil loses the mention (C2-I-090), so the text behind it keeps the repairs beside a loss.
+#[test]
+fn a_star_behind_a_lost_mention_stays_bare() {
+    let html = format!("<p>*x{MENTION}*<mark>m</mark></p>");
+    let imported = api::import_document(&html, &ImportOptions::default()).unwrap();
+    assert_eq!(imported.source, "\\*x@u*{=m=}\n");
+    assert_eq!(imported.diagnostics.len(), 1);
+}
+
+#[test]
+fn a_star_behind_an_abbreviation_stays_bare() {
+    let source = "\\*HT*{=m=}\n\n*[HT]: Hyper\n";
+    let written = Carve::new()
+        .format(source, &FormatOptions::default())
+        .unwrap();
+    assert_eq!(written, source);
+}

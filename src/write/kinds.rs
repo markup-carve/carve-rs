@@ -3,9 +3,12 @@
 //! run of text, as the parser reads them.
 
 use super::hard_break_div::uses_hard_break_opener;
-use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, text};
+use super::node::{
+    N, children, has, id, is_break, is_inline_parent, name_field, outer_text, s, text,
+};
 use super::state::Writer;
 use crate::ast::NodeKind;
+use crate::chars::is_word;
 use crate::hash::AddrMap;
 use crate::view::Arr;
 use crate::write::grammar::{self, byte, ch};
@@ -18,6 +21,8 @@ enum Edge {
     Line,
     /// The markup of another inline node.
     Markup,
+    /// A bare name before the run, which shows its last character (C2-I-047).
+    Name(char),
     /// A hard break written with its backslash (C2-I-047: no whitespace).
     Backslash,
     /// A no-break space node, whitespace in every flanking test (C2-I-011).
@@ -248,7 +253,7 @@ fn collect<'t>(
             continue;
         }
         let after_dash = prev.is_some_and(grammar::is_dash);
-        prev = Some(node);
+        let before = prev.replace(node);
         if kind(node) == NodeKind::Text {
             match runs.last_mut().filter(|_| *joined) {
                 Some(run) => {
@@ -293,9 +298,38 @@ fn collect<'t>(
                 run.follow = closing_char(node);
             }
             *joined = false;
-            *edge = Edge::Markup;
+            *edge = formed_name_end(before, node).map_or(Edge::Markup, Edge::Name);
         }
     }
+}
+
+/// The last character of a mention, tag or abbreviation that is written as its bare name.
+fn name_end(node: N<'_>) -> Option<char> {
+    let field = match kind(node) {
+        NodeKind::Abbreviation => "key",
+        _ => name_field(node)?,
+    };
+    // An attribute block ends the spelling of a name that has one.
+    if ["attrs", "lang", "dir"]
+        .iter()
+        .any(|field| has(node, field))
+    {
+        return None;
+    }
+    s(node, field)?.chars().next_back()
+}
+
+/// `name_end` of a node that can form behind its sibling `before`. A sigil behind a word character starts no name
+/// (C2-I-090): that node is lost, and the repairs beside a loss still count the text behind it as an opener.
+fn formed_name_end(before: Option<N<'_>>, node: N<'_>) -> Option<char> {
+    let last = before.and_then(|before| match kind(before) {
+        NodeKind::Text => text(before).chars().next_back(),
+        _ => name_end(before),
+    });
+    if name_field(node).is_some() && last.is_some_and(is_word) {
+        return None;
+    }
+    name_end(node)
 }
 
 /// The first character a node is written with, where its form does not change it.
@@ -454,6 +488,7 @@ impl Run<'_> {
         let side = |edge: Edge| match edge {
             Edge::Line => None,
             Edge::Markup => Some('!'),
+            Edge::Name(last) => Some(last),
             Edge::Backslash => Some('\\'),
             Edge::Space => Some(' '),
         };
