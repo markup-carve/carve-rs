@@ -3,7 +3,7 @@
 
 use super::code_runs::is_spelled_slot;
 use super::inline::is_inline_node;
-use super::node::{attrs, children, classes, for_each_slot, id, key_values, kind, s};
+use super::node::{attrs, children, classes, for_each_slot, has, id, key_values, kind, s};
 use crate::ast::NodeKind;
 use crate::chars::fold_label;
 use crate::view::V;
@@ -32,6 +32,8 @@ enum Owner {
 struct Piece<'t> {
     value: Cow<'t, str>,
     owner: Owner,
+    /// How many bytes around the copied source in it belong to its node.
+    around: (usize, usize),
 }
 
 /// Reads the pieces of a tree in the order of the source.
@@ -42,8 +44,22 @@ impl<'t> Pieces<'t> {
     fn add(&mut self, value: impl Into<Cow<'t, str>>, owner: Owner) {
         let value = value.into();
         if !value.trim().is_empty() {
-            self.0.push(Piece { value, owner });
+            self.0.push(Piece {
+                value,
+                owner,
+                around: (0, 0),
+            });
         }
+    }
+
+    /// Adds the source of an inline extension, of which the body is copied and the rest gives the node.
+    fn add_body(&mut self, source: V<'t>) {
+        let [name, body] = ["name", "body"].map(|field| s(source, field).unwrap_or_default());
+        self.0.push(Piece {
+            value: format!(":{name}[{body}]").into(),
+            owner: Owner::Copied,
+            around: (name.len() + 2, 1),
+        });
     }
 
     fn add_attributes(&mut self, node: V<'t>) {
@@ -75,6 +91,11 @@ impl<'t> Pieces<'t> {
                 let [key, href] = ["key", "href"].map(|field| s(node, field).unwrap_or_default());
                 self.add(format!("[{key}]: {href}"), Owner::Other);
             }
+            NodeKind::InlineExtension => {
+                if let Some(source) = node.get("source") {
+                    self.add_body(source);
+                }
+            }
             _ => self.add(shown_of(node), Owner::Other),
         }
         for_each_slot(node, true, &mut |nodes, step, _| {
@@ -102,6 +123,12 @@ fn shown_of(node: V<'_>) -> &str {
         NodeKind::Image => "alt",
         NodeKind::Mention => "target",
         NodeKind::Tag | NodeKind::Symbol => "name",
+        NodeKind::FootnoteRef | NodeKind::Abbreviation | NodeKind::Xref => "key",
+        NodeKind::Autolink => {
+            let href = s(node, "href").unwrap_or_default();
+            let address = href.strip_prefix("mailto:");
+            return address.filter(|_| has(node, "text")).unwrap_or(href);
+        }
         _ => "value",
     };
     s(node, field).unwrap_or_default()
@@ -156,9 +183,13 @@ impl Search<'_> {
     /// The range of the first `value` that starts from `from` on, at most `reach` bytes behind it.
     fn find(&mut self, value: &[u8], from: usize, reach: usize) -> Option<(usize, usize)> {
         let first = value.first()?;
-        let end = from.saturating_add(reach + 1).min(self.source.len());
+        let count = reach.saturating_add(1).min(self.left);
+        let end = from.saturating_add(count).min(self.source.len());
         let near = self.source.get(from..end)?;
+        let mut read = 0;
         for (at, _) in near.iter().enumerate().filter(|(_, byte)| *byte == first) {
+            self.left = self.left.saturating_sub(at - read);
+            read = at;
             if self.left == 0 {
                 return None;
             }
@@ -166,7 +197,7 @@ impl Search<'_> {
                 return Some((from + at, end));
             }
         }
-        self.left = self.left.saturating_sub(near.len());
+        self.left = self.left.saturating_sub(near.len() - read);
         None
     }
 
@@ -227,7 +258,8 @@ impl Origins {
             left: EFFORT * source.len(),
         };
         let (mut from, mut reach) = (0, REACH);
-        for Piece { value, owner } in pieces.0 {
+        for piece in pieces.0 {
+            let Piece { value, owner, .. } = piece;
             // The blanks at the ends of a value can be dropped with its line.
             let value = value.trim().as_bytes();
             let is_beside = owner == Owner::Beside;
@@ -242,7 +274,12 @@ impl Origins {
                 Owner::Target(node) => Some(node),
                 Owner::Beside | Owner::Other => continue,
             };
-            origins.placed.push(Placed { start, end, target });
+            let (before, behind) = piece.around;
+            origins.placed.push(Placed {
+                start: start + before,
+                end: end - behind,
+                target,
+            });
         }
         origins
     }
@@ -256,6 +293,13 @@ impl Origins {
     fn is_copied_at(&self, at: usize) -> bool {
         let placed = self.last_at(at);
         placed.is_some_and(|placed| placed.target.is_none() && placed.end > at)
+    }
+
+    /// Whether a copied source gives the shortcut reference that stands from `start` to `end`.
+    pub(super) fn gives_reference(&self, (start, end): (usize, usize)) -> bool {
+        let last = end.checked_sub(1).and_then(|last| self.last_at(last));
+        let is_target = last.is_some_and(|placed| placed.target.is_some() && placed.end > start);
+        !is_target && (self.is_copied_at(start) || end > 0 && self.is_copied_at(end - 1))
     }
 
     /// The last one in `node`, which holds its target: a copied bracket can open a link that ends in one of the tree.
@@ -285,7 +329,8 @@ impl Origins {
         if is_pointing(kind) && s(node, "key").is_none() {
             return last.is_some();
         }
-        node.offsets().is_some_and(|(start, end)| {
+        let range = node.offsets();
+        range.is_some_and(|(start, end)| {
             self.is_copied_at(start) || end > 0 && self.is_copied_at(end - 1)
         })
     }

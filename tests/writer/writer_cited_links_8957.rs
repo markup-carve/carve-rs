@@ -188,6 +188,46 @@ fn a_reference_beside_a_citation_that_reads_as_one_stays() -> Result<(), Error> 
     check(&[paragraph(&line), definition()], source, &[(NODE, "/0/0")])
 }
 
+/// `[r]` in front of a parenthesis gives no reference, so it does not stand for the one that the text spells.
+#[test]
+fn a_label_in_a_text_behind_a_citation_stays_text() -> Result<(), Error> {
+    let line = paragraph(&[cited("[r]"), text("( [t][r]")]);
+    let source = "[r]( \\[t]\\[r]\n\n[r]: u\n";
+    check(&[line, definition()], source, &[(NODE, "/0/0")])
+}
+
+#[test]
+fn a_reference_behind_a_citation_keeps_its_form() -> Result<(), Error> {
+    let line = paragraph(&[cited("[r]"), reference("collapsed", "r")]);
+    check(
+        &[line, definition()],
+        "\\[r][r][]\n\n[r]: u\n",
+        &[(NODE, "/0/0")],
+    )
+}
+
+#[test]
+fn an_autolink_that_starts_like_a_later_citation_has_no_report() -> Result<(), Error> {
+    let autolink = json!({"type": "autolink", "href": "https://e.x"});
+    let line = [autolink, text(" "), cited("<https:")];
+    check_line(&line, "<https://e.x> <https:", &["/0/2"])
+}
+
+/// The backslash goes in front of the citation only, though a link beside it has the same label.
+#[test]
+fn an_escaped_citation_keeps_the_rest_of_its_source() -> Result<(), Error> {
+    let raw = "[@k, [OK](ka)]";
+    let line = [
+        named("a", "z"),
+        cited(raw),
+        link("ka"),
+        named("ka", "m"),
+        text(" @k"),
+    ];
+    let source = r"[z](a)\[@k, [OK](ka)][OK](ka)[m](ka) \@k";
+    check_line(&line, source, &["/0/1"])
+}
+
 /// A copied source that opens a comment, or takes a backslash, does not move the places behind it.
 #[test]
 fn a_later_paragraph_has_no_report() -> Result<(), Error> {

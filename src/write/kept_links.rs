@@ -354,14 +354,14 @@ impl<'p, 'w, 'f> Match<'p, 'w, 'f> {
         let back: HashMap<usize, _> = placed.iter().map(|p| (p.owner, *p)).collect();
         let (kept, left): (Vec<_>, Vec<_>) =
             (wanted.iter()).partition(|pointer| back.contains_key(&pointer.owner));
-        let has_other_text = |pointer: &&Pointer<'_>| {
+        let is_unlike = |pointer: &&Pointer<'_>| {
             let read = back.get(&pointer.owner);
-            pointer.text.is_some() && read.is_some_and(|read| read.text != pointer.text)
+            read.is_some_and(|read| !pointer.is_like(read))
         };
         Self {
             left,
             rest,
-            changed: kept.into_iter().filter(has_other_text).collect(),
+            changed: kept.into_iter().filter(is_unlike).collect(),
         }
     }
 
