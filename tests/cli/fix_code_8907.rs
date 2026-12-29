@@ -132,6 +132,12 @@ fn a_bullet_that_stays_makes_no_code() {
 }
 
 #[test]
+fn a_bullet_that_stays_keeps_no_other_rule_back() {
+    let source = "# Usage of **carve**\n\n+ ```\n + **x**\n ```\n*u\n: u\n";
+    assert_eq!(fix(source, BULLETS).0, source.replace("**", "*"));
+}
+
+#[test]
 fn an_edit_far_from_an_added_finding_is_made() {
     let rest = "+ ```diff\n  + b\n  ```\n\n<b>x</b>\n\n<i>y</i>\n\nz\n";
     assert_eq!(
@@ -151,8 +157,29 @@ fn a_fence_title_below_backticks_in_an_attribute_is_fixed() {
 }
 
 #[test]
+fn many_code_titles_are_fixed() {
+    let source = "+ ```js \"t **u**\"\n  + x\n  ```\n\n".repeat(300);
+    let expected = source.replace("+ ```", "- ```").replace("**u**", "*u*");
+    let begun = std::time::Instant::now();
+    assert_eq!(fix(&source, BULLETS).0, expected);
+    assert!(begun.elapsed().as_secs() < 5, "{:?}", begun.elapsed());
+}
+
+#[test]
 fn a_plus_keeps_what_it_attaches_to() {
     for (source, expected) in [
+        (
+            "+ a\n+\n+ ```diff\n  + b\n  - c\n  ```\n",
+            "- a\n\n  - ```diff\n    + b\n    - c\n    ```\n",
+        ),
+        (
+            "+ a\n+\n+ ```\n  x\n\n  **y**\n  ```\n",
+            "- a\n\n  - ```\n    x\n\n    **y**\n    ```\n",
+        ),
+        (
+            "+ a\n+\n- ```\n  + c\n  ```\n",
+            "- a\n\n  - ```\n    + c\n    ```\n",
+        ),
         ("+ c\n  ```\n+\nd\n", "- c\n  ```\n\n  d\n"),
         (
             "- a\n+ c\n  ```\n  x\n+\nd\n",

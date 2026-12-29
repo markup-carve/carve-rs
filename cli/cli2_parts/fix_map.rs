@@ -82,3 +82,25 @@ pub(super) fn spans_of(start: usize, old: &str, new: &str) -> Vec<Span> {
     }
     vec![(start, end, new.len())]
 }
+
+/// The parts of a rewritten block around the text of each line that it keeps, from its last line up to the first one
+/// with no common end.
+pub(super) fn line_spans(start: usize, old: &str, new: &str) -> Vec<Span> {
+    let (mut old_end, mut new_end) = (old.len(), new.len());
+    let mut spans = Vec::new();
+    loop {
+        let old_line = old[..old_end].rfind('\n').map_or(0, |at| at + 1);
+        let new_line = new[..new_end].rfind('\n').map_or(0, |at| at + 1);
+        let (own, other) = (&old[old_line..old_end], &new[new_line..new_end]);
+        let same = own.bytes().rev().zip(other.bytes().rev());
+        let same = same.take_while(|(own, other)| own == other).count();
+        let blank = own.is_empty() && other.is_empty();
+        if old_line == 0 || new_line == 0 || (same == 0 && !blank) {
+            break;
+        }
+        spans.push((start + old_line, start + old_end - same, other.len() - same));
+        (old_end, new_end) = (old_line - 1, new_line - 1);
+    }
+    spans.push((start, start + old_end, new_end));
+    spans
+}
