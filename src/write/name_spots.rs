@@ -237,7 +237,8 @@ impl<'t> TreeLetters<'t> {
                 && found_starts.all(|start| spots.of_source.contains_key(&start))
         };
         if !is_known(&spots) {
-            self.add_spots_by_letters(&mut spots, text);
+            let names: HashSet<usize> = found.starts().collect();
+            self.add_others_by_letters(&mut spots, (text, &names));
         }
         tree.set_spots(|name| spots.of_tree.get(&name.start?).copied());
         found.set_spots(|name| spots.of_source.get(&name.start_in(text)?).copied());
@@ -268,8 +269,12 @@ impl<'t> TreeLetters<'t> {
         spots
     }
 
-    /// Adds the spots of the other signs by the letters that the tree and `text` share.
-    fn add_spots_by_letters(&self, spots: &mut Spots, text: &str) {
+    /// Adds the spots of the signs that give one of the `names` of `text` but are none, by the letters that the two share.
+    fn add_others_by_letters(
+        &self,
+        spots: &mut Spots,
+        (text, names_there): (&str, &HashSet<usize>),
+    ) {
         let kept = text.char_indices().filter(|(_, c)| is_kept(*c));
         let (places, letters): (Vec<usize>, Vec<char>) = kept.unzip();
         let shared = SharedLetters::of(&self.letters, &letters);
@@ -291,18 +296,13 @@ impl<'t> TreeLetters<'t> {
             }
             let spot = known(shared.left_place(sign.at));
             let place = spot.and_then(|spot| Some((spot, *found.get(&spot)?)));
+            let place = place.filter(|(_, (_, at))| names_there.contains(at));
             if sign.is_name {
                 let equal = names.entry(sign.key()).or_default();
                 equal.0.push(sign.at);
                 equal.1 |= place.is_none();
-            }
-            match place {
-                Some((spot, (_, at))) if sign.is_name => {
-                    spots.of_tree.insert(sign.at, spot);
-                    spots.of_source.entry(at).or_insert(spot);
-                }
-                Some(place) => others.push((sign, place)),
-                None => {}
+            } else if let Some(place) = place {
+                others.push((sign, place));
             }
         }
         for (sign, (spot, (index, at))) in others {
@@ -371,13 +371,19 @@ fn signs_of(text: &str) -> impl Iterator<Item = (usize, (char, &str))> {
     })
 }
 
-/// Whether something else than the names of the tree can give an equal one in its source `text`.
+/// Whether something else than the names of the tree can give an equal one in its source `text`. A letter behind a name makes
+/// it a longer one, so only the first one is compared.
 pub(super) fn holds_others(names: &Names<'_>, text: &str) -> bool {
-    let mut open: HashMap<(char, &str), usize> = HashMap::new();
+    let mut open: HashMap<_, usize> = HashMap::new();
     for (sign, value) in names.spelled() {
-        *open.entry((sign, word_of(value))).or_default() += 1;
+        *open.entry((sign, value.chars().next())).or_default() += 1;
     }
-    for (_, key) in signs_of(text) {
+    for (at, sign) in text.match_indices(SIGNS) {
+        let behind = text.get(at + sign.len()..).unwrap_or_default();
+        let key = (
+            sign.chars().next().unwrap_or_default(),
+            behind.chars().next(),
+        );
         if let Some(count) = open.get_mut(&key) {
             let Some(left) = count.checked_sub(1) else {
                 return true;

@@ -190,3 +190,27 @@ fn a_cr_inside_a_joined_run_is_reported_by_what_follows_it() -> Result<(), Error
     }
     Ok(())
 }
+
+/// A line of a line block ends as a paragraph does, also behind another loss.
+#[test]
+fn a_cr_at_the_end_of_a_line_of_a_line_block_is_reported() -> Result<(), Error> {
+    let empty = block("paragraph", &json!([soft()]));
+    let line = |content: Value| block("line", &content);
+    let lines = |content: Value| {
+        block(
+            "line_block",
+            &json!([line(content), line(json!([text("b")]))]),
+        )
+    };
+    check(
+        &[quote(&json!([empty, lines(json!([text("a\r")]))]))],
+        ">\n>\n> ::: |\n> a\r\n> b\n> :::\n",
+        &[(NODE, "/0/0/0"), (FIELD, "/0/1/0/0/value")],
+    )?;
+    // A CR with text behind it in its line reads back.
+    check(
+        &[quote(&json!([empty, lines(json!([text("a\rc")]))]))],
+        ">\n>\n> ::: |\n> a\rc\n> b\n> :::\n",
+        &[(NODE, "/0/0/0")],
+    )
+}

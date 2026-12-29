@@ -8,13 +8,15 @@ use super::code_value::holds_blank_line;
 use super::copied_links::Origins;
 use super::independent_losses::{ancestors, lost_field, lost_node};
 use super::inline::is_inline_node;
-use super::lost_names::{LostNames, Names};
+use super::lost_names::{LostNames, Names, holds_compared};
 use super::name_spots::{TreeLetters, holds_others};
-use super::node::{for_each_slot, id, kind, name_field, pointer, s, title};
+use super::node::{for_each_slot, id, is_pointer, kind, name_field, pointer, s, title};
+use super::read_back::parse;
 use super::respelling::Respelling;
 use super::stray_code::Written;
 use super::written_letters::{Filled, letters_before, letters_behind};
-use super::{Entry, in_document_order};
+use super::{Entry, ReadBack, in_document_order};
+use crate::Arena;
 use crate::ast::NodeKind;
 use crate::chars::fold_label;
 use crate::view::{Arr, V};
@@ -85,19 +87,11 @@ fn address_of(node: V<'_>) -> Option<&str> {
 }
 
 fn key_of(node: V<'_>) -> Option<Key> {
-    let kind = kind(node);
-    let target = match kind {
-        NodeKind::Link
-        | NodeKind::Image
-        | NodeKind::Autolink
-        | NodeKind::FootnoteRef
-        | NodeKind::LinkReferenceDefinition => match s(node, "key") {
-            Some(key) => Target::Label(fold_label(key)),
-            None => Target::Address(address_of(node).unwrap_or_default().to_string()),
-        },
-        _ => return None,
+    let target = || match s(node, "key") {
+        Some(key) => Target::Label(fold_label(key)),
+        None => Target::Address(address_of(node).unwrap_or_default().to_string()),
     };
-    Some((kind, target))
+    is_pointer(node).then(|| (kind(node), target()))
 }
 
 /// What `node` shows by itself.
@@ -651,18 +645,33 @@ pub(super) struct LostLinks {
 
 impl LostLinks {
     /// What `written`, a write of `doc`, lacks.
-    pub(super) fn of(doc: V<'_>, (source, entries): &Written) -> Self {
+    pub(super) fn of(doc: V<'_>, written: &Written) -> Self {
+        if !holds_compared(doc) {
+            return Self::default();
+        }
+        let arena = Arena::for_input(&written.0);
+        let read = parse(&written.0, &arena);
+        read.map_or_else(Self::default, |read| Self::in_read(doc, written, read))
+    }
+
+    /// [`Self::of`] with the parse that `read_back` keeps, if that is the one of the source.
+    fn of_first(doc: V<'_>, written: &Written, read_back: &ReadBack<'_>) -> Self {
+        if !holds_compared(doc) {
+            return Self::default();
+        }
+        match read_back.of(&written.0) {
+            Some(read) => Self::in_read(doc, written, read),
+            None => Self::of(doc, written),
+        }
+    }
+
+    /// What `read`, the parse of `written`, lacks of `doc`.
+    fn in_read(doc: V<'_>, (source, entries): &Written, read: V<'_>) -> Self {
         let coverage = Coverage::of(doc, entries);
         let wanted = Reader::of_tree(doc, &coverage);
         if wanted.by_key.is_empty() && wanted.names.is_empty() {
             return Self::default();
         }
-        let arena = crate::Arena::for_input(source);
-        let options = crate::RenderOptions::default();
-        let Ok((read, _, _)) = crate::prepare(source, &options, &arena, &mut Vec::new()) else {
-            return Self::default();
-        };
-        let read = V::Doc(arena.alloc(read));
         // Only a link is told from one of a copied source.
         let origins = if wanted.by_key.is_empty() {
             Origins::default()
@@ -814,17 +823,19 @@ fn is_same(wanted: &[Pointer<'_>], found: &[Pointer<'_>]) -> bool {
 }
 
 /// `written`, a write of `doc`, or that of `doc` with joined code spans or escaped citations by `again` where it keeps
-/// more links. Each link, image, reference and definition of `doc` that is lost has a report.
+/// more links. Each link, image, reference and definition of `doc` that is lost has a report. `read_back` can hold the
+/// parse of the source.
 pub(crate) fn with_kept_links(
     doc: V<'_>,
     written: Written,
+    read_back: &ReadBack<'_>,
     again: impl Fn(&Respelling<'_>) -> Option<Written>,
 ) -> Written {
     if written.1.is_empty() {
         return written;
     }
     let mut best = written;
-    let mut lost = LostLinks::of(doc, &best);
+    let mut lost = LostLinks::of_first(doc, &best, read_back);
     let mut code = JoinedCode::default();
     for with_breaks in [false, true] {
         if !lost.paths.is_empty()

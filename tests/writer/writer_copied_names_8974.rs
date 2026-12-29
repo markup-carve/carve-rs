@@ -397,3 +397,31 @@ fn a_name_in_a_copied_title_or_beside_a_comment_does_not_stand_for_a_standing_on
         check(&blocks, source, &losses).expect("the tree is written");
     }
 }
+
+/// The source lacks the first `@bob`, so the letters alone take the second one for it and the last one for the second.
+#[test]
+fn a_standing_name_between_a_lost_and_another_equal_one_is_not_reported() {
+    let definition = |content: Value| {
+        json!({"type": "citation_definition", "namespace": "citation", "key": "k",
+            "children": [content]})
+    };
+    let code = json!({"type": "code_block", "value": "@bob\n"});
+    for (blocks, source, losses) in [
+        (
+            vec![definition(text("@bob")), paragraph(&[mention()]), code],
+            "@bob\n\n```\n@bob\n```\n",
+            vec![(NODE, "/0/0")],
+        ),
+        (
+            vec![
+                paragraph(&[text("x"), mention()]),
+                definition(mention()),
+                paragraph(&[text("by "), mention(), text(".")]),
+            ],
+            "x@bob\n\nby @bob.\n",
+            vec![(NODE, "/0/1"), (NODE, "/1/0")],
+        ),
+    ] {
+        check(&blocks, source, &losses).expect("the tree is written");
+    }
+}

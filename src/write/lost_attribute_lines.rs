@@ -15,7 +15,7 @@ use crate::ast::NodeKind;
 use crate::view::V;
 use std::collections::{HashMap, HashSet};
 
-const STRUCTURE: &str = "structure-unspellable";
+pub(super) const STRUCTURE: &str = "structure-unspellable";
 
 /// A block of the written tree.
 pub(super) struct Block<'t> {
@@ -68,13 +68,7 @@ impl<'e> Named<'e> {
         }];
         while let Some(block) = pending.pop() {
             let is_lost = self.lost.contains(block.path.as_str());
-            let slot = match kind(block.node) {
-                NodeKind::Section => Some("children"),
-                NodeKind::BlockExtension => is_lost.then_some("fallback"),
-                NodeKind::Table | NodeKind::Include => None,
-                _ if is_inline_parent(block.node) => None,
-                _ => Some("children"),
-            };
+            let slot = slot_below(block.node, is_lost);
             let is_in_place = matches!(
                 kind(block.node),
                 NodeKind::Section | NodeKind::BlockExtension | NodeKind::Document
@@ -100,6 +94,30 @@ impl<'e> Named<'e> {
         }
         found
     }
+}
+
+/// The slot of `node` that holds the blocks of the source below it.
+fn slot_below(node: V<'_>, is_lost: bool) -> Option<&'static str> {
+    match kind(node) {
+        NodeKind::Section => Some("children"),
+        NodeKind::BlockExtension => is_lost.then_some("fallback"),
+        NodeKind::Table | NodeKind::Include => None,
+        _ if is_inline_parent(node) => None,
+        _ => Some("children"),
+    }
+}
+
+/// Whether [`Named::blocks_of`] can give a block that `is_wanted`. It needs no paths and no reports.
+pub(super) fn may_hold_block(doc: V<'_>, is_wanted: impl Fn(V<'_>) -> bool) -> bool {
+    let mut pending = vec![doc];
+    while let Some(node) = pending.pop() {
+        if is_wanted(node) {
+            return true;
+        }
+        let below = slot_below(node, true).and_then(|slot| list(node, slot));
+        pending.extend(below.into_iter().flatten());
+    }
+    false
 }
 
 /// The brace block of a line that holds only it behind the marks of the blocks around it.
@@ -198,6 +216,14 @@ pub(crate) fn with_lost_sections_and_lines(
     settings: &Settings,
     (source, mut entries): Written,
 ) -> Written {
+    let can_lose = |node: V<'_>| match kind(node) {
+        NodeKind::Section => true,
+        NodeKind::Paragraph => has(node, "attrs") || has(node, "lang"),
+        _ => false,
+    };
+    if !may_hold_block(doc, can_lose) {
+        return (source, entries);
+    }
     let named = Named::of(&entries);
     let blocks = named.blocks_of(doc);
     let sections = blocks.iter().filter(|block| {

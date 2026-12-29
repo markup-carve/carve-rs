@@ -23,6 +23,7 @@ which the published crate does not carry.
 - Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
 - The writer reports a lost mention or tag when an equal one in a copied citation or in a text stands elsewhere in the source.
 - JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
+- Content written without its `section`, or as the `fallback` of an extension, gets the same escapes as content elsewhere. Text such as `"q"` below a section used to read back as curly quotes without a report (#6451).
 
 ### Documentation
 

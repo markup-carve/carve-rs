@@ -400,7 +400,7 @@ impl super::Carve {
             let tree = decode_import(imported.tree, imported.from)?;
             written = self.repair_imported_code(&tree, written);
             written = super::CarveWriter::finish_losses(&tree, &self.import_options(), written);
-            diagnostics.extend(written.diagnostics);
+            diagnostics.extend(crate::write::without_marks(written.diagnostics));
             let entries = if assessed.is_empty() {
                 Vec::new()
             } else {
@@ -416,7 +416,7 @@ impl super::Carve {
             (tree, entries)
         } else {
             written = self.finish_losses(&imported.tree, written);
-            diagnostics.extend(written.diagnostics);
+            diagnostics.extend(crate::write::without_marks(written.diagnostics));
             let entries = super::hub::assess::finish(
                 assessed,
                 &diagnostics,
@@ -469,13 +469,19 @@ impl super::Carve {
         }
         let first = (written.output, written.diagnostics);
         let settings = self.import_settings();
-        let (output, diagnostics) =
-            crate::write::finish_losses(crate::view::V::Imp(tree), &settings, first, |escaped| {
-                Some(escaped.write_json(tree.to_json(), &settings))
-            });
+        let arena = std::cell::OnceCell::new();
+        let read_back = crate::write::ReadBack::new(&arena);
+        let (output, diagnostics) = crate::write::finish_losses(
+            crate::view::V::Imp(tree),
+            &settings,
+            first,
+            &read_back,
+            |escaped| Some(escaped.write_json(tree.to_json(), &settings)),
+        );
         let (output, diagnostics) = crate::write::with_kept_links(
             crate::view::V::Imp(tree),
             (output, diagnostics),
+            &read_back,
             |joined| Some(joined.write_json(crate::view::V::Imp(tree), &settings)),
         );
         super::WriterResult {

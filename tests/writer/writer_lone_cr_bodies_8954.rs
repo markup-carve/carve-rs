@@ -439,6 +439,7 @@ fn a_line_in_the_fallback_of_a_refused_source_is_reported() -> Result<(), Error>
             (NODE, "/0/0"),
             (NODE, "/0/0/0"),
             (FIELD, "/0/0/0/fallback/0/attrs"),
+            (FIELD, "/0/0/0/fallback/0/0/value"),
         ],
     )
 }
