@@ -5,6 +5,7 @@ use super::node::{attrs, classes, key_values, kind, s};
 use crate::ast::NodeKind;
 use crate::view::V;
 use smallvec::SmallVec;
+use std::ops::Range;
 
 type Parts<'t> = SmallVec<[&'t str; 2]>;
 
@@ -71,22 +72,31 @@ impl OwnLetters {
 #[derive(Debug, Default)]
 pub(super) struct WrittenLetters<'t> {
     letters: Vec<char>,
+    /// The letters up to the start of each node, and up to its end without its target and attributes.
+    places: Vec<Range<usize>>,
     /// The indexes of the nodes around the place, with the parts behind the nodes in them.
     open: Vec<(usize, Parts<'t>)>,
 }
 
 impl<'t> WrittenLetters<'t> {
-    /// Leaves each node below `above` and gives the place of the node `index`. The source holds the letters of `node`, or
-    /// none by itself.
-    pub(super) fn enter(&mut self, index: usize, above: usize, node: Option<V<'t>>) -> usize {
-        while let Some((_, behind)) = self.open.pop_if(|(index, _)| *index != above) {
-            self.add(&behind);
-        }
+    /// Leaves each node below `above` and enters the next one, which has the index `index`. The source holds the letters
+    /// of `node`, or none by itself.
+    pub(super) fn enter(&mut self, index: usize, above: usize, node: Option<V<'t>>) {
+        self.leave(Some(above));
         let place = self.letters.len();
+        self.places.push(place..place);
         let OwnParts { before, behind } = node.map(OwnParts::of).unwrap_or_default();
         self.add(&before);
         self.open.push((index, behind));
-        place
+    }
+
+    fn leave(&mut self, above: Option<usize>) {
+        while let Some((index, behind)) = self.open.pop_if(|(index, _)| Some(*index) != above) {
+            if let Some(place) = self.places.get_mut(index) {
+                place.end = self.letters.len();
+            }
+            self.add(&behind);
+        }
     }
 
     fn add(&mut self, parts: &[&str]) {
@@ -94,19 +104,27 @@ impl<'t> WrittenLetters<'t> {
         self.letters.extend(parts.flat_map(|part| kept_chars(part)));
     }
 
-    /// The letters of the whole walk, which is over.
-    pub(super) fn all(mut self) -> Vec<char> {
-        while let Some((_, behind)) = self.open.pop() {
-            self.add(&behind);
-        }
-        self.letters
+    /// How many letters stand in front of the last node.
+    pub(super) fn last_place(&self) -> usize {
+        self.places.last().map_or(0, |place| place.start)
+    }
+
+    /// The letters of the whole walk, which is over, and the places of its nodes.
+    pub(super) fn all(mut self) -> (Vec<char>, Vec<Range<usize>>) {
+        self.leave(None);
+        (self.letters, self.places)
     }
 }
 
 /// The value of a comment between its percent signs.
 fn comment_parts(node: V<'_>) -> Parts<'_> {
+    let (open, close) = match s(node, "form") {
+        Some("line") => ("%%", ""),
+        Some("block") => ("%%%", "%%%"),
+        _ => ("%", "%"),
+    };
     let value = s(node, "value").unwrap_or_default();
-    ["%", value, "%"].into_iter().collect()
+    [open, value, close].into_iter().collect()
 }
 
 /// A mail address stands without its scheme where the link has a text.

@@ -2,10 +2,9 @@
 //! writes. Where they stand in the written source, no backslash goes into them: it would change what the tree holds.
 
 use super::order::SharedLetters;
-use super::{Construct, Constructs, Origin, Part, Range, s, ty, verbatim_key};
+use super::{Construct, Constructs, Origin, Part, Range};
 use crate::ast::NodeKind;
-use crate::view::V;
-use crate::write::grammar::delimiter;
+use crate::write::inline::is_inline_node;
 use crate::write::written_letters::is_kept;
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -27,41 +26,12 @@ pub(super) struct CopiedSource {
 /// The kind of all comments: the writer can change the value of one.
 const COMMENT: &str = "comment";
 
-/// A core extension, a comment or a mark such as strong of the tree.
-#[derive(Debug)]
-pub(super) struct Standing {
-    /// What the construct at its place in the source is.
-    kind: String,
-    /// How many written letters stand in front of it.
-    place: usize,
-}
-
-impl Standing {
-    /// `node` if it is one, behind `place` written letters.
-    pub(super) fn of(node: V<'_>, place: usize) -> Option<Self> {
-        let kind = match ty(node) {
-            COMMENT => COMMENT.to_string(),
-            "inline_extension" if node.get("source").is_none() => extension_kind(s(node, "name")?),
-            mark if is_mark(mark) => mark.to_string(),
-            _ => return None,
-        };
-        Some(Self { kind, place })
-    }
-}
-
-fn is_mark(ty: &str) -> bool {
-    delimiter(NodeKind::from_name(ty)).is_some()
-}
-
-fn extension_kind(name: &str) -> String {
-    verbatim_key("inline_extension", &name.to_lowercase())
-}
-
-/// The kind that a [`Standing`] node at the place of `construct` has.
+/// What the construct of an inline node of the tree is at its place in the source. A text that spells the same can stand
+/// elsewhere.
 fn kind_of(construct: &Construct) -> Option<&str> {
     match construct.part {
         Part::Comment => Some(COMMENT),
-        Part::Node if construct.ty == "inline_extension" || is_mark(&construct.ty) => {
+        Part::Node | Part::Code if is_inline_node(NodeKind::from_name(&construct.ty)) => {
             Some(&construct.key)
         }
         _ => None,
@@ -156,8 +126,8 @@ pub(super) struct Copied {
     sizes: HashSet<usize>,
     /// The places of each group in the written letters.
     places: HashMap<String, Vec<usize>>,
-    /// Those of the standing nodes, by their kind.
-    standing: HashMap<String, Vec<usize>>,
+    /// Those of the inline nodes that the source holds as themselves, from the start to the end, with their kinds.
+    nodes: Vec<(String, std::ops::Range<usize>)>,
     written: Vec<char>,
     /// The written letters beside those of the source. A backslash is no letter, so they are the same in each round.
     shared: OnceCell<SharedLetters>,
@@ -174,11 +144,16 @@ impl Copied {
     /// `sources`, which the writer copies for the tree with the constructs `tree`.
     pub(super) fn of(sources: &[CopiedSource], tree: &mut Constructs) -> Self {
         let mut copied = Self {
-            written: std::mem::take(&mut tree.written),
+            written: std::mem::take(&mut tree.written.0),
             ..Self::default()
         };
-        for Standing { kind, place } in std::mem::take(&mut tree.standing) {
-            copied.standing.entry(kind).or_default().push(place);
+        for construct in &tree.found {
+            if let Some(kind) = kind_of(construct)
+                && !tree.unmarked.contains(&construct.place)
+                && let Some(place) = tree.written.1.get(construct.place)
+            {
+                copied.nodes.push((kind.to_string(), place.clone()));
+            }
         }
         let sources: Vec<_> = sources.iter().filter(|source| source.is_inline).collect();
         for source in &sources {
@@ -288,24 +263,19 @@ impl Copied {
         standing
     }
 
-    /// The kinds of standing nodes of which `read` holds a construct more often than it is `wanted`.
-    fn surplus_kinds<'c>(
-        &self,
-        read: &'c [Construct],
-        wanted: &HashMap<String, usize>,
-    ) -> HashSet<&'c str> {
-        let is_known = |kind: &&str| *kind == COMMENT || self.standing.contains_key(*kind);
-        let mut counts: HashMap<&str, (usize, &str)> = HashMap::new();
+    /// The kinds of the nodes of `read` with a construct that it holds more often than it is `wanted`.
+    fn surplus_kinds(read: &[Construct], wanted: &HashMap<String, usize>) -> HashSet<String> {
+        let mut counts: HashMap<&str, usize> = HashMap::new();
         for construct in read {
-            if let Some(kind) = kind_of(construct).filter(is_known) {
-                counts.entry(&construct.key).or_insert((0, kind)).0 += 1;
-            }
+            *counts.entry(&construct.key).or_default() += 1;
         }
-        let surplus = counts.into_iter().filter(|(key, (count, _))| {
-            let wanted = wanted.get(*key).copied().unwrap_or_default();
-            *count > wanted
-        });
-        surplus.map(|(_, (_, kind))| kind).collect()
+        let is_surplus = |c: &Construct| {
+            counts.get(c.key.as_str()) > Some(&wanted.get(&c.key).copied().unwrap_or_default())
+        };
+        let nodes = read.chunk_by(|one, next| one.place == next.place);
+        let surplus = nodes.filter(|node| node.iter().any(is_surplus));
+        let kinds = surplus.flat_map(|node| node.iter().filter_map(kind_of));
+        kinds.map(str::to_string).collect()
     }
 
     /// Marks the nodes of `read` that stand for one of the tree. A text in such a node can still spell something.
@@ -315,26 +285,48 @@ impl Copied {
         wanted: &HashMap<String, usize>,
         places: &SourcePlaces<'_>,
     ) {
-        let surplus = self.surplus_kinds(read, wanted).into_iter();
-        let held: HashMap<String, HashSet<Shared>> = surplus
-            .map(|kind| (kind.to_string(), places.of(self.standing.get(kind))))
-            .collect();
-        if held.is_empty() {
+        let surplus = Self::surplus_kinds(read, wanted);
+        if surplus.is_empty() {
             return;
         }
+        let mut held: HashMap<(&str, Shared), Vec<Shared>> = HashMap::new();
+        for (kind, place) in self.nodes.iter().filter(|(kind, _)| surplus.contains(kind)) {
+            let start = places.of_tree(place.start);
+            let ends = held.entry((kind, start)).or_default();
+            ends.push(places.of_tree(place.end));
+        }
+        let mut found: HashMap<(&str, Shared), Vec<Candidate>> = HashMap::new();
+        let mut marked = HashSet::new();
         // A text can give one its attributes.
         let bare = read
-            .iter_mut()
+            .iter()
             .filter(|c| c.own_range && c.attributes.is_empty());
         for construct in bare {
-            let place = construct.range.map(|(start, _)| start);
-            if let Some(held) = kind_of(construct).and_then(|kind| held.get(kind))
-                && let Some(place) = place.map(|start| places.at(start))
-                // The tree has no letters for a comment that the writer adds, as to an empty body.
-                && (held.contains(&place) || (construct.part == Part::Comment && !place.1))
-            {
-                construct.origin = Origin::Tree;
+            let Some(kind) = kind_of(construct).filter(|kind| surplus.contains(*kind)) else {
+                continue;
+            };
+            let Some((start, end)) = construct.range else {
+                continue;
+            };
+            let start = places.at(start);
+            // The tree has no letters for a comment that the writer adds, as to an empty body.
+            if kind == COMMENT && !start.1 {
+                marked.insert(construct.place);
+            } else if held.contains_key(&(kind, start)) {
+                let end = places.at(end);
+                let node = construct.place;
+                found
+                    .entry((kind, start))
+                    .or_default()
+                    .push(Candidate { node, end });
             }
+        }
+        for (place, candidates) in found {
+            let ends = held.remove(&place).unwrap_or_default();
+            marked.extend(matched(candidates, ends));
+        }
+        for construct in read.iter_mut().filter(|c| marked.contains(&c.place)) {
+            construct.origin = Origin::Tree;
         }
     }
 
@@ -346,13 +338,40 @@ impl Copied {
             if found.len() <= given {
                 copies.extend(found);
             } else if given > 0 {
-                let held = places.of(self.places.get(&key));
+                let held = self.places.get(&key).into_iter().flatten();
+                let held: HashSet<Shared> = held.map(|at| places.of_tree(*at)).collect();
                 let found = found.into_iter();
                 copies.extend(found.filter(|(start, _)| held.contains(&places.at(*start))));
             }
         }
         copies
     }
+}
+
+/// A node of the source at a place of one of the tree.
+struct Candidate {
+    node: usize,
+    end: Shared,
+}
+
+/// The nodes among `candidates`, which start at one place, that stand for those of the tree with `ends`: as many as these,
+/// first the ones with an equal end.
+fn matched(candidates: Vec<Candidate>, mut ends: Vec<Shared>) -> Vec<usize> {
+    let mut nodes = Vec::new();
+    let mut others = Vec::new();
+    let is_clear = candidates.len() <= ends.len();
+    for Candidate { node, end } in candidates {
+        let equal = ends.iter().position(|(count, _)| *count == end.0);
+        if let Some(at) = equal {
+            ends.swap_remove(at);
+            nodes.push(node);
+        } else {
+            others.push(node);
+        }
+    }
+    let left = if is_clear { others.len() } else { ends.len() };
+    nodes.extend(others.into_iter().take(left));
+    nodes
 }
 
 /// Finds the places of the tree in one source.
@@ -374,10 +393,9 @@ impl SourcePlaces<'_> {
         })
     }
 
-    /// The shared places of `places` in the written letters.
-    fn of(&self, places: Option<&Vec<usize>>) -> HashSet<Shared> {
-        let places = places.into_iter().flatten();
-        places.map(|at| self.shared().left_place(*at)).collect()
+    /// The shared place of `at` in the written letters.
+    fn of_tree(&self, at: usize) -> Shared {
+        self.shared().left_place(at)
     }
 
     /// The shared place of the byte `at` of the source.

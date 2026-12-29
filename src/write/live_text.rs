@@ -34,7 +34,7 @@ mod reading;
 mod surplus;
 #[path = "live_text_taken.rs"]
 mod taken;
-use copied::{Copied, CopiedSource, Standing};
+use copied::{Copied, CopiedSource};
 use letters::{Letters, Reads, add_runs};
 use losses::{Beside, Host, Losses, beside_each, beside_on_line, is_flattened};
 use marks::Spot;
@@ -121,12 +121,12 @@ struct Constructs {
     split: Vec<bool>,
     /// The sources that the writer copies, where no node above has one.
     sources: Vec<CopiedSource>,
-    /// The core extensions, comments and marks of a tree that is written.
-    standing: Vec<Standing>,
     /// The index of the node above the inline node that gave the last source, if no other node follows it.
     last_source: Option<usize>,
-    /// The letters that the source holds for the nodes of a tree that is written.
-    written: Vec<char>,
+    /// The letters that the source holds for the nodes of a tree that is written, and the places of these.
+    written: (Vec<char>, Vec<std::ops::Range<usize>>),
+    /// The nodes of such a tree whose own marks the source does not hold: it holds a copied source or a fallback for them.
+    unmarked: HashSet<usize>,
     order: Order,
 }
 
@@ -336,8 +336,10 @@ impl Constructs {
             let range = node.offsets().or(place.range);
             let mut spot = Spot::new(node, place.above, range, place.slot_start);
             let only = losses.only_slot(node);
-            let written_place = (written.as_mut())
-                .map(|written| written.enter(index, place.above, place.written(only)));
+            if let Some(written) = &mut written {
+                written.enter(index, place.above, place.written(only));
+            }
+            let written_place = written.as_ref().map_or(0, WrittenLetters::last_place);
             let is_source =
                 !place.is_copied && constructs.add_source(node, place.above, losses, written_place);
             let is_copied = place.is_copied || is_source;
@@ -351,9 +353,9 @@ impl Constructs {
             let taken = taken_lines.read(&place, losses);
             letters.enter(node, (index, place.slot), (reads, &runs), own, taken);
             constructs.end_source(is_source, letters.order.len());
-            let standing_place = written_place.filter(|_| only.is_none());
-            let standing = standing_place.and_then(|place| Standing::of(node, place));
-            constructs.standing.extend(standing);
+            constructs
+                .unmarked
+                .extend((is_copied || only.is_some()).then_some(index));
             let first = pending.len();
             let is_reported = place.is_reported || losses.has(node);
             let is_inline = place.host != Host::Block;
@@ -399,13 +401,7 @@ impl Constructs {
     }
 
     /// Adds the source that the writer copies for `node` at `place`, if it has one. Those of inline neighbors read as one.
-    fn add_source(
-        &mut self,
-        node: V<'_>,
-        above: usize,
-        losses: &Losses,
-        place: Option<usize>,
-    ) -> bool {
+    fn add_source(&mut self, node: V<'_>, above: usize, losses: &Losses, place: usize) -> bool {
         let is_inline = ty(node) != "block_extension";
         let last = self.last_source.take();
         let Some(text) = copied_source(node, ty(node)) else {
@@ -421,7 +417,7 @@ impl Constructs {
                 is_inline,
                 is_lost,
                 end: 0,
-                place: place.unwrap_or_default(),
+                place,
             }),
         }
         self.last_source = is_inline.then_some(above);

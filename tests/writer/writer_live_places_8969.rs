@@ -87,6 +87,47 @@ fn a_mark_in_an_extension_beside_a_text_that_spells_it_stays() {
     check_source(&inlines, "a\n\n12\\. ab \\:k[\\*m*] :k[*m*] x\n");
 }
 
+/// An equal node in the text in front does not take the place of the one in the extension.
+#[test]
+fn a_node_in_an_extension_beside_a_text_that_spells_it_stays() {
+    let mention = json!({"type": "mention", "kind": "user", "target": "longname"});
+    let link = json!({"type": "link", "href": "ka", "children": [text("OK")]});
+    for (node, spelled, escaped) in [
+        (mention, "@longname", "\\@longname"),
+        (link, "[OK](ka)", "[OK\\](ka)"),
+    ] {
+        let held = json!({"type": "inline_extension", "name": "k", "children": [node]});
+        let front = text(&format!("a\n\nb :k[{spelled}] "));
+        let source = format!("a\n\nb \\:k[{escaped}] :k[{spelled}]\n");
+        check_paragraph(&[front, held], &source, &[0]);
+    }
+}
+
+/// No letter stands between the two marks.
+#[test]
+fn a_mark_of_a_sign_keeps_no_other_mark() {
+    let mark = |value| block("strong", &json!([text(value)]));
+    let inlines = [text("a\n\nb "), mark("!"), text(" *x*")];
+    check_paragraph(&inlines, "a\n\nb *!* \\*x*\n", &[0]);
+    let inlines = [text("a\n\nb *x* "), mark("!")];
+    check_paragraph(&inlines, "a\n\nb \\*x* *!*\n", &[0]);
+}
+
+#[test]
+fn a_line_comment_in_front_moves_no_backslash() {
+    let line = comment("line", "abc");
+    let soft = json!({"type": "soft_break"});
+    let inlines = [
+        text("a\n\nb {% bob %}"),
+        line,
+        soft,
+        comment("braced", "bob"),
+        text(" x"),
+    ];
+    let source = "a\n\nb \\{% bob %} %% abc\n{% bob %} x\n";
+    check_paragraph(&inlines, source, &[0]);
+}
+
 #[test]
 fn a_comment_of_the_tree_beside_one_that_a_text_spells_stays() {
     let bob = || comment("braced", "bob");
