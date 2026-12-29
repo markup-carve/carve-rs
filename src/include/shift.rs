@@ -16,6 +16,17 @@ struct Walk<'d> {
     files: Vec<String>,
 }
 
+/// What is open around the walk, innermost last. A list and not the stack: a chain of includes nests past the depth
+/// of one file, and the host sizes the stack on WASM.
+enum Open<'r, 'a> {
+    /// The nodes still to visit.
+    Nodes(std::slice::IterMut<'r, Node<'a>>),
+    /// A container with a level of its own.
+    Level,
+    /// An expanded include, and whether it has a site in the chain.
+    Include(bool),
+}
+
 /// C2-N-050: include by include in tree order, an include before the includes inside it.
 pub(super) fn apply(nodes: &mut [Node<'_>], diags: &mut Vec<Diagnostic>) {
     let mut w = Walk {
@@ -24,16 +35,30 @@ pub(super) fn apply(nodes: &mut [Node<'_>], diags: &mut Vec<Diagnostic>) {
         chain: Vec::new(),
         files: Vec::new(),
     };
-    list(&mut w, nodes);
-}
-
-fn list(w: &mut Walk<'_>, nodes: &mut [Node<'_>]) {
-    for n in nodes.iter_mut() {
-        node(w, n);
+    let mut open = vec![Open::Nodes(nodes.iter_mut())];
+    while let Some(last) = open.last_mut() {
+        match last {
+            Open::Nodes(rest) => {
+                if let Some(n) = rest.next() {
+                    node(&mut w, n, &mut open);
+                    continue;
+                }
+            }
+            Open::Level => {
+                w.levels.pop();
+            }
+            Open::Include(sited) => {
+                w.files.pop();
+                if *sited {
+                    w.chain.pop();
+                }
+            }
+        }
+        open.pop();
     }
 }
 
-fn node(w: &mut Walk<'_>, n: &mut Node<'_>) {
+fn node<'r, 'a>(w: &mut Walk<'_>, n: &'r mut Node<'a>, open: &mut Vec<Open<'r, 'a>>) {
     match n {
         Node::Heading(h) => {
             if let Some(l) = w.levels.last_mut() {
@@ -53,38 +78,42 @@ fn node(w: &mut Walk<'_>, n: &mut Node<'_>) {
                 start_offset: pos.start(),
                 end_offset: pos.end(),
             });
-            let pushed = site.is_some();
+            open.push(Open::Include(site.is_some()));
             w.chain.extend(site);
             w.files.push(file.unwrap_or_default().to_string());
             if let Some(by) = i.options.and_then(|o| o.get("shift")) {
                 shift_include(w, children, by, file);
             }
-            list(w, children);
-            w.files.pop();
-            if pushed {
-                w.chain.pop();
-            }
+            open.push(Open::Nodes(children.iter_mut()));
         }
-        Node::List(_) | Node::DefinitionList(_) => n.for_each_child_mut(&mut |c| node(w, c)),
+        Node::List(_) | Node::DefinitionList(_) => {
+            open.extend(n.children_mut().map(|c| Open::Nodes(c.iter_mut())));
+        }
         _ if super::expand::holds_blocks(n) || matches!(n, Node::DefinitionDescription(_)) => {
-            w.levels.push(0);
             if let Some(children) = n.children_mut() {
-                list(w, children);
+                w.levels.push(0);
+                open.push(Open::Level);
+                open.push(Open::Nodes(children.iter_mut()));
             }
-            w.levels.pop();
         }
         _ => {}
     }
 }
 
-fn headings<'r, 'a>(nodes: &'r mut [Node<'a>], out: &mut Vec<&'r mut crate::ast::Heading<'a>>) {
-    for n in nodes.iter_mut() {
-        if let Node::Heading(h) = n {
-            out.push(h);
-        } else if let Some(children) = block_children(n) {
-            headings(children, out);
+/// The headings among the children, in tree order.
+fn headings<'r, 'a>(nodes: &'r mut [Node<'a>]) -> Vec<&'r mut crate::ast::Heading<'a>> {
+    let mut out = Vec::new();
+    let mut open = vec![nodes.iter_mut()];
+    while let Some(rest) = open.last_mut() {
+        match rest.next() {
+            Some(Node::Heading(h)) => out.push(&mut **h),
+            Some(n) => open.extend(block_children(n).map(|c| c.iter_mut())),
+            None => {
+                open.pop();
+            }
         }
     }
+    out
 }
 
 fn block_children<'r, 'a>(n: &'r mut Node<'a>) -> Option<&'r mut [Node<'a>]> {
@@ -97,8 +126,7 @@ fn block_children<'r, 'a>(n: &'r mut Node<'a>) -> Option<&'r mut [Node<'a>]> {
 
 /// C2-N-048, C2-N-049: adds the shift to every heading among the children, clamped to levels 1 to 6.
 fn shift_include(w: &mut Walk<'_>, children: &mut [Node<'_>], by: &Value, file: Option<&str>) {
-    let mut found = Vec::new();
-    headings(children, &mut found);
+    let found = headings(children);
     let Some(lowest) = found.iter().map(|h| h.level).min() else {
         return;
     };

@@ -20,6 +20,7 @@ which the published crate does not carry.
 - Deeply nested snippet copies render in full. A refused snippet in an include caption produces one diagnostic at the original caption (#6065, #6066).
 - The lint `rules` option accepts lint codes only. A parse, render-loss or obsolete id is an option error worded as in carve-js and carve-php, and the report counts suppressed findings (#6069).
 - Literal text that five default lint rules report keeps exactly one escape when written back (#6072). A bare highlight pair after a comparison sign gets its escape (#6123).
+- The WASM command no longer runs out of stack on long chains of deeply nested included files. It parses, checks and formats chains of up to 17 files in full; HTML still ends at 801 nested blocks, as in native builds (#6412).
 - Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
 - JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
 - Content written without its `section`, or as the `fallback` of an extension, gets the same escapes as content elsewhere. Text such as `"q"` below a section used to read back as curly quotes without a report (#6451).

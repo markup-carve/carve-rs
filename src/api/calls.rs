@@ -54,16 +54,6 @@ pub(super) fn check_length(len: usize, opts: &RenderOptions) -> Result<(), Error
     Ok(())
 }
 
-/// A tree's JSON text as a value; trees nest past `serde_json`'s default
-/// recursion limit of 128.
-pub(crate) fn deep_json(text: &str) -> serde_json::Result<Value> {
-    let mut de = serde_json::Deserializer::from_str(text);
-    de.disable_recursion_limit();
-    let value = <Value as serde::Deserialize>::deserialize(&mut de)?;
-    de.end()?;
-    Ok(value)
-}
-
 /// `parse`: the resolved tree of a source, includes expanded when
 /// `opts.includes` is set (C2-A-106, C2-B-218).
 ///
@@ -332,7 +322,7 @@ pub fn lint<'a>(input: impl Into<Input<'a>>, opts: &LintOptions) -> Result<LintR
 #[must_use]
 pub fn include_dependencies(tree: &Tree) -> Vec<Dependency> {
     let arena = Arena::new();
-    let doc = tree.document().in_arena(&arena);
+    let doc = tree.document().in_arena_deep(&arena);
     let mut out = Vec::new();
     crate::include::dependencies(doc.children, tree.top.as_deref(), &mut out);
     out
@@ -346,9 +336,9 @@ pub fn encode_tree(tree: &Tree) -> String {
     }
     // serde_json's object map orders keys lexically without preserve_order.
     // Parsing the accepted tree removes input whitespace and insertion order.
-    deep_json(tree.json()).map_or_else(
+    super::deep_json(tree.json()).map_or_else(
         |_| tree.json().to_string(),
-        |value| crate::tree_number::to_string(&value),
+        |value| crate::api::value_json(&value),
     )
 }
 
@@ -362,7 +352,7 @@ pub fn encode_tree_with(tree: &Tree, opts: EncodeOptions) -> String {
         return encode_tree(tree);
     };
     strip_positions(&mut value);
-    crate::tree_number::to_string(&value)
+    crate::api::value_json(&value)
 }
 
 pub(super) fn clear_node_positions(node: &mut crate::ast::owned::Node) {

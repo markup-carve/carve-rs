@@ -29,8 +29,7 @@ impl Tree {
         if let Some(map) = value.as_object_mut() {
             map.insert("type".into(), "document".into());
         }
-        let mut read =
-            decode_tree(&crate::tree_number::to_string(&value), options)?.into_document();
+        let mut read = decode_tree(&crate::api::value_json(&value), options)?.into_document();
         // The reader caps `srcByteLength` at the JSON length; the document keeps its own.
         read.src_byte_length = document.src_byte_length;
         Tree::from_owned(read, None)
