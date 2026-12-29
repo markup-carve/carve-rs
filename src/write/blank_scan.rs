@@ -19,6 +19,11 @@ pub(super) struct BlankScan {
 /// a footnote that an attribute line keeps.
 /// `crs`: whether a line of one CR is blank. Each body that is blank without it is blank with it.
 pub(super) fn is_blank_body(node: V<'_>, crs: bool) -> bool {
+    !opens_with_text(node) && scan_blank_body(node, crs)
+}
+
+/// [`is_blank_body`] by a scan of the body.
+pub(super) fn scan_blank_body(node: V<'_>, crs: bool) -> bool {
     let scan = BlankScan::new(crs, HashSet::new());
     if scan.is_empty(node, "") || scan.is_empty_note(node, "") || scan.is_kept_by_line(node, "") {
         return true;
@@ -28,6 +33,24 @@ pub(super) fn is_blank_body(node: V<'_>, crs: bool) -> bool {
     }
     let leads = scan.leads(node, "");
     !leads.blocks.is_empty() || !leads.breaks.is_empty()
+}
+
+/// Whether the first text of `node`, or of the paragraph or heading that opens it, has content on its first line. Such a
+/// body is not blank, which spares most bodies the scan.
+fn opens_with_text(node: V<'_>) -> bool {
+    let Some(mut first) = children(node).first() else {
+        return false;
+    };
+    if matches!(kind(first), NodeKind::Paragraph | NodeKind::Heading) {
+        let Some(inline) = children(first).first() else {
+            return false;
+        };
+        first = inline;
+    }
+    kind(first) == NodeKind::Text
+        && text(first)
+            .trim_start_matches([' ', '\t'])
+            .starts_with(|c| !matches!(c, '\n' | '\r'))
 }
 
 /// The first `count` blocks of `nodes`, which stand at the path `slot`.
