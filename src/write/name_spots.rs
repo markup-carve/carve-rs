@@ -69,6 +69,11 @@ fn is_unwritten(node: V<'_>) -> bool {
     }
 }
 
+/// Whether `node` is an inline one that holds others.
+fn is_wrapper(node: V<'_>) -> bool {
+    is_inline_node(kind(node)) && list(node, "children").is_some()
+}
+
 /// What stands in front of a sign.
 #[derive(Clone, Copy)]
 enum Before {
@@ -142,6 +147,11 @@ pub(super) struct TreeLetters<'t> {
     /// Where the open table row starts, and the line of it that the next part stands in. The source has the first line of
     /// all cells in front of what stands behind their hard breaks.
     row: Option<(usize, usize)>,
+    /// How many inline nodes with content are open in a cell.
+    wrappers: usize,
+    /// Whether a hard break in a cell stands in a link, a note or the like. The source splits that one, so the order is
+    /// not known.
+    is_split: bool,
     /// Whether the source can read the signs of the next part as names.
     gives_name: bool,
 }
@@ -159,10 +169,17 @@ impl<'t> TreeLetters<'t> {
         self.in_line |= kind(node) == NodeKind::Line;
         self.row = match (kind(node), self.row) {
             (NodeKind::TableRow, _) => Some((self.letters.len(), 0)),
-            (NodeKind::TableCell, Some((row, _))) => Some((row, 0)),
-            (NodeKind::HardBreak, Some((row, line))) => Some((row, line + 1)),
+            (NodeKind::TableCell, Some((row, _))) => {
+                self.wrappers = 0;
+                Some((row, 0))
+            }
+            (NodeKind::HardBreak, Some((row, line))) => {
+                self.is_split |= self.wrappers > 0;
+                Some((row, line + 1))
+            }
             (_, row) => row,
         };
+        self.wrappers += usize::from(is_wrapper(node));
         // A line keeps only a braced comment.
         let is_left_out = self.in_line && kind(node) == NodeKind::Comment;
         if self.unwritten > 0 || is_left_out && s(node, "form") != Some("braced") {
@@ -279,14 +296,19 @@ impl<'t> TreeLetters<'t> {
 
     pub(super) fn add_behind(&mut self, node: V<'t>, is_empty_pair: bool) {
         self.in_line &= kind(node) != NodeKind::Line;
+        self.wrappers = self.wrappers.saturating_sub(usize::from(is_wrapper(node)));
+        // The attributes of a row stand behind its first line.
         if kind(node) == NodeKind::TableRow {
-            self.row = None;
+            self.row = self.row.map(|(row, _)| (row, 0));
         }
         if self.unwritten > 0 {
             self.unwritten -= usize::from(is_unwritten(node));
         } else if is_inline_node(kind(node)) || kind(node) == NodeKind::TableRow {
             let attributes = parts_behind(node, || is_empty_pair);
             self.add_attributes(node, attributes);
+        }
+        if kind(node) == NodeKind::TableRow {
+            self.row = None;
         }
     }
 
@@ -343,6 +365,9 @@ impl<'t> TreeLetters<'t> {
     /// Gives each name of the tree and of its source `text` its spot, where it is known, and takes out those of the source
     /// that something else gave.
     pub(super) fn align(&self, tree: &mut Names<'_>, (found, text): (&mut Names<'_>, &str)) {
+        if self.is_split {
+            return;
+        }
         let names: AddrSet<usize> = found.starts().collect();
         let mut spots = self.spots_by_order((text, &names));
         let is_known = |spots: &Spots| {

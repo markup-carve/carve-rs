@@ -644,3 +644,39 @@ fn a_standing_name_beside_a_cell_with_a_hard_break_is_not_reported() {
     let source = "| \\ | @bob |\n+ @bob@bob | |\n";
     check(&[definition, table(cells)], source, &losses).expect("the tree is written");
 }
+
+/// The writer puts the attributes of a row behind its first line, and splits a link that holds a hard break.
+#[test]
+fn a_standing_name_behind_a_hard_break_in_a_row_with_attributes_is_not_reported() {
+    let link = |content: &[Value]| json!({"type": "link", "href": "/@bob", "children": content});
+    let row = |content: Value| {
+        json!({"type": "table_row", "children": [{"type": "table_cell", "header": false,
+            "children": [{"type": "cell_paragraph", "children": content}]}]})
+    };
+    let table = |rows: &[Value]| {
+        json!({"type": "table", "columns": [{"type": "table_column"}],
+            "children": [{"type": "table_body", "children": rows}]})
+    };
+    let hard = json!({"type": "hard_break"});
+    let definition = json!({"type": "citation_definition", "namespace": "citation", "key": "k",
+        "children": [text("Doe")]});
+    let mut attributed = row(json!([text("Fix"), hard, link(&[mention()])]));
+    attributed["attrs"] = json!({"keyValues": [["by", "@bob"]]});
+    let split = row(json!([link(&[mention(), hard, text("@bob")])]));
+    let mut captioned = table(&[split, row(json!([mention()]))]);
+    captioned["caption"] = json!({"type": "caption", "children": [paragraph(&[text("@bob")])]});
+    for (blocks, source, lost) in [
+        (
+            vec![table(&[attributed]), definition],
+            "| Fix\\ |{by=@bob}\n+ [@bob](/@bob) |\n",
+            "/1/0",
+        ),
+        (
+            vec![captioned],
+            "| [@bob](/@bob)\\ |\n+ [\\@bob](/@bob) |\n| @bob |\n^ \\@bob\n",
+            "/0/0/0/0/0/0",
+        ),
+    ] {
+        check(&blocks, source, &[(NODE, lost)]).expect("the tree is written");
+    }
+}
