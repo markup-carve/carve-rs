@@ -335,7 +335,8 @@ pub(in crate::write) fn keep_pending_lone<'t>(
     reported: usize,
     reads: GroupReads<'_>,
 ) -> bool {
-    if w.sp.losses.len() <= reported {
+    // C2-W-088: a source that differs only in its escapes keeps those of its author.
+    if w.sp.losses.len() <= reported || authored::differs_in_escapes(w, at.1) {
         return false;
     }
     let bare = SavedGroup::unwritten(w);
@@ -346,16 +347,16 @@ pub(in crate::write) fn keep_pending_lone<'t>(
     if !stage.escape_lone_carets(&bare, reported) {
         return false;
     }
-    stage.bare_note_carets();
-    // C2-W-088: a source that differs only in its escapes keeps those of its author.
-    if authored::differs_in_escapes(w, at.1) {
-        for node in group_node_ids(w, at.1).iter() {
-            w.notes.escaped_lone.remove(node);
+    // The turns of the other carets change no more than escapes, so the comparison comes before them.
+    if authored::differs_in_escapes(stage.w, at.1) {
+        for node in group_node_ids(stage.w, at.1).iter() {
+            stage.w.notes.escaped_lone.remove(node);
         }
-        settled.restore(w, reported, at.1);
-        w.sp.losses.extend(losses);
+        settled.restore(stage.w, reported, at.1);
+        stage.w.sp.losses.extend(losses);
         return false;
     }
+    stage.bare_note_carets();
     true
 }
 
