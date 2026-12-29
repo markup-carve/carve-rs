@@ -2,7 +2,7 @@
 
 use super::copied::holds;
 use super::places::{self, Finder, LinkMark};
-use super::{Construct, Expected, Range, Spot, Unwatched, marks, read};
+use super::{Construct, Constructs, Expected, Range, ReadBack, Spot, Unwatched, marks, read};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -25,21 +25,35 @@ pub(super) struct Reading {
 
 impl Reading {
     pub(super) fn of(source: String, expected: &Expected) -> Option<Self> {
-        let mut found = read(&source, &[], &mut Unwatched)?;
+        let found = read(&source, &[], &mut Unwatched)?;
+        Some(Self::with(source, found, expected))
+    }
+
+    /// [`Self::of`] with the parse that `read_back` keeps.
+    pub(super) fn first(
+        source: &str,
+        expected: &Expected,
+        read_back: &ReadBack<'_>,
+    ) -> Option<Self> {
+        let found = Constructs::of(read_back.of(source)?, None, &[], &mut Unwatched);
+        Some(Self::with(source.to_string(), found, expected))
+    }
+
+    fn with(source: String, mut found: Constructs, expected: &Expected) -> Self {
         let spots = std::mem::take(&mut found.spots).into();
         let copied = (expected.copied)
             .mark(&mut found.found, &source, &expected.counts)
             .into();
         let (live, missing) = expected.compare(found, &source);
         let active = live.iter().filter(|c| c.active).count();
-        Some(Self {
+        Self {
             source,
             live,
             active,
             missing,
             spots,
             copied,
-        })
+        }
     }
 
     fn is_safer_than(&self, other: &Self) -> bool {
