@@ -1,6 +1,7 @@
 //! A source that is text throughout: no construct in it belongs to the tree, so none has to be told from an equal one.
 
-use super::{Constructs, Expected, Mark, Reading, Unwatched, read};
+use super::copied::groups;
+use super::{Constructs, Expected, Mark, Range, Reading, Unwatched, read};
 use crate::chars::{ByteSet, fold_label};
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write;
@@ -54,20 +55,31 @@ fn definitions(source: &str, link_keys: &HashSet<String>) -> String {
     definitions
 }
 
-/// The definitions for the labels in a citation that has a backslash in front, or nothing for any other `source`. Without
-/// the backslash its brackets take in what stands beside them, and the label can give no reference.
+/// The definitions for the labels in the closed groups of `source` that have a backslash in front, as the writer puts it
+/// at a citation, or nothing where it has no such group.
 pub(super) fn inner_definitions(source: &str, link_keys: &HashSet<String>) -> String {
-    if source.contains("\\[") {
-        definitions(source, link_keys)
-    } else {
-        String::new()
-    }
+    let inner = escaped_groups(source).filter_map(|(start, end)| source.get(start..end));
+    definitions(&inner.collect::<String>(), link_keys)
 }
 
-/// Leaves in `found` what stands in the first `length` bytes, less a reference at their end: what follows can change it.
-pub(super) fn keep_inner(found: &mut Constructs, length: usize) {
+/// Leaves in `found`, read from `source` with its [`inner_definitions`], what stands in it, but only the references in
+/// those groups. The `]` behind them stays, while what stands beside another label can take it.
+pub(super) fn keep_inner(found: &mut Constructs, source: &str) {
+    let groups: Vec<Range> = escaped_groups(source).collect();
+    let is_inner = |(from, to): Range| {
+        let at = groups.partition_point(|(start, _)| *start < from);
+        let group = at.checked_sub(1).and_then(|at| groups.get(at));
+        group.is_some_and(|(_, end)| to < *end)
+    };
     (found.found).retain(|c| {
         c.range
-            .is_none_or(|(start, end)| start < length && (end < length || !c.is_reference()))
+            .is_none_or(|range| range.0 < source.len() && (!c.is_reference() || is_inner(range)))
     });
+}
+
+fn escaped_groups(source: &str) -> impl Iterator<Item = Range> + '_ {
+    let groups = groups(source)
+        .into_iter()
+        .map(|group| (group.start, group.end));
+    groups.filter(|(start, _)| source.as_bytes().get(*start) == Some(&b'\\'))
 }

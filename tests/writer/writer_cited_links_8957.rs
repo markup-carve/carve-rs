@@ -217,6 +217,21 @@ fn a_label_in_an_escaped_citation_costs_no_later_link() -> Result<(), Error> {
     check(&[paragraph(&line), definition()], source, &[(NODE, "/0/0")])
 }
 
+/// The backslash is one of the citation itself, and the reference stands behind that group.
+#[test]
+fn a_citation_with_its_own_backslash_costs_no_link() -> Result<(), Error> {
+    for raw in ["\\[a] [z][r]", "\\[a] ![z][r]", "\\[a] [r][]"] {
+        let blocks = [
+            paragraph(&[link("ka")]),
+            paragraph(&[cited(raw)]),
+            definition(),
+        ];
+        let source = format!("[OK](ka)\n\n{raw}\n\n[r]: u\n");
+        check(&blocks, &source, &[(NODE, "/1/0")])?;
+    }
+    Ok(())
+}
+
 /// What a citation takes in is not only links.
 #[test]
 fn a_span_behind_a_citation_stays() -> Result<(), Error> {

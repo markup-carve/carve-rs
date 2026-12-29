@@ -619,7 +619,7 @@ impl Expected {
             let text = format!("{source}{definitions}");
             if let Some(mut found) = read(&text, &behind, &mut expected) {
                 if !definitions.is_empty() {
-                    raw::keep_inner(&mut found, source.len());
+                    raw::keep_inner(&mut found, &source);
                 }
                 expected.add(found);
             }

@@ -118,14 +118,14 @@ impl Core {
 }
 
 /// A bracket group of a source, with the `:name` in front of it.
-struct Group {
-    start: usize,
-    end: usize,
+pub(super) struct Group {
+    pub(super) start: usize,
+    pub(super) end: usize,
 }
 
 /// The bracket groups of `source`, in the order of their closers. An escaped bracket opens none in another one. One
 /// outside of them can be that of a citation with a backslash in front.
-fn groups(source: &str) -> Vec<Group> {
+pub(super) fn groups(source: &str) -> Vec<Group> {
     let bytes = source.as_bytes();
     let mut open = Vec::new();
     let mut groups = Vec::new();
