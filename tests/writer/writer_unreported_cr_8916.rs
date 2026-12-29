@@ -136,11 +136,16 @@ fn a_cr_in_front_of_a_soft_break_in_a_cell_is_kept() -> Result<(), Error> {
         "| a\r b |\n",
         &[(NODE, &format!("/0{cell}"))],
     )?;
+    // The CR at the end of the last line has the writer look for each CR that ends a line.
     let empty = block("paragraph", &json!([soft()]));
     check(
-        &[quote(&json!([empty, table]))],
-        ">\n>\n> | a\r b |\n",
-        &[(NODE, "/0/0/0"), (NODE, &format!("/0/1{cell}"))],
+        &[quote(&json!([empty, table, paragraph("x\r")]))],
+        ">\n>\n> | a\r b |\n>\n> x\r\n",
+        &[
+            (NODE, "/0/0/0"),
+            (NODE, &format!("/0/1{cell}")),
+            (FIELD, "/0/2/0/value"),
+        ],
     )
 }
 
@@ -150,6 +155,9 @@ fn a_cr_inside_a_joined_run_is_reported_by_what_follows_it() -> Result<(), Error
     let empty = block("paragraph", &json!([soft()]));
     let first = [(NODE, "/0/0/0"), (NODE, "/0/1/0")];
     let lost = [first[0], first[1], (FIELD, "/0/1/1/value")];
+    // The source keeps no mark of the small caps, so their soft break stands behind the CR.
+    let lost_caps = [lost[0], lost[1], lost[2], (NODE, "/0/1/2")];
+    let caps = block("small_caps", &json!([soft(), text("c")]));
     let braced = comment("braced", "x");
     let cases = [
         (
@@ -168,9 +176,9 @@ fn a_cr_inside_a_joined_run_is_reported_by_what_follows_it() -> Result<(), Error
             &lost[..],
         ),
         (
-            json!([text("a "), text("a\r"), soft(), text("c")]),
+            json!([text("a "), text("a\r"), caps]),
             "a a\r\n> c",
-            &lost[..],
+            &lost_caps[..],
         ),
     ];
     for (content, written, losses) in cases {
