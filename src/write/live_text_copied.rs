@@ -361,6 +361,15 @@ struct Candidate {
     at: usize,
 }
 
+/// The nodes that start and end at the same shared letters.
+#[derive(Default)]
+struct Twins {
+    /// Those of the source, with their starts.
+    found: Vec<(usize, usize)>,
+    /// How many signs stand in front of each one of the tree.
+    signs: Vec<usize>,
+}
+
 /// Finds the places of the tree in one source.
 struct SourcePlaces<'c> {
     copied: &'c Copied,
@@ -428,20 +437,20 @@ impl SourcePlaces<'_> {
             return found.into_iter().map(|(node, _)| node).collect();
         }
         let mut left = tree.len();
-        let mut by_end: HashMap<usize, (Vec<(usize, usize)>, Vec<usize>)> = HashMap::new();
+        let mut by_end: HashMap<usize, Twins> = HashMap::new();
         for one in tree {
-            by_end.entry(one.end).or_default().1.push(one.at);
+            by_end.entry(one.end).or_default().signs.push(one.at);
         }
         let mut nodes = Vec::new();
         let mut others = Vec::new();
         for (node, one) in found {
             match by_end.get_mut(&one.end) {
-                Some((found, _)) => found.push((node, one.at)),
+                Some(twins) => twins.found.push((node, one.at)),
                 None => others.push(node),
             }
         }
-        for (found, signs) in by_end.into_values() {
-            let (own, other) = self.by_signs(found, &signs);
+        for twins in by_end.into_values() {
+            let (own, other) = self.by_signs(twins);
             left -= own.len();
             nodes.extend(own);
             others.extend(other);
@@ -451,11 +460,10 @@ impl SourcePlaces<'_> {
         nodes
     }
 
-    /// Splits the nodes `found`, with their starts, into those that stand for one of the tree and the others. Each one of the
-    /// tree has its number of `signs` in front.
-    fn by_signs(&self, found: Vec<(usize, usize)>, signs: &[usize]) -> (Vec<usize>, Vec<usize>) {
+    /// Splits the nodes found in the source into those that stand for one of the tree and the others.
+    fn by_signs(&self, Twins { found, signs }: Twins) -> (Vec<usize>, Vec<usize>) {
         let (mut own, mut others) = (Vec::new(), Vec::new());
-        let mut signs = signs.iter().copied().peekable();
+        let mut signs = signs.into_iter().peekable();
         let mut left = found.len();
         for (node, start) in found {
             let is_needed = left <= signs.len();
