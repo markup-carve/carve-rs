@@ -676,8 +676,10 @@ pub(super) use edges::{
     lose_left_out, placed_form, source_form, text_suffix, writes_nothing,
 };
 mod image;
+pub(super) use image::OtherAlt;
 mod line_comment;
 mod line_end;
+mod note_place;
 mod place;
 use backslash::TrailingBackslash;
 pub(super) use collapsed::{CollapsedCandidates, CollapsedForms};
@@ -839,7 +841,7 @@ fn close_bracket(
 
 /// The spellings of an alt text that [`alt_source`] can write.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AltForm {
+pub(super) enum AltForm {
     /// C2-W-097: each bracket without a partner takes a backslash.
     Clause,
     /// No bracket takes one.

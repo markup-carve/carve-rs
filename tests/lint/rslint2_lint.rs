@@ -298,7 +298,7 @@ fn paragraph_and_strike_rules_respect_visible_nodes() {
         assert!(
             !lint(input, &LintOptions::default())
                 .iter()
-                .any(|d| d.code == "deprecated-separator-row")
+                .any(|d| d.code.ends_with("-separator-row"))
         );
     }
 }

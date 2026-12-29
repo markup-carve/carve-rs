@@ -2,6 +2,7 @@
 //! the same write reads the same texts in its rounds and decides the same escapes, so it takes that group's result
 //! instead of running them again. Its repair work still counts toward the budget of C2-W-133.
 
+use super::inline::AltForm;
 use super::node::{N, id, span, trees_equal};
 use super::state::{Below, Facts, GroupCertificate, Loss, Writer};
 use crate::ast::NodeKind;
@@ -33,8 +34,10 @@ pub struct Snapshot {
     open_above: Vec<(usize, usize)>,
     link_brackets: Vec<(usize, (usize, usize))>,
     case_eight_links: Vec<usize>,
+    escaped_lone_carets: Vec<usize>,
+    pending_links: Vec<usize>,
     note_carets: Vec<usize>,
-    clause_alts: Vec<usize>,
+    placed_alts: Vec<(usize, AltForm)>,
     unknown_alts: Vec<usize>,
     unknown_srcs: Vec<usize>,
     collapsed_reads: Vec<(usize, Vec<(String, bool)>)>,
@@ -188,8 +191,10 @@ fn snapshot(w: &Writer<'_>, ids: &[usize]) -> Option<Snapshot> {
         open_above: entries(&w.open_above, ids),
         link_brackets: entries(&w.link_brackets, ids),
         case_eight_links: members(&w.notes.case_eight, ids),
+        escaped_lone_carets: members(&w.notes.escaped_lone, ids),
+        pending_links: members(&w.notes.pending, ids),
         note_carets: members(&w.notes.bare, ids),
-        clause_alts: members(&w.notes.clause_alts, ids),
+        placed_alts: entries(&w.notes.placed_alts, ids),
         unknown_alts: members(&w.unknown_alts, ids),
         unknown_srcs: members(&w.unknown_srcs, ids),
         collapsed_reads: entries(&w.collapsed_reads, ids),
@@ -251,8 +256,10 @@ fn restore<'t>(w: &mut Writer<'t>, ids: &[usize], nodes: &[N<'t>], s: Snapshot) 
     put(&mut w.open_above, ids, s.open_above);
     put(&mut w.link_brackets, ids, s.link_brackets);
     put_set(&mut w.notes.case_eight, ids, s.case_eight_links);
+    put_set(&mut w.notes.escaped_lone, ids, s.escaped_lone_carets);
+    put_set(&mut w.notes.pending, ids, s.pending_links);
     put_set(&mut w.notes.bare, ids, s.note_carets);
-    put_set(&mut w.notes.clause_alts, ids, s.clause_alts);
+    put(&mut w.notes.placed_alts, ids, s.placed_alts);
     put_set(&mut w.unknown_alts, ids, s.unknown_alts);
     put_set(&mut w.unknown_srcs, ids, s.unknown_srcs);
     put(&mut w.collapsed_reads, ids, s.collapsed_reads);

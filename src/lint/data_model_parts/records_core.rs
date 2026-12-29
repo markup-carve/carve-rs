@@ -578,30 +578,31 @@ impl<'a> Records<'a> {
     /// The rows before a node among its siblings, counted once per node: the nodes back to the first
     /// one already counted are filled in from there.
     fn rows_before(&self, node: u32) -> usize {
-        let mut chain = vec![node];
-        let mut base = 0;
-        while let Some(&last) = chain.last() {
-            if let Some(Some(known)) = self.rows.borrow().get(last as usize) {
-                base = known + usize::from(self.kind(last) == "table_row");
-                chain.pop();
-                break;
-            }
-            match self.ranges[last as usize].prev {
-                Some(prev) => chain.push(prev),
-                None => break,
-            }
-        }
-        // `chain` runs from `node` back to the first node, or to the one before a counted node.
         let mut rows = self.rows.borrow_mut();
         if rows.len() < self.ranges.len() {
             rows.resize(self.ranges.len(), None);
         }
-        let mut before = base;
+        if let Some(known) = rows[node as usize] {
+            return known;
+        }
+        // The uncounted nodes before `node`, last one first; empty when the rows are read in order.
+        let mut chain = Vec::new();
+        let mut before = 0;
+        let mut at = node;
+        while let Some(prev) = self.ranges[at as usize].prev {
+            if let Some(known) = rows[prev as usize] {
+                before = known + usize::from(self.kind(prev) == "table_row");
+                break;
+            }
+            chain.push(prev);
+            at = prev;
+        }
         for &at in chain.iter().rev() {
             rows[at as usize] = Some(before);
             before += usize::from(self.kind(at) == "table_row");
         }
-        rows[node as usize].unwrap_or(base)
+        rows[node as usize] = Some(before);
+        before
     }
 
 

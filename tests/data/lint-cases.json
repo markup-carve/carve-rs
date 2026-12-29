@@ -203,9 +203,9 @@
     "id": "deprecated-separator-row",
     "options": { "upgrade": true },
     "origin": "../carve/tests/corpus/746-a-native-header-continues-a-promoted-gfm-header-run.crv",
-    "trigger": "| a |\n|---|\n|= b |\n",
+    "trigger": "| a |\n|--|\n|= b |\n",
     "near": "| a |\n\n|= b |\n",
-    "fragment": "|---|",
+    "fragment": "|--|",
     "message": "The separator row was removed in 0.2 and is a row of dashes here. Mark the header cells with the header mark and delete this row."
   },
   {

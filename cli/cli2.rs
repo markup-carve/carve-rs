@@ -10,6 +10,8 @@ use std::path::Path;
 
 #[path = "cli2_parts/fence_options_fix.rs"]
 mod fence_options_fix;
+#[path = "cli2_parts/fix_code.rs"]
+mod fix_code;
 #[path = "cli2_parts/fix_map.rs"]
 mod fix_map;
 #[path = "cli2_parts/fix_pass.rs"]

@@ -133,12 +133,7 @@ pub(super) fn write_group_rounds<'t>(
     report_line_ends(w, group, reported);
     // A refused verification already charged this group its diagnostic.
     // The lint walk would retry the same uncacheable parse.
-    let refused =
-        w.sp.losses
-            .get(reported..)
-            .unwrap_or_default()
-            .iter()
-            .any(|loss| loss.code == crate::api::DiagnosticCode::WriterRefused.as_str());
+    let refused = refused_from(w, reported);
     if !refused && w.group_certificate != GroupCertificate::PlainRows {
         super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
     }
@@ -147,6 +142,11 @@ pub(super) fn write_group_rounds<'t>(
     let rows_lose = !refused && w.beside_note.repair == NoteRepair::Rows;
     if rows_lose {
         repair_with_candidates(w, (doc, from, group), (first, reported), reads);
+    }
+    if !refused_from(w, reported)
+        && stage_b::keep_pending_lone(w, (doc, group, first), reported, reads)
+    {
+        settle_kept(w, group, (first, reported), reads);
     }
     take_authored_blocks(w, (doc, group), (first, reported), reads);
     let waiting = WaitingSteps {
@@ -174,6 +174,12 @@ pub(super) fn write_group_rounds<'t>(
     w.settlement.terminal_cr = None;
     super::selected_edges::record(w, group);
     at
+}
+
+/// C2-W-133: whether a loss behind `reported` is a refused verification.
+fn refused_from(w: &Writer<'_>, reported: usize) -> bool {
+    let losses = w.sp.losses.get(reported..).unwrap_or_default();
+    (losses.iter()).any(|loss| loss.code == crate::api::DiagnosticCode::WriterRefused.as_str())
 }
 
 /// The steps that waited for the authored blocks, for a group those did not settle.

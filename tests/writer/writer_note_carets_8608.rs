@@ -150,6 +150,133 @@ fn a_span_and_a_note_before_a_caret_label_take_the_shorter_form() -> Checked {
     Ok(())
 }
 
+/// carve#8909: a caret span behind an open bracket of an earlier text joins its attribute blocks too.
+#[test]
+fn a_caret_span_behind_an_open_bracket_joins_its_attribute_blocks() -> Checked {
+    for (source, expected) in [
+        (
+            ".c}{.c}[^][]{[{}\n^[[\\^]{.c}{.c}[^][]{[{}",
+            ".c}{.c}[^][]{[{}\n^[[\\^]{.c .c}[^][]{[{}\n",
+        ),
+        ("[ ^[[\\^]{.c}{.d}[^][]", "[ ^[[\\^]{.c .d}[^][]\n"),
+        ("[ ^[[\\^]{.c}{.d} [^][]", "[ ^[[\\^]{.c .d} [^][]\n"),
+        ("[ ^[[\\^](u){.c}{.d}[^][]", "[ ^[[\\^](u){.c .d}[^][]\n"),
+        ("^[[\\^]{.c}{.d} [^][]", "^[[\\^]{.c .d} [^][]\n"),
+        (
+            "{[{}]\\[^[[\\^]{.c}{.d}[^][]{.c}",
+            "{[{}]\\[^[[\\^]{.c .d}[^][]{.c}\n",
+        ),
+    ] {
+        assert_eq!(format(source)?, clean(expected));
+        assert_eq!(format(expected)?, clean(expected));
+        assert_eq!(rewritten(source)?, clean(expected));
+    }
+    // The other blocks of the group keep their spelling.
+    let source = "- ^[a [^][x]\n- ^[[\\^]{.c}{.d} [^][]";
+    let expected = "- ^[a [^][x]\n- ^[[\\^]{.c .d} [^][]\n";
+    assert_eq!(format(source)?, clean(expected));
+    assert_eq!(format(expected)?, clean(expected));
+    Ok(())
+}
+
+/// The caret spans of authored blocks are found in the tree, whichever item holds them.
+#[test]
+fn caret_spans_join_their_attribute_blocks_in_every_item() -> Checked {
+    for (source, expected) in [
+        (
+            "- ^[[\\^]{.c}{.d} [^][]\n- ^[[\\^]{.c}{.d} [^][]",
+            "- ^[[\\^]{.c .d} [^][]\n- ^[[\\^]{.c .d} [^][]\n",
+        ),
+        (
+            "- ^[[\\^]{.c}{.d} [^][]\n- plain",
+            "- ^[[\\^]{.c .d} [^][]\n- plain\n",
+        ),
+        (
+            "- plain\n- ^[[\\^]{.c}{.d} [^][]",
+            "- plain\n- ^[[\\^]{.c .d} [^][]\n",
+        ),
+    ] {
+        assert_eq!(format(source)?, clean(expected));
+        assert_eq!(format(expected)?, clean(expected));
+    }
+    Ok(())
+}
+
+/// A list with more items than the authored blocks have trials is written from the tree.
+#[test]
+fn caret_spans_join_their_attribute_blocks_in_a_long_list() -> Checked {
+    for items in [32, 33, 70] {
+        let source = "- a ^[[\\^]{.c}{.d} [^][]\n".repeat(items);
+        let expected = "- a ^[[\\^]{.c .d} [^][]\n".repeat(items);
+        assert_eq!(format(&source)?, clean(&expected));
+        assert_eq!(format(&expected)?, clean(&expected));
+    }
+    Ok(())
+}
+
+/// The caret of another pair in the note stays bare beside the escaped one, and the next format keeps it.
+#[test]
+fn another_caret_pair_stays_bare_beside_an_escaped_lone_caret() -> Checked {
+    let expected = "^[a [^][x]^[]{.c .d} ^[[\\^][x][^][]\n";
+    let source = "^[a [^][x]^[]{.c}{.d} ^[[\\^][x][^][]";
+    assert_eq!(format(source)?, clean(expected));
+    assert_eq!(format(expected)?, clean(expected));
+    Ok(())
+}
+
+/// A caret pair behind the joined blocks keeps the backslash of its author, and a caret span inside a mark its source.
+#[test]
+fn joined_attribute_blocks_leave_the_spelling_beside_them() -> Checked {
+    for (source, expected) in [
+        (
+            "^[[\\^]{.c}{.d}^[\\^][x] [^][]",
+            "^[[\\^]{.c .d}^[\\^][x] [^][]\n",
+        ),
+        (
+            "^[[\\^](u){.c}{.d}\\^[\\^][x] [^][]",
+            "^[[\\^](u){.c .d}^[\\^][x] [^][]\n",
+        ),
+        ("*^[[\\^]{.c}{.d}*\\] [^][]", "*^[[\\^]{.c}{.d}*\\] [^][]\n"),
+        ("*^[[\\^]{.c}{.d}* [^][]", "*^[[\\^]{.c}{.d}* [^][]\n"),
+    ] {
+        assert_eq!(format(source)?, clean(expected));
+        assert_eq!(format(expected)?, clean(expected));
+    }
+    // Without a source, the lone carets have their turn before the other pairs.
+    let written = rewritten("- ^[[\\^]{.d}*[^][]\n- ^[[\\^]{.c}[^]()[\\^]{.d}^[[\\^][x]")?;
+    assert_eq!(format(&written.0)?, written);
+    Ok(())
+}
+
+/// Without a source, a group of several leaf blocks is written in a form that the next format keeps.
+#[test]
+fn a_caret_span_in_another_item_is_stable_without_a_source() -> Checked {
+    let written = rewritten("- [[^][x]\n- ^[[\\^]{.d}[^][]")?;
+    assert_eq!(written, clean("- [\\[^][x]\n- ^[[\\^]{.d}[^][]\n"));
+    assert_eq!(format(&written.0)?, written);
+    Ok(())
+}
+
+/// C2-W-088: a source that differs only in its escapes keeps those of its author, so the next format is the same.
+#[test]
+fn a_caret_span_before_another_note_is_stable() -> Checked {
+    for source in [
+        "^[[\\^]{.c}{.d}a[^][]^[[\\^]{.c}",
+        "^[[\\^]{.c}[^][]{[{}[\\^]{.c}{.d}",
+        "^[[\\^]{.c}{.d}`k`^[[\\^]{.c}[^][]]",
+        "![a](b)\n^ [ ^[[\\^]{.c}{.d}^[[\\^]{.c}{.d}[^][]",
+        "> ^[[\\^]{.c}{.d}^[[^][]]\n>\n> [ ^[[\\^](u)[^][]",
+        ". [[^]{}\n. ^[[\\^]{}[^b]{}\n[^][]",
+        "|^[[\\^]{}[^][]|^[\\][x][]\\][^][x]|",
+        ". ^[[\\^]{.c}{.d}\\]\\]{[{}[^][x]^[[\\^]{.c}{.d}\n. ^[[\\^]{.c}{.d}[^][]\n[[^b]{}*b*",
+    ] {
+        let written = format(source)?;
+        assert_eq!(format(&written.0)?, written);
+        assert_eq!(written.1, Vec::<String>::new());
+    }
+    Ok(())
+}
+
 /// carve#8605: a link that opens one bracket late reports the bracket kind for the whole paragraph.
 #[test]
 fn an_empty_link_that_opens_late_escapes_every_bracket() -> Checked {

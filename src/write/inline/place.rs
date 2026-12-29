@@ -3,6 +3,7 @@
 
 use super::edges::{empty_wrapper, invisible_text, written_fallback};
 use super::line_end::LineEndsBehind;
+use super::note_place::is_note_pending;
 use super::{Arr, N, NodeKind, V, Writer, ch, children, id, kind, s, text};
 use crate::chars::{is_flank_space, is_word};
 use crate::hash::{AddrMap, AddrSet};
@@ -11,6 +12,7 @@ use crate::write::cell_rows::CellRows;
 use crate::write::grammar::{self, LINE_COMMENT};
 use crate::write::hidden_losses::is_written_slot;
 use crate::write::node::for_each_slot;
+use crate::write::note_pairs::{is_lone_caret, lone_caret_opener};
 use crate::write::repair::node_ids;
 use crate::write::state::Loss;
 
@@ -301,25 +303,40 @@ fn first_leaf<'a>(w: &mut Writer<'_>, nodes: impl Iterator<Item = V<'a>>) -> Opt
     None
 }
 
-/// C2-I-089: right behind an unfinished note the bracket parser admits a lone caret as literal content, so it stays bare
-/// for the bare candidate. Where the opener takes a backslash, the caret needs its own (C2-W-125 case five).
+/// C2-I-089: behind an unfinished note the bracket parser admits a lone caret as literal content, so it stays bare for the
+/// bare candidate. Where the opener takes a backslash, or the group reads back in no other form, the caret needs its own
+/// (C2-W-125 case five).
 pub(super) fn settle_caret_in_note<'t>(w: &mut Writer<'t>, node: N<'t>, before: Option<N<'t>>) {
-    if !matches!(kind(node), NodeKind::Link | NodeKind::Span)
-        || !children(node)
-            .single()
-            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "^")
-    {
-        return;
-    }
-    let Some(before) =
-        before.filter(|n| kind(*n) == NodeKind::Text && text(*n).ends_with(grammar::INLINE_NOTE))
-    else {
+    let Some(before) = before.filter(|n| is_lone_caret(node) && kind(*n) == NodeKind::Text) else {
         return;
     };
-    let opener = text(before).len() - grammar::INLINE_NOTE.len();
-    if w.escapes_of(before).iter().any(|&at| at >= opener) {
+    let escapes = w.escapes_of(before);
+    let Some(opener) = lone_caret_opener(node, Some(before)) else {
+        if let Some(is_pending) = is_note_pending(text(before), escapes) {
+            settle_pending_caret(w, node, is_pending);
+        }
+        return;
+    };
+    if w.notes.escaped_lone.contains(&id(node)) || escapes.iter().any(|&at| at >= opener) {
         w.notes.case_eight.remove(&id(node));
     } else {
         w.notes.case_eight.insert(id(node));
+    }
+}
+
+/// Takes back only the bare caret that it gave itself: case eight can keep one behind an escaped closer.
+fn settle_pending_caret<'t>(w: &mut Writer<'t>, node: N<'t>, is_pending: bool) {
+    // C2-W-075: a collapsed reference spells its caret through its key, and one written as it was authored keeps it.
+    let is_free = |w: &Writer<'t>| {
+        !grammar::content_label(node)
+            && w.recorded_raw(node)
+                .is_none_or(|raw| raw.starts_with(grammar::NOTE_REF))
+    };
+    if !is_pending {
+        if w.notes.pending.remove(&id(node)) {
+            w.notes.case_eight.remove(&id(node));
+        }
+    } else if is_free(w) && w.notes.case_eight.insert(id(node)) {
+        w.notes.pending.insert(id(node));
     }
 }

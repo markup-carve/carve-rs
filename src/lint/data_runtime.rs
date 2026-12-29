@@ -611,7 +611,11 @@ fn needed_bytes(hir: &regex_syntax::hir::Hir) -> Option<Vec<u8>> {
         HirKind::Class(class) => class_bytes(class),
         HirKind::Repetition(repetition) if repetition.min > 0 => needed_bytes(&repetition.sub),
         HirKind::Capture(capture) => needed_bytes(&capture.sub),
-        HirKind::Concat(items) => items.iter().filter_map(needed_bytes).min_by_key(Vec::len),
+        // Every part of a concatenation is needed. A `|` stands in every table row, so any other part rejects more.
+        HirKind::Concat(items) => items
+            .iter()
+            .filter_map(needed_bytes)
+            .min_by_key(|bytes| (bytes.len(), bytes == b"|")),
         HirKind::Alternation(items) => {
             let mut all = Vec::new();
             for item in items {
