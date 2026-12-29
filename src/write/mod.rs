@@ -456,6 +456,10 @@ mod closer_cycles_test;
 mod comment_behind_break_test;
 
 #[cfg(test)]
+#[path = "tests/blank_body_test.rs"]
+mod blank_body_test;
+
+#[cfg(test)]
 #[path = "tests/json_facts_tests.rs"]
 mod json_facts_tests;
 
