@@ -280,3 +280,39 @@ fn a_key_of_an_attribute_line_in_a_bullet_wins_over_the_option() {
         assert_eq!(fix(source, BULLETS).0, expected, "{source:?}");
     }
 }
+
+#[test]
+fn a_fence_apart_from_a_bullet_does_not_wait_for_it() {
+    let nested = format!("{}a\n\n```js {{2}}\nx\n```\n", "+ ".repeat(10));
+    let expected = format!(
+        "{}a\n\n{{data-highlight=2}}\n```js\nx\n```\n",
+        "- ".repeat(10)
+    );
+    assert_eq!(fix(&nested, BULLETS).0, expected);
+    for source in [
+        "+ {n}\n\n```js \"t **t**\" {2}\nx\n```\n\n{x}\n",
+        "+ a\n\n```js \"t **t**\" {2}\nx\n```\n\n+ {n}\n\n{x}\n",
+    ] {
+        let expected = source.replace(
+            "```js \"t **t**\" {2}",
+            "{data-highlight=2}\n```js \"t *t*\"",
+        );
+        assert_eq!(fix(source, BULLETS).0, expected);
+    }
+}
+
+#[test]
+fn a_bullet_that_stays_leaves_the_other_fixes_free() {
+    for (source, expected) in [
+        (
+            "```js {2}\nx\n```\n\n+ a ~~b~~\n+\n\nText\n",
+            "{data-highlight=2}\n```js\nx\n```\n\n+ a {~b~}\n+\n\nText\n",
+        ),
+        (
+            "```js\nx\n```\n\n+ a ~~b~~\n+\n\nText\n",
+            "```js\nx\n```\n\n+ a {~b~}\n+\n\nText\n",
+        ),
+    ] {
+        assert_eq!(fix(source, BULLETS).0, expected, "{source:?}");
+    }
+}

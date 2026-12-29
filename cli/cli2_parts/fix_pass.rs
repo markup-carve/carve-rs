@@ -424,12 +424,18 @@ impl Fixer<'_> {
         }
     }
 
-    /// Forgets which text is code, up to `MAX_CODE_ROUNDS` times. It is code again only if another run finds it so, where a bullet that this run fixed is held back now.
+    /// Forgets which text is code, up to `MAX_CODE_ROUNDS` times. It is code again only if another run finds it so, where
+    /// a bullet that this run fixed is held back now. After the last bullet, the other edits are free again too: they may
+    /// have been blamed for what a bullet did.
     fn recheck_code(&mut self, run: &Run, rounds: &mut usize) {
         if self.rechecks < MAX_CODE_ROUNDS && self.drops_bullet(run) {
             self.rechecks += 1;
             self.in_code.clear();
             *rounds = 0;
+            let mut bullets = run.applied.iter().filter(|own| own.key.rule == PLUS_BULLET);
+            if bullets.all(|own| self.excluded.contains(&own.key)) {
+                self.excluded.retain(|key| key.rule == PLUS_BULLET);
+            }
         }
     }
 
@@ -596,7 +602,7 @@ impl Fixer<'_> {
                 plan.add((start, end), finding, replacement);
             }
         }
-        plan.bullets_before_fences();
+        plan.bullets_before_fences(source);
         plan
     }
 }
@@ -626,12 +632,31 @@ fn moved(edit: Range<usize>, places: &[EditMap]) -> Range<usize> {
 }
 
 impl Plan {
-    /// An attribute line in a bullet reaches its fence only once the bullet is fixed, and its keys win over the options.
-    fn bullets_before_fences(&mut self) {
-        if self.order.iter().any(|rule| rule == PLUS_BULLET) {
-            self.replacements
-                .retain(|_, found| found.iter().all(|own| own.finding.key.rule != FENCE_TITLE));
+    /// An attribute line in a bullet reaches the fence below it only once the bullet is fixed, and its keys win over the
+    /// options. So the options of that fence wait for a later pass.
+    fn bullets_before_fences(&mut self, source: &str) {
+        let of_rule =
+            |found: &[Replacement], rule| found.iter().any(|own| own.finding.key.rule == rule);
+        let bullets: HashSet<usize> = self
+            .replacements
+            .iter()
+            .filter(|(_, found)| of_rule(found, PLUS_BULLET))
+            .filter_map(|((start, end), _)| Some((*start, source.get(*start..*end)?)))
+            .filter(|(_, item)| item.contains('{'))
+            .map(|(start, item)| start + item.trim_end().len())
+            .collect();
+        if bullets.is_empty() {
+            return;
         }
+        self.replacements.retain(|(start, _), found| {
+            if !of_rule(found, FENCE_TITLE) {
+                return true;
+            }
+            let line = source[..*start].rfind('\n').map_or(0, |at| at + 1);
+            let above = source[..line].trim_end().len();
+            let adjacent = source[above..line].matches('\n').count() == 1;
+            !(adjacent && bullets.contains(&above))
+        });
     }
 
     fn add(
