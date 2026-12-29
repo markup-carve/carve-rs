@@ -22,11 +22,13 @@ which the published crate does not carry.
 - `carve fix` leaves a line alone that is code once the bullets around it are fixed. With `djot-plus-bullet` turned on, it changed a `+` line of a code block in a `+` list item into `-` (markup-carve/carve#8907).
 - Literal text that five default lint rules report keeps exactly one escape when written back (#6072). A bare highlight pair after a comparison sign gets its escape (#6123).
 - The WASM command no longer runs out of stack on long chains of deeply nested included files. It parses, checks and formats chains of up to 17 files in full; HTML still ends at 801 nested blocks, as in native builds (#6412).
+- An image in an inline footnote keeps the brackets of its alt text bare where the note reads them back, as in `^[![[^[b] c] d](u)]`, matching the other engines (carve#8980).
 - Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
 - The writer reports a lost mention or tag when an equal one in a copied citation or in a text stands elsewhere in the source.
 - The writer joins the attribute blocks of a link or span whose text is a caret behind a text `^[`, also where an open bracket stands before it, and reports no false loss there (#6456).
 - JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
 - The writer escapes every bracket of a text `^[![^[]` before a link whose text is a caret, as carve-js and carve-php do. It used to escape only one closing bracket (markup-carve/carve#8979).
+- An item that holds only a carriage return no longer adds a needless escape to the items behind it, and only the carriage return is reported as lost (markup-carve/carve#8978).
 - Content written without its `section`, or as the `fallback` of an extension, gets the same escapes as content elsewhere. Text such as `"q"` below a section used to read back as curly quotes without a report (#6451).
 - The writer adds no backslash to a `*` or `/` that stands directly behind a mention, a tag or an abbreviation, where it cannot open: `@u*b* \*d*` stays as written.
 

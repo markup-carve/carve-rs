@@ -1,6 +1,7 @@
 //! What one run of the writer holds: the lines written so far, the escapes and
 //! spellings the reparse asked for (C2-W-089), the sidecar facts and the losses.
 
+use super::inline::{AltForm, OtherAlt};
 use super::node::{N, id, ty};
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
@@ -208,9 +209,9 @@ pub struct NoteCarets<'t> {
     /// The pairs of that group behind a text `^[`, each with the text its caret starts.
     pub pairs: Vec<(N<'t>, N<'t>)>,
     /// The images whose alt text took another form than the one C2-W-097 names, as that form misreads on its own.
-    pub other_alts: Vec<usize>,
-    /// The images whose alt text keeps the form of C2-W-097, as it reads back behind a text `^[`.
-    pub clause_alts: AddrSet<usize>,
+    pub other_alts: Vec<OtherAlt>,
+    /// The images whose alt text takes an earlier form, as that one reads back behind an open `^[`.
+    pub placed_alts: AddrMap<usize, AltForm>,
 }
 
 /// The marks that the comparison reported, by node and place.

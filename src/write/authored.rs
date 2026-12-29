@@ -12,6 +12,9 @@ use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use std::collections::HashSet;
 
+mod trials;
+use trials::authored_reads_back;
+
 /// Past this many references a group whose verbatim texts do not read back together keeps the rest from the tree.
 pub(super) const MAX_VERBATIM_TRIALS: usize = 32;
 
@@ -172,41 +175,6 @@ fn settle_restored_leaves<'t>(
     if super::stage_b::respell_authored_carets(w, at, cache) {
         super::lint_marks::finish(w, group, first, cache, true);
     }
-}
-
-/// Writes `leaves` as authored one more at a time, keeping the earlier ones, and tells whether a state reads back;
-/// the lines of that state stay written.
-fn authored_reads_back<'t>(
-    w: &mut Writer<'t>,
-    (group, first): (Arr<'t>, bool),
-    leaves: &[N<'t>],
-    tested: &mut Option<Vec<String>>,
-    cache: GroupReads<'_>,
-    titles: &OmittedTitles<'t>,
-) -> bool {
-    let mut trials = 0;
-    for &leaf in leaves {
-        if trials >= MAX_VERBATIM_TRIALS {
-            return false;
-        }
-        let Some(content) = authored_content(w, leaf) else {
-            continue;
-        };
-        w.authored_leaves.contents.insert(id(leaf), content);
-        reset_lines(w);
-        blocks::write_blocks(w, group, "", 0, false);
-        // A block whose authored source is its spelling changes no byte, so the state is the one tested before.
-        if tested.as_ref() == Some(&w.lines) {
-            continue;
-        }
-        *tested = Some(w.lines.clone());
-        trials += 1;
-        let text = written_text(w, group, first);
-        if titles.read(w, group, text, cache) == Readback::Equal {
-            return true;
-        }
-    }
-    false
 }
 
 /// A lazy line of an authored paragraph can start a block at the writer's content column. The authored prefixes of
