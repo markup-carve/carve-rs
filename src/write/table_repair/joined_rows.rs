@@ -86,24 +86,31 @@ fn places_of(
         let is_lost = lost.is_some_and(|lost| lost.loses(cell, "attrs"));
         usize::from(!is_lost) * pipes_in(cell.at("attrs"), lost)
     };
-    let mut own = own.into_iter();
+    // Each pipe of the source stands in a cell or ends one, so a cell starts behind the same number of pipes in both.
+    let mut own = own.into_iter().peekable();
     let mut places = Vec::new();
     let mut contents = 0;
+    let mut start = 0;
+    let mut own_start = 0;
     for back in read {
-        let first = own.next()?;
-        let mut pipes = content(back).checked_sub(first.map_or(0, content))?;
+        let end = start + content(back);
+        let first = own.next_if(|_| own_start == start);
+        if let Some(cell) = first {
+            own_start += cell.map_or(0, content) + 1;
+        }
         let mut taken = 0;
-        while pipes > 0 {
-            let next = own.next()?;
-            let inside = next.map_or(0, |cell| attributes(cell) + content(cell));
-            pipes = pipes.checked_sub(1 + inside)?;
+        while own_start <= end
+            && let Some(next) = own.next()
+        {
+            own_start += next.map_or(0, |cell| attributes(cell) + content(cell)) + 1;
             taken += usize::from(next.is_some());
         }
-        if first.is_some() {
+        if first.flatten().is_some() {
             if is_mark(back) {
                 return None;
             }
-            places.push(if taken > 0 {
+            // The pipe of a cell can end it in the source, which holds only a part of it then.
+            places.push(if taken > 0 || own_start > end + 1 {
                 Place::Joined(contents)
             } else {
                 Place::Alone(contents)
@@ -111,8 +118,9 @@ fn places_of(
         }
         places.extend(std::iter::repeat_n(Place::Taken, taken));
         contents += usize::from(!is_mark(back));
+        start = end + 1;
     }
-    own.next().is_none().then_some(places)
+    (own.next().is_none() && own_start == start).then_some(places)
 }
 
 /// The cells of the row `wanted` whose content its source, which reads as `back`, holds at their `places`, or at their own
@@ -273,13 +281,16 @@ impl<'t> TableRepair<'t> {
         }
     }
 
-    /// Adds the lost fields of the cells of the joined row `wanted` that a report names as a whole and whose content the row
-    /// `back` of the source holds, since that report goes.
+    /// Adds the lost fields of the cells of the joined row `wanted` whose content the row `back` of the source holds, since a
+    /// report of the content or of the whole cell goes.
     fn report_fields(&mut self, wanted: &FormRow<'t>, back: &FormRow<'t>, places: &[Place]) {
         for (cell, read) in held_cells(wanted, back, Some(places)) {
-            if self.named.whole.contains(&id(cell)) && !holds_fields(cell, read) {
+            let lost = lost_fields(cell, read);
+            if !lost.is_empty() {
                 self.named.whole.remove(&id(cell));
-                for field in lost_fields(cell, read) {
+            }
+            for field in lost {
+                if !self.named.loses(cell, field) {
                     let field = Some(field);
                     self.lose(NodeLoss { node: cell, field });
                 }

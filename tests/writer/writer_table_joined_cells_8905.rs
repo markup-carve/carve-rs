@@ -429,3 +429,58 @@ fn a_lost_field_of_the_last_cell_is_reported() -> Result<(), Error> {
         ],
     )
 }
+
+/// The report of the content alone stood for the lost field too.
+#[test]
+fn a_lost_field_beside_held_content_is_reported() -> Result<(), Error> {
+    let mut strong = cell(&json!({"type": "strong", "children": [text("s")]}));
+    strong["attrs"] = json!({"classes": ["a b"]});
+    let cells = vec![link(), short("`c`6 ^[n]"), short("w"), strong, link_to("`")];
+    let source: [&[&str]; 2] = [
+        &[LINK, r"\`c\`6 \^[n]", r#"w |{class="a b"} *s*"#, "[x](`)"],
+        &["p", "q", "r", "s", "t"],
+    ];
+    written(
+        5,
+        &[cells, words("p q r s t")],
+        &source,
+        &[(NODE, "0/0/0"), (NODE, "0/1"), (FIELD, "0/3/attrs")],
+    )
+}
+
+/// The pipe of the code span ends a cell, since its backticks pair with others.
+#[test]
+fn a_pipe_that_ends_a_cell_hides_no_joined_cell() -> Result<(), Error> {
+    let code = || cell(&json!({"type": "code", "value": "c|d"}));
+    let mut noted = short("`c`3 ^[n]");
+    noted["attrs"] = json!({"keyValues": [["k", "|"]]});
+    written(
+        4,
+        &[vec![link_to("`"), code(), noted, short("e")]],
+        &[&["[x](`)", r#"`c|d` |{k="\|"} \`c\`3 ^\[n]"#, "e"]],
+        &[
+            (FIELD, "/columns"),
+            (NODE, "0/0/0"),
+            (NODE, "0/1/0/0"),
+            (NODE, "0/2"),
+        ],
+    )?;
+    written(
+        5,
+        &[vec![
+            short("n"),
+            link_to("`"),
+            code(),
+            short("`e"),
+            short("end"),
+        ]],
+        &[&["n", "[x](`)", "`c|d`", r"\`e", "end"]],
+        &[
+            (FIELD, "/columns"),
+            (NODE, "0/1/0"),
+            (NODE, "0/2"),
+            (NODE, "0/2/0/0"),
+            (FIELD, "0/3/0/0/value"),
+        ],
+    )
+}
