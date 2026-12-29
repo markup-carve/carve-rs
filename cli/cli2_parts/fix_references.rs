@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-type Region = Range<usize>;
+pub(super) type Region = Range<usize>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
@@ -117,7 +117,7 @@ impl References {
     }
 }
 
-fn visit(node: &Node, found: &mut dyn FnMut(&Node)) {
+pub(super) fn visit(node: &Node, found: &mut dyn FnMut(&Node)) {
     found(node);
     node.for_each_child(&mut |child| visit(child, found));
     let slots = match node {
@@ -133,7 +133,7 @@ fn visit(node: &Node, found: &mut dyn FnMut(&Node)) {
     }
 }
 
-fn region(pos: Option<&Pos>) -> Option<Region> {
+pub(super) fn region(pos: Option<&Pos>) -> Option<Region> {
     let pos = pos.filter(|pos| pos.file.is_none())?;
     Some(pos.start()..pos.end())
 }

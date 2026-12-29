@@ -1,0 +1,125 @@
+//! carve#8907: a fix leaves text alone that is code once the bullets around it are fixed.
+use crate::cli_stdin::WriteStdin;
+use std::process::{Command, Stdio};
+
+fn fix(input: &str, rules: &str) -> (String, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args(["fix", "--rules", rules, "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all_or_broken_pipe(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    (
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+const BULLETS: &str = r#"{"djot-plus-bullet":"on"}"#;
+
+#[test]
+fn a_plus_line_that_becomes_code_stays() {
+    for (source, expected, fixes) in [
+        (
+            "+ + ```diff\n    + added\n    ```\n",
+            "- - ```diff\n    + added\n    ```\n",
+            2,
+        ),
+        (
+            "+ ```diff\n  + added\n  ```\n",
+            "- ```diff\n  + added\n  ```\n",
+            1,
+        ),
+        (
+            "+ + + ```\n      + a\n      ```\n",
+            "- - - ```\n      + a\n      ```\n",
+            3,
+        ),
+        (
+            "+ ```diff\n  + a\n\n  + b\n  - c\n  ```\n+ d\n",
+            "- ```diff\n  + a\n\n  + b\n  - c\n  ```\n- d\n",
+            2,
+        ),
+        (
+            "+ a\n\n  + ```\n    + b\n    ```\n",
+            "- a\n\n  - ```\n    + b\n    ```\n",
+            2,
+        ),
+        (
+            "> + ```\n>   + b\n>   ```\n",
+            "> - ```\n>   + b\n>   ```\n",
+            1,
+        ),
+        (
+            "1. + ```\n     + b\n     ```\n",
+            "1. - ```\n     + b\n     ```\n",
+            1,
+        ),
+        (
+            "+ > ```\n  > + b\n  > ```\n",
+            "- > ```\n  > + b\n  > ```\n",
+            1,
+        ),
+        (
+            "+ ```=html\n  + b\n  ```\n",
+            "- ```=html\n  + b\n  ```\n",
+            1,
+        ),
+        ("+ a `x\n  + b` c\n", "- a `x\n  + b` c\n", 1),
+    ] {
+        let (output, errors) = fix(source, BULLETS);
+        assert_eq!(output, expected, "{source:?}");
+        assert!(
+            errors.contains(&format!("fixed djot-plus-bullet {fixes}\n")),
+            "{source:?}: {errors}"
+        );
+        assert_eq!(fix(expected, BULLETS).0, expected);
+    }
+}
+
+#[test]
+fn a_fix_of_another_rule_leaves_that_code_alone() {
+    for (source, expected) in [
+        (
+            "+ ```\n  a\n\n  **x**\n  ```\n",
+            "- ```\n  a\n\n  **x**\n  ```\n",
+        ),
+        (
+            "+ ```\n  a\n\n  # x ##\n  ```\n",
+            "- ```\n  a\n\n  # x ##\n  ```\n",
+        ),
+    ] {
+        assert_eq!(fix(source, BULLETS).0, expected);
+    }
+    let (output, _) = fix(
+        "+ ```\n  > a\n  +\n  b\n  ```\n",
+        r#"{"djot-plus-bullet":"on","plus-attach":"on"}"#,
+    );
+    assert_eq!(output, "- ```\n  > a\n  +\n  b\n  ```\n");
+}
+
+#[test]
+fn a_block_with_code_is_still_attached() {
+    let (output, _) = fix(
+        "+ a\n+\n```\n+ b\n```\n",
+        r#"{"djot-plus-bullet":"on","plus-attach":"on"}"#,
+    );
+    assert_eq!(output, "- a\n\n  ```\n  + b\n  ```\n");
+}
+
+#[test]
+fn many_bullets_with_code_are_fixed() {
+    let source = "+ + ```diff\n    + added\n    ```\n".repeat(400);
+    assert_eq!(
+        fix(&source, BULLETS).0,
+        source.replace("+ + ```", "- - ```")
+    );
+}

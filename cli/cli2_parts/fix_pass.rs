@@ -1,5 +1,6 @@
 //! The fixes of `lint --fix` and `fix` (C2-T-049). A fix that adds a finding is left out, and so is one in the label of
-//! a reference that would be lost.
+//! a reference that would be lost or in text that the other fixes turn into code.
+use super::fix_code::CodeText;
 use super::fix_map::{EditMap, Span, spans_of};
 use super::fix_references::{KeptLabels, KeptText, LostUse, References, lost_uses};
 use super::{api_fail, fence_options_fix, semantic_fix};
@@ -7,6 +8,7 @@ use crate::api::{self, Entry, LintOptions, LintResult, PreparedLint};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 const MAX_PASSES: usize = 10;
@@ -14,10 +16,13 @@ const MAX_PASSES: usize = 10;
 const MAX_SINGLE_EXCLUSIONS: u32 = 20;
 /// Runs that each may keep the labels of more references. After them every label is kept.
 const MAX_LABEL_ROUNDS: usize = 10;
+/// Runs that each may hold back edits in code. After them every edit of the rules at fault is held back.
+const MAX_CODE_ROUNDS: usize = 10;
 const HEADING_IDS: &str = "snippet-in-heading-id";
 const SEMANTIC_NAMES: &str = "deprecated-semantic-name-form";
 const FENCE_TITLE: &str = "fence-title-syntax";
 const PLUS_ATTACH: &str = "plus-attach";
+const PLUS_BULLET: &str = "djot-plus-bullet";
 
 pub(super) struct Fixed {
     pub(super) source: String,
@@ -47,6 +52,10 @@ struct Key {
 struct Finding {
     key: Key,
     site: Site,
+    /// The bytes that the edit replaces, in the source of its pass.
+    edit: Range<usize>,
+    /// The pass that made it, from 0.
+    pass: usize,
 }
 
 struct Replacement {
@@ -207,9 +216,11 @@ pub(super) fn fix(bytes: &[u8], options: &LintOptions) -> Result<Fixed, i32> {
         only: None,
     };
     let mut counts = Counts::new();
-    // A plus fix rewrites a whole block, so it runs before the fixes that must keep the labels in it.
-    let first = linted.has(PLUS_ATTACH).then_some(Some(PLUS_ATTACH));
-    for only in first.into_iter().chain([None; MAX_PASSES]) {
+    let order = rule_order(&linted);
+    // The fix of a bullet decides which lines are code, so it runs before the fixes that must leave code alone. A plus
+    // fix rewrites a whole block, so it runs before the fixes that must keep the labels in it.
+    let first = [PLUS_BULLET, PLUS_ATTACH].map(|rule| linted.has(rule).then_some(Some(rule)));
+    for only in first.into_iter().flatten().chain([None; MAX_PASSES]) {
         fixer.only = only;
         let run = fixer.quiet_run(&linted)?;
         let withheld = fixer.withheld(&run);
@@ -227,11 +238,27 @@ pub(super) fn fix(bytes: &[u8], options: &LintOptions) -> Result<Fixed, i32> {
             break;
         }
     }
+    if counts.iter().any(|(rule, _)| rule == PLUS_BULLET) {
+        counts.sort_by_key(|(rule, _)| {
+            let place = order.iter().position(|known| known == rule);
+            place.unwrap_or(order.len())
+        });
+    }
     Ok(Fixed {
         source: linted.source,
         counts,
         record: linted.record,
     })
+}
+
+/// The rules in the order of the report: that of their first finding, behind the one that rewrites blocks.
+fn rule_order(linted: &Linted) -> Vec<String> {
+    let mut seen = HashSet::new();
+    std::iter::once(PLUS_ATTACH)
+        .chain(linted.entries().map(|entry| entry.code.as_str()))
+        .filter(|rule| seen.insert(*rule))
+        .map(ToString::to_string)
+        .collect()
 }
 
 impl Fixer<'_> {
@@ -256,11 +283,16 @@ impl Fixer<'_> {
         let mut labels = None;
         let mut rounds = 0;
         let mut attempt: u32 = 0;
+        let mut code_rounds = 0;
         loop {
             let run = self.run(original)?;
             let Some(fixed) = &run.linted else {
                 return Ok(run);
             };
+            if self.exclude_code(fixed, &run, code_rounds >= MAX_CODE_ROUNDS) {
+                code_rounds += 1;
+                continue;
+            }
             let references = &*references.get_or_insert_with(|| Rc::new(original.references()));
             let lost = lost(references, fixed, &run.maps);
             if !lost.is_empty() {
@@ -326,7 +358,12 @@ impl Fixer<'_> {
             let Some(pass) = run.kept.as_ref().and_then(|kept| self.pass(current, kept)) else {
                 break;
             };
-            run.applied.extend(pass.applied);
+            let made = run.maps.len();
+            run.applied
+                .extend(pass.applied.into_iter().map(|finding| Finding {
+                    pass: made,
+                    ..finding
+                }));
             for (rule, count) in pass.counts {
                 add_count(&mut run.counts, &rule, count);
             }
@@ -425,10 +462,36 @@ impl Fixer<'_> {
             };
             *ordinal += 1;
             if !self.excluded.contains(&key) && self.may_fix(rule, (start, end), kept) {
-                plan.add((start, end), Finding { key, site }, replacement);
+                let finding = Finding {
+                    edit: edited_range(rule, start, end),
+                    key,
+                    site,
+                    pass: 0,
+                };
+                plan.add((start, end), finding, replacement);
             }
         }
         plan
+    }
+
+    /// Holds back each edit in text that is code in the fixed source, or with `all` every edit of its rule.
+    fn exclude_code(&mut self, fixed: &Linted, run: &Run, all: bool) -> bool {
+        let code = CodeText::read(fixed.prepared.document().document(), &fixed.source);
+        if code.is_empty() {
+            return false;
+        }
+        let before = self.excluded.len();
+        for finding in &run.applied {
+            if !final_range(finding, &run.maps).is_some_and(|edit| code.meets(&edit)) {
+                continue;
+            }
+            if all {
+                self.exclude_rule(&finding.key.rule, &run.applied);
+            } else {
+                self.excluded.insert(finding.key.clone());
+            }
+        }
+        self.excluded.len() > before
     }
 
     /// Holds back all edits of a rule that still reports a finding. The edits of the three rules named here do not
@@ -475,6 +538,28 @@ impl Fixer<'_> {
         self.excluded
             .extend(of_rule.map(|finding| finding.key.clone()));
     }
+}
+
+/// The bytes to look up in the fixed source. A bullet is only its marker, though the finding holds the whole item, and
+/// an edit that adds a line or rewrites a block only has a place.
+fn edited_range(rule: &str, start: usize, end: usize) -> Range<usize> {
+    match rule {
+        PLUS_BULLET => start..start + 1,
+        HEADING_IDS | FENCE_TITLE | PLUS_ATTACH => start..start,
+        _ => start..end,
+    }
+}
+
+/// Where an edit stands in the fixed source, or `None` where a later pass rewrote the block around it.
+fn final_range(finding: &Finding, maps: &[EditMap]) -> Option<Range<usize>> {
+    let mut edit = finding.edit.clone();
+    for (pass, map) in maps.iter().enumerate().skip(finding.pass) {
+        if pass > finding.pass && map.replaces(edit.start) {
+            return None;
+        }
+        edit = map.before(edit.start)..map.before(edit.end);
+    }
+    Some(edit)
 }
 
 impl Plan {
@@ -628,7 +713,7 @@ fn fix_fragment(code: &str, text: &str) -> Option<String> {
         }),
         "heading-closing-hashes" => Some(String::new()),
         "thematic-break-spelling" => Some("***".into()),
-        "djot-plus-bullet" => text
+        PLUS_BULLET => text
             .find('+')
             .map(|at| format!("{}-{}", &text[..at], &text[at + 1..])),
         _ => None,
