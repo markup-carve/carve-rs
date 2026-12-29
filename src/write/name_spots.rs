@@ -5,8 +5,8 @@
 use super::inline::is_inline_node;
 use super::live_text::SharedLetters;
 use super::lost_names::{Names, sign_of};
-use super::node::{attrs, kind, name_field, s};
-use super::written_letters::{all_parts, parts_before, parts_behind};
+use super::node::{attrs, classes, key_values, kind, name_field, s};
+use super::written_letters::{parts_before, parts_behind};
 use crate::ast::NodeKind;
 use crate::view::V;
 use std::collections::{HashMap, HashSet};
@@ -28,11 +28,19 @@ fn id_of(node: V<'_>) -> Option<&str> {
     s(attrs(node)?, "id")
 }
 
-/// The body of a block extension, which the writer copies.
-fn copied_body(node: V<'_>) -> Option<&str> {
-    let source = node.get("source")?;
+/// What the writer copies of the source of a block extension.
+fn copied_parts(node: V<'_>) -> impl Iterator<Item = &str> {
     let is_block = kind(node) == NodeKind::BlockExtension;
-    s(source, "body").filter(|_| is_block)
+    let source = node.get("source").filter(|_| is_block);
+    let fields = ["title", "groupLabel", "body"].into_iter();
+    fields.filter_map(move |field| s(source?, field))
+}
+
+/// The attributes of a comment, which only a block has.
+fn comment_attributes(comment: V<'_>) -> Vec<&str> {
+    let pairs = key_values(comment).into_iter();
+    let others = id_of(comment).into_iter().chain(classes(comment));
+    others.chain(pairs.flat_map(<[&str; 2]>::from)).collect()
 }
 
 /// What a block writes in front of its content but for its attributes. The source has a name there only where it does not
@@ -48,16 +56,7 @@ fn block_parts(node: V<'_>) -> impl Iterator<Item = &str> {
         NodeKind::SnippetDefinition => &["name"],
         _ => &[],
     };
-    let fields = fields.iter().chain(&["groupLabel"]);
-    fields.filter_map(move |field| s(node, field))
-}
-
-/// Whether `node`, which is no name, can give one in the source.
-pub(super) fn gives_name(node: V<'_>) -> bool {
-    let mut parts = all_parts(node)
-        .chain(copied_body(node))
-        .chain(block_parts(node));
-    name_field(node).is_none() && (parts.any(|part| part.contains(SIGNS)) || id_of(node).is_some())
+    fields.iter().filter_map(move |field| s(node, field))
 }
 
 /// What stands in front of a sign.
@@ -139,6 +138,9 @@ impl<'t> TreeLetters<'t> {
         if !is_inline_node(kind(node)) {
             self.add_block(node);
         }
+        if kind(node) == NodeKind::Comment {
+            self.add_attributes(node, comment_attributes(node));
+        }
         let mut parts = parts_before(node);
         if kind(node) == NodeKind::RawBlock {
             parts.reverse();
@@ -146,12 +148,25 @@ impl<'t> TreeLetters<'t> {
         if !has_syntax && kind(node) == NodeKind::CodeBlock && s(node, "syntax").is_some() {
             parts.remove(0);
         }
-        for part in parts.into_iter().chain(copied_body(node)) {
+        if kind(node) == NodeKind::Xref {
+            self.add_sign(
+                '#',
+                Before::Char('/'),
+                parts.first().copied().unwrap_or_default(),
+            );
+        }
+        for part in parts.into_iter().chain(copied_parts(node)) {
             self.add(part, Before::Any);
         }
     }
 
+    pub(super) fn add_label(&mut self, node: V<'t>) {
+        self.add(s(node, "groupLabel").unwrap_or_default(), Before::Any);
+    }
+
     fn add_block(&mut self, node: V<'t>) {
+        // No letter of a new block makes the last name longer.
+        self.name_end = usize::MAX;
         let mut attributes = parts_behind(node, || false);
         // The language stands behind the other ones.
         if s(node, "lang").is_some() && !attributes.is_empty() {
@@ -194,7 +209,7 @@ impl<'t> TreeLetters<'t> {
 
     /// Adds a part that starts behind `before`.
     fn add(&mut self, part: &'t str, mut before: Before) {
-        if part.starts_with(char::is_alphanumeric)
+        if part.starts_with(is_of_word)
             && self.name_end == self.letters.len()
             && let Some(name) = self.signs.last_mut()
         {
@@ -235,9 +250,7 @@ impl<'t> TreeLetters<'t> {
         for sign in &self.signs {
             equal.entry(sign.key()).or_default().0.push(sign);
         }
-        for (at, sign) in text.match_indices(SIGNS) {
-            let behind = text.get(at + sign.len()..).unwrap_or_default();
-            let key = (sign.chars().next().unwrap_or_default(), word_of(behind));
+        for (at, key) in signs_of(text) {
             if let Some((_, places)) = equal.get_mut(&key) {
                 places.push(at);
             }
@@ -330,15 +343,50 @@ fn same_from((left, at): Place<'_>, (right, place): Place<'_>) -> usize {
     pairs.take(SEEN).take_while(|(a, b)| a == b).count()
 }
 
-/// The letters that `text` starts with.
+fn is_of_word(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-')
+}
+
+/// The word that `text` starts with.
 fn word_of(text: &str) -> &str {
-    text.split(|c: char| !c.is_alphanumeric())
-        .next()
-        .unwrap_or_default()
+    let mut bytes = text.bytes();
+    let ascii = bytes.position(|b| !b.is_ascii_alphanumeric());
+    let ascii = ascii.unwrap_or(text.len());
+    let rest = text.get(ascii..).unwrap_or_default();
+    let end = rest.find(|c| !is_of_word(c)).unwrap_or(rest.len()) + ascii;
+    text.get(..end).unwrap_or_default()
 }
 
 /// The equal signs of a tree, and the places of those in its source.
 type Equal<'t> = (Vec<&'t Sign<'t>>, Vec<usize>);
+
+/// The places of the signs in a source, each with the word behind it.
+fn signs_of(text: &str) -> impl Iterator<Item = (usize, (char, &str))> {
+    text.match_indices(SIGNS).map(|(at, sign)| {
+        let behind = text.get(at + sign.len()..).unwrap_or_default();
+        (
+            at,
+            (sign.chars().next().unwrap_or_default(), word_of(behind)),
+        )
+    })
+}
+
+/// Whether something else than the names of the tree can give an equal one in its source `text`.
+pub(super) fn holds_others(names: &Names<'_>, text: &str) -> bool {
+    let mut open: HashMap<(char, &str), usize> = HashMap::new();
+    for (sign, value) in names.spelled() {
+        *open.entry((sign, word_of(value))).or_default() += 1;
+    }
+    for (_, key) in signs_of(text) {
+        if let Some(count) = open.get_mut(&key) {
+            let Some(left) = count.checked_sub(1) else {
+                return true;
+            };
+            *count = left;
+        }
+    }
+    open.into_values().any(|count| count > 0)
+}
 
 /// Whether each of the signs can be the one at its place of `text`. A block can write two of its parts in another order.
 fn are_same((signs, places): &Equal<'_>, text: &str) -> bool {

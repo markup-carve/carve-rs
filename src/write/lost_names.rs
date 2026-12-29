@@ -161,6 +161,13 @@ impl<'t> Names<'t> {
         self.list.is_empty()
     }
 
+    /// The sign and the value of each one.
+    pub(super) fn spelled(&self) -> impl Iterator<Item = (char, &'t str)> {
+        self.list
+            .iter()
+            .map(|name| (sign_of(name.field), name.value))
+    }
+
     /// Whether `source` holds each of them at its place.
     pub(super) fn stand_in(&self, source: &Names<'_>) -> bool {
         let is_at_place = |(name, read): (&Name<'_>, &Name<'_>)| {

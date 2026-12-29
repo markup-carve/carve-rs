@@ -351,6 +351,14 @@ fn a_name_in_a_group_label_does_not_stand_for_a_standing_one() {
         &[(NODE, "/0/0/0"), (NODE, "/2/1")],
     )
     .expect("the tree is written");
+    let label = json!({"type": "admonition", "kind": "tip", "groupLabel": "@bob", "title": [mention()],
+        "children": []});
+    check(
+        &[label, paragraph(&[citation("1. q")])],
+        "::: tip \"@bob\" [@bob]\n\n:::\n\n1. q\n",
+        &[(NODE, "/1/0/0")],
+    )
+    .expect("the tree is written");
     let group = json!({"type": "div", "groupLabel": "@bob",
         "children": [paragraph(&[mention(), text("@")])]});
     check(
@@ -359,4 +367,33 @@ fn a_name_in_a_group_label_does_not_stand_for_a_standing_one() {
         &[(NODE, "/1/0/0")],
     )
     .expect("the tree is written");
+}
+
+/// A block extension keeps its title with its source, and only a comment that is a block has attributes.
+#[test]
+fn a_name_in_a_copied_title_or_beside_a_comment_does_not_stand_for_a_standing_one() {
+    let extension = json!({"type": "block_extension", "name": "x.y", "version": "1", "children": [],
+        "fallback": [], "source": {"form": "fence", "name": "wiki", "body": "#t\n",
+        "title": "#t @bob"}});
+    let mut tagged = paragraph(&[tag()]);
+    tagged["attrs"] = json!({"id": "t", "classes": ["t", "#t"]});
+    let comment = json!({"type": "comment", "form": "block", "value": "#t", "attrs": {"id": "t"}});
+    for (blocks, source, losses) in [
+        (
+            vec![
+                extension,
+                paragraph(&[mention()]),
+                paragraph(&[tag(), mention()]),
+            ],
+            "```wiki \"#t @bob\"\n#t\n```\n\n@bob\n\n#t@bob\n",
+            vec![(NODE, "/2/1")],
+        ),
+        (
+            vec![paragraph(&[citation("[z]: q")]), tagged, comment],
+            "[z]: q\n\n{#t .t class=\"#t\"}\n#t\n\n{#t}\n%%%\n#t\n%%%\n",
+            vec![(NODE, "/0/0/0")],
+        ),
+    ] {
+        check(&blocks, source, &losses).expect("the tree is written");
+    }
 }

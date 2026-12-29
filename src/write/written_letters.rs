@@ -84,12 +84,6 @@ pub(super) fn letters_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) 
     parts.into_iter().map(letters).sum()
 }
 
-/// What [`letters_before`] and [`letters_behind`] count the letters of, for a pair whose content writes something.
-pub(super) fn all_parts(node: V<'_>) -> impl Iterator<Item = &str> {
-    let behind = parts_behind(node, || false);
-    parts_before(node).into_iter().chain(behind)
-}
-
 /// Tells for each pair of a walk in document order whether its content writes nothing, as `holds_nothing` does, without
 /// a second walk of that content.
 #[derive(Debug, Default)]
