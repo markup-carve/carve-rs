@@ -137,6 +137,18 @@ impl<'t> Sign<'t> {
     }
 }
 
+/// Where a walk stands to a caption.
+#[derive(Clone, Copy, Default)]
+enum CaptionPlace {
+    #[default]
+    None,
+    /// In the one that starts there.
+    In(usize),
+    /// Behind the one of a code block that starts there, with only line comments between. The source has these in front
+    /// of it.
+    Behind(usize),
+}
+
 /// The letters and signs that the source holds for a tree, in its order.
 #[derive(Default)]
 pub(super) struct TreeLetters<'t> {
@@ -151,10 +163,7 @@ pub(super) struct TreeLetters<'t> {
     /// Where the open table row starts, and the line of it that the next part stands in. The source has the first line of
     /// all cells in front of what stands behind their hard breaks.
     row: Option<(usize, usize)>,
-    /// Whether it is in a caption.
-    in_caption: bool,
-    /// Where the caption of a code block starts, while only line comments follow. The source has them in front of it.
-    caption: Option<usize>,
+    caption: CaptionPlace,
     /// The last blocks of the figure groups with a caption but for the comments, which the source has behind the group.
     group_ends: AddrSet<usize>,
     /// How many inline nodes with content are open in a cell.
@@ -218,24 +227,31 @@ impl<'t> TreeLetters<'t> {
             let end = blocks.find(|block| kind(block) != NodeKind::Comment);
             self.group_ends.extend(end.map(id));
         }
-        if kind(node) == NodeKind::Caption {
-            self.in_caption = true;
-            self.caption = Some(self.letters.len());
-        } else if !self.in_caption
-            && !(kind(node) == NodeKind::Comment && s(node, "form") == Some("line"))
-        {
-            self.caption = None;
-        }
+        let is_line_comment = || kind(node) == NodeKind::Comment && s(node, "form") == Some("line");
+        self.caption = match self.caption {
+            _ if kind(node) == NodeKind::Caption => CaptionPlace::In(self.letters.len()),
+            CaptionPlace::Behind(_) if !is_line_comment() => CaptionPlace::None,
+            place => place,
+        };
     }
 
     fn leave_caption(&mut self, node: V<'t>) {
-        match kind(node) {
-            NodeKind::Caption => self.in_caption = false,
-            _ if self.group_ends.contains(&id(node)) => self.caption = None,
-            NodeKind::CodeBlock | NodeKind::Comment => {}
-            _ if self.in_caption || claimed_fence(node).is_some() => {}
-            _ => self.caption = None,
-        }
+        self.caption = match self.caption {
+            CaptionPlace::In(start) if kind(node) == NodeKind::Caption => {
+                CaptionPlace::Behind(start)
+            }
+            CaptionPlace::Behind(_) if !self.is_captioned_code(node) => CaptionPlace::None,
+            place => place,
+        };
+    }
+
+    /// Whether the source has the line comments behind `node` in front of the caption that ends in it.
+    fn is_captioned_code(&self, node: V<'t>) -> bool {
+        let is_code = match kind(node) {
+            NodeKind::CodeBlock | NodeKind::Comment => true,
+            _ => claimed_fence(node).is_some(),
+        };
+        is_code && !self.group_ends.contains(&id(node))
     }
 
     /// Adds what a node writes by itself in front of the nodes in it.
@@ -412,8 +428,8 @@ impl<'t> TreeLetters<'t> {
         let at = self.letters.len();
         match (self.row, self.caption) {
             (Some(row), _) => row,
-            _ if self.in_caption => (at, 1),
-            (_, Some(caption)) => (caption, 0),
+            (_, CaptionPlace::In(_)) => (at, 1),
+            (_, CaptionPlace::Behind(caption)) => (caption, 0),
             _ => (at, 0),
         }
     }
