@@ -229,32 +229,44 @@ impl<'t, 'l> Reader<'t, 'l> {
             if nodes.is_empty() || !is_spelled_slot(node, step, is_lost) {
                 return;
             }
-            let above = self.path.len();
-            self.step(&step);
-            let slot = self.path.len();
+            let above = (self.path.len(), self.steps);
+            self.step(step);
+            let slot = (self.path.len(), self.steps);
             let is_left_out = self.is_left_out;
             self.is_left_out |= step == "title" && self.is_reported();
             for (at, child) in nodes.iter().enumerate() {
                 if !single {
-                    self.step(&at);
+                    self.step_to(at);
                 }
                 self.enter(child);
-                self.steps -= usize::from(!single);
-                self.path.truncate(slot);
+                self.go_back(slot);
             }
-            self.steps -= 1;
-            self.path.truncate(above);
+            self.go_back(above);
             self.is_left_out = is_left_out;
         });
     }
 
-    /// Goes one step down.
-    fn step(&mut self, step: &dyn std::fmt::Display) {
+    /// Enters the slot at `step`, which can lead through more than one field.
+    fn step(&mut self, step: &str) {
+        self.steps += 1 + step.matches('/').count();
+        if self.coverage.is_some() {
+            self.path.push('/');
+            self.path.push_str(step);
+        }
+    }
+
+    /// Enters the node `at` of a slot.
+    fn step_to(&mut self, at: usize) {
         self.steps += 1;
         if self.coverage.is_some() {
             // A write into a string does not fail.
-            let _ = write!(self.path, "/{step}");
+            let _ = write!(self.path, "/{at}");
         }
+    }
+
+    fn go_back(&mut self, (path, steps): (usize, usize)) {
+        self.path.truncate(path);
+        self.steps = steps;
     }
 
     fn is_reported(&self) -> bool {
