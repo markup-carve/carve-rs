@@ -450,14 +450,6 @@ impl<'e> Coverage<'e> {
         coverage
     }
 
-    /// `names` with only those wrong reports that there are.
-    fn with_wrong(&self, mut names: LostNames) -> LostNames {
-        names
-            .wrong
-            .retain(|path| self.reported.contains(path.as_str()));
-        names
-    }
-
     /// Whether a report is at `pointer` or its target, or stands for it at a node above.
     fn covers(&self, pointer: &Pointer<'_>) -> bool {
         let path = pointer.path.as_str();
@@ -509,12 +501,20 @@ impl LostLinks {
             return Self::default();
         };
         let read = V::Doc(arena.alloc(read));
-        if wanted.are_in(&Reader::read(read, None, false)) {
-            let names = coverage.with_wrong(wanted.names.standing());
+        let found = Reader::read(read, None, false);
+        if wanted.are_in(&found) {
+            let names = LostNames {
+                wrong: (wanted.names).wrong_in(&found.names, &coverage.reported),
+                ..LostNames::default()
+            };
             return Self {
                 names,
                 ..Self::default()
             };
+        }
+        // The places tell the names apart, so only a link or an unequal count needs the letters.
+        if wanted.by_key.is_empty() && wanted.names.letters == found.names.letters {
+            return Self::between(&wanted, &found, &coverage);
         }
         let wanted = Reader::read(doc, Some(&coverage), true);
         let found = Reader::read(read, None, true);
@@ -522,9 +522,10 @@ impl LostLinks {
     }
 
     fn between(wanted: &Pointers<'_>, found: &Pointers<'_>, coverage: &Coverage<'_>) -> Self {
-        let names = (wanted.names).lost_in(&wanted.letters, (&found.names, &found.letters));
+        let mut names = (wanted.names).lost_in(&wanted.letters, (&found.names, &found.letters));
+        names.wrong = (wanted.names).wrong_in(&found.names, &coverage.reported);
         let mut lost = Self {
-            names: coverage.with_wrong(names),
+            names,
             ..Self::default()
         };
         let mut above = coverage.above.clone();

@@ -69,7 +69,7 @@ impl<'t> Scan<'t> {
 
     /// Adds `nodes` to `row`, with the content of each one that leaves only that in the source.
     fn push_neighbors(&self, nodes: Arr<'t>, row: &mut Vec<V<'t>>) {
-        for node in nodes.iter() {
+        for node in nodes {
             if self.is_transparent(node) {
                 let content = list(node, "fallback").unwrap_or_else(|| children(node));
                 self.push_neighbors(content, row);

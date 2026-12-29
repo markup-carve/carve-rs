@@ -479,13 +479,13 @@ fn letters_that_the_parse_drops_change_no_choice() {
     check(&[paragraph(&inlines)], source, &[LOST]).expect("the tree is written");
 }
 
-/// The number of the list is no letter of the parse, so nothing tells which of the two mentions is lost.
+/// The letters in front of the two mentions tell that the first one is lost.
 #[test]
 fn no_loss_among_equal_nodes_stays_unreported() {
     let first = text("a\n\n1. see the page for");
     let inlines = [first, mention(), text(" and the page for "), mention()];
     let source = "a\n\n1\\. see the page for@bob and the page for @bob\n";
-    let losses = [LOST, (NODE, "/0/1"), (NODE, "/0/3")];
+    let losses = [LOST, (NODE, "/0/1")];
     check(&[paragraph(&inlines)], source, &losses).expect("the tree is written");
 }
 

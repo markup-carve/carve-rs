@@ -65,18 +65,19 @@ pub(super) struct LostNames {
     pub(super) paths: HashSet<String>,
     /// Those of them that the source holds with more behind them.
     pub(super) longer: HashSet<String>,
-    /// Where a report of a name that the source holds at its place would be.
+    /// The reported ones that the source holds at their place.
     pub(super) wrong: HashSet<String>,
 }
 
-impl Name<'_> {
-    fn in_front<'p>(&self) -> Spot<'p> {
-        Spot::InFront(self.place)
-    }
+fn in_front<'p>(name: &Name<'_>) -> Spot<'p> {
+    Spot::InFront(name.place)
+}
 
-    /// The paths of the reports that say that it is lost.
-    fn reports(&self) -> [String; 2] {
-        [self.path.clone(), format!("{}/{}", self.path, self.field)]
+impl Name<'_> {
+    /// The name with its place and with how deep it stands, which differs outside a lost node around it.
+    fn standing(&self) -> (&str, &str, usize, usize) {
+        let depth = self.path.matches('/').count();
+        (self.field, self.value, self.place, depth)
     }
 }
 
@@ -111,12 +112,15 @@ impl<'t> Names<'t> {
                 && self.list.iter().zip(&source.list).all(is_at_place)
     }
 
-    /// What there is to say if the source holds each of them at its place.
-    pub(super) fn standing(&self) -> LostNames {
-        LostNames {
-            wrong: self.list.iter().flat_map(Name::reports).collect(),
-            ..LostNames::default()
+    /// The paths of those in `reported` that `source` holds at their place. Unequal letters say nothing about a place.
+    pub(super) fn wrong_in(&self, source: &Names<'_>, reported: &HashSet<&str>) -> HashSet<String> {
+        if self.letters != source.letters {
+            return HashSet::new();
         }
+        let there: HashSet<_> = source.list.iter().map(Name::standing).collect();
+        let reported = (self.list.iter()).filter(|name| reported.contains(name.path.as_str()));
+        let wrong = reported.filter(|name| there.contains(&name.standing()));
+        wrong.map(|name| name.path.clone()).collect()
     }
 
     /// Those that `source` does not hold. Both come with the letters that they show.
@@ -131,15 +135,11 @@ impl<'t> Names<'t> {
             source: source.list.iter().collect(),
             longer: HashSet::new(),
         };
-        open.pair(|name| name.in_front(), |name| name.in_front());
-        open.lengthen(|name| name.in_front(), |name| name.in_front());
+        open.pair(in_front, in_front);
+        open.lengthen(in_front, in_front);
         if self.letters != source.letters {
             open.pair(|name| tree.behind(name), |name| read.behind(name));
             open.lengthen(|name| tree.behind(name), |name| read.behind(name));
-        }
-        let mut unsure: HashSet<_> = open.tree.iter().map(|name| name.path.clone()).collect();
-        unsure.extend(open.longer.iter().cloned());
-        if self.letters != source.letters {
             for sides in SIDES {
                 open.pair(
                     |name| tree.beside(name, sides),
@@ -153,8 +153,6 @@ impl<'t> Names<'t> {
             longer: open.longer,
             wrong: HashSet::new(),
         };
-        let standing = self.list.iter().filter(|name| !unsure.contains(&name.path));
-        lost.wrong.extend(standing.flat_map(Name::reports));
         lost.paths.extend(lost.longer.iter().cloned());
         lost
     }

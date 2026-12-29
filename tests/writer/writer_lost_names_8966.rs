@@ -263,3 +263,25 @@ fn a_name_at_its_place_is_not_reported() {
         ),
     ]);
 }
+
+/// The source holds no attributes of a break or of lost small caps, so they do not move the names behind them.
+#[test]
+fn attributes_that_are_left_out_do_not_hide_a_lost_name() {
+    let mut caps = small_caps(&[text("q")]);
+    caps["attrs"] = json!({"id": "a"});
+    let mut line = soft();
+    line["attrs"] = json!({"id": "a"});
+    let names = [named("a"), text(" "), named("a")];
+    check_all(&[
+        (
+            &[vec![caps, text(" x")], names.to_vec()].concat(),
+            "q x@a @a\n",
+            &[(NODE, "/0/0"), (NODE, "/0/2")],
+        ),
+        (
+            &[vec![line, text("x")], names.to_vec()].concat(),
+            "\nx@a @a\n",
+            &[(FIELD, "/0/0/attrs"), (NODE, "/0/2")],
+        ),
+    ]);
+}
