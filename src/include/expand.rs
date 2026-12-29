@@ -210,8 +210,15 @@ pub(crate) fn holds_blocks(n: &Node<'_>) -> bool {
     )
 }
 
+/// Expands the includes among `nodes` and in the blocks they hold. The open blocks stand in a list: a chain of
+/// includes nests past the depth of one file, and the host sizes the stack on WASM.
 fn walk<'a>(nodes: &mut [Node<'a>], exp: &mut Exp<'_, 'a>, frame: &Frame<'_>) {
-    for n in nodes.iter_mut() {
+    let mut open = vec![nodes.iter_mut()];
+    while let Some(rest) = open.last_mut() {
+        let Some(n) = rest.next() else {
+            open.pop();
+            continue;
+        };
         if let Node::Include(i) = n {
             let first = exp.diags.len();
             expand_one(i, exp, frame);
@@ -223,9 +230,30 @@ fn walk<'a>(nodes: &mut [Node<'a>], exp: &mut Exp<'_, 'a>, frame: &Frame<'_>) {
                 owners.node(n, exp.diags.len() - 1);
             }
         } else if holds_blocks(n) {
-            n.for_each_child_mut(&mut |c| walk(std::slice::from_mut(c), exp, frame));
+            let at = open.len();
+            child_lists(n, &mut |list| open.push(list.iter_mut()));
+            if let Some(lists) = open.get_mut(at..) {
+                lists.reverse();
+            }
         }
     }
+}
+
+/// The lists of nodes that [`Node::for_each_child_mut`] visits, in its order, for a walk that keeps them.
+pub(super) fn child_lists<'r, 'a>(
+    n: &'r mut Node<'a>,
+    f: &mut dyn FnMut(&'r mut [Node<'a>]),
+) {
+    if let Node::BlockExtension(e) = n {
+        f(e.children);
+        f(e.fallback);
+        return;
+    }
+    n.for_each_slot_mut(&mut |slot| match slot {
+        ast::SlotMut::List(list) => f(list),
+        ast::SlotMut::One(node) => f(std::slice::from_mut(node)),
+        ast::SlotMut::Json(..) => {}
+    });
 }
 
 fn fail(exp: &mut Exp<'_, '_>, node: &ast::Include<'_>, frame: &Frame<'_>, f: &Failure) {

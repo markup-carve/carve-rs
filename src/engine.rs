@@ -154,7 +154,7 @@ pub(crate) fn snippet_diagnostics(
 pub fn render_tree(tree: &ast::owned::Document, opts: &RenderOptions) -> Result<String, RenderError> {
     let sources = std::collections::HashMap::new();
     let arena = Arena::new();
-    let mut doc = tree.in_arena(&arena);
+    let mut doc = tree.in_arena_deep(&arena);
     heading_shift::apply(doc.children, opts.heading_shift);
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut Vec::new());
     let files = resolve::fragment::resolve_for_render(&mut doc, opts, &arena, &sources);
@@ -176,7 +176,7 @@ pub fn render_tree_with_diagnostics(
 ) -> Result<Rendered, RenderError> {
     let sources = std::collections::HashMap::new();
     let arena = Arena::new();
-    let mut doc = tree.in_arena(&arena);
+    let mut doc = tree.in_arena_deep(&arena);
     heading_shift::apply(doc.children, opts.heading_shift);
     let mut expanded = Vec::new();
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut expanded);
@@ -208,9 +208,9 @@ pub fn render_tree_with_diagnostics(
 /// two-tree comparison reads, as a render would show it (C2-H-219).
 pub(crate) fn expanded_owned(tree: &ast::owned::Document, opts: &RenderOptions) -> ast::owned::Document {
     let arena = Arena::new();
-    let mut doc = tree.in_arena(&arena);
+    let mut doc = tree.in_arena_deep(&arena);
     let _snippets = snippets::expand_for(&mut doc, opts, &arena, &mut Vec::new(), snippet::expand::TreeKind::OwnedView);
-    doc.owned_in(&arena)
+    doc.owned_deep(&arena)
 }
 
 /// The resolved view as an owned tree, for the document transforms: its
@@ -226,7 +226,7 @@ pub(crate) fn resolved_owned_expanded(
     snippet::expand::Kept,
 ) {
     let arena = Arena::new();
-    let mut doc = tree.in_arena(&arena);
+    let mut doc = tree.in_arena_deep(&arena);
     let snippets = snippets::expand_for(&mut doc, opts, &arena, diags, snippet::expand::TreeKind::OwnedView);
     let marks = snippet::expand::definition_marks(doc.children);
     let _ = resolve_tree_unflattened(&mut doc, opts, &arena);
@@ -235,7 +235,7 @@ pub(crate) fn resolved_owned_expanded(
     } else {
         snippet::expand::Kept::default()
     };
-    (doc.owned_in(&arena), marks, kept)
+    (doc.owned_deep(&arena), marks, kept)
 }
 
 /// Resolves a supplied tree again (C2-A-135). The children of an expanded
@@ -1489,7 +1489,7 @@ pub fn tree_json(input: &str, opts: &RenderOptions) -> String {
     if files.is_none() && opts.includes.is_none() {
         return to_json(&doc);
     }
-    tree_number::to_string(&stamped_value(&doc))
+    crate::api::value_json(&stamped_value(&doc))
 }
 
 /// The parsed tree and the source of each expanded include, keyed by file id.
@@ -1539,7 +1539,7 @@ pub(crate) fn tree_parts_with_sources_bytes(
         return Some((None, doc.owned(), sources));
     }
     let mut v = stamped_value(&doc);
-    let json = tree_number::to_string(&v);
+    let json = crate::api::value_json(&v);
     if let Some(m) = v.as_object_mut() {
         m.remove("type");
     }
@@ -1548,11 +1548,11 @@ pub(crate) fn tree_parts_with_sources_bytes(
 }
 
 pub(crate) fn stamped_value(doc: &ast::Document<'_>) -> serde_json::Value {
-    let mut v = serde_json::to_value(doc).unwrap_or_default();
+    let mut v = ast::owned::arena_to_value(doc).unwrap_or_default();
     if let Some(m) = v.as_object_mut() {
         m.insert("type".into(), "document".into());
     }
-    include::stamp_files(&mut v, None);
+    include::stamp_files(&mut v);
     v
 }
 
@@ -1617,7 +1617,7 @@ pub(crate) fn owned_json(doc: &ast::owned::Document) -> String {
     }
     let root = Root::Document(doc);
     canonical_json::to_string(&root)
-        .or_else(|_| serde_json::to_value(&root).map(|v| tree_number::to_string(&v)))
+        .or_else(|_| serde_json::to_value(&root).map(|v| crate::api::value_json(&v)))
         .unwrap_or_default()
 }
 

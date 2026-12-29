@@ -19,12 +19,16 @@ which the published crate does not carry.
 - The writer uses the same rules as the parser for delimiters, brackets, punctuation and line starts (#6059, #6061, #6062, #6063). It preserves trailing backslashes in nested text, resolves links against the whole document and keeps adjacent markup separate (#6064, #6067).
 - Deeply nested snippet copies render in full. A refused snippet in an include caption produces one diagnostic at the original caption (#6065, #6066).
 - The lint `rules` option accepts lint codes only. A parse, render-loss or obsolete id is an option error worded as in carve-js and carve-php, and the report counts suppressed findings (#6069).
+- `carve fix` leaves a line alone that is code once the bullets around it are fixed. With `djot-plus-bullet` turned on, it changed a `+` line of a code block in a `+` list item into `-` (markup-carve/carve#8907).
 - Literal text that five default lint rules report keeps exactly one escape when written back (#6072). A bare highlight pair after a comparison sign gets its escape (#6123).
+- The WASM command no longer runs out of stack on long chains of deeply nested included files. It parses, checks and formats chains of up to 17 files in full; HTML still ends at 801 nested blocks, as in native builds (#6412).
 - Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
 - JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
 - Lint `deprecated-separator-row` no longer reports a row below a head, a row with a colon between hyphens or a no-break space, or a row below a first row of hyphens that has a row attribute. It now sees past a row attribute, a comment line and an empty continuation row above it (markup-carve/carve#8881).
 - Lint `comment-splits-table-row` reports a comment inside a table row that starts on the line of a list marker, a description marker or a footnote label. It used to miss it there (markup-carve/carve#8881).
+- The writer escapes every bracket of a text `^[![^[]` before a link whose text is a caret, as carve-js and carve-php do. It used to escape only one closing bracket (markup-carve/carve#8979).
 - Content written without its `section`, or as the `fallback` of an extension, gets the same escapes as content elsewhere. Text such as `"q"` below a section used to read back as curly quotes without a report (#6451).
+- The writer adds no backslash to a `*` or `/` that stands directly behind a mention, a tag or an abbreviation, where it cannot open: `@u*b* \*d*` stays as written.
 
 ### Improvements
 

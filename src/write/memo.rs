@@ -33,6 +33,7 @@ pub struct Snapshot {
     open_above: Vec<(usize, usize)>,
     link_brackets: Vec<(usize, (usize, usize))>,
     case_eight_links: Vec<usize>,
+    pending_links: Vec<usize>,
     note_carets: Vec<usize>,
     clause_alts: Vec<usize>,
     unknown_alts: Vec<usize>,
@@ -188,6 +189,7 @@ fn snapshot(w: &Writer<'_>, ids: &[usize]) -> Option<Snapshot> {
         open_above: entries(&w.open_above, ids),
         link_brackets: entries(&w.link_brackets, ids),
         case_eight_links: members(&w.notes.case_eight, ids),
+        pending_links: members(&w.notes.pending, ids),
         note_carets: members(&w.notes.bare, ids),
         clause_alts: members(&w.notes.clause_alts, ids),
         unknown_alts: members(&w.unknown_alts, ids),
@@ -251,6 +253,7 @@ fn restore<'t>(w: &mut Writer<'t>, ids: &[usize], nodes: &[N<'t>], s: Snapshot) 
     put(&mut w.open_above, ids, s.open_above);
     put(&mut w.link_brackets, ids, s.link_brackets);
     put_set(&mut w.notes.case_eight, ids, s.case_eight_links);
+    put_set(&mut w.notes.pending, ids, s.pending_links);
     put_set(&mut w.notes.bare, ids, s.note_carets);
     put_set(&mut w.notes.clause_alts, ids, s.clause_alts);
     put_set(&mut w.unknown_alts, ids, s.unknown_alts);

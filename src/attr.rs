@@ -148,6 +148,11 @@ pub(crate) struct BlockMemo {
 impl BlockMemo {
     pub(crate) fn parse(&mut self, s: &str, at: usize) -> Option<(AttrBlock, usize)> {
         let b = s.as_bytes();
+        // Most braces start no block; they leave the memo as it is.
+        let first = *b.get(run(b, at + 1, |c| c == b' '))?;
+        if !starts_part(first) && first != b'}' {
+            return None;
+        }
         let value = key_eq(b, at).map(|eq| eq + 1);
         if let (Some((start, end)), Some(value)) = (self.failed, value)
             && at >= start
@@ -189,6 +194,11 @@ const fn unquoted_char(c: u8) -> bool {
         c,
         b' ' | b'\t' | b'"' | b'\'' | b'\\' | b'|' | b'}' | b'\n'
     )
+}
+
+/// Whether [`parse_part`] may read a part from this byte on.
+const fn starts_part(c: u8) -> bool {
+    matches!(c, b'#' | b'.' | b':' | b'_') || c.is_ascii_alphabetic()
 }
 
 fn parse_part(s: &str, i: usize, block: &mut AttrBlock) -> Option<usize> {
@@ -336,4 +346,32 @@ pub fn parse_glued(s: &str, at: usize) -> Option<(AttrBlock, usize)> {
         crate::ast::owned::merge_keys_ordered(&mut block.attrs.key_values);
     }
     Some((block, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BlockMemo, parse_block};
+
+    /// Every text of up to four of these parts behind a brace, read from each brace in turn with one memo.
+    #[test]
+    fn a_memo_reads_each_block_as_without_one() {
+        const PARTS: [&str; 16] = [
+            "{", "}", " ", "\t", "\n", ".a", "#b", ":de", "_x", "_x=1", "k=", "k=v", "\"q\"", "é", "^", "1",
+        ];
+        for number in 0..PARTS.len().pow(4) {
+            let mut text = String::from("{");
+            let mut rest = number;
+            while rest > 0 {
+                text.extend(PARTS.get(rest % PARTS.len()).copied());
+                rest /= PARTS.len();
+            }
+            if number % 7 == 0 {
+                text = text.repeat(2);
+            }
+            let mut memo = BlockMemo::default();
+            for (at, _) in text.match_indices('{') {
+                assert_eq!(memo.parse(&text, at), parse_block(&text, at), "{text:?} at {at}");
+            }
+        }
+    }
 }

@@ -25,8 +25,8 @@ pub(super) fn uses<'a>(doc: &'a crate::ast::Document<'a>) -> HashSet<(Option<Str
         return HashSet::new();
     }
     let arena = crate::Arena::new();
-    let owned = doc.owned();
-    let mut copy = owned.in_arena(&arena);
+    let owned = doc.owned_deep_without_files();
+    let mut copy = owned.in_arena_deep(&arena);
     let mut diagnostics = Vec::new();
     let _guard = crate::expand_tree(
         &mut copy,

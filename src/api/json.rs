@@ -26,6 +26,7 @@ use super::{
 };
 use serde_json::{Map, Value, json};
 mod depth;
+pub(in crate::api) use depth::{json_depth, string_end};
 mod error_reply;
 mod merge_source;
 mod reversible;
@@ -82,7 +83,10 @@ fn respond(request: &str, parsed: serde_json::Result<Value>, includes: Option<In
         (None, Err(e)) => Err(Error::option("request", format!("invalid JSON: {e}"))),
     };
     match response {
-        Ok(Reply::Value(result)) => crate::tree_number::to_string(&json!({ "ok": result })),
+        Ok(Reply::Value(result)) => {
+            // A copy of a deep result would recurse once per level.
+            format!(r#"{{"ok":{}}}"#, crate::api::value_json(&result))
+        }
         Ok(Reply::Tree(fields, tree)) => with_tree(fields, &tree),
         Err(e) => failed(&e),
     }
@@ -336,7 +340,7 @@ fn render_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Res
     if req.get("tree").is_some() {
         let tree = tree(host, req)?;
         if name == "renderView" {
-            return Ok(json!({ "tree": host.render_view_tree(&tree, o)? }));
+            return view_reply(&host.render_view_tree(&tree, o)?);
         }
         if name == "render" {
             return Ok(json!({ "html": host.render_tree(&tree, o)? }));
@@ -345,12 +349,19 @@ fn render_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Res
     }
     let bytes = source(req)?;
     if name == "renderView" {
-        return Ok(json!({ "tree": host.render_view(input(&bytes), o)? }));
+        return view_reply(&host.render_view(input(&bytes), o)?);
     }
     if name == "render" {
         return Ok(json!({ "html": host.render(input(&bytes), o)? }));
     }
     Ok(rendered(&host.render_with_diagnostics(input(&bytes), o)?))
+}
+
+fn view_reply(view: &super::RenderView) -> Result<Value, Error> {
+    let tree = view
+        .to_value()
+        .map_err(|e| Error::option("renderView", e.to_string()))?;
+    Ok(Value::Object(Map::from_iter([("tree".to_string(), tree)])))
 }
 
 /// `host.limits` of the conformance harness (conformance/README.md): the
