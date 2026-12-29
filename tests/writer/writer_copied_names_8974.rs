@@ -281,3 +281,28 @@ fn a_name_in_a_broken_key_does_not_hide_a_lost_one() {
     )
     .expect("the tree is written");
 }
+
+/// The source holds `@bob` as often as the tree gives it, but one more in the lost extension and one less with the letter
+/// behind it.
+#[test]
+fn a_longer_name_does_not_stand_for_a_lost_one() {
+    let quoted = [
+        paragraph(&[text("é "), mention(), text("a\n\nb")]),
+        paragraph(&[sourced("x @bob")]),
+    ];
+    check(
+        &[
+            paragraph(&[text("y"), mention(), mention()]),
+            block("block_quote", &json!(quoted)),
+        ],
+        "y@bob@bob\n\n> é @boba\n>\n> b\n>\n> :wiki[x @bob]\n",
+        &[
+            (NODE, "/0/1"),
+            (NODE, "/0/2"),
+            (FIELD, "/1/0/1/target"),
+            (FIELD, "/1/0/2/value"),
+            (NODE, "/1/1/0"),
+        ],
+    )
+    .expect("the tree is written");
+}

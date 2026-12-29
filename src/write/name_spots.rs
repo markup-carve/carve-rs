@@ -85,6 +85,8 @@ struct Sign<'t> {
     before: Before,
     /// What the part that holds it has behind it.
     behind: &'t str,
+    /// Whether a letter of the next part can make a name longer in the source.
+    is_longer: bool,
 }
 
 impl Sign<'_> {
@@ -112,6 +114,8 @@ impl Sign<'_> {
 pub(super) struct TreeLetters<'t> {
     letters: Vec<char>,
     signs: Vec<Sign<'t>>,
+    /// Where the last name ends.
+    name_end: usize,
 }
 
 impl<'t> TreeLetters<'t> {
@@ -125,7 +129,9 @@ impl<'t> TreeLetters<'t> {
         if let Some(field) = name_field(node) {
             let value = s(node, field).unwrap_or_default();
             self.add_sign(sign_of(field), (Giver::Name, Before::Any), value);
-            return self.letters.extend(value.chars().filter(|c| is_kept(*c)));
+            self.letters.extend(value.chars().filter(|c| is_kept(*c)));
+            self.name_end = self.letters.len();
+            return;
         }
         if !is_inline_node(kind(node)) {
             self.add_block(node);
@@ -183,12 +189,19 @@ impl<'t> TreeLetters<'t> {
             at: self.letters.len(),
             before,
             behind,
+            is_longer: false,
         });
         self.letters.push(sign);
     }
 
     /// Adds a part that starts behind `before`.
     fn add(&mut self, part: &'t str, (giver, mut before): (Giver, Before)) {
+        if part.starts_with(char::is_alphanumeric)
+            && self.name_end == self.letters.len()
+            && let Some(name) = self.signs.last_mut()
+        {
+            name.is_longer = true;
+        }
         for (at, c) in part.char_indices() {
             if SIGNS.contains(&c) {
                 let behind = part.get(at + 1..).unwrap_or_default();
@@ -239,7 +252,11 @@ impl<'t> TreeLetters<'t> {
         for ((_, word), (signs, places)) in equal {
             let is_same = !word.is_empty() && signs.len() == places.len();
             let pairs = signs.into_iter().zip(places);
-            if is_same && pairs.clone().all(|(sign, at)| sign.is_at(text, at)) {
+            if is_same
+                && pairs
+                    .clone()
+                    .all(|(sign, at)| !sign.is_longer && sign.is_at(text, at))
+            {
                 pairs.for_each(|pair| spots.add(pair));
             }
         }
