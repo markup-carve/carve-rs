@@ -7,6 +7,7 @@ use crate::view::V;
 
 /// C2-A-040: a run of unadorned text nodes has one value for writing.
 /// Keep one empty node where the whole run is empty, so its loss remains visible.
+#[derive(Default)]
 pub(super) struct Coalesced {
     pub(super) kept: std::collections::HashMap<String, Vec<usize>>,
     pub(super) offsets: std::collections::HashMap<String, usize>,

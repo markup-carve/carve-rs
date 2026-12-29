@@ -28,6 +28,7 @@ struct Run {
 
 /// The runs of code spans of a tree, by the path of their list. A write of the tree with one span for each run gives
 /// the escapes that its loss hides.
+#[derive(Default)]
 pub(crate) struct JoinedCode {
     lists: Vec<(String, Vec<Run>)>,
     paths: Coalesced,
@@ -133,14 +134,8 @@ impl JoinedCode {
     /// a text, and gives `None` where there is none. `first` is the write of `doc`.
     pub(super) fn of(doc: V<'_>, first: &Written, with_breaks: bool) -> Option<Self> {
         let mut joined = Self {
-            lists: Vec::new(),
-            paths: Coalesced {
-                kept: HashMap::new(),
-                offsets: HashMap::new(),
-            },
-            dropped: HashSet::new(),
-            moved: HashMap::new(),
             breaks: with_breaks.then(|| Breaks::of(doc, &first.0)).flatten(),
+            ..Self::default()
         };
         joined.read(doc, "");
         match &joined.breaks {

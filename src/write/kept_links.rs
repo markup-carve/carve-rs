@@ -2,11 +2,14 @@
 //! something are compared with those of the parse of the source, and each lost one that no report covers gets its own.
 //! `lost_names` does the same for mentions and tags.
 
+use super::cited_links::FreedLinks;
 use super::code_runs::{JoinedCode, is_spelled_slot};
 use super::code_value::holds_blank_line;
+use super::copied_links::Origins;
 use super::independent_losses::{ancestors, lost_field, lost_node};
 use super::lost_names::{LostNames, Names};
-use super::node::{for_each_slot, kind, name_field, pointer, s};
+use super::node::{for_each_slot, id, kind, name_field, pointer, s};
+use super::respelling::Respelling;
 use super::stray_code::Written;
 use super::written_letters::OwnLetters;
 use super::{Entry, in_document_order};
@@ -40,6 +43,8 @@ type Key = (NodeKind, Target);
 struct Pointer<'t> {
     node: V<'t>,
     path: String,
+    /// The identity of the node, or that of the one of the tree which it is known to come from.
+    owner: usize,
     /// What it shows, or `None` where an extension writes its own source for a part of it.
     text: Option<String>,
     /// The form of a reference (`full`, `collapsed` or `shortcut`).
@@ -120,6 +125,8 @@ struct Pointers<'t> {
     letters: String,
     names: Names<'t>,
     by_key: HashMap<Key, Vec<Pointer<'t>>>,
+    /// The sources of the citations.
+    cited: HashSet<&'t str>,
 }
 
 impl<'t> Pointers<'t> {
@@ -140,6 +147,8 @@ impl<'t> Pointers<'t> {
 struct Reader<'t, 'l> {
     /// The reports for the tree, if it is not that of a source.
     coverage: Option<&'l Coverage<'l>>,
+    /// Where the nodes of a read source come from. The pointers of a copied source are left out.
+    origins: Option<&'l Origins>,
     /// Whether it reads the letters. They take the most time, and only a lost pointer needs them.
     with_letters: bool,
     found: Pointers<'t>,
@@ -155,14 +164,29 @@ struct Reader<'t, 'l> {
 }
 
 impl<'t, 'l> Reader<'t, 'l> {
-    fn read(root: V<'t>, coverage: Option<&'l Coverage<'l>>, with_letters: bool) -> Pointers<'t> {
-        let mut reader = Self {
-            coverage,
+    /// The pointers of the tree `root`, whose reports are in `coverage`.
+    fn of_tree(root: V<'t>, coverage: &'l Coverage<'l>, with_letters: bool) -> Pointers<'t> {
+        let reader = Self {
+            coverage: Some(coverage),
             with_letters,
             ..Self::default()
         };
-        reader.enter_slots(root);
-        reader.found
+        reader.read(root)
+    }
+
+    /// The pointers of the parse `root` of a write.
+    fn of_source(root: V<'t>, origins: &'l Origins, with_letters: bool) -> Pointers<'t> {
+        let reader = Self {
+            origins: Some(origins),
+            with_letters,
+            ..Self::default()
+        };
+        reader.read(root)
+    }
+
+    fn read(mut self, root: V<'t>) -> Pointers<'t> {
+        self.enter_slots(root);
+        self.found
     }
 
     fn enter_slots(&mut self, node: V<'t>) {
@@ -230,6 +254,9 @@ impl<'t, 'l> Reader<'t, 'l> {
             self.found.names.letters += self.own_letters(node).before;
             return;
         }
+        if kind(node) == NodeKind::CitationGroup {
+            self.found.cited.insert(shown);
+        }
         let key = key_of(node);
         let (from, sources) = (self.shown.len(), self.sources);
         self.depth += usize::from(key.is_some());
@@ -242,18 +269,28 @@ impl<'t, 'l> Reader<'t, 'l> {
             return;
         };
         self.depth -= 1;
-        let text = self.shown.get(from..).unwrap_or_default().trim();
+        if self.origins.is_none_or(|origins| !origins.is_copied(node)) {
+            self.add_pointer(node, key, (from, letters), self.sources == sources);
+        }
+        if self.depth == 0 {
+            self.shown.clear();
+        }
+    }
+
+    /// Adds the pointer `node`. What it shows and its letters start at the places `from`.
+    fn add_pointer(&mut self, node: V<'t>, key: Key, from: (usize, usize), is_known: bool) {
+        let (shown, letters) = from;
+        let text = self.shown.get(shown..).unwrap_or_default().trim();
+        let owner = self.origins.and_then(|origins| origins.owner_of(node));
         let pointer = Pointer {
             node,
             path: self.path.clone(),
-            text: (self.sources == sources).then(|| text.to_string()),
+            owner: owner.unwrap_or_else(|| id(node)),
+            text: is_known.then(|| text.to_string()),
             form: s(node, "refForm"),
             letters: letters..self.found.letters.len(),
         };
         self.found.by_key.entry(key).or_default().push(pointer);
-        if self.depth == 0 {
-            self.shown.clear();
-        }
     }
 
     /// Adds `value` with one space for each run of blanks.
@@ -346,6 +383,25 @@ struct Match<'p, 'w, 'f> {
 }
 
 impl<'p, 'w, 'f> Match<'p, 'w, 'f> {
+    /// Matches each of `found` whose place gives its node of the tree with that one. The others stay.
+    fn by_place(wanted: &'p [Pointer<'w>], found: &'p [Pointer<'f>]) -> Self {
+        let nodes: HashSet<usize> = wanted.iter().map(|pointer| pointer.owner).collect();
+        let (placed, rest): (Vec<_>, Vec<_>) =
+            (found.iter()).partition(|pointer| nodes.contains(&pointer.owner));
+        let back: HashMap<usize, _> = placed.iter().map(|p| (p.owner, *p)).collect();
+        let (kept, left): (Vec<_>, Vec<_>) =
+            (wanted.iter()).partition(|pointer| back.contains_key(&pointer.owner));
+        let is_unlike = |pointer: &&Pointer<'_>| {
+            let read = back.get(&pointer.owner);
+            read.is_some_and(|read| !pointer.is_like(read))
+        };
+        Self {
+            left,
+            rest,
+            changed: kept.into_iter().filter(is_unlike).collect(),
+        }
+    }
+
     fn of(left: Refs<'p, 'w>, rest: Refs<'p, 'f>, tree: &'p str, source: &'p str) -> Self {
         let mut matched = Self {
             left,
@@ -402,10 +458,10 @@ fn take<'p>(counts: &mut HashMap<Context<'p>, usize>, context: &Context<'p>) -> 
 }
 
 /// The paths that a report covers.
-struct Coverage<'e> {
+pub(super) struct Coverage<'e> {
     reported: HashSet<&'e str>,
     /// The nodes that are lost as a whole.
-    lost: HashSet<&'e str>,
+    pub(super) lost: HashSet<&'e str>,
     /// The table cells whose content is lost as a whole, so that its report stands for all of it.
     cells: HashSet<&'e str>,
     /// The nodes above a report.
@@ -416,7 +472,7 @@ struct Coverage<'e> {
 }
 
 impl<'e> Coverage<'e> {
-    fn of(doc: V<'_>, entries: &'e [Entry]) -> Self {
+    pub(super) fn of(doc: V<'_>, entries: &'e [Entry]) -> Self {
         let mut coverage = Self {
             reported: HashSet::new(),
             lost: HashSet::new(),
@@ -479,9 +535,9 @@ fn add_above<'e>(above: &mut HashSet<&'e str>, path: &'e str) {
 
 /// What the source of a write lacks of the nodes that point at something.
 #[derive(Default)]
-struct LostLinks {
-    /// How many are lost, or have another text or form, that some source can hold.
-    count: usize,
+pub(super) struct LostLinks {
+    /// The paths of those that are lost, or have another text or form, and that some source can hold.
+    pub(super) paths: HashSet<String>,
     /// The paths of those that no report covers.
     silent: HashSet<String>,
     names: LostNames,
@@ -489,9 +545,9 @@ struct LostLinks {
 
 impl LostLinks {
     /// What `written`, a write of `doc`, lacks.
-    fn of(doc: V<'_>, (source, entries): &Written) -> Self {
+    pub(super) fn of(doc: V<'_>, (source, entries): &Written) -> Self {
         let coverage = Coverage::of(doc, entries);
-        let wanted = Reader::read(doc, Some(&coverage), false);
+        let wanted = Reader::of_tree(doc, &coverage, false);
         if wanted.by_key.is_empty() && wanted.names.is_empty() {
             return Self::default();
         }
@@ -501,7 +557,13 @@ impl LostLinks {
             return Self::default();
         };
         let read = V::Doc(arena.alloc(read));
-        let found = Reader::read(read, None, false);
+        // Only a link is told from one of a copied source.
+        let origins = if wanted.by_key.is_empty() {
+            Origins::default()
+        } else {
+            Origins::of(doc, &wanted.cited, source)
+        };
+        let found = Reader::of_source(read, &origins, false);
         if wanted.are_in(&found) {
             let names = LostNames {
                 wrong: (wanted.names).wrong_in(&found.names, &coverage.reported),
@@ -516,8 +578,8 @@ impl LostLinks {
         if wanted.by_key.is_empty() && wanted.names.letters == found.names.letters {
             return Self::between(&wanted, &found, &coverage);
         }
-        let wanted = Reader::read(doc, Some(&coverage), true);
-        let found = Reader::read(read, None, true);
+        let wanted = Reader::of_tree(doc, &coverage, true);
+        let found = Reader::of_source(read, &origins, true);
         Self::between(&wanted, &found, &coverage)
     }
 
@@ -536,21 +598,23 @@ impl LostLinks {
             if is_same(pointers, back) {
                 continue;
             }
+            let placed = Match::by_place(pointers, back);
             // A node with a report is the lost one, so the others come first.
-            let (covered, open): (Vec<_>, Vec<_>) = pointers
-                .iter()
-                .partition(|pointer| coverage.covers(pointer));
+            let is_covered = |pointer: &&Pointer<'_>| coverage.covers(pointer);
+            let (covered, open): (Vec<_>, Vec<_>) = placed.left.into_iter().partition(is_covered);
             let (tree, source) = (&wanted.letters, &found.letters);
-            let open = Match::of(open, back.iter().collect(), tree, source);
+            let open = Match::of(open, placed.rest, tree, source);
             let covered = Match::of(covered, open.rest, tree, source);
             let gone = open.left.iter().chain(&covered.left);
             let changed = open.changed.iter().chain(&covered.changed);
-            let all = gone.clone().chain(changed);
-            lost.count += all.filter(|pointer| pointer.is_spellable()).count();
+            let all = gone.clone().chain(changed).chain(&placed.changed);
+            let all = all.filter(|pointer| pointer.is_spellable());
+            lost.paths.extend(all.map(|pointer| pointer.path.clone()));
             gone.for_each(|pointer| add_above(&mut above, &pointer.path));
             let silent = open.left.iter().map(|pointer| pointer.path.clone());
             lost.silent.extend(silent);
             unlike.extend(open.changed);
+            unlike.extend(placed.changed.into_iter().filter(|p| !coverage.covers(p)));
         }
         // A node with another text because a node in it is lost is no loss of its own.
         let unlike = unlike.iter().map(|pointer| pointer.path.as_str());
@@ -573,7 +637,8 @@ impl LostLinks {
         (source, in_document_order(doc, entries))
     }
 
-    /// Adds a report for each lost name without one, and takes out that of a name that stands. One that the source holds with more behind it loses only its field.
+    /// Adds a report for each lost name without one, and takes out that of a name that stands. One that the source holds
+    /// with more behind it loses only its field.
     fn report_names(&self, doc: V<'_>, entries: &mut Vec<Entry>) {
         let is_wrong = |entry: &Entry| {
             let path = entry.path.as_deref().unwrap_or_default();
@@ -621,30 +686,36 @@ fn is_same(wanted: &[Pointer<'_>], found: &[Pointer<'_>]) -> bool {
     wanted.len() == found.len() && pairs.all(|(a, b)| a.is_like(b))
 }
 
-/// `written`, a write of `doc`, or that of `doc` with joined code spans by `again` where it keeps more links. Each link,
-/// image, reference and definition of `doc` that is lost has a report.
+/// `written`, a write of `doc`, or that of `doc` with joined code spans or escaped citations by `again` where it keeps
+/// more links. Each link, image, reference and definition of `doc` that is lost has a report.
 pub(crate) fn with_kept_links(
     doc: V<'_>,
     written: Written,
-    again: impl Fn(&JoinedCode) -> Option<Written>,
+    again: impl Fn(&Respelling<'_>) -> Option<Written>,
 ) -> Written {
     if written.1.is_empty() {
         return written;
     }
-    let mut lost = LostLinks::of(doc, &written);
-    let mut best = None;
+    let mut best = written;
+    let mut lost = LostLinks::of(doc, &best);
+    let mut code = JoinedCode::default();
     for with_breaks in [false, true] {
-        let first = best.as_ref().unwrap_or(&written);
-        if lost.count > 0
-            && let Some(code) = JoinedCode::of(doc, first, with_breaks)
-            && let Some(joined) = again(&code)
-            && let Some(joined) = code.with_losses(doc, first, joined)
+        if !lost.paths.is_empty()
+            && let Some(joined) = JoinedCode::of(doc, &best, with_breaks)
+            && let Some(written) = again(&Respelling {
+                citations: None,
+                code: &joined,
+            })
+            && let Some(written) = joined.with_losses(doc, &best, written)
         {
-            let left = LostLinks::of(doc, &joined);
-            if left.count < lost.count {
-                (lost, best) = (left, Some(joined));
+            let left = LostLinks::of(doc, &written);
+            if left.paths.len() < lost.paths.len() {
+                (best, lost, code) = (written, left, joined);
             }
         }
     }
-    lost.report(doc, best.unwrap_or(written))
+    if !lost.paths.is_empty() {
+        (best, lost) = FreedLinks::new(doc, &code, &again).find(best, lost);
+    }
+    lost.report(doc, best)
 }
