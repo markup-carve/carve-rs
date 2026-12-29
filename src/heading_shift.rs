@@ -2,7 +2,7 @@
 //! heading of a render view, those in extension slots too, down by N, before the first document transform.
 //! The writers report the first level the shift raised above 6.
 
-use crate::ast::{Node, Pos, owned};
+use crate::ast::{Node, Pos, SlotMut, owned};
 use crate::resolve::{view, walk::Slots};
 
 /// The loss of a shift that raises a heading above level 6.
@@ -14,28 +14,59 @@ pub(crate) fn apply(nodes: &mut [Node<'_>], shift: u8) -> Found {
         return None;
     }
     let mut first = None;
-    for n in nodes.iter_mut() {
-        walk(n, i64::from(shift), &mut first);
+    let mut open = vec![nodes.iter_mut()];
+    while let Some(rest) = open.last_mut() {
+        match rest.next() {
+            Some(Node::Heading(h)) => {
+                h.level = h.level.saturating_add(i64::from(shift));
+                if first.is_none() && h.level > 6 {
+                    first = Some((h.pos, None));
+                }
+            }
+            Some(n) => {
+                let at = open.len();
+                lists(n, &mut |list| open.push(list.iter_mut()));
+                reverse_from(&mut open, at);
+            }
+            None => {
+                open.pop();
+            }
+        }
     }
     first
 }
 
-fn walk(n: &mut Node<'_>, by: i64, first: &mut Found) {
-    if let Node::Heading(h) = n {
-        h.level = h.level.saturating_add(by);
-        if first.is_none() && h.level > 6 {
-            *first = Some((h.pos, None));
-        }
-        return;
-    }
-    n.for_each_child_mut(&mut |c| walk(c, by, first));
+/// The lists of a node, the slots of an extension last.
+fn lists<'r, 'a>(n: &'r mut Node<'a>, f: &mut dyn FnMut(&'r mut [Node<'a>])) {
     let slots = match n {
-        Node::BlockExtension(e) => e.slots.as_deref_mut(),
-        Node::InlineExtension(e) => e.slots.as_deref_mut(),
-        _ => None,
+        Node::BlockExtension(e) => {
+            f(e.children);
+            f(e.fallback);
+            e.slots.as_deref_mut()
+        }
+        Node::InlineExtension(e) => {
+            f(e.children);
+            f(e.fallback.as_deref_mut().unwrap_or_default());
+            e.slots.as_deref_mut()
+        }
+        _ => {
+            n.for_each_slot_mut(&mut |slot| match slot {
+                SlotMut::List(list) => f(list),
+                SlotMut::One(node) => f(std::slice::from_mut(node)),
+                SlotMut::Json(..) => {}
+            });
+            return;
+        }
     };
     for slot in slots.unwrap_or_default() {
-        slot.nodes.iter_mut().for_each(|c| walk(c, by, first));
+        f(slot.nodes);
+    }
+}
+
+/// Puts the lists from `at` on so that the first of them is walked first.
+fn reverse_from<T>(open: &mut [T], at: usize) {
+    if let Some(lists) = open.get_mut(at..) {
+        lists.reverse();
     }
 }
 
@@ -65,32 +96,56 @@ pub(crate) fn apply_owned(nodes: &mut [owned::Node], shift: u8) -> Found {
         return None;
     }
     let mut first = None;
-    for n in nodes.iter_mut() {
-        walk_owned(n, i64::from(shift), &mut first);
+    let mut open = vec![nodes.iter_mut()];
+    while let Some(rest) = open.last_mut() {
+        match rest.next() {
+            Some(owned::Node::Heading(h)) => {
+                h.level = h.level.saturating_add(i64::from(shift));
+                if first.is_none() && h.level > 6 {
+                    let file = h.pos.as_ref().and_then(|pos| pos.file.as_ref());
+                    first = Some((
+                        h.pos.as_ref().map(owned::Pos::range),
+                        file.map(ToString::to_string),
+                    ));
+                }
+            }
+            Some(n) => {
+                let at = open.len();
+                lists_owned(n, &mut |list| open.push(list.iter_mut()));
+                reverse_from(&mut open, at);
+            }
+            None => {
+                open.pop();
+            }
+        }
     }
     first
 }
 
-fn walk_owned(n: &mut owned::Node, by: i64, first: &mut Found) {
-    if let owned::Node::Heading(h) = n {
-        h.level = h.level.saturating_add(by);
-        if first.is_none() && h.level > 6 {
-            let file = h.pos.as_ref().and_then(|pos| pos.file.as_ref());
-            *first = Some((
-                h.pos.as_ref().map(owned::Pos::range),
-                file.map(ToString::to_string),
-            ));
-        }
-        return;
-    }
-    n.for_each_child_mut(&mut |c| walk_owned(c, by, first));
+/// [`lists`] of an owned node.
+fn lists_owned<'r>(n: &'r mut owned::Node, f: &mut dyn FnMut(&'r mut [owned::Node])) {
     let slots = match n {
-        owned::Node::BlockExtension(e) => e.slots.as_mut(),
-        owned::Node::InlineExtension(e) => e.slots.as_mut(),
-        _ => None,
+        owned::Node::BlockExtension(e) => {
+            f(&mut e.children);
+            f(&mut e.fallback);
+            e.slots.as_mut()
+        }
+        owned::Node::InlineExtension(e) => {
+            f(&mut e.children);
+            f(e.fallback.as_deref_mut().unwrap_or_default());
+            e.slots.as_mut()
+        }
+        _ => {
+            n.lend_slots_mut(&mut |slot| match slot {
+                owned::SlotMut::List(list) => f(list),
+                owned::SlotMut::One(node) => f(std::slice::from_mut(node)),
+                _ => {}
+            });
+            return;
+        }
     };
     for slot in slots.into_iter().flat_map(owned::ExtensionSlots::iter_mut) {
-        slot.nodes.iter_mut().for_each(|c| walk_owned(c, by, first));
+        f(&mut slot.nodes);
     }
 }
 
@@ -102,4 +157,32 @@ pub(crate) fn message(shift: u8) -> String {
 /// A known shift result, including a known absence, for a view with later transforms.
 pub(crate) fn shifted_fact(found: Found, shift: u8, has_transforms: bool) -> Option<Found> {
     (shift != 0 && has_transforms).then_some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{apply, apply_owned};
+    use crate::{Arena, RenderOptions};
+
+    /// Both walks shift every heading and name the first above level 6 in tree order.
+    #[test]
+    fn both_walks_find_the_first_heading_above_6() {
+        let source = "::: note \"T\"\n> ===== A\n>\n> - ====== B\n:::\n\n====== C\n";
+        let arena = Arena::for_input(source);
+        let parsed = crate::parse_resolved_in(source, &RenderOptions::default(), &arena);
+        assert!(parsed.is_ok());
+        let Ok(mut doc) = parsed else { return };
+        let mut owned = doc.owned();
+        let first = apply(doc.children, 1);
+        assert_eq!(first, apply_owned(&mut owned.children, 1));
+        assert_eq!(doc.owned(), owned);
+        let start = first
+            .and_then(|(pos, _)| pos)
+            .map(|pos| pos.start_offset as usize);
+        let line = start
+            .and_then(|at| source.get(at..))
+            .and_then(|rest| rest.lines().next());
+        assert_eq!(line, Some("====== B"));
+        assert_eq!(apply(doc.children, 0), None);
+    }
 }

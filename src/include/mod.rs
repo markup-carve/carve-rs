@@ -503,15 +503,19 @@ pub(crate) struct Place {
 
 /// Whether an include of the tree was expanded.
 pub(crate) fn has_expanded(nodes: &[Node<'_>]) -> bool {
-    nodes.iter().any(|n| match n {
-        Node::Include(i) => i.children.is_some(),
-        _ if expand::holds_blocks(n) || matches!(n, Node::List(_) | Node::DefinitionList(_)) => {
-            let mut found = false;
-            n.for_each_child(&mut |c| found = found || has_expanded(std::slice::from_ref(c)));
-            found
+    let mut open: Vec<&Node<'_>> = nodes.iter().collect();
+    while let Some(n) = open.pop() {
+        match n {
+            Node::Include(i) if i.children.is_some() => return true,
+            _ if expand::holds_blocks(n)
+                || matches!(n, Node::List(_) | Node::DefinitionList(_)) =>
+            {
+                n.for_each_child(&mut |c| open.push(c));
+            }
+            _ => {}
         }
-        _ => false,
-    })
+    }
+    false
 }
 
 /// Collects the address of each extension with an expanded include below a named slot, which
@@ -679,7 +683,11 @@ mod tests {
             let arena = Arena::new();
             let mut doc = chain(&arena, &by);
             shift::apply(doc.children, &mut Vec::new());
+            assert!(!crate::snippet::expand::holds_use(doc.children));
+            assert!(super::has_expanded(doc.children));
             flatten(&mut doc, &arena);
+            assert!(!super::has_expanded(doc.children));
+            crate::heading_shift::apply(doc.children, 1);
             let (mut quotes, mut level) = (0, 0);
             let mut nodes: &[Node<'_>] = doc.children;
             while let [node] = nodes {
@@ -693,7 +701,7 @@ mod tests {
             (quotes, level)
         });
         let found = run.ok().and_then(|t| t.join().ok());
-        assert_eq!(found, Some((LEVELS - LEVELS / 100, 3)));
+        assert_eq!(found, Some((LEVELS - LEVELS / 100, 4)));
     }
 
     #[test]

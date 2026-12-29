@@ -149,16 +149,25 @@ fn is_deep<N: Lists>(nodes: &[N]) -> bool {
 impl Document<'_> {
     /// The owned copy of the tree with the files `a` keeps for its positions.
     pub(crate) fn owned_deep(&self, a: &Arena) -> owned::Document {
+        self.owned_deep_with(Texts::of_arena(a))
+    }
+
+    /// The owned copy of the tree; its positions name no files.
+    pub(crate) fn owned_deep_without_files(&self) -> owned::Document {
+        self.owned_deep_with(Texts::NONE)
+    }
+
+    fn owned_deep_with(&self, texts: Texts<'_>) -> owned::Document {
         if IN_PARTS {
-            self.owned_in_parts(a)
+            self.owned_in_parts(texts)
         } else {
-            self.owned_in(a)
+            self.owned_with(&texts)
         }
     }
 
-    fn owned_in_parts(&self, a: &Arena) -> owned::Document {
+    fn owned_in_parts(&self, texts: Texts<'_>) -> owned::Document {
         let done = Converted::default();
-        let texts = Texts::of_arena(a).with_converted(&done);
+        let texts = texts.with_converted(&done);
         for list in lists(self.children).iter().rev().filter(|l| l.is_part()) {
             let nodes = owned_nodes(list.nodes, &texts);
             done.borrow_mut().insert(list.addr(), nodes);
@@ -300,7 +309,7 @@ fn arena_slot<'v, 'a>(slots: &'v mut [super::ExtensionSlot<'a>], name: &str) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{LEVELS, lists, owned};
+    use super::{LEVELS, Texts, lists, owned};
     use crate::ast::owned::wire::{arena_to_value, in_parts};
     use crate::{Arena, RenderOptions};
 
@@ -353,7 +362,7 @@ mod tests {
             assert_eq!(parts, whole);
             assert_eq!(arena_to_value(&doc)?, whole);
             let copy = doc.owned_in(&arena);
-            assert_eq!(doc.owned_in_parts(&arena), copy);
+            assert_eq!(doc.owned_in_parts(Texts::of_arena(&arena)), copy);
             let whole = owned::to_value(&copy)?;
             let parts = in_parts(&copy.children, owned::to_value, || owned::to_value(&copy))?;
             assert_eq!(parts, whole);

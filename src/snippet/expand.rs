@@ -184,20 +184,18 @@ pub(crate) fn registry_walk<'a>(
 
 /// Whether `nodes` hold a snippet use anywhere, the named slots of an extension included.
 pub(crate) fn holds_use(nodes: &[Node<'_>]) -> bool {
-    nodes.iter().any(|n| {
+    let mut open: Vec<&Node<'_>> = nodes.iter().collect();
+    while let Some(n) = open.pop() {
         let slots = match n {
             Node::SnippetUse(_) => return true,
             Node::BlockExtension(e) => e.slots.as_deref(),
             Node::InlineExtension(e) => e.slots.as_deref(),
             _ => None,
         };
-        if slots.into_iter().flatten().any(|slot| holds_use(slot.nodes)) {
-            return true;
-        }
-        let mut found = false;
-        n.for_each_child(&mut |c| found = found || holds_use(std::slice::from_ref(c)));
-        found
-    })
+        open.extend(slots.into_iter().flatten().flat_map(|slot| slot.nodes.iter()));
+        n.for_each_child(&mut |c| open.push(c));
+    }
+    false
 }
 
 fn json_holds_use(value: &Value) -> bool {

@@ -198,6 +198,40 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
     }
   }
 }
+// Divs take more of the stack for each level than quotes, and a shift and a note behind a snippet walk the tree again.
+{
+  const [files, depth] = [17, 199];
+  const levels = Array.from({ length: depth }, (_, i) => ":".repeat(depth + 3 - i));
+  const source = (i) =>
+    [
+      ...levels.map((fence) => `${fence} {.a}`),
+      i + 1 < files ? `{{ div-${i + 1}.crv }}` : "= End",
+      ...levels.toReversed(),
+      "",
+    ].join("\n");
+  for (let i = 1; i < files; i++) await writeFile(join(root, `div-${i}.crv`), source(i));
+  const includes = { root: "/carve-root", file: "main.crv" };
+  for (const [name, options] of [
+    ["render", {}],
+    ["render", { headingShift: 1 }],
+    ["renderView", { headingShift: 1 }],
+    ["parse", {}],
+    ["lint", {}],
+    ["format", {}],
+  ]) {
+    let got;
+    try {
+      got = (await call({ call: name, source: source(0), options: { ...options, includes } }, { "/carve-root": root }))
+        .response;
+    } catch (e) {
+      got = { trap: String(e) };
+    }
+    if (!got.ok) {
+      failed++;
+      console.error("FAIL chain of divs", name, JSON.stringify(options), got.trap ?? JSON.stringify(got.error));
+    }
+  }
+}
 const outside = await call(
   { call: "render", source: "{{ ../x.crv }}", options: { includes: { root: "/carve-root" } } },
   { "/carve-root": root },
