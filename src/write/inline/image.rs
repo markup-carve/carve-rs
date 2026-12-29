@@ -75,26 +75,24 @@ pub(in crate::write) struct OtherAlt {
 /// of the bare, unswapped and every-bracket forms that does is taken. Behind an open `^[` an earlier form can read back
 /// (C2-I-089), which `StageB::place_alts` tests.
 fn image_alt(w: &mut Writer<'_>, node: V<'_>, noted: bool) -> String {
-    const FORMS: [AltForm; 4] = [
-        AltForm::Clause,
-        AltForm::Bare,
-        AltForm::Unswapped,
-        AltForm::Every,
-    ];
+    const OTHER_FORMS: [AltForm; 3] = [AltForm::Bare, AltForm::Unswapped, AltForm::Every];
     let alt = s(node, "alt").unwrap_or("");
     // C2-W-075: a collapsed or shortcut alt is checked against its key by `collapsed_alt`.
     let keyed = grammar::content_label(node);
+    if let Some(form) = w.notes.placed_alts.get(&id(node)) {
+        return alt_source(alt, *form, true);
+    }
     // The folded alt itself is the key for these forms; an added escape changes lookup.
     let spelled = alt_source(alt, AltForm::Clause, !keyed);
     if keyed || !may_misread(alt) {
         return spelled;
     }
-    if let Some(form) = w.notes.placed_alts.get(&id(node)) {
-        return alt_source(alt, *form, true);
-    }
     let tail = if has(node, "key") { "[k]" } else { "()" };
-    let mut earlier: Vec<(AltForm, String)> = Vec::new();
-    for form in FORMS {
+    if reads_back_alt(w, &spelled, alt, tail, false) {
+        return spelled;
+    }
+    let mut earlier = vec![(AltForm::Clause, spelled)];
+    for form in OTHER_FORMS {
         let candidate = alt_source(alt, form, true);
         if earlier.iter().any(|(_, other)| *other == candidate) {
             continue;
@@ -116,7 +114,7 @@ fn image_alt(w: &mut Writer<'_>, node: V<'_>, noted: bool) -> String {
         }
         earlier.push((form, candidate));
     }
-    spelled
+    earlier.swap_remove(0).1
 }
 
 /// Whether `alt` holds a bracket beside a form that changes how brackets pair: a caret (C2-I-087, C2-I-089), a tail or
