@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-type Region = Range<usize>;
+pub(super) type Region = Range<usize>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
@@ -117,7 +117,7 @@ impl References {
     }
 }
 
-fn visit(node: &Node, found: &mut dyn FnMut(&Node)) {
+pub(super) fn visit(node: &Node, found: &mut dyn FnMut(&Node)) {
     found(node);
     node.for_each_child(&mut |child| visit(child, found));
     let slots = match node {
@@ -133,7 +133,7 @@ fn visit(node: &Node, found: &mut dyn FnMut(&Node)) {
     }
 }
 
-fn region(pos: Option<&Pos>) -> Option<Region> {
+pub(super) fn region(pos: Option<&Pos>) -> Option<Region> {
     let pos = pos.filter(|pos| pos.file.is_none())?;
     Some(pos.start()..pos.end())
 }
@@ -450,7 +450,7 @@ pub(super) fn lost_uses(
 pub(super) struct KeptText(Vec<Region>);
 
 impl KeptText {
-    fn new(mut regions: Vec<Region>) -> Self {
+    pub(super) fn new(mut regions: Vec<Region>) -> Self {
         regions.sort_by_key(|own| own.start);
         let mut merged: Vec<Region> = Vec::with_capacity(regions.len());
         for next in regions {
@@ -464,6 +464,11 @@ impl KeptText {
 
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub(super) fn with(mut self, other: &Self) -> Self {
+        self.0.extend(other.0.iter().cloned());
+        Self::new(self.0)
     }
 
     fn holds(&self, offset: usize) -> bool {

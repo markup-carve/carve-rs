@@ -69,7 +69,10 @@ pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {
     for link in keys {
         escape_lone_link_brackets(w, link);
     }
-    w.notes.case_eight.extend(links.into_iter().map(id));
+    for link in links {
+        w.notes.pending.remove(&id(link));
+        w.notes.case_eight.insert(id(link));
+    }
     count
 }
 
