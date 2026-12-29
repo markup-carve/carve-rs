@@ -273,6 +273,22 @@ fn a_key_of_an_attribute_line_in_a_bullet_wins_over_the_option() {
             "- - {.x data-highlight=1}\n    ```js\n    a\n    ```\n",
         ),
         (
+            "+ {data-highlight=9}\n  %% c\n  ```js {1}\n  a\n  ```\n",
+            "- {data-highlight=9}\n  %% c\n  ```js\n  a\n  ```\n",
+        ),
+        (
+            "+ {.x}\n  {data-highlight=9}\n  ```js {1}\n  a\n  ```\n",
+            "- {.x}\n  {data-highlight=9}\n  ```js\n  a\n  ```\n",
+        ),
+        (
+            "+ # H\n  {data-highlight=9}\n  ```js {1}\n  a\n  ```\n",
+            "- # H\n  {data-highlight=9}\n  ```js\n  a\n  ```\n",
+        ),
+        (
+            "+ {data-highlight=9}\n  {.y}\n  %% c\n  ```js {1}\n  a\n  ```\n",
+            "- {data-highlight=9}\n  {.y}\n  %% c\n  ```js\n  a\n  ```\n",
+        ),
+        (
             "+ ```js {1}\n  a\n  ```\n",
             "- {data-highlight=1}\n  ```js\n  a\n  ```\n",
         ),

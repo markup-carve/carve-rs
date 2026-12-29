@@ -637,25 +637,18 @@ impl Plan {
     fn bullets_before_fences(&mut self, source: &str) {
         let of_rule =
             |found: &[Replacement], rule| found.iter().any(|own| own.finding.key.rule == rule);
-        let bullets: HashSet<usize> = self
+        let bullets: HashMap<usize, bool> = self
             .replacements
             .iter()
             .filter(|(_, found)| of_rule(found, PLUS_BULLET))
             .filter_map(|((start, end), _)| Some((*start, source.get(*start..*end)?)))
-            .filter(|(_, item)| item.contains('{'))
-            .map(|(start, item)| start + item.trim_end().len())
+            .map(|(start, item)| (start + item.trim_end().len(), item.contains('{')))
             .collect();
         if bullets.is_empty() {
             return;
         }
         self.replacements.retain(|(start, _), found| {
-            if !of_rule(found, FENCE_TITLE) {
-                return true;
-            }
-            let line = source[..*start].rfind('\n').map_or(0, |at| at + 1);
-            let above = source[..line].trim_end().len();
-            let adjacent = source[above..line].matches('\n').count() == 1;
-            !(adjacent && bullets.contains(&above))
+            !of_rule(found, FENCE_TITLE) || !waits_for_bullet(source, *start, &bullets)
         });
     }
 
@@ -681,6 +674,32 @@ impl Plan {
             .or_default()
             .push(Replacement { finding, text });
     }
+}
+
+/// Whether an attribute line above the fence belongs to a bullet, with only comments and further attribute lines between.
+/// `bullets` holds the end of each item and whether it has a brace.
+fn waits_for_bullet(source: &str, fence: usize, bullets: &HashMap<usize, bool>) -> bool {
+    let mut above = source.get(..fence).unwrap_or_default();
+    let mut keyed = false;
+    while let Some((before, _)) = above.rsplit_once('\n') {
+        if let Some(braced) = bullets.get(&before.trim_end().len()) {
+            return !blank_end(before) && (keyed || *braced);
+        }
+        let line = before.rsplit('\n').next().unwrap_or_default();
+        let own = line.trim_start_matches([' ', '\t', '>']);
+        if !own.starts_with('{') && !own.starts_with("%%") {
+            return false;
+        }
+        keyed |= own.starts_with('{');
+        above = before;
+    }
+    false
+}
+
+fn blank_end(text: &str) -> bool {
+    text.rsplit('\n')
+        .next()
+        .is_none_or(|line| line.trim().is_empty())
 }
 
 type Replaced = (String, Vec<Finding>, Vec<Span>, Option<Vec<Span>>);
