@@ -51,7 +51,7 @@ fn block_parts(node: V<'_>) -> impl Iterator<Item = &str> {
         NodeKind::AbbreviationDef => &["key", "expansion"],
         NodeKind::CitationDefinition | NodeKind::Footnote => &["key"],
         NodeKind::Frontmatter => &["value"],
-        NodeKind::Include => &["path", "section"],
+        NodeKind::Include => &["path"],
         NodeKind::LinkReferenceDefinition => &["key", "href", "tooltip"],
         NodeKind::SnippetDefinition => &["name"],
         _ => &[],
@@ -193,6 +193,12 @@ impl<'t> TreeLetters<'t> {
         for part in block_parts(node) {
             self.add(part, Before::Any);
         }
+        if kind(node) == NodeKind::Include
+            && let Some(section) = s(node, "section")
+        {
+            self.add_sign('#', Before::Char(' '), section);
+            self.add(section, Before::Char('#'));
+        }
     }
 
     pub(super) fn add_behind(&mut self, node: V<'t>, is_empty_pair: bool) {
@@ -308,7 +314,7 @@ impl<'t> TreeLetters<'t> {
             .filter(is_sign)
             .filter_map(|(index, (at, _))| Some((known(shared.right_place(index))?, (index, at))))
             .collect();
-        let mut others = Vec::new();
+        let mut placed = Vec::new();
         // The places of the equal names, and whether the source has none for one.
         let mut names: HashMap<_, (Vec<usize>, bool)> = HashMap::new();
         for sign in &self.signs {
@@ -317,51 +323,93 @@ impl<'t> TreeLetters<'t> {
             }
             let spot = known(shared.left_place(sign.at));
             let place = spot.and_then(|spot| Some((spot, *found.get(&spot)?)));
-            let place = place.filter(|(_, (_, at))| names_there.contains(at));
+            let place =
+                place.filter(|(_, (_, at))| names_there.contains(at) && sign.is_at(text, *at));
             if sign.is_name {
                 let equal = names.entry(sign.key()).or_default();
                 equal.0.push(sign.at);
                 equal.1 |= place.is_none();
-            } else if let Some(place) = place {
-                others.push((sign, place));
             }
+            placed.extend(place.map(|place| (sign, place)));
         }
-        for (sign, (spot, (index, at))) in others {
-            let equal = names.get(&sign.key()).filter(|(_, is_open)| *is_open);
-            let names = equal.map_or(&[][..], |(names, _)| names.as_slice());
-            let (front, behind) = names.split_at(names.partition_point(|name| *name < sign.at));
-            // The source can lack the sign. Then an equal name beside it is the one that stands there, with the same
-            // letters on its other side.
-            let source = (letters.as_slice(), index);
-            let in_front = |at| same_in_front((&self.letters, at), source);
-            let from = |at| same_from((&self.letters, at), source);
-            let is_name = front
-                .last()
-                .is_some_and(|name| in_front(*name) >= in_front(sign.at))
-                || behind
-                    .first()
-                    .is_some_and(|name| from(*name) >= from(sign.at));
-            if !is_name && sign.is_at(text, at) {
-                spots.of_source.entry(at).or_insert(spot);
+        for (sign, (spot, (index, at))) in placed {
+            let equal = names.get(&sign.key());
+            let equal = equal.filter(|(_, is_open)| *is_open);
+            let beside = Beside::of(equal.map_or(&[], |(names, _)| names), sign.at);
+            let fit = Fit {
+                tree: &self.letters,
+                source: &letters,
+                index,
+            };
+            if sign.is_name && beside.has_better(sign.at, &fit) {
+                continue;
+            }
+            if !sign.is_name && beside.stands_for(sign.at, &fit) {
+                continue;
+            }
+            spots.of_source.entry(at).or_insert(spot);
+            if sign.is_name {
+                spots.of_tree.insert(sign.at, spot);
+            } else {
                 spots.others.insert(spot);
             }
         }
     }
 }
 
-type Place<'l> = (&'l [char], usize);
-
-/// How many letters in front of the two places are the same.
-fn same_in_front((left, at): Place<'_>, (right, place): Place<'_>) -> usize {
-    let pairs = left.iter().take(at).rev();
-    let pairs = pairs.zip(right.iter().take(place).rev()).take(SEEN);
-    pairs.take_while(|(a, b)| a == b).count()
+/// The equal names of the tree next to a sign.
+struct Beside {
+    front: Option<usize>,
+    behind: Option<usize>,
 }
 
-/// How many letters from the two places on are the same.
-fn same_from((left, at): Place<'_>, (right, place): Place<'_>) -> usize {
-    let pairs = left.iter().skip(at).zip(right.iter().skip(place));
-    pairs.take(SEEN).take_while(|(a, b)| a == b).count()
+impl Beside {
+    fn of(names: &[usize], at: usize) -> Self {
+        let (front, behind) = names.split_at(names.partition_point(|name| *name < at));
+        Self {
+            front: front.last().copied(),
+            behind: behind.iter().find(|name| **name != at).copied(),
+        }
+    }
+
+    /// Whether one of them can stand where the source seems to have the sign at `at`, which it can lack. Then it has the
+    /// same letters on its other side.
+    fn stands_for(&self, at: usize, fit: &Fit<'_>) -> bool {
+        let is_front = |name| fit.in_front(name) >= fit.in_front(at);
+        let is_behind = |name| fit.from(name) >= fit.from(at);
+        self.front.is_some_and(is_front) || self.behind.is_some_and(is_behind)
+    }
+
+    /// Whether the source has more of the letters beside one of them than beside the name at `at`.
+    fn has_better(&self, at: usize, fit: &Fit<'_>) -> bool {
+        let all = |name| fit.in_front(name) + fit.from(name);
+        let mut names = self.front.into_iter().chain(self.behind);
+        names.any(|name| all(name) > all(at))
+    }
+}
+
+/// Compares the letters beside signs of a tree with those beside the one at `index` of its source.
+struct Fit<'l> {
+    tree: &'l [char],
+    source: &'l [char],
+    index: usize,
+}
+
+impl Fit<'_> {
+    /// How many letters in front of the two are the same.
+    fn in_front(&self, at: usize) -> usize {
+        let tree = self.tree.iter().take(at).rev();
+        let source = self.source.iter().take(self.index).rev();
+        let pairs = tree.zip(source).take(SEEN);
+        pairs.take_while(|(a, b)| a == b).count()
+    }
+
+    /// How many letters from the two on are the same.
+    fn from(&self, at: usize) -> usize {
+        let source = self.source.iter().skip(self.index);
+        let pairs = self.tree.iter().skip(at).zip(source).take(SEEN);
+        pairs.take_while(|(a, b)| a == b).count()
+    }
 }
 
 fn is_of_word(c: char) -> bool {

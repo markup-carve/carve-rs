@@ -447,3 +447,39 @@ fn a_standing_name_between_a_lost_and_another_equal_one_is_not_reported() {
         check(&blocks, source, &losses).expect("the tree is written");
     }
 }
+
+/// The source lacks an equal name of a comment or a definition beside the ones that an include, a citation and an extension
+/// give.
+#[test]
+fn a_standing_name_beside_a_copied_and_a_lost_one_is_not_reported() {
+    let definition = |content: Value| {
+        json!({"type": "citation_definition", "namespace": "citation", "key": "k",
+            "children": [content]})
+    };
+    let line = |inline: Value| json!({"type": "line", "children": [inline]});
+    let comment = json!({"type": "comment", "form": "block", "value": " @bob"});
+    let lines = json!({"type": "line_block", "children": [line(comment), line(mention())]});
+    let include = json!({"type": "include", "path": "a.crv", "section": "t"});
+    let extension = json!({"type": "block_extension", "name": "x.y", "version": "1", "children": [],
+        "fallback": [], "source": {"form": "div", "name": "wiki", "title": "#t", "body": "#t\n"}});
+    let code = json!({"type": "code", "value": "#t"});
+    for (blocks, source, losses) in [
+        (
+            vec![include, paragraph(&[tag()]), definition(code)],
+            "{{ a.crv #t }}\n\n#t\n",
+            vec![(NODE, "/2/0")],
+        ),
+        (
+            vec![lines, paragraph(&[citation("[@k @bob]")])],
+            "::: |\n\n@bob\n:::\n\n[@k @bob]\n",
+            vec![(NODE, "/0/0/0"), (NODE, "/1/0")],
+        ),
+        (
+            vec![extension, paragraph(&[tag()]), definition(tag())],
+            "::: wiki \"#t\"\n#t\n:::\n\n#t\n",
+            vec![(NODE, "/2/0")],
+        ),
+    ] {
+        check(&blocks, source, &losses).expect("the tree is written");
+    }
+}
