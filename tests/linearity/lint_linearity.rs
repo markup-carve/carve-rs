@@ -96,13 +96,15 @@ fn separator_rows() {
     );
 }
 
-/// A row of hyphen cells with one other cell took exponential time in the pattern of the rule before carve#8881.
+type Shape = (&'static str, fn(usize) -> String);
+
+/// A row of hyphen cells with one other cell matches the row pattern up to its last cell.
 #[test]
 fn wide_rows_of_hyphens() {
     let _serial = serial();
     let mut opts = LintOptions::default();
     opts.upgrade = true;
-    let shapes: [(&str, fn(usize) -> String); 3] = [
+    let shapes: [Shape; 3] = [
         ("hyphen cells and one other cell", |n| {
             format!("| a |\n|{}x|\n", "--|".repeat(n))
         }),
