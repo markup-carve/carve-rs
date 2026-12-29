@@ -79,15 +79,16 @@ pub(super) struct WrittenLetters<'t> {
 }
 
 impl<'t> WrittenLetters<'t> {
-    /// Leaves each node below `above` and enters the next one, which has the index `index`. The source holds the letters
-    /// of `node`, or none by itself.
-    pub(super) fn enter(&mut self, index: usize, above: usize, node: Option<V<'t>>) {
+    /// Leaves each node below `above` and enters the next one, which has the index `index`. Gives how many letters stand in
+    /// front of it. The source holds the letters of `node`, or none by itself.
+    pub(super) fn enter(&mut self, index: usize, above: usize, node: Option<V<'t>>) -> usize {
         self.leave(Some(above));
         let place = self.letters.len();
         self.places.push(place..place);
         let OwnParts { before, behind } = node.map(OwnParts::of).unwrap_or_default();
         self.add(&before);
         self.open.push((index, behind));
+        place
     }
 
     fn leave(&mut self, above: Option<usize>) {
@@ -102,11 +103,6 @@ impl<'t> WrittenLetters<'t> {
     fn add(&mut self, parts: &[&str]) {
         let parts = parts.iter();
         self.letters.extend(parts.flat_map(|part| kept_chars(part)));
-    }
-
-    /// How many letters stand in front of the last node.
-    pub(super) fn last_place(&self) -> usize {
-        self.places.last().map_or(0, |place| place.start)
     }
 
     /// The letters of the whole walk, which is over, and the places of its nodes.

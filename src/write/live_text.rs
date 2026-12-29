@@ -304,10 +304,17 @@ impl<'t> Place<'t> {
         (is_body, if is_body { Reads::Body } else { self.reads })
     }
 
-    /// The node if the source holds letters for it by itself. It holds none where the writer spells `only` one slot, and
-    /// those of a citation stand in the source of its group.
-    fn written(&self, only: Option<&str>) -> Option<V<'t>> {
-        (!self.is_in_citation && only.is_none()).then_some(self.node)
+    /// Adds the node with the index `index` to the letters `written` of a tree, and gives how many of them stand in front.
+    /// The source holds none for it where the writer spells `only` one slot, and those of a citation stand in the source of
+    /// its group.
+    fn enter(
+        &self,
+        written: Option<&mut WrittenLetters<'t>>,
+        index: usize,
+        only: Option<&str>,
+    ) -> usize {
+        let node = (!self.is_in_citation && only.is_none()).then_some(self.node);
+        written.map_or(0, |written| written.enter(index, self.above, node))
     }
 }
 
@@ -336,10 +343,7 @@ impl Constructs {
             let range = node.offsets().or(place.range);
             let mut spot = Spot::new(node, place.above, range, place.slot_start);
             let only = losses.only_slot(node);
-            if let Some(written) = &mut written {
-                written.enter(index, place.above, place.written(only));
-            }
-            let written_place = written.as_ref().map_or(0, WrittenLetters::last_place);
+            let written_place = place.enter(written.as_mut(), index, only);
             let is_source =
                 !place.is_copied && constructs.add_source(node, place.above, losses, written_place);
             let is_copied = place.is_copied || is_source;
@@ -353,9 +357,7 @@ impl Constructs {
             let taken = taken_lines.read(&place, losses);
             letters.enter(node, (index, place.slot), (reads, &runs), own, taken);
             constructs.end_source(is_source, letters.order.len());
-            constructs
-                .unmarked
-                .extend((is_copied || only.is_some()).then_some(index));
+            constructs.add_unmarked(index, is_copied, only);
             let first = pending.len();
             let is_reported = place.is_reported || losses.has(node);
             let is_inline = place.host != Host::Block;
@@ -422,6 +424,13 @@ impl Constructs {
         }
         self.last_source = is_inline.then_some(above);
         true
+    }
+
+    /// Notes that the source holds a copied source or `only` one slot for the node `index`.
+    fn add_unmarked(&mut self, index: usize, is_copied: bool, only: Option<&str>) {
+        if is_copied || only.is_some() {
+            self.unmarked.insert(index);
+        }
     }
 
     /// Notes that `count` letters stand up to the end of the last source, if the node there `is_source`.
