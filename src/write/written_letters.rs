@@ -1,8 +1,9 @@
 //! The letters that the source holds for an inline node, without those of the nodes in it. A text that reads as markup
 //! holds the same as that markup, so equal nodes behind the same letters stand at one place of the source.
 
+use super::grammar::delimiter;
 use super::inline::holds_nothing;
-use super::node::{attrs, classes, key_values, kind, s};
+use super::node::{attrs, classes, key_values, kind, s, text};
 use super::note_pairs::writes_fallback;
 use crate::ast::NodeKind;
 use crate::view::V;
@@ -30,26 +31,11 @@ pub(super) struct Written {
 
 type Parts<'t> = SmallVec<[&'t str; 2]>;
 
-/// The parts of the source that a node gives by itself: those in front of the nodes in it, and those behind them.
-#[derive(Debug, Default)]
-struct OwnParts<'t> {
-    before: Parts<'t>,
-    behind: Parts<'t>,
-}
-
-impl<'t> OwnParts<'t> {
-    fn of(node: V<'t>) -> Self {
-        Self {
-            before: parts_before(node),
-            behind: parts_behind(node, || holds_nothing(node)),
-        }
-    }
-}
-
 fn first_of<'t>(node: V<'t>, fields: [&str; 2]) -> Option<&'t str> {
     fields.iter().find_map(|field| s(node, field))
 }
 
+/// The parts of the source that a node gives by itself in front of the nodes in it.
 fn parts_before(node: V<'_>) -> Parts<'_> {
     let some = |fields: &[&str]| fields.iter().filter_map(|field| s(node, field)).collect();
     match kind(node) {
@@ -73,7 +59,7 @@ fn parts_before(node: V<'_>) -> Parts<'_> {
     }
 }
 
-/// `is_empty_pair` tells whether `node` is a pair whose content writes nothing.
+/// Those behind the nodes in it. `is_empty_pair` tells whether `node` is a pair whose content writes nothing.
 fn parts_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) -> Parts<'_> {
     let mut parts = match kind(node) {
         NodeKind::Image => {
@@ -115,6 +101,32 @@ pub(super) fn letters_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) 
     parts.into_iter().map(letters).sum()
 }
 
+/// Tells for each pair of a walk in document order whether its content writes nothing, as [`holds_nothing`] does, without
+/// a second walk of that content.
+#[derive(Debug, Default)]
+pub(super) struct Filled {
+    /// How many nodes so far write something by themselves.
+    count: usize,
+}
+
+impl Filled {
+    /// Enters `node`. The result goes to [`Self::is_empty_pair`] behind its content.
+    pub(super) fn enter(&mut self, node: V<'_>) -> usize {
+        let writes = match kind(node) {
+            NodeKind::Text => !text(node).is_empty(),
+            NodeKind::SmallCaps => false,
+            NodeKind::InlineExtension => !writes_fallback(node),
+            other => delimiter(other).is_none(),
+        };
+        self.count += usize::from(writes);
+        self.count
+    }
+
+    pub(super) fn is_empty_pair(&self, node: V<'_>, entered: usize) -> bool {
+        self.count == entered && delimiter(kind(node)).is_some()
+    }
+}
+
 /// Whether the writer writes the attribute block of this node (C2-I-036, C2-W-117). The one behind an abbreviation
 /// reads as text, so its letters are in the source. A pair without content has no block either.
 fn holds_attributes(node: V<'_>) -> bool {
@@ -138,18 +150,31 @@ fn holds_attributes(node: V<'_>) -> bool {
         )
 }
 
+/// A node whose content is not over.
+#[derive(Debug)]
+struct Open<'t> {
+    index: usize,
+    node: V<'t>,
+    /// Whether the source holds the letters of the node by itself.
+    is_held: bool,
+    /// What [`Filled`] gave for it.
+    entered: usize,
+}
+
 /// Collects what the source holds for the nodes of a walk in document order.
 #[derive(Debug, Default)]
 pub(super) struct WrittenLetters<'t> {
     written: Written,
-    /// The indexes of the nodes around the place, with the parts behind the nodes in them.
-    open: Vec<(usize, Parts<'t>)>,
+    /// The nodes around the place.
+    open: Vec<Open<'t>>,
+    filled: Filled,
 }
 
 impl<'t> WrittenLetters<'t> {
     /// Leaves each node below `above` and enters the next one, which has the index `index`. Gives how many letters stand in
-    /// front of it. The source holds the letters of `node`, or none by itself.
-    pub(super) fn enter(&mut self, index: usize, above: usize, node: Option<V<'t>>) -> usize {
+    /// front of it. `is_held` tells whether the source holds the letters of `node` by itself.
+    pub(super) fn enter(&mut self, at: (usize, usize), node: V<'t>, is_held: bool) -> usize {
+        let (index, above) = at;
         self.leave(Some(above));
         let place = self.written.letters.len();
         let signs = self.written.signs.len();
@@ -157,18 +182,29 @@ impl<'t> WrittenLetters<'t> {
             letters: place..place,
             signs,
         });
-        let OwnParts { before, behind } = node.map(OwnParts::of).unwrap_or_default();
-        self.add(&before);
-        self.open.push((index, behind));
+        if is_held {
+            self.add(&parts_before(node));
+        }
+        let entered = self.filled.enter(node);
+        self.open.push(Open {
+            index,
+            node,
+            is_held,
+            entered,
+        });
         place
     }
 
     fn leave(&mut self, above: Option<usize>) {
-        while let Some((index, behind)) = self.open.pop_if(|(index, _)| Some(*index) != above) {
-            if let Some(place) = self.written.places.get_mut(index) {
+        while let Some(open) = self.open.pop_if(|open| Some(open.index) != above) {
+            if let Some(place) = self.written.places.get_mut(open.index) {
                 place.letters.end = self.written.letters.len();
             }
-            self.add(&behind);
+            if open.is_held {
+                let is_empty_pair = || self.filled.is_empty_pair(open.node, open.entered);
+                let behind = parts_behind(open.node, is_empty_pair);
+                self.add(&behind);
+            }
         }
     }
 

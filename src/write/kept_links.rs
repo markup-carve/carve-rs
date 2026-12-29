@@ -8,12 +8,11 @@ use super::code_value::holds_blank_line;
 use super::copied_links::Origins;
 use super::independent_losses::{ancestors, lost_field, lost_node};
 use super::lost_names::{LostNames, Names};
-use super::node::{for_each_slot, id, kind, name_field, pointer, s, text};
-use super::note_pairs::writes_fallback;
+use super::node::{for_each_slot, id, kind, name_field, pointer, s};
 use super::respelling::Respelling;
 use super::stray_code::Written;
-use super::written_letters::{letters_before, letters_behind};
-use super::{Entry, grammar, in_document_order};
+use super::written_letters::{Filled, letters_before, letters_behind};
+use super::{Entry, in_document_order};
 use crate::ast::NodeKind;
 use crate::chars::fold_label;
 use crate::view::V;
@@ -122,20 +121,6 @@ fn writes_source(node: V<'_>) -> bool {
     is_extension && node.get("source").is_some()
 }
 
-fn is_pair(node: V<'_>) -> bool {
-    grammar::delimiter(kind(node)).is_some()
-}
-
-/// Whether `node` gives the source more than its content. A pair without content is left out (C2-W-117).
-fn writes_by_itself(node: V<'_>) -> bool {
-    match kind(node) {
-        NodeKind::Text => !text(node).is_empty(),
-        NodeKind::SmallCaps => false,
-        NodeKind::InlineExtension => !writes_fallback(node),
-        _ => !is_pair(node),
-    }
-}
-
 /// The pointers of a tree, and the letters that it shows.
 #[derive(Default)]
 struct Pointers<'t> {
@@ -175,8 +160,7 @@ struct Reader<'t, 'l> {
     path: String,
     /// How many steps lead to that place.
     steps: usize,
-    /// How many nodes so far write something by themselves.
-    writing: usize,
+    filled: Filled,
     /// What the pointers show, in one string, so that the text of a nested one is a part of it.
     shown: String,
     /// How many pointers are open.
@@ -290,11 +274,10 @@ impl<'t, 'l> Reader<'t, 'l> {
         if is_counted {
             self.found.names.letters += letters_before(node);
         }
-        self.writing += usize::from(writes_by_itself(node));
-        let writing = self.writing;
+        let entered = self.filled.enter(node);
         self.enter_slots(node);
         if is_counted {
-            let is_empty_pair = || is_pair(node) && self.writing == writing;
+            let is_empty_pair = || self.filled.is_empty_pair(node, entered);
             self.found.names.letters += letters_behind(node, is_empty_pair);
         }
     }
@@ -307,7 +290,7 @@ impl<'t, 'l> Reader<'t, 'l> {
             self.found.letters.extend(visible);
         }
         if kind(node) == NodeKind::Text && self.depth == 0 {
-            self.writing += usize::from(writes_by_itself(node));
+            self.filled.enter(node);
             if self.counts_letters(node) {
                 self.found.names.letters += letters_before(node);
             }
@@ -688,7 +671,10 @@ impl LostLinks {
         if self.silent.is_empty() && paths.is_empty() && wrong.is_empty() {
             return (source, entries);
         }
-        self.report_names(doc, &mut entries);
+        let is_changed = self.report_names(doc, &mut entries);
+        if !is_changed && self.silent.is_empty() {
+            return (source, entries);
+        }
         // C2-W-117: a node that is lost as a whole has no report for its fields.
         entries.retain(|entry| !self.has_field(entry));
         let silent = self.silent.iter();
@@ -697,20 +683,23 @@ impl LostLinks {
     }
 
     /// Adds a report for each lost name without one, and takes out that of a name that stands. One that the source holds
-    /// with more behind it loses only its field.
-    fn report_names(&self, doc: V<'_>, entries: &mut Vec<Entry>) {
+    /// with more behind it loses only its field. Gives whether the reports have changed.
+    fn report_names(&self, doc: V<'_>, entries: &mut Vec<Entry>) -> bool {
+        let before = entries.len();
         let is_wrong = |entry: &Entry| {
             let path = entry.path.as_deref().unwrap_or_default();
             self.names.wrong.contains(path)
                 || entry.code == STRUCTURE && self.names.longer.contains(path)
         };
         entries.retain(|entry| !is_wrong(entry));
-        let reported: HashSet<_> = entries.iter().filter_map(|x| x.path.clone()).collect();
+        let kept = entries.len();
+        let reported: HashSet<_> = entries.iter().filter_map(|x| x.path.as_deref()).collect();
         let lost = self.names.paths.iter().filter_map(|path| {
             let node = pointer(doc, path)?;
             let field = name_field(node)?;
-            let is_reported =
-                reported.contains(path) || reported.contains(&format!("{path}/{field}"));
+            let is_reported = [path, &format!("{path}/{field}")]
+                .iter()
+                .any(|at| reported.contains(at.as_str()));
             let is_longer = self.names.longer.contains(path);
             (!is_reported).then(|| {
                 if is_longer {
@@ -720,7 +709,9 @@ impl LostLinks {
                 }
             })
         });
+        let lost: Vec<_> = lost.collect();
         entries.extend(lost);
+        kept < before || kept < entries.len()
     }
 
     /// Whether `entry` is about a field of one of the silent nodes. All of these have their nodes in `children`.

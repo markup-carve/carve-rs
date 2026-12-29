@@ -313,8 +313,10 @@ impl<'t> Place<'t> {
         index: usize,
         only: Option<&str>,
     ) -> usize {
-        let node = (!self.is_in_citation && only.is_none()).then_some(self.node);
-        written.map_or(0, |written| written.enter(index, self.above, node))
+        let is_held = !self.is_in_citation && only.is_none();
+        written.map_or(0, |written| {
+            written.enter((index, self.above), self.node, is_held)
+        })
     }
 }
 
