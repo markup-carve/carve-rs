@@ -105,7 +105,7 @@ impl<'t> StageB<'_, 't, '_> {
     }
 }
 
-fn asked_beside_labels<'t>(
+pub(super) fn asked_beside_labels<'t>(
     w: &Writer<'_>,
     check: &Check<'t>,
     labels: &HashSet<usize>,

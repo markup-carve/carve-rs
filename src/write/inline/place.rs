@@ -302,7 +302,8 @@ fn first_leaf<'a>(w: &mut Writer<'_>, nodes: impl Iterator<Item = V<'a>>) -> Opt
 }
 
 /// C2-I-089: right behind an unfinished note the bracket parser admits a lone caret as literal content, so it stays bare
-/// for the bare candidate. Where the opener takes a backslash, the caret needs its own (C2-W-125 case five).
+/// for the bare candidate. Where the opener takes a backslash, or the group reads back in no other form, the caret needs
+/// its own (C2-W-125 case five).
 pub(super) fn settle_caret_in_note<'t>(w: &mut Writer<'t>, node: N<'t>, before: Option<N<'t>>) {
     if !matches!(kind(node), NodeKind::Link | NodeKind::Span)
         || !children(node)
@@ -317,7 +318,9 @@ pub(super) fn settle_caret_in_note<'t>(w: &mut Writer<'t>, node: N<'t>, before: 
         return;
     };
     let opener = text(before).len() - grammar::INLINE_NOTE.len();
-    if w.escapes_of(before).iter().any(|&at| at >= opener) {
+    if w.notes.escaped_lone.contains(&id(node))
+        || w.escapes_of(before).iter().any(|&at| at >= opener)
+    {
         w.notes.case_eight.remove(&id(node));
     } else {
         w.notes.case_eight.insert(id(node));

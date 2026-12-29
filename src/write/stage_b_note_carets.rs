@@ -3,16 +3,23 @@
 use super::super::check::forms_in_pending_note;
 use super::super::node::{N, descendants, for_each_slot, id, text};
 use super::super::note_pairs::pairs_behind_note;
-use super::super::{SavedGroup, group_node_ids};
-use super::{GroupReads, Round, StageB, Writer, fits_budget, texts_inside};
+use super::super::state::NoteRepair;
+use super::super::{SavedGroup, authored, group_node_ids};
+use super::note_form::asked_beside_labels;
+use super::{
+    GroupReads, Round, StageB, Writer, collapsed_reference_texts, fits_budget, texts_inside,
+};
 use crate::ast::NodeKind;
 use crate::view::Arr;
-use crate::write::grammar::{self, byte};
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use std::collections::HashSet;
 
 /// C2-W-133: each turn writes and reads the whole group, so their number does not grow with the group.
 const BARE_TURNS: usize = 4;
+
+/// C2-W-133: the parses beside one escaped lone caret, each with what the one before reported.
+const LONE_ROUNDS: usize = 3;
 
 /// [`StageB::bare_note_carets`] for a group that reads back with authored blocks.
 pub(in crate::write) fn bare_carets_beside_authored<'t>(
@@ -95,6 +102,63 @@ impl<'t> StageB<'_, 't, '_> {
             self.write_bare(&certain, &Kept::Others);
         }
         self.write_bare_in_turn(&pairs);
+    }
+
+    /// C2-W-125 case five: a lone caret right behind a text `^[` stays bare in every candidate. Where none reads back,
+    /// the bare group is written with those carets escaped, and with what its parses then report. True where that reads
+    /// back; otherwise the group is left as it was.
+    pub(super) fn escape_lone_carets(&mut self, bare: &SavedGroup<'t>, losses: usize) -> bool {
+        if self.w.notes.case_eight.is_empty() {
+            return false;
+        }
+        let mut pairs = pairs_behind_note(self.group);
+        pairs.retain(|(pair, _)| !grammar::content_label(*pair));
+        // Beside another caret pair the candidate steps have their turn first.
+        if pairs.len() > 1 && self.w.beside_note.repair == NoteRepair::Rows {
+            return false;
+        }
+        pairs.retain(|(pair, first)| {
+            text(*first).len() == ch::CARET.len_utf8()
+                && self.w.notes.case_eight.contains(&id(*pair))
+        });
+        if pairs.is_empty() {
+            return false;
+        }
+        let failed = SavedGroup::new(self.w, self.group);
+        let failed_losses = self.w.sp.losses.split_off(losses);
+        let parsed = (self.round.last, self.round.source);
+        bare.clone().restore(self.w, losses, self.group);
+        let labels = collapsed_reference_texts(self.group);
+        let ids = pairs.iter().map(|(pair, _)| id(*pair));
+        self.w.notes.escaped_lone.extend(ids);
+        // Beside several carets the later rounds know better which of them stay bare.
+        let rounds = if pairs.len() == 1 { LONE_ROUNDS } else { 1 };
+        for _ in 0..rounds {
+            self.write();
+            if self.w.sp.losses.len() != losses || !fits_budget(self.w, self.first) {
+                break;
+            }
+            let check = self.compare();
+            if self.round.equal {
+                self.w.notes.pairs = pairs;
+                return true;
+            }
+            let asked = asked_beside_labels(self.w, &check, &labels);
+            if asked.is_empty() {
+                break;
+            }
+            for (node, at) in asked {
+                self.w.add_escape(node, at);
+            }
+        }
+        for (pair, _) in &pairs {
+            self.w.notes.escaped_lone.remove(&id(*pair));
+            self.w.notes.case_eight.insert(id(*pair));
+        }
+        failed.restore(self.w, losses, self.group);
+        self.w.sp.losses.extend(failed_losses);
+        (self.round.last, self.round.source) = parsed;
+        false
     }
 
     /// The pairs whose label reads as no footnote key.
@@ -218,6 +282,38 @@ impl<'t> StageB<'_, 't, '_> {
         }
         equal
     }
+}
+
+/// [`StageB::escape_lone_carets`] for a group that the candidate steps did not settle either. True where it reads back;
+/// the caller takes the losses of the group back.
+pub(in crate::write) fn keep_pending_lone<'t>(
+    w: &mut Writer<'t>,
+    at: (N<'t>, Arr<'t>, bool),
+    reported: usize,
+    reads: GroupReads<'_>,
+) -> bool {
+    if w.sp.losses.len() <= reported {
+        return false;
+    }
+    let bare = SavedGroup::unwritten(w);
+    let settled = SavedGroup::new(w, at.1);
+    let losses = w.sp.losses.get(reported..).unwrap_or_default().to_vec();
+    let mut stage = StageB::new(w, at, reads);
+    stage.reported = reported;
+    if !stage.escape_lone_carets(&bare, reported) {
+        return false;
+    }
+    stage.bare_note_carets();
+    // C2-W-088: a source that differs only in its escapes keeps those of its author.
+    if authored::differs_in_escapes(w, at.1) {
+        for node in group_node_ids(w, at.1).iter() {
+            w.notes.escaped_lone.remove(node);
+        }
+        settled.restore(w, reported, at.1);
+        w.sp.losses.extend(losses);
+        return false;
+    }
+    true
 }
 
 /// C2-W-125 case eight: an escaped note opener lets a pair behind it read as a footnote. Where every step lost a node
