@@ -1,7 +1,9 @@
 //! How many letters the source holds for an inline node, without those of the nodes in it. A text that reads as markup
 //! holds as many as that markup, so equal nodes behind equally many letters stand at one place of the source.
 
+use super::inline::holds_nothing;
 use super::node::{attrs, classes, key_values, kind, s};
+use super::note_pairs::writes_fallback;
 use crate::ast::NodeKind;
 use crate::view::V;
 
@@ -38,9 +40,33 @@ impl OwnLetters {
         };
         Self {
             before,
-            behind: behind + attribute_letters(node),
+            behind: behind + held_attribute_letters(node),
         }
     }
+}
+
+/// Whether the writer writes the attribute block of this node (C2-I-036, C2-W-117). The one behind an abbreviation
+/// reads as text, so its letters are in the source.
+fn holds_attributes(node: V<'_>) -> bool {
+    let is_lost_extension = kind(node) == NodeKind::InlineExtension && writes_fallback(node);
+    !is_lost_extension
+        && !matches!(
+            kind(node),
+            NodeKind::CitationGroup
+                | NodeKind::Comment
+                | NodeKind::HardBreak
+                | NodeKind::Mention
+                | NodeKind::NonBreakingSpace
+                | NodeKind::RawInline
+                | NodeKind::Ruby
+                | NodeKind::SmallCaps
+                | NodeKind::SmartPunctuation
+                | NodeKind::SoftBreak
+                | NodeKind::Tag
+                | NodeKind::Text
+                | NodeKind::Xref
+        )
+        && !holds_nothing(node)
 }
 
 /// The letters up to a place of a walk in document order.
@@ -77,8 +103,12 @@ fn autolink_letters(link: V<'_>) -> usize {
     letters(address.filter(|_| s(link, "text").is_some()).or(href))
 }
 
-/// The writer copies a source, so the letters of the body are the ones of the nodes that it reads as.
+/// Only the fallback stands for an extension without a source. The writer copies a source, so the letters of the body
+/// are the ones of the nodes that it reads as.
 fn extension_letters(node: V<'_>) -> usize {
+    if writes_fallback(node) {
+        return 0;
+    }
     let source = node.get("source");
     let body = source.map_or(0, |source| letters(s(source, "body")));
     letters(s(source.unwrap_or(node), "name")) + body
@@ -90,6 +120,16 @@ fn target_letters(link: V<'_>) -> usize {
         (Some(_), Some("collapsed" | "shortcut")) => 0,
         (Some(key), _) => letters(Some(key)),
         (None, _) => letters(s(link, "href")) + letters(s(link, "tooltip")),
+    }
+}
+
+/// The attributes are counted first, as the search for content in a pair costs more.
+fn held_attribute_letters(node: V<'_>) -> usize {
+    let count = attribute_letters(node);
+    if count > 0 && holds_attributes(node) {
+        count
+    } else {
+        0
     }
 }
 

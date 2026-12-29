@@ -6,6 +6,7 @@ use super::super::inline::{IN_CELL, first_from, invisible_text, is_line_comment,
 use super::super::node::{N, children, has, id, is_break, s, text};
 use super::super::state::{Attempt, Writer};
 use super::placed_lines::holds_blank_line;
+use super::split_text::ends_block_behind;
 use super::{
     Check, RepairProcedure, change_form, escape_across_closer, escape_closer,
     escape_content_construct, escape_content_line, escape_content_opener, escape_key_caret,
@@ -109,15 +110,17 @@ pub(super) fn escape_line_start<'t>(
     }
     match first {
         Some(f) if has_other_form(w, c, f) => change_form(c, f),
-        Some(f)
-            if kind(f) == NodeKind::Text
-                && !invisible_text(f)
-                && in_cell_comment(c, nodes, from) =>
-        {
+        Some(f) if kind(f) == NodeKind::Text && loses_line_start(c, nodes, (from, f)) => {
             lose_value(c, f, 0);
         }
         _ => c.losses.push((first.unwrap_or(owner), None)),
     }
+}
+
+/// Whether the line that starts with the text `nodes[from]` is lost at the value of that text.
+fn loses_line_start(c: &Check<'_>, nodes: &[N<'_>], (from, first): (usize, N<'_>)) -> bool {
+    let before = from.checked_sub(1).and_then(|at| nodes.get(at)).copied();
+    ends_block_behind(before, first) || !invisible_text(first) && in_cell_comment(c, nodes, from)
 }
 
 /// C2-W-067: whether `nodes[from]` stands behind a line comment in the row of its cell. The soft break before it is a

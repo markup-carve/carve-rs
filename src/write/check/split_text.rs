@@ -34,6 +34,12 @@ pub(super) fn blank_line_left(t: N<'_>, es: &[N<'_>], at: &Cursor, owner: N<'_>)
         && is_leaf_block(owner)
 }
 
+/// Whether the text `t` behind a line break makes a blank line with it, which ends the block.
+pub(super) fn ends_block_behind(before: Option<N<'_>>, t: N<'_>) -> bool {
+    let first = text(t).split_once('\n');
+    is_break(before) && first.is_some_and(|(line, _)| is_blank_line(line))
+}
+
 /// Whether `e` was reported lost, or its inlines hold a lost soft break whose blank line split it (C2-W-124).
 /// No spelling repairs either, and the loss is already reported at the node.
 pub(super) fn lost_or_split(w: &Writer<'_>, e: V<'_>) -> bool {
