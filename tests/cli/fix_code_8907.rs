@@ -233,8 +233,20 @@ fn options_that_leave_a_fence_line_are_no_code() {
             "- {data-highlight=9}\n  ```js\n  a\n  ```\n",
         ),
         (
-            "+ {data-highlight=9}\n  ```js {1}\n  + a\n  ```\n",
-            "- {data-highlight=9}\n  ```js\n  + a\n  ```\n",
+            "+ q\n\n{data-highlight=9}\n```js {1}\n+ a\n```\n",
+            "- q\n\n{data-highlight=9}\n```js\n+ a\n```\n",
+        ),
+        (
+            "+ q\n\n{.x}\n%% {note}\n```js showLineNumbers\na\n```\n",
+            "- q\n\n{.x .line-numbers}\n%% {note}\n```js\na\n```\n",
+        ),
+        (
+            "+ q\n\n{.x}\n%% {note}\n```js \"ä **t**\" {2}\na\n```\n",
+            "- q\n\n{.x data-highlight=2}\n%% {note}\n```js \"ä *t*\"\na\n```\n",
+        ),
+        (
+            "+ q\n\n{.x}\n%% ``` c\n``` js \"t **t**\"\na\n```\n",
+            "- q\n\n{.x}\n%% ``` c\n``` js \"t *t*\"\na\n```\n",
         ),
         (
             "{.x}\n```js {2} showLineNumbers=3\na\n```\n",

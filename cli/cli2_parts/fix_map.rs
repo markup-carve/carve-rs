@@ -92,6 +92,24 @@ pub(super) fn spans_of(start: usize, old: &str, new: &str) -> Vec<Span> {
     vec![(start, end, new.len())]
 }
 
+/// The parts of a moved fence option around the fence line that it keeps: what stands before that line, and the option.
+pub(super) fn fence_spans(start: usize, old: &str, new: &str) -> Vec<Span> {
+    let fence = old.find("```").unwrap_or(0);
+    let kept = [0, fence].into_iter().find_map(|from| {
+        let tail = old.get(from..)?;
+        let ends = tail.char_indices().map(|(at, own)| at + own.len_utf8());
+        let length = ends.rev().find(|end| new.ends_with(&tail[..*end]))?;
+        Some((from, length))
+    });
+    let Some((from, length)) = kept else {
+        return vec![(start, start + old.len(), new.len())];
+    };
+    vec![
+        (start, start + from, new.len() - length),
+        (start + from + length, start + old.len(), 0),
+    ]
+}
+
 /// The parts of a rewritten block around the text of each line that it keeps, from its last line up to the first one
 /// with no common end.
 pub(super) fn line_spans(start: usize, old: &str, new: &str) -> Vec<Span> {
