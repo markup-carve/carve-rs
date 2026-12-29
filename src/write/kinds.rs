@@ -8,8 +8,9 @@ use super::node::{
 };
 use super::state::Writer;
 use crate::ast::NodeKind;
-use crate::chars::is_word;
+use crate::chars::is_word_or_mark;
 use crate::hash::AddrMap;
+use crate::inline::sigil_name;
 use crate::view::Arr;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
@@ -69,6 +70,8 @@ pub struct KindBlocks<'t> {
     owners: AddrMap<usize, (usize, usize, usize)>,
     /// Whether each block holds a reference whose spelling C2-W-075 may restore after the rounds.
     references: Vec<bool>,
+    /// Whether a block holds a name that is lost.
+    loses_name: bool,
 }
 
 impl<'t> KindBlocks<'t> {
@@ -78,6 +81,7 @@ impl<'t> KindBlocks<'t> {
             blocks: Vec::new(),
             owners: AddrMap::default(),
             references: Vec::new(),
+            loses_name: false,
         };
         let mut pending: Vec<(N<'t>, bool)> = group.iter().map(|n| (n, false)).collect();
         while let Some((node, bare)) = pending.pop() {
@@ -96,6 +100,7 @@ impl<'t> KindBlocks<'t> {
                 || (kind(node) == NodeKind::Div && uses_hard_break_opener(w, node));
             pending.extend(children(node).iter().map(|n| (n, bare)));
         }
+        blocks.forget_names();
         blocks
     }
 
@@ -106,9 +111,24 @@ impl<'t> KindBlocks<'t> {
             blocks: Vec::new(),
             owners: AddrMap::default(),
             references: Vec::new(),
+            loses_name: false,
         };
         blocks.add(nodes.iter().copied(), false);
+        blocks.forget_names();
         blocks
+    }
+
+    /// A lost name keeps the group from reading back. The repairs beside a loss need each delimiter behind a name as an
+    /// opener of its kind, to tell it from the repair of a node (C2-W-117).
+    fn forget_names(&mut self) {
+        if !self.loses_name {
+            return;
+        }
+        for run in self.blocks.iter_mut().flatten() {
+            if matches!(run.before, Edge::Name(_)) {
+                run.before = Edge::Markup;
+            }
+        }
     }
 
     /// Adds the inline content `nodes` as one block.
@@ -131,6 +151,7 @@ impl<'t> KindBlocks<'t> {
             }
         }
         self.blocks.push(runs);
+        self.loses_name = self.loses_name || holds_lost_name(nodes.clone());
         self.references.push(has_reference(nodes));
     }
 
@@ -253,7 +274,7 @@ fn collect<'t>(
             continue;
         }
         let after_dash = prev.is_some_and(grammar::is_dash);
-        let before = prev.replace(node);
+        prev = Some(node);
         if kind(node) == NodeKind::Text {
             match runs.last_mut().filter(|_| *joined) {
                 Some(run) => {
@@ -298,7 +319,7 @@ fn collect<'t>(
                 run.follow = closing_char(node);
             }
             *joined = false;
-            *edge = formed_name_end(before, node).map_or(Edge::Markup, Edge::Name);
+            *edge = name_end(node).map_or(Edge::Markup, Edge::Name);
         }
     }
 }
@@ -319,17 +340,37 @@ fn name_end(node: N<'_>) -> Option<char> {
     s(node, field)?.chars().next_back()
 }
 
-/// `name_end` of a node that can form behind its sibling `before`. A sigil behind a word character starts no name
-/// (C2-I-090): that node is lost, and the repairs beside a loss still count the text behind it as an opener.
-fn formed_name_end(before: Option<N<'_>>, node: N<'_>) -> Option<char> {
-    let last = before.and_then(|before| match kind(before) {
-        NodeKind::Text => text(before).chars().next_back(),
-        _ => name_end(before),
-    });
-    if name_field(node).is_some() && last.is_some_and(is_word) {
-        return None;
+/// Whether `nodes` or the content below them holds a name that does not read back: its own characters make no name, or a
+/// word character stands before its sigil (C2-I-090) or behind it (C2-I-092). Small caps and ruby are lost themselves and
+/// leave their content in their place (C2-A-175).
+fn holds_lost_name<'t>(nodes: impl Iterator<Item = N<'t>>) -> bool {
+    let is_word = |shown: Option<char>| shown.is_some_and(is_word_or_mark);
+    let (mut before, mut is_behind_name) = (None, false);
+    for node in nodes.filter(|node| kind(*node) != NodeKind::Comment) {
+        let name = name_field(node).map(|field| s(node, field).unwrap_or_default());
+        let shown = name.or_else(|| match kind(node) {
+            NodeKind::Text => Some(text(node)),
+            NodeKind::Abbreviation => s(node, "key"),
+            _ => None,
+        });
+        if shown == Some("") && name.is_none() {
+            continue;
+        }
+        let first = shown.and_then(|shown| shown.chars().next());
+        let is_lost = match name {
+            Some(name) => is_word(before) || sigil_name(name, 0) != Some(name.len()),
+            None => is_behind_name && is_word(first),
+        };
+        if is_lost
+            || matches!(kind(node), NodeKind::SmallCaps | NodeKind::Ruby)
+            || holds_lost_name(children(node).iter())
+        {
+            return true;
+        }
+        before = shown.and_then(|shown| shown.chars().next_back());
+        is_behind_name = name.is_some();
     }
-    name_end(node)
+    false
 }
 
 /// The first character a node is written with, where its form does not change it.

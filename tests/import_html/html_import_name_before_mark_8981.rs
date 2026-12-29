@@ -88,13 +88,39 @@ fn a_star_behind_a_name_or_a_pair_that_ends_in_punctuation_takes_its_backslash()
     check("<p>*<i>a</i>*<mark>m</mark></p>", "\\*/a/\\*{=m=}\n");
 }
 
-/// A letter before the sigil loses the mention (C2-I-090), so the text behind it keeps the repairs beside a loss.
+/// A letter before the sigil loses the mention (C2-I-090), and a hyphen at the end of a name its last character
+/// (C2-I-092). Beside such a loss the text behind each name of the group keeps its repairs, and nothing else is reported.
 #[test]
-fn a_star_behind_a_lost_mention_stays_bare() {
-    let html = format!("<p>*x{MENTION}*<mark>m</mark></p>");
-    let imported = api::import_document(&html, &ImportOptions::default()).unwrap();
-    assert_eq!(imported.source, "\\*x@u*{=m=}\n");
-    assert_eq!(imported.diagnostics.len(), 1);
+fn a_lost_name_changes_no_spelling_and_reports_no_other_loss() {
+    let cases = [
+        (
+            format!("<p>*x{MENTION}*<mark>m</mark></p>"),
+            "\\*x@u*{=m=}\n",
+        ),
+        (
+            format!(
+                "<p>*{}{MENTION}*<mark>m</mark></p>",
+                MENTION.replace("@u", "@u-")
+            ),
+            "\\*@u-@u*{=m=}\n",
+        ),
+        (
+            format!(
+                "<ul><li>*{MENTION}*<mark>m</mark></li><li>*x{MENTION}*<mark>m</mark></li></ul>"
+            ),
+            "- \\*@u*{=m=}\n- \\*x@u*{=m=}\n",
+        ),
+    ];
+    for (html, expected) in cases {
+        let imported = api::import_document(&html, &ImportOptions::default()).unwrap();
+        assert_eq!(imported.source, expected, "{html}");
+        assert_eq!(
+            imported.diagnostics.len(),
+            1,
+            "{html}: {:?}",
+            imported.diagnostics
+        );
+    }
 }
 
 #[test]
