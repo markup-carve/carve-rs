@@ -3,7 +3,7 @@
 //! run of text, as the parser reads them.
 
 use super::hard_break_div::uses_hard_break_opener;
-use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, text};
+use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, s, text};
 use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::hash::AddrMap;
@@ -18,6 +18,8 @@ enum Edge {
     Line,
     /// The markup of another inline node.
     Markup,
+    /// A bare name that ends in this character, which stands in the line of the text behind it (C2-I-047).
+    Name(char),
     /// A hard break written with its backslash (C2-I-047: no whitespace).
     Backslash,
     /// A no-break space node, whitespace in every flanking test (C2-I-011).
@@ -293,9 +295,23 @@ fn collect<'t>(
                 run.follow = closing_char(node);
             }
             *joined = false;
-            *edge = Edge::Markup;
+            *edge = name_end(node).map_or(Edge::Markup, Edge::Name);
         }
     }
+}
+
+/// The last character of a node written as a bare name. An attribute block behind the name is markup.
+fn name_end(node: N<'_>) -> Option<char> {
+    let field = match kind(node) {
+        NodeKind::Mention => "target",
+        NodeKind::Tag => "name",
+        NodeKind::Abbreviation => "key",
+        _ => return None,
+    };
+    if ["attrs", "lang", "dir"].iter().any(|host| has(node, host)) {
+        return None;
+    }
+    s(node, field)?.chars().next_back()
 }
 
 /// The first character a node is written with, where its form does not change it.
@@ -454,6 +470,7 @@ impl Run<'_> {
         let side = |edge: Edge| match edge {
             Edge::Line => None,
             Edge::Markup => Some('!'),
+            Edge::Name(end) => Some(end),
             Edge::Backslash => Some('\\'),
             Edge::Space => Some(' '),
         };

@@ -155,6 +155,7 @@ mod writer_lost_names_8966;
 mod writer_marker_openers_6450_6451;
 mod writer_marks_around_nothing_8847;
 mod writer_multiline_opener_5797;
+mod writer_name_before_delimiter_8963;
 mod writer_named_hard_break_div_8684;
 mod writer_nested_empty_pairs_8772;
 mod writer_nested_link_brackets_6544;
