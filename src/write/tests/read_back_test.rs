@@ -34,11 +34,10 @@ fn an_unchanged_source_is_parsed_once() {
 
 #[test]
 fn a_source_with_a_new_backslash_is_parsed_again() {
-    let text = |value: &str| json!({"type": "text", "value": value});
+    let code = |value: &str| json!({"type": "code", "value": value});
     let name = json!({"type": "mention", "kind": "user", "target": "bob"});
-    let empty = json!({"type": "strong", "attrs": {"classes": ["x"]}, "children": []});
-    let inlines = json!([text("a"), name, text(" *b"), empty, text("c*")]);
-    let (source, count) = finished(&inlines);
-    assert!(source.contains('\\'), "{source}");
+    let text = json!({"type": "text", "value": "{.x} "});
+    let (source, count) = finished(&json!([code("a"), code("<b>"), text, name]));
+    assert_eq!(source, "`a<b>`\\{.x} @bob\n");
     assert!(count > 1, "{count}");
 }
