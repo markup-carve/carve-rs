@@ -319,8 +319,8 @@ impl CarveWriter {
             return write(tree, opts);
         }
         let mut refused = HashSet::new();
+        let mut blocks = UnwrappedBlocks::of(doc, &refused);
         loop {
-            let blocks = UnwrappedBlocks::of(doc, &refused);
             let mut written = if blocks.is_empty() {
                 write(tree, opts)?
             } else {
@@ -330,10 +330,11 @@ impl CarveWriter {
                 write(&copy, &options)?
             };
             written.diagnostics = blocks.with_losses(written.diagnostics);
-            // An extension gives way to its fallback where its source form does not read back.
-            let known = refused.len();
+            // A block extension gives way to its fallback where its source form does not read back.
             refused.extend(refused_paths(&written.diagnostics));
-            if refused.len() == known {
+            let known = blocks.len();
+            blocks = UnwrappedBlocks::of(doc, &refused);
+            if blocks.len() == known {
                 return Ok(written);
             }
         }

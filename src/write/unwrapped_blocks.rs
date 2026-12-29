@@ -139,6 +139,11 @@ impl<'t> UnwrappedBlocks<'t> {
         self.lost.is_empty()
     }
 
+    /// The number of lost blocks.
+    pub(crate) fn len(&self) -> usize {
+        self.lost.len()
+    }
+
     /// Puts the content of the lost blocks in their place in `doc`.
     pub(crate) fn put_in_document(&self, doc: &mut Document) {
         // A list is visited behind the lists in it, so the paths are those of the tree.
