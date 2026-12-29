@@ -144,3 +144,13 @@ fn a_name_behind_a_lost_name_keeps_its_reports() {
         2,
     );
 }
+
+#[test]
+fn a_name_behind_a_wrapper_without_a_spelling_keeps_its_reports() {
+    let ruby = r#"{"type":"ruby","pairs":[]}"#;
+    written(
+        &format!("{MENTION},{ruby},{ABBREVIATION}"),
+        r"\*@uHTML*-",
+        3,
+    );
+}

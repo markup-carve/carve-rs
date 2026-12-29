@@ -5,6 +5,7 @@
 use super::hard_break_div::uses_hard_break_opener;
 use super::inline::NO_HOSTS;
 use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, s, text};
+use super::note_pairs::writes_fallback;
 use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::chars::is_word;
@@ -246,7 +247,8 @@ struct Place {
     beside: Option<char>,
     /// Whether the flow character ends a mention or a tag. It takes in a word glued to it, and its edge ends the flow.
     atom: bool,
-    /// Whether a name before did not read back. The names behind it stay markup, as the tree has a loss to report.
+    /// Whether a name or a wrapper before does not read back. The names behind it stay markup, as the tree has a loss
+    /// to report.
     lost: bool,
     /// How many nodes before wrote something. A delimiter pair does not count by itself.
     written: usize,
@@ -294,6 +296,8 @@ impl Place {
     /// Goes on over an edge of `node`, which writes markup.
     fn cross(&mut self, node: N<'_>) {
         self.written += usize::from(grammar::delimiter(kind(node)).is_none());
+        self.lost |= kind(node) == NodeKind::Ruby
+            || (kind(node) == NodeKind::InlineExtension && writes_fallback(node));
         if std::mem::take(&mut self.atom) {
             self.flow = None;
         }
