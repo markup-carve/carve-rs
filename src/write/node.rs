@@ -263,6 +263,18 @@ pub fn name_field(node: V<'_>) -> Option<&'static str> {
     }
 }
 
+/// Whether `node` points at something, or defines what others point at.
+pub fn is_pointer(node: V<'_>) -> bool {
+    matches!(
+        kind(node),
+        NodeKind::Link
+            | NodeKind::Image
+            | NodeKind::Autolink
+            | NodeKind::FootnoteRef
+            | NodeKind::LinkReferenceDefinition
+    )
+}
+
 pub fn is_inline_parent<'t>(n: impl Into<V<'t>>) -> bool {
     // No wildcard: a node type added to the schema fails this match until it is classified.
     match kind(n) {

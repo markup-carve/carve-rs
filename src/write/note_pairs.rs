@@ -57,14 +57,18 @@ pub(super) fn leading_caret_text(pair: N<'_>) -> Option<N<'_>> {
         .filter(|n| text(*n).starts_with(ch::CARET))
 }
 
+/// Whether `node` is a link or span whose text is a caret alone.
+pub(super) fn is_lone_caret(node: N<'_>) -> bool {
+    matches!(kind(node), NodeKind::Link | NodeKind::Span)
+        && children(node)
+            .single()
+            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "^")
+}
+
 /// C2-I-089: where the text `^[` stands in `before`, for the link or span `node` right behind it whose text is a caret
 /// alone.
 pub(super) fn lone_caret_opener(node: N<'_>, before: Option<N<'_>>) -> Option<usize> {
-    let is_lone = matches!(kind(node), NodeKind::Link | NodeKind::Span)
-        && children(node)
-            .single()
-            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "^");
-    let before = before.filter(|n| is_lone && kind(*n) == NodeKind::Text)?;
+    let before = before.filter(|n| is_lone_caret(node) && kind(*n) == NodeKind::Text)?;
     text(before)
         .strip_suffix(grammar::INLINE_NOTE)
         .map(str::len)

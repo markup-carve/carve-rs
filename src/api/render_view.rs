@@ -107,11 +107,20 @@ impl Drop for RenderView {
 
 impl Serialize for RenderView {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.to_value()
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+impl RenderView {
+    /// The JSON form of the view.
+    pub(super) fn to_value(&self) -> serde_json::Result<Value> {
         use serde::ser::Error as _;
-        let mut value = crate::ast::owned::to_value(&self.document).map_err(S::Error::custom)?;
+        let mut value = crate::ast::owned::owned_to_value(&self.document)?;
         let fields = value
             .as_object_mut()
-            .ok_or_else(|| S::Error::custom("render-view document is not an object"))?;
+            .ok_or_else(|| serde_json::Error::custom("render-view document is not an object"))?;
         fields.insert("type".into(), Value::String("document".into()));
         if !self.origins.is_empty() {
             let mut index = 0;
@@ -119,15 +128,12 @@ impl Serialize for RenderView {
                 if let Some(origin) = self.origins.get(&index)
                     && let Some(fields) = node.as_object_mut()
                 {
-                    fields.insert(
-                        "origin".into(),
-                        serde_json::to_value(origin).map_err(S::Error::custom)?,
-                    );
+                    fields.insert("origin".into(), serde_json::to_value(origin)?);
                 }
-                Ok::<(), S::Error>(())
+                Ok::<(), serde_json::Error>(())
             })?;
         }
-        value.serialize(serializer)
+        Ok(value)
     }
 }
 
@@ -200,7 +206,7 @@ impl Carve {
             self.text_quotes(opts),
             || {
                 let arena = crate::Arena::new();
-                let mut doc = tree.document().in_arena(&arena);
+                let mut doc = tree.document().in_arena_deep(&arena);
                 crate::heading_shift::apply(doc.children, opts.heading_shift);
                 let mut found = Vec::new();
                 let settings = crate::snippet::expand::Settings {
@@ -212,7 +218,7 @@ impl Carve {
                 };
                 let _guard = crate::snippet::expand::expand(&mut doc, &arena, settings, &mut found);
                 let _files = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
-                let document = doc.owned_in(&arena);
+                let document = doc.owned_deep(&arena);
                 let mut origins = BTreeMap::new();
                 crate::snippet::expand::with_side(|side| {
                     if let Some(side) = side.filter(|side| !side.origins.is_empty()) {

@@ -75,9 +75,12 @@ pub(crate) fn on_deep_stack<T: Send>(
 
 /// Whether a definition stands where [`expand::registry_walk`] looks for one.
 pub(super) fn defines_snippet(nodes: &[Node]) -> bool {
-    nodes.iter().any(|n| {
-        let mut found = matches!(n, Node::SnippetDefinition(_));
-        n.for_each_child(&mut |c| found = found || defines_snippet(std::slice::from_ref(c)));
-        found
-    })
+    let mut open: Vec<&Node> = nodes.iter().collect();
+    while let Some(n) = open.pop() {
+        if matches!(n, Node::SnippetDefinition(_)) {
+            return true;
+        }
+        n.lend_children(&mut |c| open.push(c));
+    }
+    false
 }

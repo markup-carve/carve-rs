@@ -4,6 +4,7 @@
 use super::extension::source_spelling;
 use super::node::{attrs, classes, for_each_slot, key_values, pointer, s, text, ty};
 use super::pairs::source_form;
+use super::read_back::{ReadBack, parse};
 use super::written_letters::{Written, WrittenLetters};
 use crate::api::Entry;
 use crate::ast::ExtensionForm;
@@ -313,8 +314,10 @@ impl<'t> Place<'t> {
         index: usize,
         only: Option<&str>,
     ) -> usize {
-        let node = (!self.is_in_citation && only.is_none()).then_some(self.node);
-        written.map_or(0, |written| written.enter(index, self.above, node))
+        let is_held = !self.is_in_citation && only.is_none();
+        written.map_or(0, |written| {
+            written.enter((index, self.above), self.node, is_held)
+        })
     }
 }
 
@@ -517,14 +520,7 @@ impl Constructs {
 /// The constructs that `source` gives in front of the letters `behind`, or `None` where it does not parse.
 fn read(source: &str, behind: &[char], watch: &mut dyn Watch) -> Option<Constructs> {
     let arena = crate::Arena::for_input(source);
-    let options = crate::RenderOptions::default();
-    let (doc, _, _) = crate::prepare(source, &options, &arena, &mut Vec::new()).ok()?;
-    Some(Constructs::of(
-        V::Doc(arena.alloc(doc)),
-        None,
-        behind,
-        watch,
-    ))
+    Some(Constructs::of(parse(source, &arena)?, None, behind, watch))
 }
 
 /// A mark that the texts and values of the tree hold.
@@ -768,11 +764,22 @@ fn lost_text(doc: V<'_>, path: &str) -> Option<String> {
 /// `source`, written from `doc` with the losses `entries`, where no text or value reads back as a construct that `doc`
 /// does not hold. A write without a loss reads back as its tree and stays as it is.
 pub(crate) fn without_live_text(doc: V<'_>, source: String, entries: &[Entry]) -> String {
+    let arena = OnceCell::new();
+    without_live_text_in(doc, source, entries, &ReadBack::new(&arena))
+}
+
+/// [`without_live_text`] that reads `source` from `read_back`, so that a later step can use that parse.
+pub(super) fn without_live_text_in(
+    doc: V<'_>,
+    source: String,
+    entries: &[Entry],
+    read_back: &ReadBack<'_>,
+) -> String {
     if entries.is_empty() {
         return source;
     }
     let expected = Expected::of(doc, &source, entries);
-    let Some(first) = Reading::of(source.clone(), &expected) else {
+    let Some(first) = Reading::first(&source, &expected, read_back) else {
         return source;
     };
     first.repaired(&expected).source

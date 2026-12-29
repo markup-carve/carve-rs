@@ -197,6 +197,8 @@ pub struct NoteCarets<'t> {
     pub case_eight: AddrSet<usize>,
     /// The pairs of a lone caret right behind a text `^[` that read back only with their backslash.
     pub escaped_lone: AddrSet<usize>,
+    /// The links of `case_eight` that only a pending note keeps bare, until an escape ends it.
+    pub pending: AddrSet<usize>,
     /// The hard breaks written as a bare line feed (C2-W-080).
     pub bare_breaks: AddrSet<usize>,
     /// The pairs written with a bare caret.

@@ -59,7 +59,13 @@ pub(crate) struct Texts<'s> {
     text: &'s str,
     buf: Option<Arc<str>>,
     arena: Option<&'s crate::Arena>,
+    /// The lists of a deep tree that [`crate::ast::deep`] converted before the tree itself.
+    done: Option<&'s Converted>,
 }
+
+/// Owned lists by the address of the arena list they are the copy of.
+pub(crate) type Converted =
+    std::cell::RefCell<crate::hash::AddrMap<usize, crate::ast::owned::Children>>;
 
 impl<'s> Texts<'s> {
     /// No shared text: every string gets its own buffer.
@@ -67,6 +73,7 @@ impl<'s> Texts<'s> {
         text: "",
         buf: None,
         arena: None,
+        done: None,
     };
 
     /// No shared text; positions read their file back from `arena`.
@@ -75,6 +82,25 @@ impl<'s> Texts<'s> {
             arena: Some(arena),
             ..Self::NONE
         }
+    }
+
+    /// These texts with the lists that are converted before their nodes are reached.
+    pub(crate) fn with_converted(self, done: &'s Converted) -> Self {
+        Self {
+            done: Some(done),
+            ..self
+        }
+    }
+
+    /// Takes the owned copy of `nodes` where it was converted before.
+    pub(crate) fn converted(
+        &self,
+        nodes: &[crate::ast::Node<'_>],
+    ) -> Option<crate::ast::owned::Children> {
+        let mut done = self.done?.borrow_mut();
+        let at = nodes.as_ptr().addr();
+        done.get(&at).filter(|list| list.len() == nodes.len())?;
+        done.remove(&at)
     }
 
     /// The owned copy of the arena position `p`.
@@ -87,7 +113,7 @@ impl<'s> Texts<'s> {
         Self {
             text,
             buf: (!text.is_empty()).then(|| Arc::from(text)),
-            arena: None,
+            ..Self::NONE
         }
     }
 

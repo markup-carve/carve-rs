@@ -3,7 +3,7 @@
 
 use super::{Arena, RenderOptions, parse_diagnostics, prepare, stamped_value};
 use crate::parse_paths::duplicates::Duplicates;
-use crate::{ast, diagnostic, owned_str, resolve, tree_number, view};
+use crate::{ast, diagnostic, owned_str, resolve, view};
 
 /// The parse product of one pass, kept beyond its arena: the owned tree, the
 /// JSON where it differs from the tree's own encoding, the expanded include
@@ -41,7 +41,7 @@ impl Kept {
             });
         }
         let mut v = stamped_value(doc);
-        let json = tree_number::to_string(&v);
+        let json = crate::api::value_json(&v);
         if let Some(m) = v.as_object_mut() {
             m.remove("type");
         }

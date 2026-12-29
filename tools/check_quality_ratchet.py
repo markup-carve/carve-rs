@@ -20,6 +20,7 @@ SERDE_VALUE_BOUNDARY = (
     "src/api/json.rs",  # binding boundary
     "src/api/json/standard_calls.rs",  # extracted binding calls
     "src/api/json/table.rs",  # extracted binding calls
+    "src/api/json_text.rs",  # tree JSON text to a value and back
     "src/api/json_payload.rs",  # opaque JSON payload boundary
     "src/api/annotation_ranges.rs",  # annotation sidecar wire boundary
     "src/api/patch/typed.rs",  # RFC 6902 wire boundary

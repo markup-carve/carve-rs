@@ -67,11 +67,11 @@ impl Carve {
         let mut parsed = parse_with_diagnostics_full(input, opts)?;
         let duplicate = |entry: &Entry| entry.code.as_str() == duplicates::CODE;
         let before = (!self.claims_nothing() && parsed.diagnostics.iter().any(duplicate))
-            .then(|| Duplicates::of(&parsed.tree.document().in_arena(&crate::Arena::new())));
+            .then(|| Duplicates::of(&parsed.tree.document().in_arena_deep(&crate::Arena::new())));
         self.claim_parsed(input, opts, &mut parsed.tree, &mut parsed.diagnostics)?;
         if let Some(before) = before {
             let arena = crate::Arena::new();
-            let moved = before.in_claimed(&parsed.tree.document().in_arena(&arena));
+            let moved = before.in_claimed(&parsed.tree.document().in_arena_deep(&arena));
             parsed
                 .diagnostics
                 .retain_mut(|entry| moved.keep(entry.code.as_str(), &mut entry.path));
@@ -107,7 +107,7 @@ impl Carve {
         if host.claims_nothing() || !doc.children.iter().any(|node| lint_candidate(&host, node)) {
             return Ok(None);
         }
-        let mut tree = Tree::lazy_view(doc.owned_in(arena), None);
+        let mut tree = Tree::lazy_view(doc.owned_deep(arena), None);
         if let Some(files) = files {
             tree.sources = files
                 .sources()
@@ -115,7 +115,7 @@ impl Carve {
                 .collect();
         }
         host.claim_parsed(input.into(), opts, &mut tree, claims)?;
-        Ok(Some(tree.into_document().in_arena(arena)))
+        Ok(Some(tree.into_document().in_arena_deep(arena)))
     }
 
     fn claim_parsed(

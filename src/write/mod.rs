@@ -46,6 +46,7 @@ pub(crate) mod node;
 mod note_pairs;
 mod pairs;
 mod raw_text;
+mod read_back;
 mod reference_href;
 mod scope;
 mod selected_edges;
@@ -70,6 +71,9 @@ mod kept_links;
 mod live_text;
 mod located;
 mod lost;
+mod lost_attribute_lines;
+mod lost_caption_ends;
+mod lost_captions;
 mod lost_names;
 mod read_form;
 mod repair;
@@ -85,6 +89,7 @@ mod typed;
 pub(crate) mod unhosted_fields;
 mod unread;
 use unread::report_unread;
+mod unwrapped_blocks;
 mod width_data;
 mod written_letters;
 use authored::{read_abbreviations, take_authored_blocks, take_verbatim_references};
@@ -114,7 +119,12 @@ pub(crate) use blocks::include_spelling;
 pub(crate) use extension::div_record;
 pub(crate) use finish::finish_losses;
 pub(crate) use kept_links::with_kept_links;
+pub(crate) use lost_attribute_lines::with_lost_sections_and_lines;
+pub(crate) use lost_caption_ends::with_lost_caption_ends;
+pub(crate) use lost_captions::with_lost_captions;
+pub(crate) use read_back::ReadBack;
 pub(crate) use table::display_width;
+pub(crate) use unwrapped_blocks::{UnwrappedBlocks, may_unwrap, refused_paths, without_marks};
 
 /// The visible Carve spelling of an inline attribute run, empty when there is nothing to write.
 pub(crate) fn visible_attributes<'a>(node: impl Into<V<'a>>) -> String {
@@ -450,6 +460,10 @@ mod closer_cycles_test;
 mod comment_behind_break_test;
 
 #[cfg(test)]
+#[path = "tests/blank_body_test.rs"]
+mod blank_body_test;
+
+#[cfg(test)]
 #[path = "tests/json_facts_tests.rs"]
 mod json_facts_tests;
 
@@ -472,3 +486,7 @@ mod nested_claim_lines_8602;
 #[cfg(test)]
 #[path = "tests/nested_collapsed_reference_test.rs"]
 mod nested_collapsed_reference_test;
+
+#[cfg(test)]
+#[path = "tests/read_back_test.rs"]
+mod read_back_test;

@@ -7,7 +7,7 @@ use super::super::node::{
     N, children, has, id, is_break, is_inline_parent, list, s, text, written_inlines,
 };
 use super::super::state::Writer;
-use super::super::written_letters::OwnLetters;
+use super::super::written_letters::{Filled, letters_before, letters_behind};
 use super::Check;
 use super::compare::is_leaf_block;
 use super::match_chars::Cursor;
@@ -272,14 +272,15 @@ impl<'k> Seen<'k> {
 struct Walk<'k> {
     before: Before,
     count: usize,
+    filled: Filled,
     seen: Vec<Seen<'k>>,
 }
 
 impl<'k> Walk<'k> {
     fn add(&mut self, w: &Writer<'_>, node: V<'k>, above: Option<usize>) {
-        let own = OwnLetters::of(node);
+        let entered = self.filled.enter(node);
         if kind(node) == NodeKind::Text {
-            self.count += own.before;
+            self.count += letters_before(node);
             return add_letters(&mut self.before, Some(text(node)));
         }
         let index = self.seen.len();
@@ -295,7 +296,7 @@ impl<'k> Walk<'k> {
             }
             return;
         }
-        self.count += own.before;
+        self.count += letters_before(node);
         let (_, [name, ..]) = key_of(node);
         add_letters(&mut self.before, name);
         let copied = copied_text(node);
@@ -309,7 +310,8 @@ impl<'k> Walk<'k> {
         for field in ["href", "src"] {
             add_letters(&mut self.before, s(node, field));
         }
-        self.count += own.behind;
+        let is_empty_pair = || self.filled.is_empty_pair(node, entered);
+        self.count += letters_behind(node, is_empty_pair);
     }
 }
 

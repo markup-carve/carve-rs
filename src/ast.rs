@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 
+pub(crate) mod deep;
 pub(crate) mod extension;
 pub use extension::{ExtensionForm, ExtensionPayload, ExtensionSlot, ExtensionSource};
 
@@ -197,6 +198,9 @@ impl Task<'_> {
 /// the later drop of the owned tree then start at the most recently written
 /// memory, which matters once a tree outgrows the cache (carve-rs#4824).
 pub(crate) fn owned_nodes(nodes: &[Node<'_>], t: &crate::owned_str::Texts<'_>) -> owned::Children {
+    if let Some(done) = t.converted(nodes) {
+        return done;
+    }
     match nodes {
         [] => owned::Children::new(),
         [one] => std::iter::once(one.owned_with(t)).collect(),
@@ -233,6 +237,7 @@ pub mod owned {
     #[cfg(not(carve_internal))]
     pub(crate) mod wire;
     pub(crate) use wire::{
+        arena_to_value, owned_to_value,
         Ser, Wire, WireSer, document_from_value, from_value, to_value, typed_from, typed_to_arena_json,
         with_typed_json_mut,
     };

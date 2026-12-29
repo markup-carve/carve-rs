@@ -1,44 +1,49 @@
 //! The last steps of a write with a loss: the rows of the tables, live texts and stray code spans.
 
-use super::Settings;
-use super::live_text::without_live_text;
+use super::live_text::{without_live_text, without_live_text_in};
 use super::node::{kind, pointer};
 use super::stray_code::{
     EscapedCode, Hints, Written, lost_texts, other_loss_paths, without_hinted_strays,
     without_stray_code,
 };
-use super::table_repair::{needs_repair, repair_tables, with_column_spans};
+use super::table_repair::{needs_repair, repair_tables, with_column_spans, with_losses};
+use super::{Entry, ReadBack, Settings};
 use crate::ast::NodeKind;
 use crate::view::V;
 use std::collections::HashSet;
 
 /// `first`, a write of `doc`, with what a loss kept from reading back: the rows of its tables, and its texts. `again` is
-/// that of [`without_stray_code`].
+/// that of [`without_stray_code`]. `read_back` keeps the parse of the source for the steps that follow.
 pub(crate) fn finish_losses(
     doc: V<'_>,
     settings: &Settings,
     first: Written,
+    read_back: &ReadBack<'_>,
     again: impl Fn(&EscapedCode) -> Option<Written>,
 ) -> Written {
     if !needs_repair(doc, settings, &first.1) {
-        let source = without_live_text(doc, first.0, &first.1);
+        let source = without_live_text_in(doc, first.0, &first.1, read_back);
         return without_stray_code(doc, (source, first.1), again);
     }
-    let written = repaired(doc, settings, first, again);
-    with_column_spans(doc, settings, written)
+    let ((source, mut entries), fields) = repaired(doc, settings, first, again);
+    if !fields.is_empty() {
+        entries = with_losses(doc, entries, fields);
+    }
+    with_column_spans(doc, settings, (source, entries))
 }
 
-/// `first` with its tables repaired, and with the escapes that lose the fewest texts.
+/// `first` with its tables repaired, and with the escapes that lose the fewest texts. The lost fields of the cells whose
+/// content reads back come on their own.
 fn repaired(
     doc: V<'_>,
     settings: &Settings,
     first: Written,
     again: impl Fn(&EscapedCode) -> Option<Written>,
-) -> Written {
-    let repaired = repair_tables(doc, settings, first.clone());
+) -> (Written, Vec<Entry>) {
+    let (repaired, fields) = repair_tables(doc, settings, first.clone());
     let lost = lost_texts(doc, &repaired);
     if lost == 0 {
-        return repaired;
+        return (repaired, fields);
     }
     let source = without_live_text(doc, first.0, &first.1);
     let first = (source, first.1);
@@ -51,6 +56,7 @@ fn repaired(
         doc,
         nodes: lost_nodes(doc, &repaired),
         written: repaired.clone(),
+        fields,
         lost,
     };
     // A span can join two cells, and only the reports of the repair name those. Of two equal writes the one stands that
@@ -70,7 +76,7 @@ fn repaired(
             break;
         }
     }
-    best.written
+    (best.written, best.fields)
 }
 
 /// The number of nodes and of fields other than a value that `written` reports. A cell that takes in others is reported
@@ -89,12 +95,14 @@ struct Best<'t> {
     /// How many reports of nodes a write may have.
     nodes: usize,
     written: Written,
+    /// The lost fields of the cells whose content reads back.
+    fields: Vec<Entry>,
     lost: usize,
 }
 
 impl Best<'_> {
     /// Takes `next` if it loses less, or gives it back if it loses more nodes.
-    fn take(&mut self, next: Written) -> Option<Written> {
+    fn take(&mut self, (next, fields): (Written, Vec<Entry>)) -> Option<Written> {
         let nodes = lost_nodes(self.doc, &next);
         if nodes > self.nodes {
             return Some(next);
@@ -104,6 +112,7 @@ impl Best<'_> {
             self.lost = lost;
             self.nodes = nodes;
             self.written = next;
+            self.fields = fields;
         }
         None
     }

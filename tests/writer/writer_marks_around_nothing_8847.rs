@@ -1,5 +1,5 @@
 //! C2-W-117 (carve#8847): a pair, a heading or a caption around an extension that writes nothing is left out and lost.
-use crate::tree_losses::{NODE, block, check, extension, text};
+use crate::tree_losses::{FIELD, NODE, block, check, extension, text};
 use carve::api::{Carve, Error, FormatOptions};
 use serde_json::{Value, json};
 
@@ -219,7 +219,7 @@ fn a_block_extension_written_as_its_fallback_is_lost_itself() -> Result<(), Erro
     let quote = block("block_quote", &json!([held, behind]));
     let lost = [
         (NODE, "/0/0"),
-        (NODE, "/0/0/fallback/0/0"),
+        (FIELD, "/0/0/fallback/0/0/value"),
         (NODE, "/0/1/0"),
     ];
     check(&[quote], ">  a\n>\n> b\n>\n>\n", &lost)

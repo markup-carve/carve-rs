@@ -1,7 +1,7 @@
 //! C2-W-117: beside another loss a mention or a tag can read back as text, or with the letters behind it, without a report.
 //! The names of a tree are compared with those of its source by the letters of the source in front of them.
 
-use super::node::{name_field, s};
+use super::node::{for_each_slot, is_pointer, name_field, s};
 use crate::view::V;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
@@ -14,7 +14,10 @@ pub(super) struct Name<'t> {
     /// The field that holds its value, which tells a mention from a tag.
     field: &'static str,
     value: &'t str,
+    /// Where it is in the tree. Empty for a name of a read source.
     path: String,
+    /// How many steps its path has.
+    depth: usize,
     /// How many letters of the source stand in front of it.
     place: usize,
     /// Where it starts and ends in the letters that the tree shows.
@@ -69,6 +72,32 @@ pub(super) struct LostNames {
     pub(super) wrong: HashSet<String>,
 }
 
+impl LostNames {
+    /// Leaves out those whose report at the node itself stays.
+    pub(super) fn leave_out_reported(&mut self, reported: &HashSet<&str>) {
+        let Self {
+            paths,
+            longer,
+            wrong,
+        } = self;
+        let is_open = |path: &String| {
+            !reported.contains(path.as_str()) || longer.contains(path) || wrong.contains(path)
+        };
+        paths.retain(is_open);
+    }
+}
+
+/// Whether a node that is compared with the source stands in the content of `node`. Most trees need no more than this.
+pub(super) fn holds_compared(node: V<'_>) -> bool {
+    let mut is_found = false;
+    for_each_slot(node, true, &mut |nodes, _, _| {
+        is_found = is_found
+            || (nodes.iter())
+                .any(|node| is_pointer(node) || name_field(node).is_some() || holds_compared(node));
+    });
+    is_found
+}
+
 fn in_front<'p>(name: &Name<'_>) -> Spot<'p> {
     Spot::InFront(name.place)
 }
@@ -76,21 +105,22 @@ fn in_front<'p>(name: &Name<'_>) -> Spot<'p> {
 impl Name<'_> {
     /// The name with its place and with how deep it stands, which differs outside a lost node around it.
     fn standing(&self) -> (&str, &str, usize, usize) {
-        let depth = self.path.matches('/').count();
-        (self.field, self.value, self.place, depth)
+        (self.field, self.value, self.place, self.depth)
     }
 }
 
 impl<'t> Names<'t> {
-    /// Adds `node` if it is a mention or a tag. `shown` tells where it stands in the letters that the tree shows.
-    pub(super) fn add(&mut self, node: V<'t>, path: &str, shown: (usize, usize)) {
+    /// Adds `node` if it is a mention or a tag. `at` is its path with the number of its steps, and `shown` tells where it
+    /// stands in the letters that the tree shows.
+    pub(super) fn add(&mut self, node: V<'t>, at: (&str, usize), shown: (usize, usize)) {
         let Some(field) = name_field(node) else {
             return;
         };
         self.list.push(Name {
             field,
             value: s(node, field).unwrap_or_default(),
-            path: path.to_string(),
+            path: at.0.to_string(),
+            depth: at.1,
             place: self.letters,
             shown,
         });
