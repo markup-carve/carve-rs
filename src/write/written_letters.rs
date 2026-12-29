@@ -36,20 +36,37 @@ impl OwnLetters {
             NodeKind::Link => (0, target_letters(node)),
             _ => (0, 0),
         };
-        // No source holds the attributes of one of these (C2-W-117).
-        let attributes = match kind(node) {
-            NodeKind::Mention
-            | NodeKind::Tag
-            | NodeKind::SoftBreak
-            | NodeKind::HardBreak
-            | NodeKind::SmallCaps => 0,
-            _ => attribute_letters(node),
+        let attributes = if holds_attributes(kind(node)) {
+            attribute_letters(node)
+        } else {
+            0
         };
         Self {
             before,
             behind: behind + attributes,
         }
     }
+}
+
+/// Whether an attribute block behind an inline node of this kind belongs to it. Else no source holds its attributes
+/// (C2-I-036, C2-W-117).
+const fn holds_attributes(kind: NodeKind) -> bool {
+    !matches!(
+        kind,
+        NodeKind::Abbreviation
+            | NodeKind::CitationGroup
+            | NodeKind::Comment
+            | NodeKind::HardBreak
+            | NodeKind::Mention
+            | NodeKind::NonBreakingSpace
+            | NodeKind::RawInline
+            | NodeKind::SmallCaps
+            | NodeKind::SmartPunctuation
+            | NodeKind::SoftBreak
+            | NodeKind::Tag
+            | NodeKind::Text
+            | NodeKind::Xref
+    )
 }
 
 /// The letters up to a place of a walk in document order.
