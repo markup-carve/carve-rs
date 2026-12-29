@@ -6,7 +6,9 @@ use super::hard_break_div::uses_hard_break_opener;
 use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, s, text};
 use super::state::Writer;
 use crate::ast::NodeKind;
+use crate::chars::is_word;
 use crate::hash::AddrMap;
+use crate::inline::sigil_name;
 use crate::view::Arr;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
@@ -233,6 +235,15 @@ fn has_reference<'t>(nodes: impl IntoIterator<Item = N<'t>>) -> bool {
     false
 }
 
+/// The character of the line that the last leaf ends in, where it is text or a bare name.
+fn last_char(runs: &[Run<'_>], edge: Edge, joined: bool) -> Option<char> {
+    match edge {
+        _ if joined => runs.last()?.text.chars().next_back(),
+        Edge::Name(end) => Some(end),
+        _ => None,
+    }
+}
+
 /// Adds the text runs of `nodes`; `joined` is true while the last leaf was text.
 fn collect<'t>(
     nodes: impl IntoIterator<Item = N<'t>>,
@@ -277,6 +288,7 @@ fn collect<'t>(
         } else {
             Edge::Markup
         };
+        let name = name_end(node, last_char(runs, *edge, *joined));
         if *joined && let Some(run) = runs.last_mut() {
             run.after = if kind(node) == NodeKind::HardBreak && !bare_breaks {
                 Edge::Backslash
@@ -295,23 +307,30 @@ fn collect<'t>(
                 run.follow = closing_char(node);
             }
             *joined = false;
-            *edge = name_end(node).map_or(Edge::Markup, Edge::Name);
+            *edge = name.map_or(Edge::Markup, Edge::Name);
         }
     }
 }
 
-/// The last character of a node written as a bare name. An attribute block behind the name is markup.
-fn name_end(node: N<'_>) -> Option<char> {
+/// The last character of a node that is written as a bare name and reads back as that name behind `before`: a name
+/// behind a word character is no name of its own (C2-I-090, C2-I-099). An attribute block behind the name is markup.
+fn name_end(node: N<'_>, before: Option<char>) -> Option<char> {
     let field = match kind(node) {
         NodeKind::Mention => "target",
         NodeKind::Tag => "name",
         NodeKind::Abbreviation => "key",
         _ => return None,
     };
-    if ["attrs", "lang", "dir"].iter().any(|host| has(node, host)) {
+    if before.is_some_and(is_word) || ["attrs", "lang", "dir"].iter().any(|host| has(node, host)) {
         return None;
     }
-    s(node, field)?.chars().next_back()
+    let name = s(node, field)?;
+    let reads_back = if kind(node) == NodeKind::Abbreviation {
+        name.bytes().all(|b| b.is_ascii_alphanumeric())
+    } else {
+        sigil_name(name, 0) == Some(name.len())
+    };
+    name.chars().next_back().filter(|_| reads_back)
 }
 
 /// The first character a node is written with, where its form does not change it.
