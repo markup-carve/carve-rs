@@ -173,9 +173,13 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
     }
     return found === files * depth;
   };
+  // The HTML ends at WALK_CAP of src/resolve/mod.rs, so this checks only that it is closed (carve#8983).
+  const closed = (r) =>
+    r.html.split("<blockquote>").length > 800 &&
+    r.html.split("<blockquote>").length === r.html.split("</blockquote>").length;
   for (const [name, ok] of [
-    ["render", (r) => r.html.startsWith("<blockquote>")],
-    ["renderWithDiagnostics", (r) => r.html.startsWith("<blockquote>")],
+    ["render", closed],
+    ["renderWithDiagnostics", closed],
     ["renderView", (r) => quotes(r.tree)],
     ["parse", (r) => quotes(r.tree)],
     ["parseWithDiagnostics", (r) => quotes(r.tree)],
@@ -190,7 +194,7 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
     }
     if (!got.ok || !ok(got.ok)) {
       failed++;
-      console.error("FAIL longest chain", name, JSON.stringify(got).slice(0, 300));
+      console.error("FAIL longest chain", name, got.trap ?? JSON.stringify(got.error) ?? "wrong result");
     }
   }
 }
