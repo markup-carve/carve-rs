@@ -618,6 +618,9 @@ impl Expected {
             if let Some(found) = read(&source, &behind, &mut expected) {
                 expected.add(found);
             }
+            if let Some(found) = raw::inner_shortcuts(&source, &expected.definitions) {
+                expected.add(found);
+            }
             if source.ends_with(']')
                 && let Some(tail) = source.rfind('[').and_then(|at| source.get(at..))
             {

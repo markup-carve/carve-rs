@@ -118,25 +118,29 @@ impl Core {
 }
 
 /// A bracket group of a source, with the `:name` in front of it.
-struct Group {
-    start: usize,
-    end: usize,
+pub(super) struct Group {
+    pub(super) start: usize,
+    pub(super) end: usize,
 }
 
-/// The bracket groups of `source`, in the order of their closers. An escaped bracket is none.
-fn groups(source: &str) -> Vec<Group> {
+/// The bracket groups of `source`, in the order of their closers. An escaped bracket opens none in another one. One
+/// outside of them can be that of a citation with a backslash in front.
+pub(super) fn groups(source: &str) -> Vec<Group> {
     let bytes = source.as_bytes();
     let mut open = Vec::new();
     let mut groups = Vec::new();
     let mut is_escaped = false;
+    let mut last_escaped = None;
     for (at, byte) in bytes.iter().enumerate() {
         match byte {
+            b'[' if is_escaped && open.is_empty() => last_escaped = at.checked_sub(1),
             _ if is_escaped => {}
             b'[' => open.push(at),
-            b']' => groups.extend(open.pop().map(|open| Group {
-                start: name_start(bytes, open),
-                end: at + 1,
-            })),
+            b']' => {
+                let start = open.pop().map(|open| name_start(bytes, open));
+                let start = start.or_else(|| last_escaped.take());
+                groups.extend(start.map(|start| Group { start, end: at + 1 }));
+            }
             _ => {}
         }
         is_escaped = !is_escaped && *byte == b'\\';

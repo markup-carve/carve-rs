@@ -1,6 +1,7 @@
 //! A source that is text throughout: no construct in it belongs to the tree, so none has to be told from an equal one.
 
-use super::{Expected, Mark, Reading, Unwatched, read};
+use super::copied::groups;
+use super::{Constructs, Expected, Mark, Range, Reading, Unwatched, read};
 use crate::chars::{ByteSet, fold_label};
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write;
@@ -52,4 +53,38 @@ fn definitions(source: &str, link_keys: &HashSet<String>) -> String {
         let _ = write!(definitions, "\n\n[{label}]: {TARGET}");
     }
     definitions
+}
+
+/// The shortcut references in the closed groups of `source` that have a backslash in front, as the writer puts it at a
+/// citation. They read as nothing without the definitions, whose keys are `link_keys`. The `]` behind them stays, while
+/// what stands beside another label can take it.
+pub(super) fn inner_shortcuts(source: &str, link_keys: &HashSet<String>) -> Option<Constructs> {
+    let groups: Vec<Range> = escaped_groups(source).collect();
+    let inner = groups
+        .iter()
+        .filter_map(|(start, end)| source.get(*start..*end));
+    let definitions = definitions(&inner.collect::<String>(), link_keys);
+    if definitions.is_empty() {
+        return None;
+    }
+    let is_inner = |(from, to): Range| {
+        let at = groups.partition_point(|(start, _)| *start < from);
+        let group = at.checked_sub(1).and_then(|at| groups.get(at));
+        let is_shortcut = || {
+            source
+                .get(from..to)
+                .is_some_and(|text| !text.contains("]["))
+        };
+        group.is_some_and(|(_, end)| to < *end) && is_shortcut()
+    };
+    let mut read = read(&format!("{source}{definitions}"), &[], &mut Unwatched)?;
+    (read.found).retain(|c| c.is_reference() && c.range.is_some_and(is_inner));
+    Some(read)
+}
+
+fn escaped_groups(source: &str) -> impl Iterator<Item = Range> + '_ {
+    let groups = groups(source)
+        .into_iter()
+        .map(|group| (group.start, group.end));
+    groups.filter(|(start, _)| source.as_bytes().get(*start) == Some(&b'\\'))
 }
