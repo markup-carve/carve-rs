@@ -12,15 +12,26 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The marks of a cell in the order of the source: a cell of the tree, or `None` where the writer adds the mark.
 #[derive(Default)]
-struct Marks<'t> {
+pub(super) struct Marks<'t> {
     below: Vec<Mark<'t>>,
     behind: Vec<Mark<'t>>,
 }
 
-struct Mark<'t> {
+pub(super) struct Mark<'t> {
     node: Option<V<'t>>,
     /// Its row and its slot there.
     place: (usize, usize),
+}
+
+impl Marks<'_> {
+    /// Whether the cell `back` of a source has more rows or columns than these marks give.
+    pub(super) fn are_fewer(&self, back: V<'_>) -> bool {
+        let spans = [("colspan", &self.behind), (ROWSPAN, &self.below)];
+        spans.iter().any(|(field, marks)| {
+            let count = back.at(field).as_u64().unwrap_or(1);
+            usize::try_from(count).unwrap_or(usize::MAX) > marks.len() + 1
+        })
+    }
 }
 
 impl<'t> Mark<'t> {
@@ -36,7 +47,10 @@ fn is_fixed(fixed: &[usize], (row, at): (usize, usize)) -> bool {
 }
 
 /// The marks of each cell of the rows `rows` with the slots `spans` that has some.
-fn marks_of<'t>(spans: &[&SpanRow<'t>], rows: &[FormRow<'t>]) -> AddrMap<usize, Marks<'t>> {
+pub(super) fn marks_of<'t>(
+    spans: &[&SpanRow<'t>],
+    rows: &[FormRow<'t>],
+) -> AddrMap<usize, Marks<'t>> {
     let mut marks: AddrMap<usize, Marks<'t>> = AddrMap::default();
     let mut above = Columns::new();
     for (index, (span, row)) in spans.iter().zip(rows).enumerate() {
@@ -174,10 +188,33 @@ impl<'t, 'r> Aligned<'t, 'r> {
     }
 }
 
+impl<'t> FormTable<'t> {
+    /// The slots of each row as the source has them: those of `first`, or the ones of the new row where `is_new` tells of
+    /// one.
+    pub(super) fn source_spans<'s>(
+        &'s self,
+        first: &'s [SpanRow<'t>],
+        is_new: impl Fn(usize) -> bool,
+    ) -> Vec<&'s SpanRow<'t>> {
+        let spans = first.iter().enumerate();
+        let spans = spans.map(|(at, span)| {
+            let new = self.spans.get(at).filter(|_| is_new(at));
+            new.unwrap_or(span)
+        });
+        spans.collect()
+    }
+}
+
 /// Whether the source holds the fields of `cell` beside its content and its spans.
-fn holds_fields(cell: V<'_>, back: V<'_>) -> bool {
-    let mut fields = ["header", "align", "valign", "attrs"].iter();
-    fields.all(|field| trees_equal(cell.at(field), back.at(field)))
+pub(super) fn holds_fields(cell: V<'_>, back: V<'_>) -> bool {
+    lost_fields(cell, back).is_empty()
+}
+
+/// The fields of `cell` beside its content and its spans that `back` has otherwise.
+pub(super) fn lost_fields(cell: V<'_>, back: V<'_>) -> Vec<&'static str> {
+    let mut fields = vec!["header", "align", "valign", "attrs"];
+    fields.retain(|field| !trees_equal(cell.at(field), back.at(field)));
+    fields
 }
 
 /// Whether a string of `cell` has a pipe, as the source of a cell that takes in another one does.
@@ -220,12 +257,7 @@ impl<'t> SpanReads<'t> {
         is_new: impl Fn(usize) -> bool,
     ) {
         let first = span_rows(table.table);
-        let spans = first.iter().enumerate();
-        let spans = spans.map(|(at, span)| {
-            let new = table.spans.get(at).filter(|_| is_new(at));
-            new.unwrap_or(span)
-        });
-        let spans: Vec<_> = spans.collect();
+        let spans = table.source_spans(&first, is_new);
         let marks = marks_of(&spans, &table.rows);
         let rows = table.rows.iter().zip(&now.rows).zip(&spans);
         let rows = rows.map(|((row, read), span)| Aligned::of(row, &span.slots, read));

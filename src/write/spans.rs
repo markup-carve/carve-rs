@@ -12,7 +12,7 @@ use crate::ast::NodeKind;
 use crate::shared_value::{Map, Value};
 use crate::view::{Arr, V};
 use crate::write::node::kind;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The marked copy in the form of the supplied tree. The importer's tree keeps its prepared projection; another tree is
 /// written from its JSON, which every reader of a supplied tree with extensions or a layout takes.
@@ -24,9 +24,17 @@ pub(super) enum Marked {
 /// The copy of the tree with the marks, and how its rows map back to the supplied ones.
 pub(super) struct Spans {
     doc: Marked,
-    /// For each changed row, by its path: the path in the supplied tree of each cell of the copy.
-    rows: Vec<(String, Vec<String>)>,
+    /// The cells of each changed row of the copy, by the path of the row.
+    rows: Vec<(String, Vec<Origin>)>,
     pub(super) lost: LostCounts,
+}
+
+/// What a cell of the copy stands for.
+struct Origin {
+    /// The path of its cell in the supplied tree. An added mark has that of the cell it belongs to.
+    at: String,
+    /// The count that gives an added mark.
+    count: Option<&'static str>,
 }
 
 /// The columns a supplied `colspan` is written with at most (`written_colspan` of the spec's `limits.json`).
@@ -63,13 +71,15 @@ impl LostCounts {
         let paths = written.map(|(at, field)| (format!("{at}/{field}"), field));
         paths
             .filter(|(path, _)| !named.contains(path.as_str()))
-            .map(|(path, field)| {
-                let message =
-                    format!("Carve source cannot spell field {field} of a table_cell node here");
-                loss_entry("field-unspellable", message, path, None)
-            })
+            .map(|(path, field)| count_loss(path, field))
             .collect()
     }
+}
+
+/// The entry of the count `field` at `path`.
+fn count_loss(path: String, field: &str) -> Entry {
+    let message = format!("Carve source cannot spell field {field} of a table_cell node here");
+    loss_entry("field-unspellable", message, path, None)
 }
 
 /// Whether the source holds the slots that `path` leads through. An extension is written as its fallback only where it is
@@ -339,10 +349,22 @@ fn limited(cell: V<'_>, columns: usize) -> Value {
     copy
 }
 
+/// What the cells `slots` of a row stand for, by the paths `from` of their cells.
+fn origins_of(slots: &[Slot], from: Vec<String>) -> Vec<Origin> {
+    let origin = |(at, slot): (String, &Slot)| {
+        let count = match slot {
+            Slot::Mark(span) => Some(*span),
+            Slot::Given(_) | Slot::Limited(..) => None,
+        };
+        Origin { at, count }
+    };
+    from.into_iter().zip(slots).map(origin).collect()
+}
+
 fn mark_tables(
     node: &mut Value,
     path: &mut String,
-    rows_out: &mut Vec<(String, Vec<String>)>,
+    rows_out: &mut Vec<(String, Vec<Origin>)>,
     lost: &mut LostCounts,
 ) {
     if kind(V::Imp(node)) == NodeKind::Table && has_counts(V::Imp(node)) {
@@ -363,7 +385,7 @@ fn mark_tables(
                             Slot::Mark(span) => mark(span),
                         })
                         .collect();
-                    changes.push((g, r, cells, row_path, from));
+                    changes.push((g, r, cells, row_path, origins_of(&slots, from)));
                 }
             }
             marks.finish(lost);
@@ -583,11 +605,36 @@ impl Spans {
                 continue;
             };
             out = if tail.is_empty() {
-                orig.clone()
+                orig.at.clone()
             } else {
-                format!("{orig}/{tail}")
+                format!("{}/{tail}", orig.at)
             };
         }
         out
+    }
+
+    /// The entries of the copy at their places in the supplied tree. The loss of an added mark is one of the count that
+    /// gives it, which has one entry for all of its marks.
+    pub(super) fn remapped(&self, entries: Vec<Entry>) -> Vec<Entry> {
+        let rows: HashMap<_, _> = self.rows.iter().map(|(row, from)| (&**row, from)).collect();
+        let count_of = |path: &str| {
+            let mark = path.strip_suffix("/span").unwrap_or(path);
+            let (row, at) = mark.rsplit_once("/children/")?;
+            let origin = rows.get(row)?.get(at.parse::<usize>().ok()?)?;
+            Some((&origin.at, origin.count?))
+        };
+        let mut lost = HashSet::new();
+        let entries = entries.into_iter().filter_map(|mut entry| {
+            let Some(path) = &entry.path else {
+                return Some(entry);
+            };
+            let Some((at, field)) = count_of(path) else {
+                entry.path = Some(self.remap(path));
+                return Some(entry);
+            };
+            let path = format!("{at}/{field}");
+            lost.insert(path.clone()).then(|| count_loss(path, field))
+        });
+        entries.collect()
     }
 }

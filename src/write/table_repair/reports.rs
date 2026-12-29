@@ -160,6 +160,14 @@ impl Named<'_> {
         };
     }
 
+    /// Whether a report names the node `node`, the field of its content, or its name, which is the text of a tag.
+    pub(super) fn loses_content(&self, node: usize) -> bool {
+        let mut fields = self.fields.get(&node).into_iter().flatten();
+        self.content.contains(&node)
+            || self.whole.contains(&node)
+            || fields.any(|field| field == "name")
+    }
+
     /// Whether a report names `node`, the field of its content, or a node that it stands in. `above` leads to those.
     pub(super) fn holds(&self, node: V<'_>, above: &AddrMap<usize, usize>) -> bool {
         let mut parents = std::iter::successors(above.get(&id(node)), |at| above.get(at));
