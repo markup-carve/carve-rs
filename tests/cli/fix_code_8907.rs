@@ -73,11 +73,6 @@ fn a_plus_line_that_becomes_code_stays() {
             "- ```=html\n  + b\n  ```\n",
             1,
         ),
-        (
-            "+ ``` js \"t **t**\"\n  + b\n  ```\n  ^ c\n",
-            "- ``` js \"t *t*\"\n  + b\n  ```\n  ^ c\n",
-            1,
-        ),
         ("+ a `x\n  + b` c\n", "- a `x\n  + b` c\n", 1),
     ] {
         let (output, errors) = fix(source, BULLETS);
@@ -93,6 +88,10 @@ fn a_plus_line_that_becomes_code_stays() {
 #[test]
 fn a_fix_of_another_rule_leaves_that_code_alone() {
     for (source, expected) in [
+        (
+            "+ ``` js \"t **t**\"\n  + b\n  ```\n  ^ c\n",
+            "- ``` js \"t *t*\"\n  + b\n  ```\n  ^ c\n",
+        ),
         (
             "+ ```\n  a\n\n  **x**\n  ```\n",
             "- ```\n  a\n\n  **x**\n  ```\n",
