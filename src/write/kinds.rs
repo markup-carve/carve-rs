@@ -344,42 +344,43 @@ fn name_end(node: N<'_>) -> Option<char> {
 /// word character stands before its sigil (C2-I-090) or behind it (C2-I-092), or beside an abbreviation (C2-I-099). Small caps and ruby are lost themselves and
 /// leave their content in their place (C2-A-175).
 fn holds_lost_name<'t>(nodes: impl Iterator<Item = N<'t>>) -> bool {
-    let is_word = |shown: Option<char>| shown.is_some_and(is_word_or_mark);
     let (mut before, mut is_behind_name) = (None, false);
     for node in nodes.filter(|node| kind(*node) != NodeKind::Comment) {
-        let name = name_field(node).map(|field| s(node, field).unwrap_or_default());
-        let shown = name.or_else(|| match kind(node) {
-            NodeKind::Text => Some(text(node)),
-            NodeKind::Abbreviation => s(node, "key"),
+        let is_name = name_field(node).is_some() || kind(node) == NodeKind::Abbreviation;
+        let shown = match (name_field(node), kind(node)) {
+            (Some(field), _) => Some(s(node, field).unwrap_or_default()),
+            (None, NodeKind::Text) => Some(text(node)),
+            (None, NodeKind::Abbreviation) => Some(s(node, "key").unwrap_or_default()),
             _ => None,
-        });
-        let is_abbreviation = kind(node) == NodeKind::Abbreviation;
-        if shown == Some("") && name.is_none() && !is_abbreviation {
+        };
+        if shown == Some("") && !is_name {
             continue;
         }
-        let first = shown.and_then(|shown| shown.chars().next());
-        let is_lost = match name {
-            Some(name) => is_word(before) || sigil_name(name, 0) != Some(name.len()),
-            None if is_abbreviation => {
-                is_behind_name || is_word(before) || !is_term(shown.unwrap_or_default())
-            }
-            None => is_behind_name && is_word(first),
-        };
-        if is_lost
-            || matches!(kind(node), NodeKind::SmallCaps | NodeKind::Ruby)
-            || holds_lost_name(children(node).iter())
-        {
+        let is_glued =
+            is_behind_name && shown.is_some_and(|shown| shown.starts_with(is_word_or_mark));
+        let is_lost = is_glued
+            || is_name
+                && (before.is_some_and(is_word_or_mark)
+                    || !is_spellable_name(node, shown.unwrap_or_default()));
+        if is_lost || is_lost_wrapper(node) || holds_lost_name(children(node).iter()) {
             return true;
         }
         before = shown.and_then(|shown| shown.chars().next_back());
-        is_behind_name = name.is_some() || is_abbreviation;
+        is_behind_name = is_name;
     }
     false
 }
 
-/// Whether `key` is a term that a definition can spell (C2-B-084).
-fn is_term(key: &str) -> bool {
-    !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric())
+fn is_lost_wrapper(node: N<'_>) -> bool {
+    matches!(kind(node), NodeKind::SmallCaps | NodeKind::Ruby)
+}
+
+/// Whether the characters of `name` make the name of `node`, or a term that a definition can spell (C2-B-084).
+fn is_spellable_name(node: N<'_>, name: &str) -> bool {
+    if kind(node) == NodeKind::Abbreviation {
+        return !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric());
+    }
+    sigil_name(name, 0) == Some(name.len())
 }
 
 /// The first character a node is written with, where its form does not change it.
