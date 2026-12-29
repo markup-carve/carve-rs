@@ -23,7 +23,7 @@ which the published crate does not carry.
 - Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
 - JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
 - Lint `deprecated-separator-row` no longer reports a row below a head, a row with a colon between hyphens or a no-break space, or a row below a first row of hyphens that has a row attribute. It now sees past a row attribute, a comment line and an empty continuation row above it (markup-carve/carve#8881).
-- Lint `comment-splits-table-row` reports a comment between the lines of a table row in a list item, a description and a footnote too. It used to miss them there (markup-carve/carve#8881).
+- Lint `comment-splits-table-row` reports a comment inside a table row that starts on the line of a list marker, a description marker or a footnote label. It used to miss it there (markup-carve/carve#8881).
 - Content written without its `section`, or as the `fallback` of an extension, gets the same escapes as content elsewhere. Text such as `"q"` below a section used to read back as curly quotes without a report (#6451).
 
 ### Improvements
