@@ -321,12 +321,44 @@ impl CarveWriter {
         Ok(Self::name_independent_losses(tree, opts, repaired))
     }
 
-    /// `written` with what a loss kept from reading back as `tree`: the rows of its tables, its texts and its links.
+    /// `written` with what a loss kept from reading back as `tree`: the rows of its tables, its texts and its links,
+    /// and with each loss in a caption.
     pub(super) fn finish_losses(
         tree: &Tree,
         opts: &WriteOptions,
         written: WriterResult,
     ) -> WriterResult {
+        if written.diagnostics.is_empty() {
+            return written;
+        }
+        let finished = Self::finish_links(tree, opts, written);
+        let arena = crate::Arena::new();
+        let doc = tree.document().in_arena(&arena);
+        let doc = crate::view::V::Doc(&doc);
+        let settings = Self::settings(opts);
+        let first = (finished.output, finished.diagnostics);
+        let first = crate::write::with_lost_sections_and_lines(doc, &settings, first);
+        let options = WriteOptions {
+            layout: None,
+            ..opts.clone()
+        };
+        let second =
+            crate::write::with_lost_captions(tree.document(), doc, &settings, first, |small| {
+                let small = Tree::lazy_view(small, None);
+                let first = Self::write_named(&small, &options).ok()?;
+                let second = Self::finish_links(&small, &options, first);
+                Some((second.output, second.diagnostics))
+            });
+        let (output, diagnostics) = crate::write::with_lost_caption_ends(doc, second);
+        WriterResult {
+            output,
+            diagnostics,
+            ..finished
+        }
+    }
+
+    /// `written` with the rows of its tables, its texts and its links as in `tree`.
+    fn finish_links(tree: &Tree, opts: &WriteOptions, written: WriterResult) -> WriterResult {
         if written.diagnostics.is_empty() {
             return written;
         }

@@ -46,6 +46,7 @@ mod writer_bracketed_content_4766;
 mod writer_break_lines_4631;
 mod writer_break_only_cell_8895;
 mod writer_bulk_freed_closer_5701;
+mod writer_caption_below_section_8971;
 mod writer_caption_kinds_7513;
 mod writer_caption_leading_break_8215;
 mod writer_caption_line_feed_5371;
