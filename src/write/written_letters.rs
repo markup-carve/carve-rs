@@ -12,8 +12,18 @@ use std::ops::Range;
 pub(super) struct WrittenPlace {
     /// The letters up to its start, and up to its end without its target and attributes.
     pub(super) letters: Range<usize>,
-    /// How many signs of the tree stand between the last letter and its start.
+    /// How many signs of the tree stand in front of it.
     pub(super) signs: usize,
+}
+
+/// What the source holds for the nodes of a tree, but for the marks of these.
+#[derive(Debug, Default)]
+pub(super) struct Written {
+    /// The letters, and the percent signs.
+    pub(super) letters: Vec<char>,
+    /// The other signs, each with the number of letters in front of it.
+    pub(super) signs: Vec<(usize, char)>,
+    pub(super) places: Vec<WrittenPlace>,
 }
 
 type Parts<'t> = SmallVec<[&'t str; 2]>;
@@ -77,13 +87,10 @@ impl OwnLetters {
     }
 }
 
-/// The letters, and the percent signs, that the source holds for the nodes of a walk in document order.
+/// Collects what the source holds for the nodes of a walk in document order.
 #[derive(Debug, Default)]
 pub(super) struct WrittenLetters<'t> {
-    letters: Vec<char>,
-    /// How many signs stand behind the last letter.
-    signs: usize,
-    places: Vec<WrittenPlace>,
+    written: Written,
     /// The indexes of the nodes around the place, with the parts behind the nodes in them.
     open: Vec<(usize, Parts<'t>)>,
 }
@@ -93,10 +100,11 @@ impl<'t> WrittenLetters<'t> {
     /// front of it. The source holds the letters of `node`, or none by itself.
     pub(super) fn enter(&mut self, index: usize, above: usize, node: Option<V<'t>>) -> usize {
         self.leave(Some(above));
-        let place = self.letters.len();
-        self.places.push(WrittenPlace {
+        let place = self.written.letters.len();
+        let signs = self.written.signs.len();
+        self.written.places.push(WrittenPlace {
             letters: place..place,
-            signs: self.signs,
+            signs,
         });
         let OwnParts { before, behind } = node.map(OwnParts::of).unwrap_or_default();
         self.add(&before);
@@ -106,8 +114,8 @@ impl<'t> WrittenLetters<'t> {
 
     fn leave(&mut self, above: Option<usize>) {
         while let Some((index, behind)) = self.open.pop_if(|(index, _)| Some(*index) != above) {
-            if let Some(place) = self.places.get_mut(index) {
-                place.letters.end = self.letters.len();
+            if let Some(place) = self.written.places.get_mut(index) {
+                place.letters.end = self.written.letters.len();
             }
             self.add(&behind);
         }
@@ -116,18 +124,18 @@ impl<'t> WrittenLetters<'t> {
     fn add(&mut self, parts: &[&str]) {
         for c in parts.iter().flat_map(|part| part.chars()) {
             if is_kept(c) {
-                self.letters.push(c);
-                self.signs = 0;
+                self.written.letters.push(c);
             } else if is_sign(c) {
-                self.signs += 1;
+                let place = self.written.letters.len();
+                self.written.signs.push((place, c));
             }
         }
     }
 
-    /// The letters of the whole walk, which is over, and the places of its nodes.
-    pub(super) fn all(mut self) -> (Vec<char>, Vec<WrittenPlace>) {
+    /// Those of the whole walk, which is over.
+    pub(super) fn all(mut self) -> Written {
         self.leave(None);
-        (self.letters, self.places)
+        self.written
     }
 }
 

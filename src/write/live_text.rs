@@ -4,7 +4,7 @@
 use super::extension::source_spelling;
 use super::node::{attrs, classes, for_each_slot, key_values, pointer, s, text, ty};
 use super::pairs::source_form;
-use super::written_letters::{WrittenLetters, WrittenPlace};
+use super::written_letters::{Written, WrittenLetters};
 use crate::api::Entry;
 use crate::ast::ExtensionForm;
 use crate::chars::fold_label;
@@ -123,8 +123,8 @@ struct Constructs {
     sources: Vec<CopiedSource>,
     /// The index of the node above the inline node that gave the last source, if no other node follows it.
     last_source: Option<usize>,
-    /// The letters that the source holds for the nodes of a tree that is written, and the places of these.
-    written: (Vec<char>, Vec<WrittenPlace>),
+    /// What the source holds for the nodes of a tree that is written.
+    written: Written,
     /// The nodes of such a tree whose own marks the source does not hold: it holds a copied source or a fallback for them.
     unmarked: HashSet<usize>,
     order: Order,

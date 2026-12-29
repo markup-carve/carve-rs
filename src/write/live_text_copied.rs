@@ -5,7 +5,7 @@ use super::order::SharedLetters;
 use super::{Construct, Constructs, Origin, Part, Range};
 use crate::ast::NodeKind;
 use crate::write::inline::is_inline_node;
-use crate::write::written_letters::{WrittenPlace, is_kept, is_sign};
+use crate::write::written_letters::{Written, WrittenPlace, is_kept, is_sign};
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -41,16 +41,12 @@ fn kind_of(construct: &Construct) -> Option<&str> {
 /// A place in the letters that the tree and the source share: how many stand in front of it, and whether one is there.
 type Shared = (usize, bool);
 
-/// Where each letter of a source stands, or each sign.
+/// Where each letter of a source stands.
 struct SourceLetters(Vec<usize>);
 
 impl SourceLetters {
     fn of(source: &str) -> Self {
-        Self::of_those(source, is_kept)
-    }
-
-    fn of_those(source: &str, is_one: fn(char) -> bool) -> Self {
-        let places = source.char_indices().filter(|(_, c)| is_one(*c));
+        let places = source.char_indices().filter(|(_, c)| is_kept(*c));
         Self(places.map(|(at, _)| at).collect())
     }
 
@@ -136,7 +132,7 @@ pub(super) struct Copied {
     places: HashMap<String, Vec<usize>>,
     /// Those of the inline nodes that the source holds as themselves, with their kinds.
     nodes: Vec<(String, WrittenPlace)>,
-    written: Vec<char>,
+    written: Written,
     /// The written letters beside those of the source. A backslash is no letter, so they are the same in each round.
     shared: OnceCell<SharedLetters>,
 }
@@ -152,13 +148,13 @@ impl Copied {
     /// `sources`, which the writer copies for the tree with the constructs `tree`.
     pub(super) fn of(sources: &[CopiedSource], tree: &mut Constructs) -> Self {
         let mut copied = Self {
-            written: std::mem::take(&mut tree.written.0),
+            written: std::mem::take(&mut tree.written),
             ..Self::default()
         };
         for construct in &tree.found {
             if let Some(kind) = kind_of(construct)
                 && !tree.unmarked.contains(&construct.place)
-                && let Some(place) = tree.written.1.get(construct.place)
+                && let Some(place) = copied.written.places.get(construct.place)
             {
                 copied.nodes.push((kind.to_string(), place.clone()));
             }
@@ -361,7 +357,7 @@ struct Candidate {
     /// How many shared letters stand up to its end.
     end: usize,
     /// What tells it from one with the same letters: for a node of the source where it starts, and for one of the tree how
-    /// many signs stand behind the last letter in front of it.
+    /// many signs stand in front of it.
     at: usize,
 }
 
@@ -370,7 +366,7 @@ struct SourcePlaces<'c> {
     copied: &'c Copied,
     source: &'c str,
     letters: OnceCell<SourceLetters>,
-    signs: OnceCell<SourceLetters>,
+    signs: OnceCell<Vec<(usize, usize)>>,
 }
 
 impl SourcePlaces<'_> {
@@ -381,7 +377,7 @@ impl SourcePlaces<'_> {
     fn shared(&self) -> &SharedLetters {
         self.copied.shared.get_or_init(|| {
             let source: Vec<char> = self.source.chars().filter(|c| is_kept(*c)).collect();
-            SharedLetters::of(&self.copied.written, &source)
+            SharedLetters::of(&self.copied.written.letters, &source)
         })
     }
 
@@ -395,14 +391,34 @@ impl SourcePlaces<'_> {
         self.shared().right_place(self.letters().count_before(at))
     }
 
-    /// How many signs stand between the last letter in front of the byte `at` of the source and that byte.
+    /// Where each sign of the source stands, and how many signs of the tree are in front of it. The source holds those of the
+    /// tree and the marks of its nodes, so between two shared letters each sign is the next equal one.
+    fn signs(&self) -> Vec<(usize, usize)> {
+        let written = &self.copied.written.signs;
+        let gap_of = |(letters, _): &(usize, char)| self.of_tree(*letters).0;
+        let (mut letters, mut next) = (0, 0);
+        let mut signs = Vec::new();
+        for (at, c) in self.source.char_indices() {
+            if is_kept(c) {
+                letters += 1;
+            } else if is_sign(c) {
+                let gap = self.shared().right_place(letters).0;
+                let rest = written.get(next..).unwrap_or_default().iter();
+                next += rest.take_while(|sign| gap_of(sign) < gap).count();
+                signs.push((at, next));
+                let sign = written.get(next);
+                next += usize::from(sign.is_some_and(|sign| sign.1 == c && gap_of(sign) == gap));
+            }
+        }
+        signs
+    }
+
+    /// How many signs of the tree stand in front of the byte `at` of the source.
     fn signs_before(&self, at: usize) -> usize {
-        let of_signs = || SourceLetters::of_those(self.source, is_sign);
-        let signs = self.signs.get_or_init(of_signs);
-        let letters = self.letters();
-        let last = letters.count_before(at).checked_sub(1);
-        let from = last.and_then(|last| letters.0.get(last)).copied();
-        signs.count_before(at) - signs.count_before(from.unwrap_or_default())
+        let signs = self.signs.get_or_init(|| self.signs());
+        let place = signs.partition_point(|(place, _)| *place < at);
+        let next = signs.get(place).map(|(_, count)| *count);
+        next.unwrap_or(self.copied.written.signs.len())
     }
 
     /// The nodes `found` in the source at one place that stand for those of the `tree` there: as many as these, first the
@@ -436,22 +452,21 @@ impl SourcePlaces<'_> {
     }
 
     /// Splits the nodes `found`, with their starts, into those that stand for one of the tree and the others. Each one of the
-    /// tree has its number of `signs` in front, and the source holds the marks of the nodes there besides.
+    /// tree has its number of `signs` in front.
     fn by_signs(&self, found: Vec<(usize, usize)>, signs: &[usize]) -> (Vec<usize>, Vec<usize>) {
         let (mut own, mut others) = (Vec::new(), Vec::new());
         let mut signs = signs.iter().copied().peekable();
         let mut left = found.len();
-        let mut marks = 0;
         for (node, start) in found {
-            let needed = signs.len();
+            let is_needed = left <= signs.len();
             let before = self.signs_before(start);
-            match signs.next_if(|signs| left <= needed || signs + marks <= before) {
-                Some(signs) => {
-                    marks = before.saturating_sub(signs);
-                    own.push(node);
-                }
-                None => others.push(node),
-            }
+            let own_signs = signs.next_if(|signs| is_needed || *signs <= before);
+            let nodes = if own_signs.is_some() {
+                &mut own
+            } else {
+                &mut others
+            };
+            nodes.push(node);
             left -= 1;
         }
         (own, others)

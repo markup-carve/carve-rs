@@ -130,6 +130,24 @@ fn equal_nodes_without_a_letter_keep_their_places() {
     }
 }
 
+/// The marks of the nodes and lines in front are no signs of the tree.
+#[test]
+fn equal_nodes_behind_other_marks_keep_their_places() {
+    let mark = || block("strong", &json!([text("!")]));
+    let link = json!({"type": "link", "href": "#", "children": [text("?")]});
+    let inlines = [text("a\n\nb "), link, text(" *!* "), mark()];
+    check_paragraph(&inlines, "a\n\nb [?](#) \\*!* *!*\n", &[0]);
+    let split = block("paragraph", &json!([text("a\n\nb ??")]));
+    let quote = block(
+        "block_quote",
+        &json!([block("paragraph", &json!([mark(), text(" *!* x")]))]),
+    );
+    let source = "a\n\nb ??\n\n> *!* \\*!* x\n";
+    check(&[split, quote], source, &[(FIELD, "/0/0/value")]).expect("the tree is written");
+    let number = [text("a\n\n12. ?? "), mark(), text(" *!* x")];
+    check_source(&number, "a\n\n12\\. ?? *!* \\*!* x\n");
+}
+
 #[test]
 fn a_line_comment_in_front_moves_no_backslash() {
     let line = comment("line", "abc");
