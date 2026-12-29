@@ -195,6 +195,8 @@ pub struct NoteCarets<'t> {
     /// C2-W-125 case eight: the links whose caret stays bare, as the early closers of a text note before them took
     /// the backslash.
     pub case_eight: AddrSet<usize>,
+    /// The links of `case_eight` that only a pending note keeps bare, until an escape ends it.
+    pub pending: AddrSet<usize>,
     /// The hard breaks written as a bare line feed (C2-W-080).
     pub bare_breaks: AddrSet<usize>,
     /// The pairs written with a bare caret.

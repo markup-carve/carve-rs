@@ -678,6 +678,7 @@ pub(super) use edges::{
 mod image;
 mod line_comment;
 mod line_end;
+mod note_place;
 mod place;
 use backslash::TrailingBackslash;
 pub(super) use collapsed::{CollapsedCandidates, CollapsedForms};
