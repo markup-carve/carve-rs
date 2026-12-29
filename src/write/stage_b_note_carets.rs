@@ -352,6 +352,7 @@ pub(in crate::write) fn keep_pending_lone<'t>(
         for node in group_node_ids(stage.w, at.1).iter() {
             stage.w.notes.escaped_lone.remove(node);
         }
+        stage.w.notes.pairs.clear();
         settled.restore(stage.w, reported, at.1);
         stage.w.sp.losses.extend(losses);
         return false;
