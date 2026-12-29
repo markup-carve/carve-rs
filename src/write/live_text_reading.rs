@@ -27,7 +27,9 @@ impl Reading {
     pub(super) fn of(source: String, expected: &Expected) -> Option<Self> {
         let mut found = read(&source, &[], &mut Unwatched)?;
         let spots = std::mem::take(&mut found.spots).into();
-        let copied = expected.copied.mark(&mut found, &source).into();
+        let copied = (expected.copied)
+            .mark(&mut found.found, &source, &expected.counts)
+            .into();
         let (live, missing) = expected.compare(found, &source);
         let active = live.iter().filter(|c| c.active).count();
         Some(Self {

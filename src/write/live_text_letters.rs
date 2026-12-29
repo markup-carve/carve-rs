@@ -168,7 +168,7 @@ impl Letters {
 
     fn mark(&mut self, found: &[Construct], is_blank: bool) {
         for construct in found {
-            if !matches!(construct.part, Part::Code | Part::Node) {
+            if !matches!(construct.part, Part::Code | Part::Comment | Part::Node) {
                 let key = spelling_of(construct).to_string();
                 let kind = NodeKind::from_name(&construct.ty);
                 let is_text = is_blank && construct.part == Part::Attribute;
