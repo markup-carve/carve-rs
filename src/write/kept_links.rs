@@ -632,6 +632,10 @@ impl LostLinks {
             names,
             ..Self::default()
         };
+        if wanted.by_key.is_empty() {
+            lost.names.leave_out_reported(&coverage.reported);
+            return lost;
+        }
         let mut above = coverage.above.clone();
         (lost.names.paths.iter()).for_each(|path| add_above(&mut above, path));
         let mut unlike = Vec::new();
@@ -662,6 +666,7 @@ impl LostLinks {
         let unlike = unlike.iter().map(|pointer| pointer.path.as_str());
         let changed = unlike.filter(|path| !above.contains(path));
         lost.silent.extend(changed.map(str::to_string));
+        lost.names.leave_out_reported(&coverage.reported);
         lost
     }
 

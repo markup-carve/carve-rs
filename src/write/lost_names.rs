@@ -72,6 +72,21 @@ pub(super) struct LostNames {
     pub(super) wrong: HashSet<String>,
 }
 
+impl LostNames {
+    /// Leaves out those whose report at the node itself stays.
+    pub(super) fn leave_out_reported(&mut self, reported: &HashSet<&str>) {
+        let Self {
+            paths,
+            longer,
+            wrong,
+        } = self;
+        let is_open = |path: &String| {
+            !reported.contains(path.as_str()) || longer.contains(path) || wrong.contains(path)
+        };
+        paths.retain(is_open);
+    }
+}
+
 fn in_front<'p>(name: &Name<'_>) -> Spot<'p> {
     Spot::InFront(name.place)
 }

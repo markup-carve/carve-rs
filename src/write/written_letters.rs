@@ -266,16 +266,18 @@ fn target_parts(link: V<'_>) -> Parts<'_> {
     parts.into_iter().flatten().collect()
 }
 
-/// The attributes are collected first, as the search for content in a pair costs more.
 fn attribute_parts(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) -> Parts<'_> {
-    let mut parts: Parts<'_> = s(node, "lang").into_iter().collect();
-    if let Some(attrs) = attrs(node) {
+    let (lang, attrs) = (s(node, "lang"), attrs(node));
+    let has_any = lang.is_some() || attrs.is_some();
+    // The search for content in a pair can cost the most, so it comes last.
+    if !has_any || !holds_attributes(node) || is_empty_pair() {
+        return Parts::new();
+    }
+    let mut parts: Parts<'_> = lang.into_iter().collect();
+    if let Some(attrs) = attrs {
         parts.extend(s(attrs, "id"));
         parts.extend(classes(node));
         parts.extend(key_values(node).into_iter().flat_map(<[&str; 2]>::from));
-    }
-    if !parts.is_empty() && (!holds_attributes(node) || is_empty_pair()) {
-        parts.clear();
     }
     parts
 }
