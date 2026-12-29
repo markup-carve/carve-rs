@@ -63,7 +63,7 @@ fn block_parts(node: V<'_>) -> impl Iterator<Item = &str> {
 fn is_unwritten(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::CitationDefinition => true,
-        NodeKind::Paragraph => list(node, "children").is_none_or(Arr::is_empty),
+        NodeKind::Paragraph | NodeKind::Heading => list(node, "children").is_none_or(Arr::is_empty),
         _ => false,
     }
 }
@@ -193,12 +193,12 @@ impl<'t> TreeLetters<'t> {
             kind(node),
             NodeKind::Text | NodeKind::CitationGroup | NodeKind::Abbreviation
         ) {
-            self.lengthen_name(parts.first().copied().unwrap_or_default());
+            self.lengthen_name(node, parts.first().copied().unwrap_or_default());
         }
         if kind(node) == NodeKind::CodeBlock {
-            let value = parts.pop();
+            parts.pop();
             let title = title(node).into_iter().flatten();
-            parts.extend(title.filter_map(|text| s(text, "value")).chain(value));
+            parts.extend(title.filter_map(|text| s(text, "value")));
         }
         for part in parts.into_iter().chain(copied_parts(node)) {
             self.add(part, Before::Any);
@@ -208,9 +208,14 @@ impl<'t> TreeLetters<'t> {
         }
     }
 
-    pub(super) fn add_label(&mut self, node: V<'t>) {
-        if self.unwritten == 0 {
-            self.add(s(node, "groupLabel").unwrap_or_default(), Before::Any);
+    /// Adds the label of a group, and the content of a code block, which stands behind it.
+    pub(super) fn add_label(&mut self, node: V<'t>, label: Option<&'t str>) {
+        if self.unwritten > 0 {
+            return;
+        }
+        self.add(label.unwrap_or_default(), Before::Any);
+        if kind(node) == NodeKind::CodeBlock {
+            self.add(s(node, "value").unwrap_or_default(), Before::Any);
         }
     }
 
@@ -244,8 +249,11 @@ impl<'t> TreeLetters<'t> {
     }
 
     /// Marks the name in front of the bare text `part` where that one makes it longer.
-    fn lengthen_name(&mut self, part: &str) {
-        if !word_of(part).is_empty()
+    fn lengthen_name(&mut self, node: V<'t>, part: &str) {
+        // The writer escapes a hyphen or an underscore of a text.
+        let is_escaped = kind(node) == NodeKind::Text && part.starts_with(['-', '_']);
+        if !is_escaped
+            && !word_of(part).is_empty()
             && self.name_end == self.letters.len()
             && let Some(name) = self.signs.last_mut()
         {

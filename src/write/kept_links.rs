@@ -309,11 +309,9 @@ impl<'t, 'l> Reader<'t, 'l> {
 
     /// Counts the label of a group, which stands behind its title.
     fn count_label(&mut self, node: V<'t>) {
-        if s(node, "groupLabel").is_some()
-            && !self.is_field_reported("groupLabel")
-            && let Some(written) = &mut self.found.written
-        {
-            written.add_label(node);
+        let label = s(node, "groupLabel").filter(|_| !self.is_field_reported("groupLabel"));
+        if let Some(written) = &mut self.found.written {
+            written.add_label(node, label);
         }
     }
 

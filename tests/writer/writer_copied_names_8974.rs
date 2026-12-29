@@ -530,3 +530,22 @@ fn a_standing_name_between_two_that_are_left_out_is_not_reported() {
     let source = "::: |\n\n@bob\n:::\n\n::: [@bob]\n\n:::\n";
     check(&[lines, empty, label], source, &losses).expect("the tree is written");
 }
+
+/// The label of a code block stands in front of its content, and the escaped hyphen does not make the mention longer.
+#[test]
+fn a_standing_name_behind_the_label_of_a_code_block_is_not_reported() {
+    let empty = json!({"type": "paragraph", "children": [], "attrs": {"id": "x"}});
+    let labeled =
+        json!({"type": "code_block", "value": "x\n", "syntax": "js", "groupLabel": "@bob"});
+    let code = json!({"type": "code", "value": "@bob"});
+    for behind in ["-x", "_x"] {
+        let blocks = [
+            empty.clone(),
+            labeled.clone(),
+            paragraph(&[mention(), text(behind)]),
+            paragraph(std::slice::from_ref(&code)),
+        ];
+        let source = format!("```js [@bob]\nx\n```\n\n@bob\\{behind}\n\n`@bob`\n");
+        check(&blocks, &source, &[(NODE, "/0")]).expect("the tree is written");
+    }
+}
