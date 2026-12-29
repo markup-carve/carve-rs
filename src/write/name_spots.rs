@@ -5,7 +5,7 @@
 use super::inline::is_inline_node;
 use super::live_text::SharedLetters;
 use super::lost_names::{Names, sign_of};
-use super::node::{attrs, classes, key_values, kind, name_field, s};
+use super::node::{attrs, classes, key_values, kind, name_field, s, title};
 use super::written_letters::{parts_before, parts_behind};
 use crate::ast::NodeKind;
 use crate::view::V;
@@ -104,7 +104,13 @@ impl<'t> Sign<'t> {
         // An escape or a line end can make the rest of the two differ.
         let is_open = |(a, b): &(char, char)| !a.is_whitespace() && *b != '\\';
         let mut pairs = self.behind.chars().zip(rest.chars().skip(1)).take(BESIDE);
-        is_before && pairs.by_ref().take_while(is_open).all(|(a, b)| a == b)
+        // Only what follows the part can make its last word longer.
+        let (word, there) = (
+            word_of(self.behind),
+            word_of(rest.get(1..).unwrap_or_default()),
+        );
+        let is_word = word == there || word == self.behind && there.starts_with(word);
+        is_before && is_word && pairs.by_ref().take_while(is_open).all(|(a, b)| a == b)
     }
 }
 
@@ -155,6 +161,17 @@ impl<'t> TreeLetters<'t> {
                 parts.first().copied().unwrap_or_default(),
             );
         }
+        if matches!(
+            kind(node),
+            NodeKind::Text | NodeKind::CitationGroup | NodeKind::Abbreviation
+        ) {
+            self.lengthen_name(parts.first().copied().unwrap_or_default());
+        }
+        if kind(node) == NodeKind::CodeBlock {
+            let value = parts.pop();
+            let title = title(node).into_iter().flatten();
+            parts.extend(title.filter_map(|text| s(text, "value")).chain(value));
+        }
         for part in parts.into_iter().chain(copied_parts(node)) {
             self.add(part, Before::Any);
         }
@@ -185,6 +202,16 @@ impl<'t> TreeLetters<'t> {
         }
     }
 
+    /// Marks the name in front of the bare text `part` where that one makes it longer.
+    fn lengthen_name(&mut self, part: &str) {
+        if !word_of(part).is_empty()
+            && self.name_end == self.letters.len()
+            && let Some(name) = self.signs.last_mut()
+        {
+            name.is_longer = true;
+        }
+    }
+
     fn add_attributes(&mut self, node: V<'t>, attributes: impl IntoIterator<Item = &'t str>) {
         let id = id_of(node);
         for part in attributes {
@@ -209,12 +236,6 @@ impl<'t> TreeLetters<'t> {
 
     /// Adds a part that starts behind `before`.
     fn add(&mut self, part: &'t str, mut before: Before) {
-        if part.starts_with(is_of_word)
-            && self.name_end == self.letters.len()
-            && let Some(name) = self.signs.last_mut()
-        {
-            name.is_longer = true;
-        }
         for (at, c) in part.char_indices() {
             if SIGNS.contains(&c) {
                 let behind = part.get(at + 1..).unwrap_or_default();
@@ -354,7 +375,10 @@ fn word_of(text: &str) -> &str {
     let ascii = ascii.unwrap_or(text.len());
     let rest = text.get(ascii..).unwrap_or_default();
     let end = rest.find(|c| !is_of_word(c)).unwrap_or(rest.len()) + ascii;
-    text.get(..end).unwrap_or_default()
+    // One of these at its end is no part of a name.
+    text.get(..end)
+        .unwrap_or_default()
+        .trim_end_matches(['_', '-'])
 }
 
 /// The equal signs of a tree, and the places of those in its source.

@@ -406,11 +406,33 @@ fn a_standing_name_between_a_lost_and_another_equal_one_is_not_reported() {
             "children": [content]})
     };
     let code = json!({"type": "code_block", "value": "@bob\n"});
+    let titled = json!({"type": "code_block", "value": "x\n", "title": [text("@bob")]});
+    let label = json!({"type": "div", "groupLabel": "@bob", "children": []});
+    let gone = paragraph(&[citation("[^1]: q")]);
     for (blocks, source, losses) in [
         (
             vec![definition(text("@bob")), paragraph(&[mention()]), code],
             "@bob\n\n```\n@bob\n```\n",
             vec![(NODE, "/0/0")],
+        ),
+        (
+            vec![
+                titled,
+                paragraph(&[mention(), mention()]),
+                definition(text("@bob")),
+            ],
+            "``` \"@bob\"\nx\n```\n\n@bob@bob\n",
+            vec![(NODE, "/1/1"), (NODE, "/2/0")],
+        ),
+        (
+            vec![
+                paragraph(&[mention(), mention()]),
+                paragraph(&[mention(), text("-")]),
+                label,
+                gone,
+            ],
+            "@bob@bob\n\n@bob-\n\n::: [@bob]\n\n:::\n\n[^1]: q\n",
+            vec![(NODE, "/0/1"), (NODE, "/3/0/0")],
         ),
         (
             vec![
