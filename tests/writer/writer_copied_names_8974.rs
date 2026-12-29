@@ -306,3 +306,57 @@ fn a_longer_name_does_not_stand_for_a_lost_one() {
     )
     .expect("the tree is written");
 }
+
+/// The writer leaves out the content of a citation definition, a comment and the attributes of an empty paragraph or a
+/// section, so what they hold gives no name of the source.
+#[test]
+fn an_equal_name_that_the_source_lacks_does_not_stand_for_a_standing_one() {
+    let code = |value: &str| json!({"type": "code", "value": value});
+    let definition = json!({"type": "citation_definition", "namespace": "citation", "key": "k",
+        "children": [text("Release notes, tag "), code("#t")]});
+    let mut empty = paragraph(&[]);
+    empty["attrs"] = json!({"id": "t"});
+    let comment = json!({"type": "comment", "form": "block", "value": " @bob"});
+    let line = |inline: Value| json!({"type": "line", "children": [inline]});
+    let lines = json!({"type": "line_block", "children": [line(comment), line(mention())]});
+    for (blocks, source, losses) in [
+        (
+            vec![definition, paragraph(&[tag()])],
+            "#t\n",
+            vec![(NODE, "/0/0"), (NODE, "/0/1")],
+        ),
+        (
+            vec![empty, paragraph(&[code("#t"), text(" "), tag()])],
+            "`#t` #t\n",
+            vec![(NODE, "/0")],
+        ),
+        (vec![lines], "::: |\n\n@bob\n:::\n", vec![(NODE, "/0/0/0")]),
+    ] {
+        check(&blocks, source, &losses).expect("the tree is written");
+    }
+}
+
+/// The label of a group stands in front of its content and behind its title.
+#[test]
+fn a_name_in_a_group_label_does_not_stand_for_a_standing_one() {
+    let title = json!([{"type": "code", "value": "a@bob.de"}]);
+    let titled = json!({"type": "div", "groupLabel": "@bob", "title": title, "children": []});
+    check(
+        &[
+            paragraph(&[citation("1. q")]),
+            titled,
+            paragraph(&[mention(), mention()]),
+        ],
+        "1. q\n\n::: \"`a@bob.de`\" [@bob]\n\n:::\n\n@bob@bob\n",
+        &[(NODE, "/0/0/0"), (NODE, "/2/1")],
+    )
+    .expect("the tree is written");
+    let group = json!({"type": "div", "groupLabel": "@bob",
+        "children": [paragraph(&[mention(), text("@")])]});
+    check(
+        &[group, paragraph(&[citation("[^1]: q")])],
+        "::: [@bob]\n@bob@\n:::\n\n[^1]: q\n",
+        &[(NODE, "/1/0/0")],
+    )
+    .expect("the tree is written");
+}
