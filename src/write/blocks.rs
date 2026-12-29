@@ -161,13 +161,22 @@ fn fence_info(w: &mut Writer<'_>, node: V<'_>) -> String {
     String::new()
 }
 
+fn holds_fence_mark(title: &str) -> bool {
+    title.as_bytes().contains(&grammar::CODE_FENCE.mark)
+}
+
+/// Whether the opener of a code block can hold `title`.
+pub(super) fn is_code_title_spelled(title: &str) -> bool {
+    !holds_fence_mark(title) && !title.contains('\n')
+}
+
 fn code_title(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
     let title = list(node, "title")?;
     if title.iter().any(|p| kind(p) != NodeKind::Text) {
         lose(w, node, Some("title"));
     }
     let t = super::node::plain_text(title);
-    if t.as_bytes().contains(&grammar::CODE_FENCE.mark) {
+    if holds_fence_mark(&t) {
         lose(w, node, Some("title"));
         return None;
     }

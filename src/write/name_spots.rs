@@ -2,10 +2,11 @@
 //! of the names in the tree and in its source tell for each name of the source what of the tree gave it: by their order
 //! where both hold as many equal ones, else by the letters that the two share.
 
+use super::blocks::{claimed_fence, is_code_title_spelled};
 use super::inline::is_inline_node;
 use super::live_text::SharedLetters;
 use super::lost_names::{Names, sign_of};
-use super::node::{attrs, classes, key_values, kind, list, name_field, s, title};
+use super::node::{attrs, classes, key_values, kind, list, name_field, plain_text, s, title};
 use super::written_letters::{parts_before, parts_behind};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -93,7 +94,8 @@ struct Sign<'t> {
     mark: char,
     /// Where it stands in the letters and signs of the tree.
     at: usize,
-    /// Where the source has it: the start and the line of its table row, or its own place and 0.
+    /// Where the source has it: the start and the line of its table row, or else its own place or that of the caption
+    /// that it stands in front of, and 1 in a caption.
     order: (usize, usize),
     before: Before,
     /// What the part that holds it has behind it.
@@ -147,6 +149,10 @@ pub(super) struct TreeLetters<'t> {
     /// Where the open table row starts, and the line of it that the next part stands in. The source has the first line of
     /// all cells in front of what stands behind their hard breaks.
     row: Option<(usize, usize)>,
+    /// Whether it is in a caption.
+    in_caption: bool,
+    /// Where the caption of a code block starts, while only line comments follow. The source has them in front of it.
+    caption: Option<usize>,
     /// How many inline nodes with content are open in a cell.
     wrappers: usize,
     /// Whether a hard break in a cell stands in a link, a note or the like. The source splits that one, so the order is
@@ -165,6 +171,7 @@ impl<'t> TreeLetters<'t> {
     /// Adds those in front of the nodes in `node`. The attributes of a block stand there too.
     /// `has_syntax` tells whether the source holds the syntax of a code block, which is its first part.
     pub(super) fn add_before(&mut self, node: V<'t>, has_syntax: bool) {
+        self.enter_caption(node);
         self.unwritten += usize::from(is_unwritten(node));
         self.in_line |= kind(node) == NodeKind::Line;
         self.row = match (kind(node), self.row) {
@@ -201,6 +208,26 @@ impl<'t> TreeLetters<'t> {
         self.add_parts(node, has_syntax);
     }
 
+    fn enter_caption(&mut self, node: V<'t>) {
+        if kind(node) == NodeKind::Caption {
+            self.in_caption = true;
+            self.caption = Some(self.letters.len());
+        } else if !self.in_caption
+            && !(kind(node) == NodeKind::Comment && s(node, "form") == Some("line"))
+        {
+            self.caption = None;
+        }
+    }
+
+    fn leave_caption(&mut self, node: V<'t>) {
+        match kind(node) {
+            NodeKind::Caption => self.in_caption = false,
+            NodeKind::CodeBlock | NodeKind::Comment => {}
+            _ if self.in_caption || claimed_fence(node).is_some() => {}
+            _ => self.caption = None,
+        }
+    }
+
     /// Adds what a node writes by itself in front of the nodes in it.
     fn add_parts(&mut self, node: V<'t>, has_syntax: bool) {
         if kind(node) == NodeKind::Comment {
@@ -235,8 +262,9 @@ impl<'t> TreeLetters<'t> {
         }
         if kind(node) == NodeKind::CodeBlock {
             parts.pop();
-            let title = title(node).into_iter().flatten();
-            parts.extend(title.filter_map(|text| s(text, "value")));
+            let title = title(node).filter(|title| is_code_title_spelled(&plain_text(*title)));
+            let texts = title.into_iter().flatten();
+            parts.extend(texts.filter_map(|text| s(text, "value")));
         }
         self.gives_name = !matches!(
             kind(node),
@@ -286,15 +314,49 @@ impl<'t> TreeLetters<'t> {
             self.add(part, Before::Any);
         }
         self.gives_name = false;
-        if kind(node) == NodeKind::Include
-            && let Some(section) = s(node, "section")
-        {
+        if kind(node) == NodeKind::Include {
+            self.add_include_parts(node);
+        }
+    }
+
+    /// Adds what an include writes behind its path.
+    fn add_include_parts(&mut self, node: V<'t>) {
+        if let Some(section) = s(node, "section") {
             self.add_sign('#', Before::Char(' '), section);
             self.add(section, Before::Char('#'));
+        }
+        // An include that does not read back gives a name there.
+        self.gives_name = true;
+        let options = node.get("options");
+        for (_, name, _, _) in crate::tables::INCLUDE_OPTIONS {
+            if let Some(value) = options.and_then(|options| options.get(name)) {
+                self.add_sign('@', Before::Char(' '), name);
+                self.add(name, Before::Char('@'));
+                self.add_option_value(value);
+            }
+        }
+        for entry in list(node, "invalid").into_iter().flatten() {
+            self.add(entry.as_str().unwrap_or_default(), Before::Any);
+        }
+        self.gives_name = false;
+    }
+
+    fn add_option_value(&mut self, value: V<'t>) {
+        if let Some(text) = value.as_str() {
+            self.add(text, Before::Any);
+        } else if let Some(items) = value.as_array() {
+            for item in items {
+                self.add(item.as_str().unwrap_or_default(), Before::Any);
+            }
+        } else if value.as_bool() != Some(true) {
+            let digits = value.to_string();
+            self.letters
+                .extend(digits.chars().filter(|c| c.is_alphanumeric()));
         }
     }
 
     pub(super) fn add_behind(&mut self, node: V<'t>, is_empty_pair: bool) {
+        self.leave_caption(node);
         self.in_line &= kind(node) != NodeKind::Line;
         self.wrappers = self.wrappers.saturating_sub(usize::from(is_wrapper(node)));
         // The attributes of a row stand behind its first line.
@@ -335,13 +397,24 @@ impl<'t> TreeLetters<'t> {
         }
     }
 
+    /// Where the source has the next sign.
+    fn order(&self) -> (usize, usize) {
+        let at = self.letters.len();
+        match (self.row, self.caption) {
+            (Some(row), _) => row,
+            _ if self.in_caption => (at, 1),
+            (_, Some(caption)) => (caption, 0),
+            _ => (at, 0),
+        }
+    }
+
     fn add_sign(&mut self, sign: char, before: Before, behind: &'t str) {
         self.signs.push(Sign {
             is_name: false,
             gives_name: self.gives_name,
             mark: sign,
             at: self.letters.len(),
-            order: self.row.unwrap_or((self.letters.len(), 0)),
+            order: self.order(),
             before,
             behind,
             is_longer: false,

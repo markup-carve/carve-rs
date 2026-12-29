@@ -680,3 +680,52 @@ fn a_standing_name_behind_a_hard_break_in_a_row_with_attributes_is_not_reported(
         check(&blocks, source, &[(NODE, lost)]).expect("the tree is written");
     }
 }
+
+/// An option of an include and an invalid part of it have the sign of a mention.
+#[test]
+fn a_standing_name_behind_the_options_of_an_include_is_not_reported() {
+    let empty = json!({"type": "heading", "level": 2, "attrs": {"id": "intro"}, "children": []});
+    for (field, value, name) in [
+        ("options", json!({"code": true}), "code"),
+        ("options", json!({"lines": "2-3"}), "lines"),
+        ("invalid", json!(["@nope"]), "nope"),
+    ] {
+        let mut include = json!({"type": "include", "path": "a.crv"});
+        include[field] = value;
+        let mention = json!({"type": "mention", "kind": "user", "target": name});
+        let blocks = [
+            include,
+            paragraph(&[mention, text(&format!(" @{name}"))]),
+            empty.clone(),
+        ];
+        let lines = if name == "lines" { ":2-3" } else { "" };
+        let source = format!("{{{{ a.crv @{name}{lines} }}}}\n\n@{name} \\@{name}\n");
+        check(&blocks, &source, &[(NODE, "/2")]).expect("the tree is written");
+    }
+}
+
+/// The comments behind a captioned code block stand in front of its caption, whose names keep their order.
+#[test]
+fn a_standing_name_in_a_caption_behind_moved_comments_is_not_reported() {
+    let empty = json!({"type": "heading", "level": 2, "attrs": {"id": "intro"}, "children": []});
+    let captioned = json!({"type": "code_block", "value": "x\n", "syntax": "js",
+        "caption": {"type": "caption", "children": [paragraph(&[mention(), mention()])]}});
+    let comment = json!({"type": "comment", "form": "line", "value": "@bob"});
+    let losses = [(NODE, "/0/caption/0/1"), (NODE, "/3")];
+    let blocks = [captioned, comment.clone(), comment, empty];
+    let source = "```js\nx\n```\n%% @bob\n%% @bob\n^ @bob@bob\n";
+    check(&blocks, source, &losses).expect("the tree is written");
+}
+
+/// The writer leaves out a title that the opener of a code block cannot hold.
+#[test]
+fn a_name_in_a_title_that_is_left_out_does_not_stand_for_a_standing_one() {
+    for title in ["@bob\n", "@bob`"] {
+        let block = json!({"type": "code_block", "syntax": "bad space", "value": "\n",
+            "title": [text(title)]});
+        let code = json!({"type": "code", "value": "ob"});
+        let blocks = [block, paragraph(&[text("@b"), code, text(" "), mention()])];
+        let losses = [(FIELD, "/0/syntax"), (FIELD, "/0/title")];
+        check(&blocks, "```\n\n```\n\n\\@b`ob` @bob\n", &losses).expect("the tree is written");
+    }
+}
