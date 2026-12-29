@@ -103,7 +103,6 @@ pub(crate) fn marks(
         values,
         ..
     } = Walk::for_writer(tree, &arena, source);
-    let model = lines::lines(source, &ranges);
     let mut positions = Ranges {
         all: ranges,
         holders,
@@ -112,6 +111,7 @@ pub(crate) fn marks(
     if source.contains('|') && source.contains('+') {
         joined_rows(source, tree, &mut positions, &values, &mut joined, tables);
     }
+    let model = lines::lines(source, &positions.all);
     let nodes = TreeNodes {
         values: &values,
         joined,

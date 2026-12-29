@@ -50,6 +50,7 @@ mod lint_reference_label_8504;
 mod lint_reference_label_8547;
 mod lint_rules;
 mod lint_rulings;
+mod lint_separator_row_8881;
 mod lint_snippet_footnotes_6921;
 mod lint_snippet_heading_id_7619;
 mod lint_source_bounds;

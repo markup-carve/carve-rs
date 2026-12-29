@@ -9,6 +9,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 CATALOGS = (
     (ROOT / "spec-data/lint-rules.json", "rules"),
+    (ROOT / "build/lint-model-engine.json", "catalog"),
     (ROOT / "spec-data/import-html.json", "codes"),
 )
 OUTPUT = ROOT / "src/api/record_codes.rs"

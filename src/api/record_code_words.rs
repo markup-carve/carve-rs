@@ -251,4 +251,5 @@ pub(super) const CODES: &[&str] = &[
     "plus-attach",
     "plus-refused",
     "deprecated-semantic-name-form",
+    "markdown-table-separator-row",
 ];

@@ -27,6 +27,7 @@ mod deep_tree_json;
 mod fix_code_8907;
 mod fix_keeps_lint_default_6523;
 mod fix_references_8817;
+mod fix_separator_row_8881;
 mod fix_snippet_heading_id_7619;
 #[path = "../support/holds.rs"]
 mod holds;

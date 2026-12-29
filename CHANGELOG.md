@@ -26,10 +26,16 @@ which the published crate does not carry.
 - Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
 - The writer joins the attribute blocks of a link or span whose text is a caret behind a text `^[`, also where an open bracket stands before it, and reports no false loss there (#6456).
 - JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
+- Lint `deprecated-separator-row` no longer reports a row below a head, a row with a colon between hyphens or a no-break space, or a row below a first row of hyphens that has a row attribute. It now sees past a row attribute, a comment line and an empty continuation row above it (markup-carve/carve#8881).
+- Lint `comment-splits-table-row` reports a comment inside a table row that starts on the line of a list marker, a description marker or a footnote label. It used to miss it there (markup-carve/carve#8881).
 - The writer escapes every bracket of a text `^[![^[]` before a link whose text is a caret, as carve-js and carve-php do. It used to escape only one closing bracket (markup-carve/carve#8979).
 - An item that holds only a carriage return no longer adds a needless escape to the items behind it, and only the carriage return is reported as lost (markup-carve/carve#8978).
 - Content written without its `section`, or as the `fallback` of an extension, gets the same escapes as content elsewhere. Text such as `"q"` below a section used to read back as curly quotes without a report (#6451).
 - The writer adds no backslash to a `*` or `/` that stands directly behind a mention, a tag or an abbreviation, where it cannot open: `@u*b* \*d*` stays as written.
+
+### Improvements
+
+- New lint rule `markdown-table-separator-row`, on by default: it reports the separator row of a pasted Markdown table when every cell has three or more hyphens. `deprecated-separator-row` stays a migration notice for rows with a shorter cell, and the two never report the same row (markup-carve/carve#8881).
 
 ### Documentation
 

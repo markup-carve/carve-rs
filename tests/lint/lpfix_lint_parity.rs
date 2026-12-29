@@ -31,12 +31,16 @@ fn indented_code_requires_an_indented_paragraph() {
 #[test]
 fn separator_row_allows_trailing_whitespace() {
     assert_eq!(
-        spans("| A | B |\n|---|---| \n", "deprecated-separator-row"),
+        spans("| A | B |\n|---|---| \n", "markdown-table-separator-row"),
         vec![(10, 20)]
     );
     assert_eq!(
-        spans("| A | B |\n|---|---|\t\n", "deprecated-separator-row"),
+        spans("| A | B |\n|---|---|\t\n", "markdown-table-separator-row"),
         vec![(10, 20)]
+    );
+    assert_eq!(
+        spans("| A | B |\n|---|--| \n", "deprecated-separator-row"),
+        vec![(10, 19)]
     );
 }
 
