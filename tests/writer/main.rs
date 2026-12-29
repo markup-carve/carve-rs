@@ -214,6 +214,7 @@ mod writer_table_column_spans_8942;
 mod writer_table_comment_escapes_8903;
 mod writer_table_comment_typed_opener_7367;
 mod writer_table_escapes_8843;
+mod writer_table_joined_cells_8905;
 mod writer_table_nul_wrap_6677;
 mod writer_table_reports_8903;
 mod writer_table_row_limit_8807;

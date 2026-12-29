@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 mod cell_forms;
 mod column_marks;
 mod form_tables;
+mod joined_rows;
 mod kept;
 mod plain;
 mod recorded;
@@ -26,18 +27,16 @@ mod row_lines;
 mod span_reports;
 mod span_rows;
 mod written;
-use cell_forms::{CellForms, Item, NodeLoss, is_blank, same_cell};
+use cell_forms::{CellForms, Item, NodeLoss, is_blank};
 pub(super) use column_marks::with_column_spans;
-use form_tables::{
-    FormRow, FormTable, NewRow, Part, cell_table, cells_of, keys_of, loses_field, missing_content,
-};
+use form_tables::{FormRow, FormTable, NewRow, Part, cell_table, keys_of, missing_content};
 use kept::Kept;
 pub(super) use plain::needs_repair;
 use recorded::Recorded;
 use reports::{FIELD, Named, STRUCTURE, Trees, entry_of, node_at};
 use row_lines::RowLines;
 use span_rows::span_rows;
-use written::{placed_nodes, written_blocks, written_nodes};
+use written::written_blocks;
 
 /// The rows of the tables, by table and row index.
 type Rows<T> = BTreeMap<(usize, usize), T>;
@@ -96,6 +95,9 @@ struct TableRepair<'t> {
     same_columns: AddrSet<usize>,
     /// The cells of the repaired tables whose spans the source holds.
     held_spans: AddrSet<usize>,
+    /// The cells of joined rows whose other fields have no report: the source holds them, or the report of the cell stands
+    /// for them.
+    held_fields: AddrSet<usize>,
     /// The losses that this pass found, in the order it found them.
     added: Vec<NodeLoss<'t>>,
     /// The cells whose added `^` has no place in a new row.
@@ -128,6 +130,7 @@ impl<'t> TableRepair<'t> {
             wanted: Vec::new(),
             same_columns: AddrSet::default(),
             held_spans: AddrSet::default(),
+            held_fields: AddrSet::default(),
             added: Vec::new(),
             loose: Vec::new(),
         }
@@ -183,9 +186,10 @@ impl<'t> TableRepair<'t> {
             .placed(source, &read, rows)
             .unwrap_or_else(|| (source.to_string(), read, Rows::new()));
         let (source, now, is_escaped) = self.escaped(source, now, &failed, entries);
-        let mut settled = self.settled(&failed, &kept, &now);
+        let places = self.joined_places(&failed, &kept, &now);
+        let mut settled = self.settled(&failed, &kept, &now, &places);
         self.read_columns(&now);
-        self.report(&failed, &now);
+        self.report(&failed, &now, &places, &settled);
         let spans = self.span_reads(&failed, &kept, &now);
         self.report_spans(spans, &mut settled);
         Some(Repaired {
@@ -607,95 +611,6 @@ impl<'t> TableRepair<'t> {
         None
     }
 
-    /// The nodes that the rows `failed` and the new rows `kept` hold in the source, which reads as `now`.
-    fn settled(
-        &mut self,
-        failed: &Rows<FormRow<'t>>,
-        kept: &Rows<NewRow<'t>>,
-        now: &[FormTable<'t>],
-    ) -> AddrSet<usize> {
-        let mut settled = AddrSet::default();
-        let places: BTreeSet<_> = failed.keys().chain(kept.keys()).collect();
-        for &&(at, index) in &places {
-            let wanted = self.wanted.get(at).and_then(|table| table.rows.get(index));
-            let back = now.get(at).and_then(|table| table.rows.get(index));
-            let Some((wanted, back)) = wanted.zip(back) else {
-                continue;
-            };
-            if wanted.is_same(back) {
-                settled.insert(id(wanted.row));
-            }
-            let cells = wanted.cells.iter().zip(&back.cells);
-            for (cell, (own, back)) in cells_of(wanted.row).zip(cells) {
-                if same_cell(own, back) {
-                    settled.extend(written_nodes(cell, &self.named.whole).into_iter().map(id));
-                }
-            }
-        }
-        for at in kept.keys().map(|(at, _)| *at).collect::<HashSet<_>>() {
-            if let Some((table, now)) = self.wanted.get(at).zip(now.get(at))
-                && table.differing_rows(now).is_empty()
-                && table.has_groups_of(now)
-            {
-                settled.insert(id(table.table));
-                self.held_spans.extend(table.held_spans(now));
-                let groups = cell_forms::list_of(table.table, "children").iter();
-                let read = cell_forms::list_of(now.table, "children");
-                let held = groups.zip(read).filter(|(group, read)| {
-                    kind(*group) != NodeKind::Comment
-                        || trees_equal(group.at("value"), read.at("value"))
-                });
-                settled.extend(held.map(|(group, _)| id(group)));
-            }
-        }
-        for loss in &self.forms.losses {
-            settled.remove(&id(loss.node));
-        }
-        for text in &self.forms.trimmed {
-            settled.remove(text);
-        }
-        settled
-    }
-
-    /// Adds what the rows `failed` of the first write lose in the source, which reads as `now`.
-    fn report(&mut self, failed: &Rows<FormRow<'t>>, now: &[FormTable<'t>]) {
-        let mut known: AddrMap<usize, Vec<NodeLoss<'t>>> = AddrMap::default();
-        for loss in &self.forms.losses {
-            known.entry(id(loss.node)).or_default().push(*loss);
-        }
-        for (&(at, index), wanted) in failed {
-            let mut above = AddrMap::default();
-            for node in placed_nodes(wanted.row, &self.named.whole, &mut above) {
-                for loss in known.get(&id(node)).into_iter().flatten() {
-                    self.lose(*loss);
-                }
-            }
-            let back = now.get(at).and_then(|table| table.rows.get(index));
-            let Some(back) = back.filter(|_| !self.named.holds(wanted.row, &above)) else {
-                continue;
-            };
-            for (at, cell) in cells_of(wanted.row).enumerate() {
-                let items = wanted.cells.get(at).map_or(&[][..], Vec::as_slice);
-                let read = back.cells.get(at).map_or(&[][..], Vec::as_slice);
-                if same_cell(items, read) {
-                    continue;
-                }
-                let mut missing = missing_content(&mut self.read_forms, items, read, &self.named);
-                let mut nodes = items.iter().flat_map(|item| &item.from);
-                if missing.is_empty() && !nodes.any(|node| loses_field(*node, &self.named)) {
-                    // A cell that takes in more than its content does not read back itself.
-                    let node = cell.lookup("/children/0").unwrap_or(cell);
-                    missing.push(NodeLoss { node, field: None });
-                }
-                for loss in missing {
-                    if !self.named.holds(loss.node, &above) {
-                        self.lose(loss);
-                    }
-                }
-            }
-        }
-    }
-
     fn lose(&mut self, loss: NodeLoss<'t>) {
         if loss.field.is_some() && self.named.whole.contains(&id(loss.node)) {
             return;
@@ -717,6 +632,7 @@ impl<'t> TableRepair<'t> {
                 "" | "/value" | "/href" | "/src" => settled,
                 "/columns" => &self.same_columns,
                 "/span" => &self.held_spans,
+                "/header" | "/align" | "/valign" | "/attrs" => &self.held_fields,
                 _ => return true,
             };
             let nodes = self.trees.written_as(node);

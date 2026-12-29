@@ -295,18 +295,12 @@ pub(super) fn write_sized<'t>(
     if let Some(edges) = &mut result.boundaries {
         **edges = edges.mapped(copy, doc, |path| marks.remap(path));
     }
-    let mut entries = result.entries;
-    for entry in &mut entries {
-        if let Some(path) = &entry.path {
-            entry.path = Some(marks.remap(path));
-        }
-    }
+    let mut entries = marks.remapped(result.entries);
     if !marks.lost.is_empty() {
         let losses = marks.lost.losses(doc, &entries);
         entries.extend(losses);
-        entries = in_document_order(doc, entries);
     }
-    result.entries = entries;
+    result.entries = in_document_order(doc, entries);
     result
 }
 
