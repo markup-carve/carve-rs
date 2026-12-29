@@ -534,7 +534,7 @@ fn resolved<'a>(
     base: crate::options::RenderOptions,
 ) -> Resolved<'a> {
     // The tree is resolved again on a copy, as a render does: a supplied tree's results are no input.
-    let mut doc = tree.document().in_arena(arena);
+    let mut doc = tree.document().in_arena_deep(arena);
     let shift = options.heading_shift.unwrap_or(0);
     crate::heading_shift::apply(doc.children, shift);
     let (heading_ids, parse_ids) = export_heading_ids(&doc, tree.resolved_heading_ids());

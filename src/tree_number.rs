@@ -307,6 +307,12 @@ pub(crate) fn to_string<T: Serialize + ?Sized>(v: &T) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
+/// Writes a value without members.
+pub(crate) fn write_leaf<T: Serialize + ?Sized>(v: &T, out: &mut Vec<u8>) {
+    // Writing to memory does not fail, and a value has text keys only.
+    let _ = v.serialize(&mut serde_json::Serializer::with_formatter(out, Jcs));
+}
+
 #[cfg(test)]
 mod tests {
     use super::{keeps_value, spell};

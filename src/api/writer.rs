@@ -714,9 +714,7 @@ fn read_layout(doc: crate::view::V<'_>, layout: &super::SourceLayout) -> Result<
 
 /// The JSON value of a tree's wire form; trees nest past the default recursion limit.
 pub(crate) fn tree_value(json: &str) -> Result<serde_json::Value, Error> {
-    let mut de = serde_json::Deserializer::from_str(json);
-    de.disable_recursion_limit();
-    serde::Deserialize::deserialize(&mut de).map_err(|e: serde_json::Error| Error::Write {
+    super::json_text::read(json).map_err(|e| Error::Write {
         target: "carve".into(),
         message: e.to_string(),
         diagnostics: Vec::new(),

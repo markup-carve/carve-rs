@@ -201,14 +201,11 @@ pub(crate) fn holds_use(nodes: &[Node<'_>]) -> bool {
 }
 
 fn json_holds_use(value: &Value) -> bool {
-    match value {
-        Value::Array(items) => items.iter().any(json_holds_use),
-        Value::Object(fields) => {
-            fields.get("type").and_then(Value::as_str) == Some("snippet_use")
-                || fields.values().any(json_holds_use)
-        }
-        _ => false,
-    }
+    crate::view::json_any(
+        value,
+        &|found: &mut bool, key, v| *found |= key == "type" && v.as_str() == Some("snippet_use"),
+        &|found| *found,
+    )
 }
 
 pub(crate) const NODE_COST: usize = 32;
@@ -731,7 +728,7 @@ pub(crate) fn expand<'a>(
     } else {
         holds_use(doc.children)
     } || (settings.origins
-        && serde_json::to_value(&*doc).is_ok_and(|v| json_holds_use(&v)));
+        && ast::owned::arena_to_value(doc).is_ok_and(|v| json_holds_use(&v)));
     if !uses {
         // C2-H-216: a template still marks the definitions of an included file.
         return settings
