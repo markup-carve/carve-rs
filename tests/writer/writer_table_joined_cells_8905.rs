@@ -484,3 +484,115 @@ fn a_pipe_that_ends_a_cell_hides_no_joined_cell() -> Result<(), Error> {
         ],
     )
 }
+
+/// An absent field and each written one read back behind a joined cell, whether or not a report named the cell.
+#[test]
+fn a_field_that_reads_back_behind_a_joined_cell_has_no_report() -> Result<(), Error> {
+    let fields = [
+        (json!({}), " w"),
+        (json!({"align": "left"}), "{<} w"),
+        (json!({"align": "right", "valign": "top"}), "{>^} w"),
+        (json!({"valign": "middle"}), "{?~} w"),
+        (json!({"lang": "de"}), "{:de} w"),
+        (
+            json!({"attrs": {"id": "i", "classes": ["y", "x"], "keyValues": [["b", "1"], ["a", ""]]}}),
+            "{#i .y .x b=1 a} w",
+        ),
+    ];
+    for (fields, source) in fields {
+        let mut held = short("w");
+        for (name, value) in fields.as_object().into_iter().flatten() {
+            held[name] = value.clone();
+        }
+        for at in [2, 3] {
+            let mut cells = vec![link(), link(), short("z")];
+            cells.insert(at, held.clone());
+            let paths = reported(&cells)?;
+            let place = format!("/{at}");
+            assert!(
+                paths.1.iter().all(|path| !path.starts_with(&place)),
+                "{paths:?}"
+            );
+            assert!(paths.0.contains(&format!("|{source} |")), "{paths:?}");
+        }
+    }
+    Ok(())
+}
+
+/// The source and the paths of the losses below the first row, whose cells are `cells`.
+fn reported(cells: &[Value]) -> Result<(String, Vec<String>), Error> {
+    let row = |cells: &[Value]| json!({"type": "table_row", "children": cells});
+    let table = json!({
+        "type": "table",
+        "columns": vec![json!({"type": "table_column"}); cells.len()],
+        "children": [{"type": "table_body", "children": [row(cells), row(&words("p q r s"))]}],
+    });
+    let tree = json!({"type": "document", "astVersion": "3.0", "children": [table]});
+    let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
+    let written = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    let paths = written.diagnostics.iter().filter_map(|loss| {
+        let path = loss.path.as_deref()?;
+        let path = path.strip_prefix("/children/0/children/0/children/0/children")?;
+        Some(path.replace("/children/", "/"))
+    });
+    let paths = paths.collect();
+    Ok((written.source, paths))
+}
+
+/// The write compares the cells by their number, so its report of one lost field hid those of the others, and a held field
+/// kept its report beside a lost one.
+#[test]
+fn each_lost_field_behind_a_joined_cell_is_reported_alone() -> Result<(), Error> {
+    let mut cell = short("w");
+    cell["align"] = "center".into();
+    cell["attrs"] = json!({"classes": ["a b"]});
+    cell["lang"] = "de".into();
+    cell["scope"] = "row".into();
+    for at in [2, 3] {
+        let mut cells = vec![link(), link(), short("z")];
+        cells.insert(at, cell.clone());
+        let (_, paths) = reported(&cells)?;
+        let place = format!("/{at}");
+        let own: Vec<_> = paths
+            .iter()
+            .filter_map(|path| path.strip_prefix(&place))
+            .collect();
+        assert_eq!(own, ["/attrs", "/scope"], "{at}");
+    }
+    Ok(())
+}
+
+/// The marks at the start of a row that join nothing read as texts, and the cell behind the joined one reads back.
+#[test]
+fn marks_in_front_of_a_joined_cell_move_no_report() -> Result<(), Error> {
+    for (marks, lost) in [
+        (vec!["rowspan"], vec!["/0/span"]),
+        (vec!["colspan"], vec!["/0/span"]),
+    ] {
+        let mut cells: Vec<_> = marks.iter().map(|span| mark(span)).collect();
+        cells.extend([link(), link(), short("w")]);
+        let (_, paths) = reported(&cells)?;
+        let (first, rest): (Vec<_>, Vec<_>) = paths.iter().partition(|path| path.starts_with("/0"));
+        assert_eq!(first, lost, "{paths:?}");
+        assert!(
+            rest.iter().all(|path| !path.starts_with("/3"))
+                && rest.iter().any(|path| *path == "/2"),
+            "{paths:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The first write of the row joined its cells and named the last one as a whole. That report went with the escapes that
+/// part the cells, and the lost field had none.
+#[test]
+fn a_lost_field_in_a_row_that_joins_no_cells_any_more_is_reported() -> Result<(), Error> {
+    let mut last = short("w");
+    last["scope"] = "row".into();
+    written(
+        4,
+        &[vec![tick(), note(), link(), last], words("p q r s")],
+        &[&[TICK, r"\`c\` \^[n]", LINK, "w"], &["p", "q", "r", "s"]],
+        &[(FIELD, "0/3/scope")],
+    )
+}

@@ -33,7 +33,7 @@ use form_tables::{FormRow, FormTable, NewRow, Part, cell_table, keys_of, missing
 use kept::Kept;
 pub(super) use plain::needs_repair;
 use recorded::Recorded;
-use reports::{FIELD, Named, STRUCTURE, Trees, entry_of, node_at};
+use reports::{CELL_FIELDS, FIELD, Named, STRUCTURE, Trees, entry_of, node_at};
 use row_lines::RowLines;
 use span_rows::span_rows;
 use written::written_blocks;
@@ -95,9 +95,9 @@ struct TableRepair<'t> {
     same_columns: AddrSet<usize>,
     /// The cells of the repaired tables whose spans the source holds.
     held_spans: AddrSet<usize>,
-    /// The cells of joined rows whose other fields have no report: the source holds them, or the report of the cell stands
-    /// for them.
-    held_fields: AddrSet<usize>,
+    /// The fields beside the content that are lost, by the cells whose place in the source is known. It has none for a cell
+    /// that a report names as a whole.
+    lost_fields: AddrMap<usize, Vec<&'static str>>,
     /// The losses that this pass found, in the order it found them.
     added: Vec<NodeLoss<'t>>,
     /// The cells whose added `^` has no place in a new row.
@@ -130,7 +130,7 @@ impl<'t> TableRepair<'t> {
             wanted: Vec::new(),
             same_columns: AddrSet::default(),
             held_spans: AddrSet::default(),
-            held_fields: AddrSet::default(),
+            lost_fields: AddrMap::default(),
             added: Vec::new(),
             loose: Vec::new(),
         }
@@ -628,14 +628,21 @@ impl<'t> TableRepair<'t> {
             let Some((node, step)) = named else {
                 return true;
             };
+            let nodes = self.trees.written_as(node);
+            let field = step.strip_prefix('/').unwrap_or("");
+            if CELL_FIELDS.contains(&field) && kind(node) == NodeKind::TableCell {
+                let is_held = |node| {
+                    let lost = self.lost_fields.get(node);
+                    lost.is_some_and(|lost| !lost.contains(&field))
+                };
+                return nodes.is_empty() || !nodes.iter().all(is_held);
+            }
             let settled = match step {
                 "" | "/value" | "/href" | "/src" => settled,
                 "/columns" => &self.same_columns,
                 "/span" => &self.held_spans,
-                "/header" | "/align" | "/valign" | "/attrs" => &self.held_fields,
                 _ => return true,
             };
-            let nodes = self.trees.written_as(node);
             nodes.is_empty() || !nodes.iter().all(|node| settled.contains(node))
         });
         let added = self.added.iter();

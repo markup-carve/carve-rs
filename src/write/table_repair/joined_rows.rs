@@ -6,7 +6,7 @@ use super::form_tables::{
     FormRow, FormTable, NewRow, cells_of, is_mark, loses_field, missing_content,
 };
 use super::reports::Named;
-use super::span_reports::{Marks, holds_fields, lost_fields, marks_of};
+use super::span_reports::{Marks, marks_of};
 use super::span_rows::{Slot, mark_of, span_rows};
 use super::written::{placed_nodes, written_nodes};
 use super::{Rows, TableRepair};
@@ -143,6 +143,12 @@ fn held_cells<'t>(
     held.collect()
 }
 
+/// Whether each cell of `back` stands at the place of its cell in `wanted`, as in a row that joins none.
+fn has_same_cells(wanted: &FormRow<'_>, back: &FormRow<'_>) -> bool {
+    let count = |row: &FormRow<'_>| list_of(row.row, "children").len();
+    wanted.cells.len() == back.cells.len() && count(wanted) == count(back)
+}
+
 impl<'t> TableRepair<'t> {
     /// The places of the cells of those rows of `failed` whose source, which has the new rows `kept` and reads as `now`,
     /// joins cells.
@@ -204,10 +210,12 @@ impl<'t> TableRepair<'t> {
                 settled.insert(id(wanted.row));
             }
             let places = places.get(&(at, index)).map(Vec::as_slice);
+            let is_placed = places.is_some() || has_same_cells(wanted, back);
             for (cell, read) in held_cells(wanted, back, places) {
                 settled.extend(written_nodes(cell, &self.named.whole).into_iter().map(id));
-                if places.is_some() && holds_fields(cell, read) {
-                    self.held_fields.insert(id(cell));
+                if is_placed {
+                    let lost = self.named.lost_fields(cell, read);
+                    self.lost_fields.insert(id(cell), lost);
                 }
             }
         }
@@ -266,11 +274,9 @@ impl<'t> TableRepair<'t> {
             };
             for node in taken.into_iter().flatten() {
                 self.lose(NodeLoss { node, field: None });
-                self.held_fields.insert(id(node));
+                self.lost_fields.insert(id(node), Vec::new());
             }
-            if let Some(places) = places {
-                self.report_fields(wanted, back, places);
-            }
+            self.report_fields(wanted.row);
             for (at, cell) in cells_of(wanted.row).enumerate() {
                 let place = places.map_or(Some(Place::Alone(at)), |places| places.get(at).copied());
                 let items = wanted.cells.get(at).map_or(&[][..], Vec::as_slice);
@@ -281,15 +287,13 @@ impl<'t> TableRepair<'t> {
         }
     }
 
-    /// Adds the lost fields of the cells of the joined row `wanted` whose content the row `back` of the source holds, since a
-    /// report of the content or of the whole cell goes.
-    fn report_fields(&mut self, wanted: &FormRow<'t>, back: &FormRow<'t>, places: &[Place]) {
-        for (cell, read) in held_cells(wanted, back, Some(places)) {
-            let lost = lost_fields(cell, read);
-            if !lost.is_empty() {
+    /// Adds the lost fields of the cells of `row` whose content the source holds. A report of the whole cell stood for them
+    /// and goes with the settled ones.
+    fn report_fields(&mut self, row: V<'t>) {
+        for cell in cells_of(row) {
+            let lost = self.lost_fields.get(&id(cell)).cloned();
+            for field in lost.into_iter().flatten() {
                 self.named.whole.remove(&id(cell));
-            }
-            for field in lost {
                 if !self.named.loses(cell, field) {
                     let field = Some(field);
                     self.lose(NodeLoss { node: cell, field });
