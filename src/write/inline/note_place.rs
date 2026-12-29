@@ -8,7 +8,7 @@ const IMAGE_LABEL: &str = "![^";
 
 /// Whether the text note opened in `value` is pending behind it. `None` where no note before an [`IMAGE_LABEL`] opens,
 /// where a `]` ended it early, and where a literal attribute block can hold brackets that close nothing (C2-I-033).
-/// `escapes`: the offsets that take a backslash, whose carets and brackets open nothing.
+/// `escapes`: the offsets that take a backslash. One of an opener ends the bare candidate, which this is for.
 ///
 /// Such an opener takes the caret pair behind the text for the image where the caret is bare, so the bare candidate
 /// reports it, and every bracket of its kind takes the backslash.
@@ -19,25 +19,25 @@ pub(super) fn is_note_pending(value: &str, escapes: &[usize]) -> Option<bool> {
     {
         return None;
     }
-    let mut bytes = value.as_bytes().to_vec();
-    let mut is_masked = false;
-    for &at in escapes {
-        if let Some(b) = bytes.get_mut(at)
-            && matches!(*b, byte::CARET | byte::LBRACKET)
-        {
-            *b = b'!';
-            is_masked = true;
-        }
+    let opens = |at: &usize| {
+        matches!(
+            value.as_bytes().get(*at),
+            Some(&(byte::CARET | byte::LBRACKET))
+        )
+    };
+    if escapes.iter().any(opens) {
+        return Some(false);
     }
     let mut scan = Scan::default();
-    let mut at = 0;
-    while let Some(rest) = bytes.get(at..).filter(|rest| !rest.is_empty()) {
-        if (is_masked || scan.depth == 0) && rest.starts_with(grammar::INLINE_NOTE.as_bytes()) {
+    let mut rest = value.as_bytes();
+    while !rest.is_empty() {
+        let read = if scan.depth == 0 && rest.starts_with(grammar::INLINE_NOTE.as_bytes()) {
             scan.depth = 1;
-            at += grammar::INLINE_NOTE.len();
-            continue;
-        }
-        at += scan.step(rest)?;
+            grammar::INLINE_NOTE.len()
+        } else {
+            scan.step(rest)?
+        };
+        rest = rest.get(read..).unwrap_or_default();
     }
     Some(scan.depth == 1 && !scan.is_crossed)
 }

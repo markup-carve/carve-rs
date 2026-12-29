@@ -53,3 +53,17 @@ fn a_nested_note_keeps_its_escaped_closer() -> Checked {
         "^[![b^[\\][^][%]![\\[^\\] %%](u)\n",
     )
 }
+
+/// Case eight keeps a caret bare behind an escaped closer, and a collapsed reference spells its caret through its key.
+#[test]
+fn another_repair_of_the_caret_stays() -> Checked {
+    for source in [
+        "^[[^\\]![^]\\][^][%]^] %%]\n",
+        "^[\\][![^][^]()]\n",
+        "^[^[^[\\[[![^][^]{}]\n",
+        "^[![^[]\\^[^][]]\n",
+    ] {
+        check(source, source)?;
+    }
+    Ok(())
+}

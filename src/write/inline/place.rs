@@ -316,20 +316,33 @@ pub(super) fn settle_caret_in_note<'t>(w: &mut Writer<'t>, node: N<'t>, before: 
         return;
     };
     let escapes = w.escapes_of(before);
-    let is_bare = if text(before).ends_with(grammar::INLINE_NOTE) {
-        let opener = text(before).len() - grammar::INLINE_NOTE.len();
-        !escapes.iter().any(|&at| at >= opener)
-    } else {
-        // C2-W-075: a reference written as it was authored keeps its caret as spelled.
-        let is_escaped = |raw: &str| !raw.starts_with(grammar::NOTE_REF);
-        match is_note_pending(text(before), &escapes) {
-            Some(is_pending) => is_pending && !w.recorded_raw(node).is_some_and(is_escaped),
-            None => return,
+    if !text(before).ends_with(grammar::INLINE_NOTE) {
+        if let Some(is_pending) = is_note_pending(text(before), escapes) {
+            settle_pending_caret(w, node, is_pending);
         }
-    };
-    if is_bare {
-        w.notes.case_eight.insert(id(node));
-    } else {
+        return;
+    }
+    let opener = text(before).len() - grammar::INLINE_NOTE.len();
+    if escapes.iter().any(|&at| at >= opener) {
         w.notes.case_eight.remove(&id(node));
+    } else {
+        w.notes.case_eight.insert(id(node));
+    }
+}
+
+/// Takes back only the bare caret that it gave itself: case eight can keep one behind an escaped closer.
+fn settle_pending_caret<'t>(w: &mut Writer<'t>, node: N<'t>, is_pending: bool) {
+    // C2-W-075: a collapsed reference spells its caret through its key, and one written as it was authored keeps it.
+    let is_free = |w: &Writer<'t>| {
+        !grammar::content_label(node)
+            && w.recorded_raw(node)
+                .is_none_or(|raw| raw.starts_with(grammar::NOTE_REF))
+    };
+    if !is_pending {
+        if w.notes.pending.remove(&id(node)) {
+            w.notes.case_eight.remove(&id(node));
+        }
+    } else if is_free(w) && w.notes.case_eight.insert(id(node)) {
+        w.notes.pending.insert(id(node));
     }
 }
