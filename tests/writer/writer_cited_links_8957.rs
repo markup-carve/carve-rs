@@ -220,7 +220,12 @@ fn a_label_in_an_escaped_citation_costs_no_later_link() -> Result<(), Error> {
 /// The backslash is one of the citation itself, and the reference stands behind that group.
 #[test]
 fn a_citation_with_its_own_backslash_costs_no_link() -> Result<(), Error> {
-    for raw in ["\\[a] [z][r]", "\\[a] ![z][r]", "\\[a] [r][]"] {
+    for raw in [
+        "\\[a] [z][r]",
+        "\\[r] [z][r]",
+        "\\[r] ![z][r]",
+        "\\[r] [r][]",
+    ] {
         let blocks = [
             paragraph(&[link("ka")]),
             paragraph(&[cited(raw)]),

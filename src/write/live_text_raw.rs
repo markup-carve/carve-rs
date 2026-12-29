@@ -55,26 +55,31 @@ fn definitions(source: &str, link_keys: &HashSet<String>) -> String {
     definitions
 }
 
-/// The definitions for the labels in the closed groups of `source` that have a backslash in front, as the writer puts it
-/// at a citation, or nothing where it has no such group.
-pub(super) fn inner_definitions(source: &str, link_keys: &HashSet<String>) -> String {
-    let inner = escaped_groups(source).filter_map(|(start, end)| source.get(start..end));
-    definitions(&inner.collect::<String>(), link_keys)
-}
-
-/// Leaves in `found`, read from `source` with its [`inner_definitions`], what stands in it, but only the references in
-/// those groups. The `]` behind them stays, while what stands beside another label can take it.
-pub(super) fn keep_inner(found: &mut Constructs, source: &str) {
+/// The shortcut references in the closed groups of `source` that have a backslash in front, as the writer puts it at a
+/// citation. They read as nothing without the definitions, whose keys are `link_keys`. The `]` behind them stays, while
+/// what stands beside another label can take it.
+pub(super) fn inner_shortcuts(source: &str, link_keys: &HashSet<String>) -> Option<Constructs> {
     let groups: Vec<Range> = escaped_groups(source).collect();
+    let inner = groups
+        .iter()
+        .filter_map(|(start, end)| source.get(*start..*end));
+    let definitions = definitions(&inner.collect::<String>(), link_keys);
+    if definitions.is_empty() {
+        return None;
+    }
     let is_inner = |(from, to): Range| {
         let at = groups.partition_point(|(start, _)| *start < from);
         let group = at.checked_sub(1).and_then(|at| groups.get(at));
-        group.is_some_and(|(_, end)| to < *end)
+        let is_shortcut = || {
+            source
+                .get(from..to)
+                .is_some_and(|text| !text.contains("]["))
+        };
+        group.is_some_and(|(_, end)| to < *end) && is_shortcut()
     };
-    (found.found).retain(|c| {
-        c.range
-            .is_none_or(|range| range.0 < source.len() && (!c.is_reference() || is_inner(range)))
-    });
+    let mut read = read(&format!("{source}{definitions}"), &[], &mut Unwatched)?;
+    (read.found).retain(|c| c.is_reference() && c.range.is_some_and(is_inner));
+    Some(read)
 }
 
 fn escaped_groups(source: &str) -> impl Iterator<Item = Range> + '_ {
