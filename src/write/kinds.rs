@@ -3,12 +3,12 @@
 //! run of text, as the parser reads them.
 
 use super::hard_break_div::uses_hard_break_opener;
-use super::node::{
-    N, children, has, id, is_break, is_inline_parent, name_field, outer_text, s, text,
-};
+use super::inline::NO_HOSTS;
+use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, s, text};
+use super::note_pairs::writes_fallback;
 use super::state::Writer;
 use crate::ast::NodeKind;
-use crate::chars::is_word_or_mark;
+use crate::chars::is_word;
 use crate::hash::AddrMap;
 use crate::inline::sigil_name;
 use crate::view::Arr;
@@ -22,7 +22,7 @@ enum Edge {
     Line,
     /// The markup of another inline node.
     Markup,
-    /// A bare name before the run, which shows its last character (C2-I-047).
+    /// A bare name that ends in this character, which stands in the line of the text behind it (C2-I-047).
     Name(char),
     /// A hard break written with its backslash (C2-I-047: no whitespace).
     Backslash,
@@ -70,29 +70,25 @@ pub struct KindBlocks<'t> {
     owners: AddrMap<usize, (usize, usize, usize)>,
     /// Whether each block holds a reference whose spelling C2-W-075 may restore after the rounds.
     references: Vec<bool>,
-    /// Whether a node of the blocks is lost, or a field of one.
-    has_loss: bool,
 }
 
 impl<'t> KindBlocks<'t> {
     /// The text runs of each leaf block of `group`.
-    pub fn new(w: &Writer<'_>, group: Arr<'t>, has_loss: bool) -> Self {
+    pub fn new(w: &Writer<'_>, group: Arr<'t>) -> Self {
         let mut blocks = Self {
             blocks: Vec::new(),
             owners: AddrMap::default(),
             references: Vec::new(),
-            has_loss,
         };
         let mut pending: Vec<(N<'t>, bool)> = group.iter().map(|n| (n, false)).collect();
         while let Some((node, bare)) = pending.pop() {
-            blocks.has_loss |= w.is_lost(node);
             let (title, caption) = outer_text(node);
             if let Some(title) = title {
-                blocks.add(w, title.iter(), bare);
+                blocks.add(title.iter(), bare);
             }
             pending.extend(caption.map(|n| (n, bare)));
             if is_inline_parent(node) {
-                blocks.add(w, children(node).iter(), bare);
+                blocks.add(children(node).iter(), bare);
                 continue;
             }
             // C2-W-080: below a hard-break opener and in a line block a hard break is the bare line ending.
@@ -101,54 +97,29 @@ impl<'t> KindBlocks<'t> {
                 || (kind(node) == NodeKind::Div && uses_hard_break_opener(w, node));
             pending.extend(children(node).iter().map(|n| (n, bare)));
         }
-        blocks.forget_names();
         blocks
     }
 
     /// The text runs of `nodes`, the inline content of one construct inside a
     /// leaf block: markup stands on either side of it.
-    pub fn content(w: &Writer<'_>, nodes: &[N<'t>], has_loss: bool) -> Self {
+    pub fn content(nodes: &[N<'t>]) -> Self {
         let mut blocks = Self {
             blocks: Vec::new(),
             owners: AddrMap::default(),
             references: Vec::new(),
-            has_loss,
         };
-        blocks.add(w, nodes.iter().copied(), false);
-        blocks.forget_names();
+        blocks.add(nodes.iter().copied(), false);
         blocks
     }
 
-    /// A loss keeps the group from reading back. The repairs beside it need each delimiter behind a name as an
-    /// opener of its kind, to tell it from the repair of a node (C2-W-117).
-    fn forget_names(&mut self) {
-        if !self.has_loss {
-            return;
-        }
-        for run in self.blocks.iter_mut().flatten() {
-            if matches!(run.before, Edge::Name(_)) {
-                run.before = Edge::Markup;
-            }
-        }
-    }
-
     /// Adds the inline content `nodes` as one block.
-    fn add(
-        &mut self,
-        w: &Writer<'_>,
-        nodes: impl Iterator<Item = N<'t>> + Clone,
-        bare_breaks: bool,
-    ) {
+    fn add(&mut self, nodes: impl Iterator<Item = N<'t>> + Clone, bare_breaks: bool) {
         let mut runs = Vec::new();
-        let (mut edge, mut joined) = (Edge::Line, false);
-        collect(
-            nodes.clone(),
-            &mut runs,
-            &mut edge,
-            &mut joined,
-            bare_breaks,
-        );
-        if joined && let Some(last) = runs.last_mut() {
+        let mut place = Place::default();
+        collect(nodes.clone(), &mut runs, &mut place, bare_breaks);
+        if place.joined
+            && let Some(last) = runs.last_mut()
+        {
             last.after = Edge::Line;
         }
         for (r, run) in runs.iter().enumerate() {
@@ -157,10 +128,6 @@ impl<'t> KindBlocks<'t> {
             }
         }
         self.blocks.push(runs);
-        if !self.has_loss {
-            let mut scan = LossScan::new(w);
-            self.has_loss = nodes.clone().any(|node| scan.finds_loss(node));
-        }
         self.references.push(has_reference(nodes));
     }
 
@@ -266,26 +233,127 @@ fn has_reference<'t>(nodes: impl IntoIterator<Item = N<'t>>) -> bool {
     false
 }
 
-/// Adds the text runs of `nodes`; `joined` is true while the last leaf was text.
+/// What stands before the next node of a block.
+#[derive(Clone, Copy)]
+struct Place {
+    edge: Edge,
+    /// Whether the last leaf was text.
+    joined: bool,
+    /// The last character of the inline flow, the context of an abbreviation: an element edge does not end the flow,
+    /// an atom does (C2-I-099).
+    flow: Option<char>,
+    /// The character written directly before the next node, the context of a mention or a tag (C2-I-090). A braced
+    /// comment does not count, and markup is `None`.
+    beside: Option<char>,
+    /// Whether the flow character ends a mention or a tag. It takes in a word glued to it, and its edge ends the flow.
+    atom: bool,
+    /// Whether a name or a wrapper before does not read back. The names behind it stay markup, as the tree has a loss
+    /// to report.
+    lost: bool,
+    /// How many nodes before wrote something. A delimiter pair does not count by itself.
+    written: usize,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self {
+            edge: Edge::Line,
+            joined: false,
+            flow: None,
+            beside: None,
+            atom: false,
+            lost: false,
+            written: 0,
+        }
+    }
+}
+
+impl Place {
+    /// Goes on behind the text `value`.
+    fn pass(&mut self, value: &str) {
+        if let Some(last) = value.chars().next_back() {
+            self.flow = Some(last);
+            self.beside = Some(last);
+            self.atom = false;
+            self.written += 1;
+        }
+    }
+
+    /// Goes on behind `node`, which is written as the bare `name`.
+    fn pass_name(&mut self, node: N<'_>, name: &str) {
+        let reads_back = self.reads_back(node, name);
+        self.lost |= !reads_back;
+        if !self.lost
+            && let Some(end) = name.chars().next_back()
+        {
+            self.edge = Edge::Name(end);
+        }
+        self.pass(name);
+        // A name that does not read back is text.
+        self.atom = reads_back && kind(node) != NodeKind::Abbreviation;
+    }
+
+    /// Goes on over an edge of `node`, which writes markup.
+    fn cross(&mut self, node: N<'_>) {
+        self.written += usize::from(grammar::delimiter(kind(node)).is_none());
+        // An abbreviation comes here for its attributes, which have no spelling.
+        self.lost |= matches!(kind(node), NodeKind::Ruby | NodeKind::Abbreviation)
+            || (kind(node) == NodeKind::InlineExtension && writes_fallback(node));
+        if std::mem::take(&mut self.atom) {
+            self.flow = None;
+        }
+        if is_braced_comment(node) {
+            return;
+        }
+        if !is_element(kind(node)) {
+            self.flow = None;
+        }
+        self.beside = None;
+    }
+
+    /// Whether `name`, the bare name of `node`, reads back as that name here: a name behind a word character is no
+    /// name of its own (C2-I-090, C2-I-099).
+    fn reads_back(&self, node: N<'_>, name: &str) -> bool {
+        if kind(node) == NodeKind::Abbreviation {
+            !self.flow.is_some_and(is_word) && name.bytes().all(|b| b.is_ascii_alphanumeric())
+        } else {
+            !self.beside.is_some_and(is_word) && sigil_name(name, 0) == Some(name.len())
+        }
+    }
+}
+
+/// Whether the edges of `kind` leave the inline flow open. A note is an element whose edges end it.
+fn is_element(kind: NodeKind) -> bool {
+    grammar::delimiter(kind).is_some()
+        || matches!(
+            kind,
+            NodeKind::Span | NodeKind::Link | NodeKind::InlineExtension
+        )
+}
+
+fn is_braced_comment(node: N<'_>) -> bool {
+    kind(node) == NodeKind::Comment && s(node, "form") == Some("braced")
+}
+
+/// Adds the text runs of `nodes`, which stand at `place`.
 fn collect<'t>(
     nodes: impl IntoIterator<Item = N<'t>>,
     runs: &mut Vec<Run<'t>>,
-    edge: &mut Edge,
-    joined: &mut bool,
+    place: &mut Place,
     bare_breaks: bool,
 ) {
     let mut prev: Option<N<'t>> = None;
     for node in nodes {
         // C2-A-175: small caps are written as their content, so no markup stands at their edges.
         if kind(node) == NodeKind::SmallCaps {
-            collect(children(node), runs, edge, joined, bare_breaks);
+            collect(children(node), runs, place, bare_breaks);
             prev = Some(node);
             continue;
         }
         let after_dash = prev.is_some_and(grammar::is_dash);
         prev = Some(node);
         if kind(node) == NodeKind::Text {
-            match runs.last_mut().filter(|_| *joined) {
+            match runs.last_mut().filter(|_| place.joined) {
                 Some(run) => {
                     run.nodes.push((node, run.text.len()));
                     run.text.push_str(text(node));
@@ -293,14 +361,15 @@ fn collect<'t>(
                 None => runs.push(Run {
                     text: text(node).to_string(),
                     nodes: vec![(node, 0)],
-                    before: *edge,
+                    before: place.edge,
                     after: Edge::Markup,
                     after_dash,
                     before_dash: false,
                     follow: None,
                 }),
             }
-            *joined = true;
+            place.joined = true;
+            place.pass(text(node));
             continue;
         }
         let at = if is_break(Some(node)) {
@@ -310,7 +379,9 @@ fn collect<'t>(
         } else {
             Edge::Markup
         };
-        if *joined && let Some(run) = runs.last_mut() {
+        if place.joined
+            && let Some(run) = runs.last_mut()
+        {
             run.after = if kind(node) == NodeKind::HardBreak && !bare_breaks {
                 Edge::Backslash
             } else {
@@ -319,130 +390,52 @@ fn collect<'t>(
             run.before_dash = grammar::is_dash(node);
             run.follow = opening_char(node);
         }
-        *joined = false;
-        *edge = at;
+        place.joined = false;
+        place.edge = at;
+        if let Some(name) = bare_name(node) {
+            place.pass_name(node, name);
+            continue;
+        }
+        let before = *place;
+        place.cross(node);
         if at == Edge::Markup {
-            collect(children(node), runs, edge, joined, bare_breaks);
-            if *joined && let Some(run) = runs.last_mut() {
-                run.after = Edge::Markup;
-                run.follow = closing_char(node);
-            }
-            *joined = false;
-            *edge = name_end(node).map_or(Edge::Markup, Edge::Name);
+            collect(children(node), runs, place, bare_breaks);
+            close(node, runs, place, before);
         }
     }
 }
 
-/// The last character of a mention, tag or abbreviation that is written as its bare name.
-fn name_end(node: N<'_>) -> Option<char> {
+/// Goes on behind the content of `node`, which stands at `before`.
+fn close(node: N<'_>, runs: &mut [Run<'_>], place: &mut Place, before: Place) {
+    if place.joined
+        && let Some(run) = runs.last_mut()
+    {
+        run.after = Edge::Markup;
+        run.follow = closing_char(node);
+    }
+    place.joined = false;
+    place.edge = Edge::Markup;
+    place.cross(node);
+    // C2-W-117: a pair whose content writes nothing is left out.
+    if place.written == before.written {
+        *place = before;
+    }
+}
+
+/// The name of a node that is written as that name alone. An attribute block behind an abbreviation is markup; the
+/// writer leaves the attributes of a mention or a tag out (C2-I-036).
+fn bare_name(node: N<'_>) -> Option<&str> {
     let field = match kind(node) {
+        NodeKind::Mention => "target",
+        NodeKind::Tag => "name",
         NodeKind::Abbreviation => "key",
-        _ => name_field(node)?,
+        _ => return None,
     };
-    // An attribute block ends the spelling of a name that has one.
-    if holds_attributes(node) {
+    let hosts = !NO_HOSTS.contains(&kind(node));
+    if hosts && ["attrs", "lang", "dir"].iter().any(|part| has(node, part)) {
         return None;
     }
-    s(node, field)?.chars().next_back()
-}
-
-/// Looks for a node that does not read back in the inline content of one block, in the order of the source: a reported
-/// loss, or a name whose own characters or neighbors make it another text.
-struct LossScan<'w, 'a> {
-    w: &'w Writer<'a>,
-    /// The character written directly before the node. It keeps a sigil from opening a name (C2-I-090).
-    before: Option<char>,
-    /// The last character of the text before the node, across the edges of elements (C2-I-099).
-    flow: Option<char>,
-    /// Whether a mention or a tag stands directly before the node: a word character goes on in its name (C2-I-092).
-    is_behind_name: bool,
-    is_behind_term: bool,
-}
-
-impl<'w, 'a> LossScan<'w, 'a> {
-    fn new(w: &'w Writer<'a>) -> Self {
-        Self {
-            w,
-            before: None,
-            flow: None,
-            is_behind_name: false,
-            is_behind_term: false,
-        }
-    }
-
-    fn finds_loss(&mut self, node: N<'_>) -> bool {
-        // Small caps and ruby leave their content in their place (C2-A-175).
-        if self.w.is_lost(node) || matches!(kind(node), NodeKind::SmallCaps | NodeKind::Ruby) {
-            return true;
-        }
-        if let Some(field) = name_field(node) {
-            return self.loses_name(s(node, field).unwrap_or_default());
-        }
-        match kind(node) {
-            NodeKind::Comment => false,
-            NodeKind::Text => self.loses_word(text(node), false),
-            NodeKind::Abbreviation => {
-                let key = s(node, "key").unwrap_or_default();
-                !is_term(key) || holds_attributes(node) || self.loses_word(key, true)
-            }
-            _ => self.loses_below(node),
-        }
-    }
-
-    fn loses_name(&mut self, name: &str) -> bool {
-        let is_lost =
-            self.before.is_some_and(is_word_or_mark) || sigil_name(name, 0) != Some(name.len());
-        self.pass(name.chars().next_back(), None);
-        self.is_behind_name = true;
-        is_lost
-    }
-
-    /// Whether the text or the term `word` goes on in the name or the term before it, or a term goes on in the text
-    /// before it.
-    fn loses_word(&mut self, word: &str, is_term: bool) -> bool {
-        let Some(last) = word.chars().next_back() else {
-            return false;
-        };
-        let is_glued = self.is_behind_name
-            || self.is_behind_term
-            || is_term && self.flow.is_some_and(is_word_or_mark);
-        self.pass(Some(last), Some(last));
-        self.is_behind_term = is_term;
-        is_glued && word.starts_with(is_word_or_mark)
-    }
-
-    fn loses_below(&mut self, node: N<'_>) -> bool {
-        let is_apart = children(node).is_empty()
-            || matches!(kind(node), NodeKind::Image | NodeKind::InlineFootnote);
-        self.enter(is_apart);
-        let is_lost = children(node).iter().any(|child| self.finds_loss(child));
-        self.enter(is_apart);
-        is_lost
-    }
-
-    /// Passes the edge of an element, where the text goes on unless the element stands apart from it.
-    fn enter(&mut self, is_apart: bool) {
-        (self.before, self.is_behind_name) = (None, false);
-        if is_apart {
-            self.pass(None, None);
-        }
-    }
-
-    fn pass(&mut self, before: Option<char>, flow: Option<char>) {
-        (self.before, self.flow) = (before, flow);
-        (self.is_behind_name, self.is_behind_term) = (false, false);
-    }
-}
-
-fn holds_attributes(node: N<'_>) -> bool {
-    ["attrs", "lang", "dir"]
-        .iter()
-        .any(|field| has(node, field))
-}
-
-/// Whether a definition can spell `key` as its term (C2-B-084).
-fn is_term(key: &str) -> bool {
-    !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric())
+    s(node, field)
 }
 
 /// The first character a node is written with, where its form does not change it.
@@ -601,7 +594,7 @@ impl Run<'_> {
         let side = |edge: Edge| match edge {
             Edge::Line => None,
             Edge::Markup => Some('!'),
-            Edge::Name(last) => Some(last),
+            Edge::Name(end) => Some(end),
             Edge::Backslash => Some('\\'),
             Edge::Space => Some(' '),
         };

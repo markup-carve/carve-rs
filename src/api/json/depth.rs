@@ -42,7 +42,7 @@ pub(super) fn call_in(request: &str, includes: Option<Includes>) -> String {
 }
 
 /// The deepest nesting of JSON text, counted no further than `cap + 1`.
-fn json_depth(bytes: &[u8], cap: usize) -> usize {
+pub(in crate::api) fn json_depth(bytes: &[u8], cap: usize) -> usize {
     let (mut depth, mut max, mut at) = (0usize, 0usize, 0usize);
     while let Some(&b) = bytes.get(at) {
         at += 1;
@@ -65,7 +65,7 @@ fn json_depth(bytes: &[u8], cap: usize) -> usize {
 }
 
 /// The index behind the closing quote of a string whose content starts at `at`.
-fn string_end(bytes: &[u8], mut at: usize) -> usize {
+pub(in crate::api) fn string_end(bytes: &[u8], mut at: usize) -> usize {
     while let Some(found) = bytes
         .get(at..)
         .and_then(|rest| memchr::memchr2(b'"', b'\\', rest))

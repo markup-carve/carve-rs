@@ -15,13 +15,13 @@ use crate::parse_paths::duplicates::Duplicates;
 /// Claims change heading plain text and can invalidate resolved references.
 pub(super) fn re_resolve_claimed(tree: &mut Tree, opts: &RenderOptions) -> Result<(), Error> {
     let arena = crate::Arena::new();
-    let mut doc = tree.document.take().in_arena(&arena);
+    let mut doc = tree.document.take().in_arena_deep(&arena);
     let stages = doc.stages;
     let _ = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
     doc.stages = stages;
     let top = tree.top.take();
     let claimed = doc.extensions.is_some();
-    *tree = Tree::from_owned(doc.owned_in(&arena), top)?;
+    *tree = Tree::from_owned(doc.owned_deep(&arena), top)?;
     if claimed {
         tree.resolved_with(opts.heading_ids);
     }
@@ -360,9 +360,9 @@ impl Carve {
             if changed {
                 let _ = crate::resolve_tree_unflattened(&mut doc, opts, arena);
             }
-            let mut owned = doc.owned_in(arena);
+            let mut owned = doc.owned_deep(arena);
             self.extensions.transform_owned(&mut owned);
-            let mut doc = owned.in_arena(arena);
+            let mut doc = owned.in_arena_deep(arena);
             let files = crate::resolve_tree(&mut doc, opts, arena);
             (doc, files)
         } else if changed {
@@ -540,7 +540,7 @@ impl Carve {
                 (tree, Vec::new())
             };
         let arena = crate::Arena::new();
-        let mut doc = view.document().in_arena(&arena);
+        let mut doc = view.document().in_arena_deep(&arena);
         let _guard = match &authored {
             // C2-N-095: a view a transform returned is not expanded.
             Some(marks) => {

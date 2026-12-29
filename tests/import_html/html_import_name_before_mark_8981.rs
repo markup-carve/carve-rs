@@ -208,3 +208,21 @@ fn a_slash_behind_an_abbreviation_that_follows_text_in_an_element_keeps_its_repo
     assert_eq!(source, "\\/{*a*}HT/#t\n\n*[HT]: H\n");
     assert_eq!(paths, ["/children/0/children/2"]);
 }
+
+/// The names behind an abbreviation that loses its attributes stay markup, so the text behind them takes no backslash.
+#[test]
+fn a_star_behind_a_name_after_lost_attributes_takes_no_backslash() {
+    let (source, paths) = losses_of(
+        r#"{"type":"text","value":" *"},{"type":"mention","kind":"user","target":"u"},
+        {"type":"abbreviation","key":"HT","expansion":"H","namespace":"abbr","attrs":{"id":"q"}},
+        {"type":"tag","name":"t"},{"type":"text","value":"*.*"}"#,
+        "HT",
+    );
+    assert_eq!(source, " \\*@uHT{#q}#t*.*\n\n*[HT]: H\n");
+    let expected = [
+        "/children/0/children/0/value",
+        "/children/0/children/1/target",
+        "/children/0/children/2",
+    ];
+    assert_eq!(paths, expected);
+}

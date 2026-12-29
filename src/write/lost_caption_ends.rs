@@ -1,10 +1,11 @@
 //! C2-W-117: a caption paragraph has no place for attributes, and no source holds the break that ends a caption. The
 //! comparison of a caption with its parse can stop in front of both.
 
+use super::blocks::written_caption;
 use super::in_document_order;
 use super::independent_losses::{lost_field, lost_node};
 use super::inline::is_blank_content;
-use super::lost_attribute_lines::{Block, Named};
+use super::lost_attribute_lines::{Block, Named, may_hold_block};
 use super::lost_captions::caption_at;
 use super::node::{children, has, kind};
 use super::stray_code::Written;
@@ -51,6 +52,9 @@ fn lost_last_break(named: &Named<'_>, paragraph: V<'_>, path: &str) -> Option<En
 
 /// `written`, the write of `doc`, with a report for the fields and the last break that a caption loses without one.
 pub(crate) fn with_lost_caption_ends(doc: V<'_>, (source, mut entries): Written) -> Written {
+    if !may_hold_block(doc, |node| written_caption(node).is_some()) {
+        return (source, entries);
+    }
     let named = Named::of(&entries);
     let mut lost = Vec::new();
     for block in named.blocks_of(doc) {

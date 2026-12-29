@@ -306,7 +306,7 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
     if fam == Fam::Arena {
         slot_codegen::emit_arena_slots(out, &a.children_slot, &a.addr, &a.lists, &a.other_slots);
     } else {
-        slot_codegen::emit_owned_slots(out, &a.lists);
+        slot_codegen::emit_owned_slots(out, &a.lists, &a.walk);
     }
     out.push_str("}\n");
 }

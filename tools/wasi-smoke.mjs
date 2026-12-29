@@ -152,6 +152,101 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
     console.error("FAIL chain", files, depth, JSON.stringify(read.response).slice(0, 300));
   }
 }
+// The longest chain (C2-A-171), each file at the block nesting limit and the last one at the inline limit too, fits
+// the stack of this build in every call that expands includes (carve-rs#6412).
+{
+  const [files, depth] = [17, 199];
+  const quoted = "> ".repeat(depth);
+  const source = (i) =>
+    i + 1 < files
+      ? `${quoted}= H\n${quoted}\n${quoted}{{ long-${i + 1}.crv @shift:1 }}\n`
+      : `${quoted}${"[".repeat(depth)}a${"]{.x}".repeat(depth)}\n`;
+  for (let i = 1; i < files; i++) await writeFile(join(root, `long-${i}.crv`), source(i));
+  const options = { includes: { root: "/carve-root", file: "main.crv" } };
+  // The tree is too deep for JSON.stringify here.
+  const quotes = (tree) => {
+    let found = 0;
+    for (const open = [tree]; open.length; ) {
+      const node = open.pop();
+      if (node.type === "block_quote") found++;
+      open.push(...(node.children ?? []));
+    }
+    return found === files * depth;
+  };
+  // The HTML ends at WALK_CAP of src/resolve/mod.rs, so this checks only that it is closed (carve#8983).
+  const closed = (r) =>
+    r.html.split("<blockquote>").length > 800 &&
+    r.html.split("<blockquote>").length === r.html.split("</blockquote>").length;
+  for (const [name, ok] of [
+    ["render", closed],
+    ["renderWithDiagnostics", closed],
+    ["renderView", (r) => quotes(r.tree)],
+    ["parse", (r) => quotes(r.tree)],
+    ["parseWithDiagnostics", (r) => quotes(r.tree)],
+    ["lint", (r) => Array.isArray(r.diagnostics)],
+    ["format", (r) => r.source === source(0).replace(/ +$/gm, "")],
+  ]) {
+    let got;
+    try {
+      got = (await call({ call: name, source: source(0), options }, { "/carve-root": root })).response;
+    } catch (e) {
+      got = { trap: String(e) };
+    }
+    if (!got.ok || !ok(got.ok)) {
+      failed++;
+      console.error("FAIL longest chain", name, got.trap ?? JSON.stringify(got.error) ?? "wrong result");
+    }
+  }
+}
+// Divs take more of the stack for each level than quotes, and a shift walks the tree again.
+{
+  const [files, depth] = [17, 199];
+  const levels = Array.from({ length: depth }, (_, i) => ":".repeat(depth + 2 - i));
+  const source = (i) =>
+    [
+      ...levels.map((fence) => `${fence} a`),
+      i + 1 < files ? `{{ div-${i + 1}.crv }}` : "= End",
+      ...levels.toReversed(),
+      "",
+    ].join("\n");
+  for (let i = 1; i < files; i++) await writeFile(join(root, `div-${i}.crv`), source(i));
+  const includes = { root: "/carve-root", file: "main.crv" };
+  const whole = (tree, level) => {
+    let divs = 0;
+    let heading;
+    for (const open = [tree]; open.length; ) {
+      const node = open.pop();
+      if (node.type === "div") divs++;
+      if (node.type === "heading") heading = node.level;
+      open.push(...(node.children ?? []));
+    }
+    return divs === files * depth && heading === level;
+  };
+  // The formatter widens a fence past those of the included files.
+  const fences = (text) => text.trimEnd().replace(/:+/g, ":");
+  const closed = (r) => r.html.split("<div").length > 800 && r.html.split("<div").length === r.html.split("</div>").length;
+  for (const [name, options, ok] of [
+    ["render", {}, closed],
+    ["render", { headingShift: 1 }, closed],
+    ["renderView", { headingShift: 1 }, (r) => whole(r.tree, 2)],
+    ["parse", {}, (r) => whole(r.tree, 1)],
+    ["lint", {}, (r) => Array.isArray(r.diagnostics)],
+    ["format", {}, (r) => fences(r.source) === fences(source(0))],
+  ]) {
+    let got;
+    try {
+      got = (await call({ call: name, source: source(0), options: { ...options, includes } }, { "/carve-root": root }))
+        .response;
+    } catch (e) {
+      got = { trap: String(e) };
+    }
+    if (!got.ok || !ok(got.ok)) {
+      failed++;
+      const why = got.trap ?? JSON.stringify(got.error) ?? "wrong result";
+      console.error("FAIL chain of divs", name, JSON.stringify(options), why);
+    }
+  }
+}
 const outside = await call(
   { call: "render", source: "{{ ../x.crv }}", options: { includes: { root: "/carve-root" } } },
   { "/carve-root": root },

@@ -11,9 +11,7 @@ fn comment_opener_split_across_text_nodes_keeps_one_kind() {
             serde_json::json!({"type": "text", "value": format!("{mark}}}")}),
         ];
         let nodes: Vec<_> = values.iter().map(V::Json).collect();
-        let pool = crate::Arena::new();
-        let w = Writer::new(&pool, false);
-        let blocks = kinds::KindBlocks::content(&w, &nodes, false);
+        let blocks = kinds::KindBlocks::content(&nodes);
         let [opener_value, _, _, closer_value] = &values;
         let opener = V::Json(opener_value);
         let closer = V::Json(closer_value);
