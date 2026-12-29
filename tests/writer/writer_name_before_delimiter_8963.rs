@@ -42,27 +42,38 @@ fn a_delimiter_that_can_open_still_takes_its_backslash() {
     }
 }
 
-/// A name that does not read back as itself is no edge for the text behind it: the writer adds no backslash there, and
-/// the lost name keeps its report.
+/// The text `*`, the inline nodes `middle` and the text `*-` are written as `expected`, with `losses` reports.
+/// A name in `middle` does not read back as itself, so the writer adds no backslash behind it.
+fn writes(middle: &str, expected: &str, losses: usize) {
+    let source = format!(
+        r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"abbreviation_def","key":"HTML","expansion":"x","namespace":"abbr"}},{{"type":"paragraph","children":[{{"type":"text","value":"*"}},{middle},{{"type":"text","value":"*-"}}]}}]}}"#
+    );
+    let tree = decode_tree(&source, &TreeReadOptions::default()).unwrap();
+    let written = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap();
+    let expected = format!("*[HTML]: x\n\n{expected}\n");
+    assert_eq!(written.source, expected);
+    assert_eq!(written.diagnostics.len(), losses, "losses in {expected:?}");
+    keeps(&expected);
+}
+
+const MENTION: &str = r#"{"type":"mention","kind":"user","target":"u"}"#;
+const TAG: &str = r#"{"type":"tag","name":"t"}"#;
+const ABBREVIATION: &str =
+    r#"{"type":"abbreviation","key":"HTML","expansion":"x","namespace":"abbr"}"#;
+
 #[test]
-fn a_name_that_does_not_read_back_changes_nothing() {
-    let mention = r#"{"type":"mention","kind":"user","target":"u"}"#;
-    for (names, expected) in [
-        (
-            format!(r#"{mention},{{"type":"tag","name":"t"}}"#),
-            "\\*@u#t*-\n",
-        ),
-        (r#"{"type":"tag","name":"a/b"}"#.to_owned(), "\\*#a/b*-\n"),
-    ] {
-        let source = format!(
-            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{{"type":"text","value":"*"}},{names},{{"type":"text","value":"*-"}}]}}]}}"#
-        );
-        let tree = decode_tree(&source, &TreeReadOptions::default()).unwrap();
-        let written = Carve::new()
-            .write_with_diagnostics(&tree, &WriteOptions::default())
-            .unwrap();
-        assert_eq!(written.source, expected);
-        assert!(!written.diagnostics.is_empty());
-        keeps(expected);
-    }
+fn a_name_that_does_not_read_back_adds_no_backslash() {
+    writes(&format!("{MENTION},{TAG}"), r"\*@u#t*-", 1);
+    writes(&format!("{TAG},{TAG},{TAG}"), r"\*#t#t#t*-", 2);
+    writes(r#"{"type":"tag","name":"a/b"}"#, r"\*#a/b*-", 2);
+}
+
+/// C2-I-099: an element edge is no word boundary, so `HTML` behind `{*w*}` is no abbreviation.
+#[test]
+fn an_abbreviation_behind_a_word_character_is_no_name() {
+    let strong = r#"{"type":"strong","children":[{"type":"text","value":"w"}]}"#;
+    writes(&format!("{strong},{ABBREVIATION}"), r"\*{*w*}HTML*-", 1);
+    writes(&format!("{TAG},{TAG},{ABBREVIATION}"), r"\*#t#tHTML*-", 2);
 }
