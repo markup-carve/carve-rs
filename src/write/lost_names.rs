@@ -19,9 +19,9 @@ pub(super) struct Name<'t> {
     /// How many steps its path has.
     depth: usize,
     /// How many letters of the source stand in front of it.
-    pub(super) place: usize,
-    /// Where its node starts in the text that it was read from.
-    start: Option<usize>,
+    place: usize,
+    /// Where it starts in the text that it was read from, or in the letters of its tree. Nothing where that is not known.
+    pub(super) start: Option<usize>,
     /// The number of its first letter among those that the tree and the source share, where that is known.
     spot: Option<usize>,
     /// Where it starts and ends in the letters that the tree shows.
@@ -113,8 +113,14 @@ impl Name<'_> {
 
 impl<'t> Names<'t> {
     /// Adds `node` if it is a mention or a tag. `at` is its path with the number of its steps, and `shown` tells where it
-    /// stands in the letters that the tree shows.
-    pub(super) fn add(&mut self, node: V<'t>, at: (&str, usize), shown: (usize, usize)) {
+    /// stands in the letters that the tree shows. `start` is the one of the [`Name`].
+    pub(super) fn add(
+        &mut self,
+        node: V<'t>,
+        at: (&str, usize),
+        shown: (usize, usize),
+        start: Option<usize>,
+    ) {
         let Some(field) = name_field(node) else {
             return;
         };
@@ -124,7 +130,7 @@ impl<'t> Names<'t> {
             path: at.0.to_string(),
             depth: at.1,
             place: self.letters,
-            start: node.offsets().map(|(start, _)| start),
+            start,
             spot: None,
             shown,
         });

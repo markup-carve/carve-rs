@@ -28,14 +28,14 @@ pub(super) struct Written {
     pub(super) places: Vec<WrittenPlace>,
 }
 
-type Parts<'t> = SmallVec<[&'t str; 2]>;
+pub(super) type Parts<'t> = SmallVec<[&'t str; 2]>;
 
 fn first_of<'t>(node: V<'t>, fields: [&str; 2]) -> Option<&'t str> {
     fields.iter().find_map(|field| s(node, field))
 }
 
 /// The parts of the source that a node gives by itself in front of the nodes in it.
-fn parts_before(node: V<'_>) -> Parts<'_> {
+pub(super) fn parts_before(node: V<'_>) -> Parts<'_> {
     let some = |fields: &[&str]| fields.iter().filter_map(|field| s(node, field)).collect();
     match kind(node) {
         NodeKind::Text
@@ -59,7 +59,7 @@ fn parts_before(node: V<'_>) -> Parts<'_> {
 }
 
 /// Those behind the nodes in it. `is_empty_pair` tells whether `node` is a pair whose content writes nothing.
-fn parts_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) -> Parts<'_> {
+pub(super) fn parts_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) -> Parts<'_> {
     let mut parts = match kind(node) {
         NodeKind::Image => {
             let target = first_of(node, ["key", "src"]).into_iter();
@@ -84,19 +84,10 @@ pub(super) fn letters_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) 
     parts.into_iter().map(letters).sum()
 }
 
-/// Adds the letters that [`letters_before`] counts.
-pub(super) fn add_letters_before(node: V<'_>, all: &mut Vec<char>) {
-    add_letters(&parts_before(node), all);
-}
-
-/// Adds the letters that [`letters_behind`] counts.
-pub(super) fn add_letters_behind(node: V<'_>, is_empty_pair: bool, all: &mut Vec<char>) {
-    add_letters(&parts_behind(node, || is_empty_pair), all);
-}
-
-fn add_letters(parts: &[&str], all: &mut Vec<char>) {
-    let chars = parts.iter().flat_map(|part| part.chars());
-    all.extend(chars.filter(|c| c.is_alphanumeric()));
+/// What [`letters_before`] and [`letters_behind`] count the letters of, for a pair whose content writes something.
+pub(super) fn all_parts(node: V<'_>) -> impl Iterator<Item = &str> {
+    let behind = parts_behind(node, || false);
+    parts_before(node).into_iter().chain(behind)
 }
 
 /// Tells for each pair of a walk in document order whether its content writes nothing, as `holds_nothing` does, without

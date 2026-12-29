@@ -142,3 +142,24 @@ fn a_name_that_stands_is_not_taken_for_one_of_another_node() {
         check(&blocks, source, &losses).expect("the tree is written");
     }
 }
+
+/// The attributes of a node in a title stand there as text.
+#[test]
+fn a_name_in_an_attribute_does_not_hide_a_lost_one() {
+    let mut strong = block("strong", &json!([text("q")]));
+    strong["attrs"] = json!({"classes": ["@bob"]});
+    let mut div = json!({"type": "div", "title": [strong], "children": []});
+    div["attrs"] = json!({"classes": ["note"]});
+    let mut second = mention();
+    second["attrs"] = json!({"id": "bob"});
+    check(
+        &[paragraph(&[mention(), second]), div],
+        "@bob@bob\n\n{.note}\n::: \"*q*{class=\\\"@bob\\\"}\"\n\n:::\n",
+        &[
+            (NODE, "/0/1"),
+            (FIELD, "/0/1/attrs"),
+            (FIELD, "/1/title/0/attrs"),
+        ],
+    )
+    .expect("the tree is written");
+}

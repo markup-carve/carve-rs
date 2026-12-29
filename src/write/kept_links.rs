@@ -296,7 +296,12 @@ impl<'t, 'l> Reader<'t, 'l> {
         if self.with_names && !self.is_left_out {
             let shown = (letters, self.found.letters.len());
             let at = (self.path.as_str(), self.steps);
-            self.found.names.add(node, at, shown);
+            let start = if self.coverage.is_none() {
+                node.offsets().map(|(start, _)| start)
+            } else {
+                self.found.written.as_ref().map(TreeLetters::len)
+            };
+            self.found.names.add(node, at, shown, start);
         }
         let is_counted = self.counts_letters(node);
         if is_counted {
