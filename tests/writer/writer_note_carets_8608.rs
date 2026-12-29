@@ -202,6 +202,18 @@ fn caret_spans_join_their_attribute_blocks_in_every_item() -> Checked {
     Ok(())
 }
 
+/// A list with more items than the authored blocks have trials is written from the tree.
+#[test]
+fn caret_spans_join_their_attribute_blocks_in_a_long_list() -> Checked {
+    for items in [32, 33, 70] {
+        let source = "- a ^[[\\^]{.c}{.d} [^][]\n".repeat(items);
+        let expected = "- a ^[[\\^]{.c .d} [^][]\n".repeat(items);
+        assert_eq!(format(&source)?, clean(&expected));
+        assert_eq!(format(&expected)?, clean(&expected));
+    }
+    Ok(())
+}
+
 /// The caret of another pair in the note stays bare beside the escaped one, and the next format keeps it.
 #[test]
 fn another_caret_pair_stays_bare_beside_an_escaped_lone_caret() -> Checked {
@@ -209,6 +221,30 @@ fn another_caret_pair_stays_bare_beside_an_escaped_lone_caret() -> Checked {
     let source = "^[a [^][x]^[]{.c}{.d} ^[[\\^][x][^][]";
     assert_eq!(format(source)?, clean(expected));
     assert_eq!(format(expected)?, clean(expected));
+    Ok(())
+}
+
+/// A caret pair behind the joined blocks keeps the backslash of its author, and a caret span inside a mark its source.
+#[test]
+fn joined_attribute_blocks_leave_the_spelling_beside_them() -> Checked {
+    for (source, expected) in [
+        (
+            "^[[\\^]{.c}{.d}^[\\^][x] [^][]",
+            "^[[\\^]{.c .d}^[\\^][x] [^][]\n",
+        ),
+        (
+            "^[[\\^](u){.c}{.d}\\^[\\^][x] [^][]",
+            "^[[\\^](u){.c .d}^[\\^][x] [^][]\n",
+        ),
+        ("*^[[\\^]{.c}{.d}*\\] [^][]", "*^[[\\^]{.c}{.d}*\\] [^][]\n"),
+        ("*^[[\\^]{.c}{.d}* [^][]", "*^[[\\^]{.c}{.d}* [^][]\n"),
+    ] {
+        assert_eq!(format(source)?, clean(expected));
+        assert_eq!(format(expected)?, clean(expected));
+    }
+    // Without a source, the lone carets have their turn before the other pairs.
+    let written = rewritten("- ^[[\\^]{.d}*[^][]\n- ^[[\\^]{.c}[^]()[\\^]{.d}^[[\\^][x]")?;
+    assert_eq!(format(&written.0)?, written);
     Ok(())
 }
 
