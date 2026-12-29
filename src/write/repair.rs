@@ -158,6 +158,10 @@ impl<'t> SavedGroup<'t> {
         }
     }
 
+    pub(super) fn lines(&self) -> &[String] {
+        &self.lines
+    }
+
     pub(super) fn restore(self, w: &mut Writer<'t>, losses: usize, group: Arr<'_>) {
         // Stand-ins made during the rounds belong to the group too.
         let fresh = group_node_ids(w, group);

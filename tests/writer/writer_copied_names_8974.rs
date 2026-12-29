@@ -603,3 +603,45 @@ fn a_standing_name_that_the_source_holds_in_another_order_is_not_reported() {
         check(&blocks, source, &[(NODE, "/2")]).expect("the tree is written");
     }
 }
+
+/// The source holds what stands behind the hard break of a cell in a row of its own, behind the other cells.
+#[test]
+fn a_standing_name_beside_a_cell_with_a_hard_break_is_not_reported() {
+    let cell = |content: &[Value]| {
+        json!({"type": "table_cell", "header": false,
+            "children": [{"type": "cell_paragraph", "children": content}]})
+    };
+    let table = |cells: [Value; 2]| {
+        json!({"type": "table", "columns": [{"type": "table_column"}, {"type": "table_column"}],
+            "children": [{"type": "table_body",
+                "children": [{"type": "table_row", "children": cells}]}]})
+    };
+    let hard = json!({"type": "hard_break"});
+    let code = json!({"type": "code", "value": "cc @bob"});
+    let definition = json!({"type": "citation_definition", "namespace": "citation", "key": "k",
+        "children": [text("Doe")]});
+    for (cells, source) in [
+        (
+            [cell(&[text("run"), hard.clone(), code]), cell(&[mention()])],
+            "| run\\ | @bob |\n+ `cc @bob` | |\n",
+        ),
+        (
+            [
+                cell(&[text("run"), hard.clone(), mention()]),
+                cell(&[text("@bob")]),
+            ],
+            "| run\\ | \\@bob |\n+ @bob | |\n",
+        ),
+    ] {
+        let blocks = [definition.clone(), table(cells)];
+        check(&blocks, source, &[(NODE, "/0/0")]).expect("the tree is written");
+    }
+    // The second name of the cell is the lost one.
+    let lost = "/1/0/0/0/0/2";
+    let blocks = [
+        definition,
+        table([cell(&[hard, mention(), mention()]), cell(&[mention()])]),
+    ];
+    let source = "| \\ | @bob |\n+ @bob@bob | |\n";
+    check(&blocks, source, &[(NODE, "/0/0"), (NODE, lost)]).expect("the tree is written");
+}

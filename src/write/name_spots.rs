@@ -5,7 +5,7 @@
 use super::inline::is_inline_node;
 use super::live_text::SharedLetters;
 use super::lost_names::{Names, sign_of};
-use super::node::{attrs, caption, classes, key_values, kind, list, name_field, s, title};
+use super::node::{attrs, classes, key_values, kind, list, name_field, s, title};
 use super::written_letters::{parts_before, parts_behind};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -83,9 +83,13 @@ enum Before {
 /// A sign of the tree.
 struct Sign<'t> {
     is_name: bool,
+    /// Whether the source can read a name of the same letters there. It never does in code, a comment or an attribute.
+    gives_name: bool,
     mark: char,
     /// Where it stands in the letters and signs of the tree.
     at: usize,
+    /// Where the source has it: the start and the line of its table row, or its own place and 0.
+    order: (usize, usize),
     before: Before,
     /// What the part that holds it has behind it.
     behind: &'t str,
@@ -135,12 +139,11 @@ pub(super) struct TreeLetters<'t> {
     unwritten: usize,
     /// Whether it is in a line of a line block.
     in_line: bool,
-    /// The line comments behind a code block with a caption.
-    comments: Vec<V<'t>>,
-    /// How many of the next nodes are comments that stand in front of the caption, and so are counted.
-    counted: usize,
-    /// How many of them stand in front of the open caption.
-    placed: usize,
+    /// Where the open table row starts, and the line of it that the next part stands in. The source has the first line of
+    /// all cells in front of what stands behind their hard breaks.
+    row: Option<(usize, usize)>,
+    /// Whether the source can read the signs of the next part as names.
+    gives_name: bool,
 }
 
 impl<'t> TreeLetters<'t> {
@@ -150,40 +153,16 @@ impl<'t> TreeLetters<'t> {
     }
 
     /// Adds those in front of the nodes in `node`. The attributes of a block stand there too.
-    /// Takes the comments right behind the code block `node`. The writer puts them in front of its caption, but those at the
-    /// end of a group behind the group where that one has a caption.
-    pub(super) fn see_comments(
-        &mut self,
-        node: V<'t>,
-        behind: impl Iterator<Item = V<'t>> + Clone,
-        group: V<'t>,
-    ) {
-        if kind(node) != NodeKind::CodeBlock || caption(node).is_none() {
-            return;
-        }
-        let is_group = kind(group) == NodeKind::FigureGroup && caption(group).is_some();
-        let is_comment = |node: V<'t>| kind(node) == NodeKind::Comment;
-        if is_group && behind.clone().all(is_comment) {
-            return;
-        }
-        let is_line = |node: &V<'t>| is_comment(*node) && s(*node, "form") == Some("line");
-        self.comments = behind.take_while(is_line).collect();
-    }
-
     /// `has_syntax` tells whether the source holds the syntax of a code block, which is its first part.
     pub(super) fn add_before(&mut self, node: V<'t>, has_syntax: bool) {
-        if self.counted > 0 {
-            self.counted -= 1;
-            return;
-        }
-        if kind(node) == NodeKind::Caption {
-            for comment in std::mem::take(&mut self.comments) {
-                self.add_before(comment, false);
-                self.placed += 1;
-            }
-        }
         self.unwritten += usize::from(is_unwritten(node));
         self.in_line |= kind(node) == NodeKind::Line;
+        self.row = match (kind(node), self.row) {
+            (NodeKind::TableRow, _) => Some((self.letters.len(), 0)),
+            (NodeKind::TableCell, Some((row, _))) => Some((row, 0)),
+            (NodeKind::HardBreak, Some((row, line))) => Some((row, line + 1)),
+            (_, row) => row,
+        };
         // A line keeps only a braced comment.
         let is_left_out = self.in_line && kind(node) == NodeKind::Comment;
         if self.unwritten > 0 || is_left_out && s(node, "form") != Some("braced") {
@@ -242,9 +221,17 @@ impl<'t> TreeLetters<'t> {
             let title = title(node).into_iter().flatten();
             parts.extend(title.filter_map(|text| s(text, "value")));
         }
+        self.gives_name = matches!(
+            kind(node),
+            NodeKind::Text
+                | NodeKind::CitationGroup
+                | NodeKind::Abbreviation
+                | NodeKind::BlockExtension
+        );
         for part in parts.into_iter().chain(copied_parts(node)) {
             self.add(part, Before::Any);
         }
+        self.gives_name = false;
         if kind(node) == NodeKind::CriticComment {
             self.add_sign('#', Before::Any, "");
         }
@@ -273,9 +260,11 @@ impl<'t> TreeLetters<'t> {
         if kind(node) != NodeKind::TableRow {
             self.add_attributes(node, attributes);
         }
+        self.gives_name = true;
         for part in block_parts(node) {
             self.add(part, Before::Any);
         }
+        self.gives_name = false;
         if kind(node) == NodeKind::Include
             && let Some(section) = s(node, "section")
         {
@@ -286,8 +275,8 @@ impl<'t> TreeLetters<'t> {
 
     pub(super) fn add_behind(&mut self, node: V<'t>, is_empty_pair: bool) {
         self.in_line &= kind(node) != NodeKind::Line;
-        if kind(node) == NodeKind::Caption {
-            self.counted = std::mem::take(&mut self.placed);
+        if kind(node) == NodeKind::TableRow {
+            self.row = None;
         }
         if self.unwritten > 0 {
             self.unwritten -= usize::from(is_unwritten(node));
@@ -323,8 +312,10 @@ impl<'t> TreeLetters<'t> {
     fn add_sign(&mut self, sign: char, before: Before, behind: &'t str) {
         self.signs.push(Sign {
             is_name: false,
+            gives_name: self.gives_name,
             mark: sign,
             at: self.letters.len(),
+            order: self.row.unwrap_or((self.letters.len(), 0)),
             before,
             behind,
             is_longer: false,
@@ -348,7 +339,8 @@ impl<'t> TreeLetters<'t> {
     /// Gives each name of the tree and of its source `text` its spot, where it is known, and takes out those of the source
     /// that something else gave.
     pub(super) fn align(&self, tree: &mut Names<'_>, (found, text): (&mut Names<'_>, &str)) {
-        let mut spots = self.spots_by_order(text);
+        let names: AddrSet<usize> = found.starts().collect();
+        let mut spots = self.spots_by_order((text, &names));
         let is_known = |spots: &Spots| {
             let mut starts = tree.starts();
             let mut found_starts = found.starts();
@@ -356,7 +348,6 @@ impl<'t> TreeLetters<'t> {
                 && found_starts.all(|start| spots.of_source.contains_key(&start))
         };
         if !is_known(&spots) {
-            let names: AddrSet<usize> = found.starts().collect();
             self.add_others_by_letters(&mut spots, (text, &names));
         }
         tree.set_spots(|name| spots.of_tree.get(&name.start?).copied());
@@ -365,7 +356,7 @@ impl<'t> TreeLetters<'t> {
     }
 
     /// The spots of the signs with the same word behind them that the tree and `text` hold equally often.
-    fn spots_by_order(&self, text: &str) -> Spots {
+    fn spots_by_order(&self, (text, names_there): (&str, &AddrSet<usize>)) -> Spots {
         let mut equal: HashMap<(char, &str), Equal<'_>> = HashMap::new();
         for sign in &self.signs {
             equal.entry(sign.key()).or_default().0.push(sign);
@@ -376,14 +367,16 @@ impl<'t> TreeLetters<'t> {
             }
         }
         let mut spots = Spots::default();
-        for ((_, word), equal) in equal {
-            if !word.is_empty() && are_same(&equal, text) {
-                let (signs, places) = equal;
-                signs
-                    .into_iter()
-                    .zip(places)
-                    .for_each(|pair| spots.add(pair));
+        for ((_, word), mut equal) in equal {
+            // Most are in order, and then this only looks at each one.
+            equal.0.sort_by_key(|sign| sign.order);
+            if word.is_empty() || !are_same(&equal, text) {
+                continue;
             }
+            put_right(&mut equal, text, names_there);
+            let (signs, places) = equal;
+            let pairs = signs.into_iter().zip(places);
+            pairs.for_each(|pair| spots.add(pair));
         }
         spots
     }
@@ -441,7 +434,7 @@ impl<'t> TreeLetters<'t> {
                     spots.of_source.entry(at).or_insert(spot);
                     spots.of_tree.insert(sign.at, spot);
                 }
-            } else if !beside.stands_for(sign.at, &fit) {
+            } else if sign.gives_name && !beside.stands_for(sign.at, &fit) {
                 spots.of_source.entry(at).or_insert(spot);
                 spots.others.insert(spot);
                 left_out.insert(sign.key());
@@ -557,6 +550,38 @@ pub(super) fn holds_others(names: &Names<'_>, text: &str) -> bool {
         }
     }
     open.into_values().any(|count| count > 0)
+}
+
+/// Exchanges the places of a name and of another sign where the source holds the two in another order than the tree, such
+/// as behind a hard break in a cell. Then it has a name at the other one, which gives none, or an escape at the name, and
+/// each one fits at the place of the other.
+fn put_right((signs, places): &mut Equal<'_>, text: &str, names_there: &AddrSet<usize>) {
+    let is_escaped = |at: usize| text.get(..at).is_some_and(|front| front.ends_with('\\'));
+    let mut open: Vec<(usize, &Sign<'_>, usize)> = Vec::new();
+    for (index, sign) in signs.iter().enumerate() {
+        let Some(at) = places.get(index).copied() else {
+            return;
+        };
+        if names_there.contains(&at) == sign.is_name {
+            continue;
+        }
+        let exchanged = open.pop_if(|(_, other, other_at)| {
+            let (name_at, giver) = if sign.is_name {
+                (at, *other)
+            } else {
+                (*other_at, *sign)
+            };
+            other.is_name != sign.is_name
+                && (!giver.gives_name || is_escaped(name_at))
+                && sign.is_at(text, *other_at)
+                && other.is_at(text, at)
+        });
+        if let Some((other, ..)) = exchanged {
+            places.swap(index, other);
+        } else {
+            open.push((index, sign, at));
+        }
+    }
 }
 
 /// Whether each of the signs can be the one at its place of `text`. A block can write two of its parts in another order.

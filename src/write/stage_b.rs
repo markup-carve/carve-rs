@@ -18,7 +18,9 @@ use std::collections::{HashMap, HashSet};
 pub(super) use attribute_quote::restore_attribute_quotes;
 pub(super) use late::{LateNote, late_note};
 pub(super) use nearest::take_nearest;
-pub(super) use note_carets::{bare_carets_beside_authored, keep_lost_pairs};
+pub(super) use note_carets::{
+    bare_carets_beside_authored, keep_lost_pairs, keep_pending_lone, respell_authored_carets,
+};
 pub(super) use plain::PlainFallback;
 pub(super) use sign_key::SignKey;
 pub(super) use signs::{joined_head, spell_joined_signs};
@@ -450,6 +452,9 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         let fallback = self.compare();
         if self.round.equal {
             self.prune_verified_carets(&verified.escapes);
+            return;
+        }
+        if self.escape_lone_carets_early(original, losses) {
             return;
         }
         // carve#8862: `stray_code` escapes the backticks beside a node that is lost.

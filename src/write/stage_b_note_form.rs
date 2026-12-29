@@ -105,7 +105,7 @@ impl<'t> StageB<'_, 't, '_> {
     }
 }
 
-fn asked_beside_labels<'t>(
+pub(super) fn asked_beside_labels<'t>(
     w: &Writer<'_>,
     check: &Check<'t>,
     labels: &HashSet<usize>,
@@ -118,7 +118,7 @@ fn asked_beside_labels<'t>(
     asked.collect()
 }
 
-fn leaf_blocks(group: Arr<'_>) -> Vec<N<'_>> {
+pub(super) fn leaf_blocks(group: Arr<'_>) -> Vec<N<'_>> {
     let mut leaves = Vec::new();
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {

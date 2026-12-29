@@ -24,6 +24,7 @@ which the published crate does not carry.
 - The WASM command no longer runs out of stack on long chains of deeply nested included files. It parses, checks and formats chains of up to 17 files in full; HTML still ends at 801 nested blocks, as in native builds (#6412).
 - Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
 - The writer reports a lost mention or tag when an equal one in a copied citation or in a text stands elsewhere in the source.
+- The writer joins the attribute blocks of a link or span whose text is a caret behind a text `^[`, also where an open bracket stands before it, and reports no false loss there (#6456).
 - JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
 - The writer escapes every bracket of a text `^[![^[]` before a link whose text is a caret, as carve-js and carve-php do. It used to escape only one closing bracket (markup-carve/carve#8979).
 - Content written without its `section`, or as the `fallback` of an extension, gets the same escapes as content elsewhere. Text such as `"q"` below a section used to read back as curly quotes without a report (#6451).
