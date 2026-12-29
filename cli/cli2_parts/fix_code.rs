@@ -61,7 +61,9 @@ fn opener(block: &str) -> usize {
     let mut at = 0;
     for line in block.split_inclusive('\n') {
         at += line.len();
-        if line.contains("```") {
+        // An attribute may hold backticks too, but only behind one of these.
+        let before = line.split_once("```").map(|(before, _)| before);
+        if before.is_some_and(|before| !before.contains(['{', '=', '"', '\''])) {
             break;
         }
     }

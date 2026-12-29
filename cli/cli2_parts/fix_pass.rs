@@ -202,7 +202,7 @@ struct Fixer<'o> {
     /// The findings this attempt leaves alone.
     excluded: HashSet<Key>,
     /// The findings this attempt leaves alone because its other edits turn them into code.
-    in_code: HashSet<Key>,
+    in_code: HashMap<Key, Finding>,
     /// The attaching pluses that the fixes of the bullets turn into code.
     code_pluses: KeptText,
     /// The labels this attempt leaves alone.
@@ -216,7 +216,7 @@ pub(super) fn fix(bytes: &[u8], options: &LintOptions) -> Result<Fixed, i32> {
     let mut fixer = Fixer {
         options,
         excluded: HashSet::new(),
-        in_code: HashSet::new(),
+        in_code: HashMap::new(),
         code_pluses: KeptText::default(),
         kept: KeptText::default(),
         only: None,
@@ -337,7 +337,7 @@ impl Fixer<'_> {
                 };
                 if more {
                     self.kept = labels.text(&original.source).with(&self.code_pluses);
-                    self.in_code.clear();
+                    self.recheck_code(&run, &mut code_rounds);
                     continue;
                 }
             }
@@ -351,8 +351,7 @@ impl Fixer<'_> {
                 return Ok(run);
             }
             if self.exclude_incomplete(fixed, &run) {
-                self.in_code.clear();
-                code_rounds = 0;
+                self.recheck_code(&run, &mut code_rounds);
                 continue;
             }
             if added.is_none() && lost.is_empty() {
@@ -375,11 +374,30 @@ impl Fixer<'_> {
                     kept: Some(self.kept.clone()),
                 });
             }
-            // The edit held back now may be the one that made code of the text of others.
-            self.in_code.clear();
-            code_rounds = 0;
+            self.recheck_code(&run, &mut code_rounds);
             attempt += 1;
         }
+    }
+
+    /// Text is code again only if another run finds it so, where a bullet that this run fixed is held back now.
+    fn recheck_code(&mut self, run: &Run, rounds: &mut usize) {
+        if self.drops_bullet(run) {
+            self.in_code.clear();
+            *rounds = 0;
+        }
+    }
+
+    fn drops_bullet(&self, run: &Run) -> bool {
+        let mut bullets = run
+            .applied
+            .iter()
+            .filter(|finding| finding.key.rule == PLUS_BULLET);
+        bullets.any(|finding| {
+            let edit = &finding.edit;
+            self.excluded.contains(&finding.key)
+                || (!self.kept.is_empty()
+                    && (finding.pass > 0 || self.kept.meets(PLUS_BULLET, edit.start, edit.end)))
+        })
     }
 
     fn holds_back(&self) -> bool {
@@ -503,7 +521,7 @@ impl Fixer<'_> {
                 ordinal: *ordinal,
             };
             *ordinal += 1;
-            let held = self.excluded.contains(&key) || self.in_code.contains(&key);
+            let held = self.excluded.contains(&key) || self.in_code.contains_key(&key);
             if !held && self.may_fix(rule, (start, end), kept) {
                 let finding = Finding {
                     edit: edited_range(rule, start, end),
@@ -518,24 +536,29 @@ impl Fixer<'_> {
     }
 
     /// Holds back each edit in text that is code in the fixed source, or with `all` every edit of its rule. The fix of a
-    /// plus alone keeps the tree, so it makes no code.
+    /// plus keeps the tree, so only that of a bullet beside or behind it can make code of it.
     fn exclude_code(&mut self, fixed: &Linted, run: &Run, all: bool) -> bool {
-        if self.only == Some(PLUS_ATTACH) {
-            return false;
-        }
         let code = CodeText::read(fixed.prepared.document().document(), &fixed.source);
         if code.is_empty() {
             return false;
         }
         let before = self.excluded.len() + self.in_code.len();
+        let bullets = run
+            .applied
+            .iter()
+            .filter(|finding| finding.key.rule == PLUS_BULLET);
+        let last_bullet = bullets.map(|finding| finding.pass).max();
         for finding in &run.applied {
+            if finding.key.rule == PLUS_ATTACH && Some(finding.pass) > last_bullet {
+                continue;
+            }
             if !final_range(finding, &run.maps).is_some_and(|edit| code.meets(&edit)) {
                 continue;
             }
             if all {
                 self.exclude_rule(&finding.key.rule, &run.applied);
             } else {
-                self.in_code.insert(finding.key.clone());
+                self.in_code.insert(finding.key.clone(), finding.clone());
             }
         }
         self.excluded.len() + self.in_code.len() > before
@@ -562,20 +585,37 @@ impl Fixer<'_> {
         self.excluded.len() > before
     }
 
-    /// Holds back the last `count` edits at or before each site.
+    /// Holds back the last `count` edits at or before each site. One held back as code takes its place among them, or
+    /// the blame would fall on an edit far away, unless that leaves none.
     fn exclude_cause(&mut self, added: &BTreeSet<Site>, applied: &[Finding], count: usize) -> bool {
+        let in_code: Vec<Finding> = self.in_code.values().cloned().collect();
+        (!in_code.is_empty() && self.exclude_last(added, applied, &in_code, count))
+            || self.exclude_last(added, applied, &[], count)
+    }
+
+    fn exclude_last(
+        &mut self,
+        added: &BTreeSet<Site>,
+        applied: &[Finding],
+        in_code: &[Finding],
+        count: usize,
+    ) -> bool {
         let before = self.excluded.len();
         let mut findings: Vec<&Finding> = applied
             .iter()
+            .chain(in_code)
             .filter(|finding| !self.excluded.contains(&finding.key))
             .collect();
         findings.sort_by_key(|finding| Reverse(finding.site));
         let mut findings = findings.into_iter().peekable();
         for site in added.iter().rev() {
             while findings.next_if(|finding| finding.site > *site).is_some() {}
-            let held = findings.by_ref().take(count);
-            self.excluded
-                .extend(held.map(|finding| finding.key.clone()));
+            let held: Vec<_> = findings.by_ref().take(count).collect();
+            self.excluded.extend(
+                held.into_iter()
+                    .filter(|finding| !self.in_code.contains_key(&finding.key))
+                    .map(|finding| finding.key.clone()),
+            );
         }
         self.excluded.len() > before
     }

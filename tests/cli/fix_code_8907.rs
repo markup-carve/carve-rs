@@ -132,8 +132,32 @@ fn a_bullet_that_stays_makes_no_code() {
 }
 
 #[test]
+fn an_edit_far_from_an_added_finding_is_made() {
+    let rest = "+ ```diff\n  + b\n  ```\n\n<b>x</b>\n\n<i>y</i>\n\nz\n";
+    assert_eq!(
+        fix(
+            &format!("**one** and **two**.\n\n**three**\n\n{rest}"),
+            BULLETS
+        )
+        .0,
+        format!("*one* and *two*.\n\n*three*\n\n{rest}")
+    );
+}
+
+#[test]
+fn a_fence_title_below_backticks_in_an_attribute_is_fixed() {
+    let source = "{k=\"```\"}\n``` js \"t **t**\"\n**c**\n```\n";
+    assert_eq!(fix(source, BULLETS).0, source.replace("**t**", "*t*"));
+}
+
+#[test]
 fn a_plus_keeps_what_it_attaches_to() {
     for (source, expected) in [
+        ("+ c\n  ```\n+\nd\n", "- c\n  ```\n\n  d\n"),
+        (
+            "- a\n+ c\n  ```\n  x\n+\nd\n",
+            "- a\n- c\n  ```\n  x\n\n  d\n",
+        ),
         ("- a\n  + b\n+\nc\n", "- a\n  - b\n\n  c\n"),
         (
             "- a\n+\nb\n\nx\n\n- ```\n+\nc\n",
