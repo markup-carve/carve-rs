@@ -40,9 +40,11 @@ fn content(node: &Node, source: &str) -> Option<Region> {
         Node::CodeBlock(_) | Node::RawBlock(_) => {
             let whole = region(node.pos())?;
             let mut end = whole.end;
-            // The caption of a code block is markup.
+            // The caption behind a code block is markup.
             node.for_each_child(&mut |child| {
-                end = region(child.pos()).map_or(end, |own| end.min(own.start));
+                if matches!(child, Node::Caption(_)) {
+                    end = region(child.pos()).map_or(end, |own| end.min(own.start));
+                }
             });
             Some(whole.start + opener(source.get(whole.start..end)?)..end)
         }

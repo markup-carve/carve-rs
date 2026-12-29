@@ -201,6 +201,10 @@ struct Fixer<'o> {
     options: &'o LintOptions,
     /// The findings this attempt leaves alone.
     excluded: HashSet<Key>,
+    /// The findings this attempt leaves alone because its other edits turn them into code.
+    in_code: HashSet<Key>,
+    /// The attaching pluses that the fixes of the bullets turn into code.
+    code_pluses: KeptText,
     /// The labels this attempt leaves alone.
     kept: KeptText,
     /// The one rule this attempt applies.
@@ -212,17 +216,24 @@ pub(super) fn fix(bytes: &[u8], options: &LintOptions) -> Result<Fixed, i32> {
     let mut fixer = Fixer {
         options,
         excluded: HashSet::new(),
+        in_code: HashSet::new(),
+        code_pluses: KeptText::default(),
         kept: KeptText::default(),
         only: None,
     };
     let mut counts = Counts::new();
     let order = rule_order(&linted);
-    // The fix of a bullet decides which lines are code, so it runs before the fixes that must leave code alone. A plus
-    // fix rewrites a whole block, so it runs before the fixes that must keep the labels in it.
-    let first = [PLUS_BULLET, PLUS_ATTACH].map(|rule| linted.has(rule).then_some(Some(rule)));
+    if linted.has(PLUS_ATTACH) && linted.has(PLUS_BULLET) {
+        fixer.code_pluses = fixer.pluses_in_code(&linted)?;
+    }
+    // A plus fix rewrites a whole block, so it runs before the fixes that must keep the labels in it. The fix of a bullet
+    // decides which lines are code, so it runs before the fixes that must leave code alone, but behind that of a plus,
+    // which could attach to a new item otherwise.
+    let first = [PLUS_ATTACH, PLUS_BULLET].map(|rule| linted.has(rule).then_some(Some(rule)));
     for only in first.into_iter().flatten().chain([None; MAX_PASSES]) {
         fixer.only = only;
         let run = fixer.quiet_run(&linted)?;
+        fixer.code_pluses = KeptText::default();
         let withheld = fixer.withheld(&run);
         let Some(next) = run.linted.filter(|next| next.source != linted.source) else {
             if only.is_some() {
@@ -264,7 +275,7 @@ fn rule_order(linted: &Linted) -> Vec<String> {
 impl Fixer<'_> {
     /// Whether another attempt from the fixed source can find more.
     fn withheld(&self, run: &Run) -> bool {
-        !self.excluded.is_empty()
+        self.holds_back()
             || run.kept.as_ref().is_none_or(|kept| {
                 !kept.is_empty()
                     && run
@@ -274,11 +285,32 @@ impl Fixer<'_> {
             })
     }
 
+    /// The attaching pluses that are code once the bullets are fixed.
+    fn pluses_in_code(&mut self, original: &Linted) -> Result<KeptText, i32> {
+        self.only = Some(PLUS_BULLET);
+        let run = self.quiet_run(original)?;
+        let Some(fixed) = &run.linted else {
+            return Ok(KeptText::default());
+        };
+        let code = CodeText::read(fixed.prepared.document().document(), &fixed.source);
+        let pluses = original
+            .entries()
+            .filter(|entry| entry.code.as_str() == PLUS_ATTACH)
+            .filter_map(|entry| entry.range.map(|range| range.start_offset))
+            .filter(|start| {
+                let at = run.maps.iter().fold(*start, |at, map| map.before(at));
+                code.meets(&(at..at))
+            })
+            .map(|start| start..start + 1);
+        Ok(KeptText::new(pluses.collect()))
+    }
+
     /// The fixes that add no finding and keep each reference. One in the label of a reference that would be lost is
     /// held back, and so is one that adds a finding, with every other edit of a rule that then still reports.
     fn quiet_run(&mut self, original: &Linted) -> Result<Run, i32> {
         self.excluded.clear();
-        self.kept = KeptText::default();
+        self.in_code.clear();
+        self.kept = self.code_pluses.clone();
         let mut references = None;
         let mut labels = None;
         let mut rounds = 0;
@@ -304,7 +336,8 @@ impl Fixer<'_> {
                     labels.add(&lost)
                 };
                 if more {
-                    self.kept = labels.text(&original.source);
+                    self.kept = labels.text(&original.source).with(&self.code_pluses);
+                    self.in_code.clear();
                     continue;
                 }
             }
@@ -314,10 +347,12 @@ impl Fixer<'_> {
             );
             // A run that ends at the limit may repeat one edit that leaves its own finding, as in `~{~`.
             let ended = run.maps.len() < MAX_PASSES;
-            if added.is_none() && lost.is_empty() && self.excluded.is_empty() && ended {
+            if added.is_none() && lost.is_empty() && !self.holds_back() && ended {
                 return Ok(run);
             }
             if self.exclude_incomplete(fixed, &run) {
+                self.in_code.clear();
+                code_rounds = 0;
                 continue;
             }
             if added.is_none() && lost.is_empty() {
@@ -340,8 +375,15 @@ impl Fixer<'_> {
                     kept: Some(self.kept.clone()),
                 });
             }
+            // The edit held back now may be the one that made code of the text of others.
+            self.in_code.clear();
+            code_rounds = 0;
             attempt += 1;
         }
+    }
+
+    fn holds_back(&self) -> bool {
+        !self.excluded.is_empty() || !self.in_code.is_empty()
     }
 
     fn run(&self, original: &Linted) -> Result<Run, i32> {
@@ -461,7 +503,8 @@ impl Fixer<'_> {
                 ordinal: *ordinal,
             };
             *ordinal += 1;
-            if !self.excluded.contains(&key) && self.may_fix(rule, (start, end), kept) {
+            let held = self.excluded.contains(&key) || self.in_code.contains(&key);
+            if !held && self.may_fix(rule, (start, end), kept) {
                 let finding = Finding {
                     edit: edited_range(rule, start, end),
                     key,
@@ -474,13 +517,17 @@ impl Fixer<'_> {
         plan
     }
 
-    /// Holds back each edit in text that is code in the fixed source, or with `all` every edit of its rule.
+    /// Holds back each edit in text that is code in the fixed source, or with `all` every edit of its rule. The fix of a
+    /// plus alone keeps the tree, so it makes no code.
     fn exclude_code(&mut self, fixed: &Linted, run: &Run, all: bool) -> bool {
+        if self.only == Some(PLUS_ATTACH) {
+            return false;
+        }
         let code = CodeText::read(fixed.prepared.document().document(), &fixed.source);
         if code.is_empty() {
             return false;
         }
-        let before = self.excluded.len();
+        let before = self.excluded.len() + self.in_code.len();
         for finding in &run.applied {
             if !final_range(finding, &run.maps).is_some_and(|edit| code.meets(&edit)) {
                 continue;
@@ -488,10 +535,10 @@ impl Fixer<'_> {
             if all {
                 self.exclude_rule(&finding.key.rule, &run.applied);
             } else {
-                self.excluded.insert(finding.key.clone());
+                self.in_code.insert(finding.key.clone());
             }
         }
-        self.excluded.len() > before
+        self.excluded.len() + self.in_code.len() > before
     }
 
     /// Holds back all edits of a rule that still reports a finding. The edits of the three rules named here do not

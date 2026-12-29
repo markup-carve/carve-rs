@@ -73,6 +73,11 @@ fn a_plus_line_that_becomes_code_stays() {
             "- ```=html\n  + b\n  ```\n",
             1,
         ),
+        (
+            "+ ``` js \"t **t**\"\n  + b\n  ```\n  ^ c\n",
+            "- ``` js \"t *t*\"\n  + b\n  ```\n  ^ c\n",
+            1,
+        ),
         ("+ a `x\n  + b` c\n", "- a `x\n  + b` c\n", 1),
     ] {
         let (output, errors) = fix(source, BULLETS);
@@ -113,6 +118,36 @@ fn a_block_with_code_is_still_attached() {
         r#"{"djot-plus-bullet":"on","plus-attach":"on"}"#,
     );
     assert_eq!(output, "- a\n\n  ```\n  + b\n  ```\n");
+}
+
+#[test]
+fn a_bullet_that_stays_makes_no_code() {
+    assert_eq!(
+        fix(
+            "Intro **a**.\n\n+ ```\n  **q**\n\nOutro **b** and ~~c~~.\n",
+            BULLETS
+        )
+        .0,
+        "Intro *a*.\n\n+ ```\n  *q*\n\nOutro *b* and {~c~}.\n"
+    );
+}
+
+#[test]
+fn a_plus_keeps_what_it_attaches_to() {
+    for (source, expected) in [
+        ("- a\n  + b\n+\nc\n", "- a\n  - b\n\n  c\n"),
+        (
+            "- a\n+\nb\n\nx\n\n- ```\n+\nc\n",
+            "- a\n\n  b\n\nx\n\n- ```\n\n  c\n",
+        ),
+        (
+            "- a\n+\nb\n\n+ ```\n  > a\n  +\n  b\n  ```\n",
+            "- a\n\n  b\n\n- ```\n  > a\n  +\n  b\n  ```\n",
+        ),
+    ] {
+        let rules = r#"{"djot-plus-bullet":"on","plus-attach":"on"}"#;
+        assert_eq!(fix(source, rules).0, expected);
+    }
 }
 
 #[test]

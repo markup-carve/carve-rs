@@ -450,7 +450,7 @@ pub(super) fn lost_uses(
 pub(super) struct KeptText(Vec<Region>);
 
 impl KeptText {
-    fn new(mut regions: Vec<Region>) -> Self {
+    pub(super) fn new(mut regions: Vec<Region>) -> Self {
         regions.sort_by_key(|own| own.start);
         let mut merged: Vec<Region> = Vec::with_capacity(regions.len());
         for next in regions {
@@ -464,6 +464,11 @@ impl KeptText {
 
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub(super) fn with(mut self, other: &Self) -> Self {
+        self.0.extend(other.0.iter().cloned());
+        Self::new(self.0)
     }
 
     fn holds(&self, offset: usize) -> bool {
