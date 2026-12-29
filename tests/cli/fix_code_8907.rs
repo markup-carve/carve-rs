@@ -145,6 +145,14 @@ fn a_later_attempt_makes_no_code_of_an_earlier_fix() {
 }
 
 #[test]
+fn a_line_that_a_fix_adds_moves_no_held_edit() {
+    let source = "+ ```js {2}\n  x\n  ```\n\n+ + ```diff\n    + d\n    ```\n\n+ last\n";
+    let expected =
+        "- {data-highlight=2}\n  ```js\n  x\n  ```\n\n- - ```diff\n    + d\n    ```\n\n- last\n";
+    assert_eq!(fix(source, BULLETS).0, expected);
+}
+
+#[test]
 fn an_edit_far_from_an_added_finding_is_made() {
     let rest = "+ ```diff\n  + b\n  ```\n\n<b>x</b>\n\n<i>y</i>\n\nz\n";
     assert_eq!(

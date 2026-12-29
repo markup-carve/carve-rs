@@ -40,7 +40,7 @@ struct Site {
     column: usize,
 }
 
-/// A fixable finding across the attempts: its rule, its line and its place among the findings of the rule there.
+/// A fixable finding across the attempts: its rule, its line in the source of the run and its place among the findings of the rule there.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
     rule: String,
@@ -128,6 +128,24 @@ impl Linted {
             line,
             column: offset - self.line_starts[line],
         }
+    }
+
+    /// The line of the first source that each line comes from, given those of the source before the last pass. An
+    /// inserted line counts as the one above it, or as the one it was split from.
+    fn origins(&self, before: &Self, origins: &[usize], pass: &EditMap) -> Vec<usize> {
+        let mut found = vec![None; self.line_starts.len()];
+        for (start, origin) in before.line_starts.iter().zip(origins) {
+            let line = self.site(pass.before(*start)).line;
+            found[line].get_or_insert(*origin);
+        }
+        let mut last = 0;
+        found
+            .into_iter()
+            .map(|origin| {
+                last = origin.unwrap_or(last);
+                last
+            })
+            .collect()
     }
 
     fn by_line(&self, codes: &HashSet<&str>) -> HashMap<(&str, usize), Vec<Site>> {
@@ -436,9 +454,14 @@ impl Fixer<'_> {
             kept: Some(self.kept.clone()),
         };
         let mut seen = HashSet::from([original.source.clone()]);
+        let mut origins: Vec<usize> = (0..original.line_starts.len()).collect();
         for _ in 0..MAX_PASSES {
             let current = run.linted.as_ref().unwrap_or(original);
-            let Some(pass) = run.kept.as_ref().and_then(|kept| self.pass(current, kept)) else {
+            let Some(pass) = run
+                .kept
+                .as_ref()
+                .and_then(|kept| self.pass(current, kept, &origins))
+            else {
                 break;
             };
             let made = run.maps.len();
@@ -451,12 +474,15 @@ impl Fixer<'_> {
                 add_count(&mut run.counts, &rule, count);
             }
             let places = pass.line_spans.unwrap_or_else(|| pass.spans.clone());
-            run.places.push(EditMap::new(places));
+            let places = EditMap::new(places);
             let map = EditMap::new(pass.spans);
             run.kept = run.kept.and_then(|kept| kept.moved(&map));
             run.maps.push(map);
             let repeated = !seen.insert(pass.source.clone());
-            run.linted = Some(Linted::new(pass.source, self.options)?);
+            let next = Linted::new(pass.source, self.options)?;
+            origins = next.origins(current, &origins, &places);
+            run.places.push(places);
+            run.linted = Some(next);
             if repeated {
                 break;
             }
@@ -465,9 +491,9 @@ impl Fixer<'_> {
     }
 
     /// The source after one pass, or `None` where it has nothing to fix.
-    fn pass(&self, linted: &Linted, kept: &KeptText) -> Option<Pass> {
+    fn pass(&self, linted: &Linted, kept: &KeptText, origins: &[usize]) -> Option<Pass> {
         let source = &linted.source;
-        let plan = self.plan(linted, kept);
+        let plan = self.plan(linted, kept, origins);
         let mut counts = Counts::new();
         let semantic: Vec<_> = plan.semantic.keys().copied().collect();
         if let Some(fixed) = semantic_fix::apply(source, &semantic) {
@@ -515,7 +541,7 @@ impl Fixer<'_> {
             && (rule == HEADING_IDS || !kept.meets(rule, range.0, range.1))
     }
 
-    fn plan(&self, linted: &Linted, kept: &KeptText) -> Plan {
+    fn plan(&self, linted: &Linted, kept: &KeptText, origins: &[usize]) -> Plan {
         let source = linted.source.as_str();
         let mut plan = Plan::default();
         let mut ordinals = HashMap::<(&str, usize), usize>::new();
@@ -542,10 +568,11 @@ impl Fixer<'_> {
                 continue;
             }
             let site = linted.site(start);
-            let ordinal = ordinals.entry((rule, site.line)).or_default();
+            let line = origins.get(site.line).copied().unwrap_or(site.line);
+            let ordinal = ordinals.entry((rule, line)).or_default();
             let key = Key {
                 rule: rule.to_string(),
-                line: site.line,
+                line,
                 ordinal: *ordinal,
             };
             *ordinal += 1;
