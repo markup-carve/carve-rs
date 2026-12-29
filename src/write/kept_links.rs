@@ -326,6 +326,8 @@ impl<'t, 'l> Reader<'t, 'l> {
         let is_counted = self.counts_letters(node);
         if is_counted {
             self.count_before(node);
+        } else if let Some(written) = &mut self.found.written {
+            written.add_lost_extension(node);
         }
         let entered = self.filled.enter(node);
         self.enter_slots(node);

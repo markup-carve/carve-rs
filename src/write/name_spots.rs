@@ -170,9 +170,8 @@ pub(super) struct TreeLetters<'t> {
     group_ends: AddrSet<usize>,
     /// How many inline nodes with content are open in a cell.
     wrappers: usize,
-    /// Whether a hard break in a cell stands in a link, a note or the like. The source splits that one, so the order is
-    /// not known.
-    is_split: bool,
+    /// Whether the order of the source is not known. It splits a link, a note or the like with a hard break in a cell.
+    is_unordered: bool,
     /// Whether the source can read the signs of the next part as names.
     gives_name: bool,
 }
@@ -196,7 +195,7 @@ impl<'t> TreeLetters<'t> {
                 Some((row, 0))
             }
             (NodeKind::HardBreak, Some((row, line))) => {
-                self.is_split |= self.wrappers > 0;
+                self.is_unordered |= self.wrappers > 0;
                 Some((row, line + 1))
             }
             (_, row) => row,
@@ -384,6 +383,20 @@ impl<'t> TreeLetters<'t> {
         }
     }
 
+    /// Looks at the lost extension `node`. A fence whose source and fallback differ can be written as either one, so the
+    /// order is not known.
+    pub(super) fn add_lost_extension(&mut self, node: V<'t>) {
+        let source = node.get("source");
+        let source = source.filter(|source| s(*source, "form") == Some("fence"));
+        let fallback = list(node, "fallback").and_then(|blocks| blocks.get(0));
+        if let (Some(source), Some(code)) = (source, fallback)
+            && kind(code) == NodeKind::CodeBlock
+            && s(source, "body") != s(code, "value")
+        {
+            self.is_unordered = true;
+        }
+    }
+
     /// Adds `node` with the nodes in it, whose names are none of the tree.
     fn add_copied(&mut self, node: V<'t>) {
         self.add_before(node, true);
@@ -488,7 +501,7 @@ impl<'t> TreeLetters<'t> {
     /// Gives each name of the tree and of its source `text` its spot, where it is known, and takes out those of the source
     /// that something else gave.
     pub(super) fn align(&self, tree: &mut Names<'_>, (found, text): (&mut Names<'_>, &str)) {
-        if self.is_split {
+        if self.is_unordered {
             return;
         }
         let names: AddrSet<usize> = found.starts().collect();

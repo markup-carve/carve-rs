@@ -777,3 +777,17 @@ fn a_standing_name_behind_the_caption_of_a_copied_fence_is_not_reported() {
         check(&blocks, &source, &[(NODE, "/3")]).expect("the tree is written");
     }
 }
+
+/// The writer reports an extension whose source and fallback differ, and writes its source.
+#[test]
+fn a_standing_name_behind_an_extension_with_another_fallback_is_not_reported() {
+    let code = json!({"type": "code_block", "value": "x\n", "syntax": "js",
+        "caption": {"type": "caption", "children": [paragraph(&[mention(), mention()])]}});
+    let extension = json!({"type": "block_extension", "name": "x.y", "version": "1",
+        "children": [], "fallback": [code],
+        "source": {"form": "fence", "name": "mermaid", "body": "@bob\n"}});
+    let blocks = [extension, paragraph(&[mention(), text("@bob x ")])];
+    let losses = [(NODE, "/0"), (NODE, "/0/fallback/0/caption/0/1")];
+    let source = "```mermaid\n@bob\n```\n^ @bob@bob\n\n@bob@bob x\n";
+    check(&blocks, source, &losses).expect("the tree is written");
+}
