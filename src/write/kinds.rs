@@ -233,6 +233,7 @@ fn has_reference<'t>(nodes: impl IntoIterator<Item = N<'t>>) -> bool {
 }
 
 /// What stands before the next node of a block.
+#[derive(Clone, Copy)]
 struct Place {
     edge: Edge,
     /// Whether the last leaf was text.
@@ -245,6 +246,10 @@ struct Place {
     beside: Option<char>,
     /// Whether the flow character ends a mention or a tag. It takes in a word glued to it, and its edge ends the flow.
     atom: bool,
+    /// Whether a name before did not read back. The names behind it stay markup, as the tree has a loss to report.
+    lost: bool,
+    /// How many nodes before wrote something. A delimiter pair does not count by itself.
+    written: usize,
 }
 
 impl Default for Place {
@@ -255,6 +260,8 @@ impl Default for Place {
             flow: None,
             beside: None,
             atom: false,
+            lost: false,
+            written: 0,
         }
     }
 }
@@ -266,13 +273,17 @@ impl Place {
             self.flow = Some(last);
             self.beside = Some(last);
             self.atom = false;
+            self.written += 1;
         }
     }
 
     /// Goes on behind `node`, which is written as the bare `name`.
     fn pass_name(&mut self, node: N<'_>, name: &str) {
         let reads_back = self.reads_back(node, name);
-        if reads_back && let Some(end) = name.chars().next_back() {
+        self.lost |= !reads_back;
+        if !self.lost
+            && let Some(end) = name.chars().next_back()
+        {
             self.edge = Edge::Name(end);
         }
         self.pass(name);
@@ -282,6 +293,7 @@ impl Place {
 
     /// Goes on over an edge of `node`, which writes markup.
     fn cross(&mut self, node: N<'_>) {
+        self.written += usize::from(grammar::delimiter(kind(node)).is_none());
         if std::mem::take(&mut self.atom) {
             self.flow = None;
         }
@@ -379,19 +391,29 @@ fn collect<'t>(
             place.pass_name(node, name);
             continue;
         }
+        let before = *place;
         place.cross(node);
         if at == Edge::Markup {
             collect(children(node), runs, place, bare_breaks);
-            if place.joined
-                && let Some(run) = runs.last_mut()
-            {
-                run.after = Edge::Markup;
-                run.follow = closing_char(node);
-            }
-            place.joined = false;
-            place.edge = Edge::Markup;
-            place.cross(node);
+            close(node, runs, place, before);
         }
+    }
+}
+
+/// Goes on behind the content of `node`, which stands at `before`.
+fn close(node: N<'_>, runs: &mut [Run<'_>], place: &mut Place, before: Place) {
+    if place.joined
+        && let Some(run) = runs.last_mut()
+    {
+        run.after = Edge::Markup;
+        run.follow = closing_char(node);
+    }
+    place.joined = false;
+    place.edge = Edge::Markup;
+    place.cross(node);
+    // C2-W-117: a pair whose content writes nothing is left out.
+    if place.written == before.written {
+        *place = before;
     }
 }
 

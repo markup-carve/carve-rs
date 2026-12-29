@@ -48,6 +48,10 @@ fn a_delimiter_that_can_open_still_takes_its_backslash() {
 /// The text `*`, the inline nodes `middle` and the text `*-` are written as `expected`, with `losses` reports.
 /// A name in `middle` does not read back as itself, so the writer adds no backslash behind it.
 fn writes(middle: &str, expected: &str, losses: usize) {
+    keeps(&written(middle, expected, losses));
+}
+
+fn written(middle: &str, expected: &str, losses: usize) -> String {
     let source = format!(
         r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"abbreviation_def","key":"HTML","expansion":"x","namespace":"abbr"}},{{"type":"paragraph","children":[{{"type":"text","value":"*"}},{middle},{{"type":"text","value":"*-"}}]}}]}}"#
     );
@@ -58,7 +62,7 @@ fn writes(middle: &str, expected: &str, losses: usize) {
     let expected = format!("*[HTML]: x\n\n{expected}\n");
     assert_eq!(written.source, expected);
     assert_eq!(written.diagnostics.len(), losses, "losses in {expected:?}");
-    keeps(&expected);
+    expected
 }
 
 const MENTION: &str = r#"{"type":"mention","kind":"user","target":"u"}"#;
@@ -111,5 +115,32 @@ fn an_empty_element_is_no_word_boundary() {
         &format!("{word},{link},{ABBREVIATION}"),
         r"\*w[](u)HTML*-",
         1,
+    );
+}
+
+/// C2-W-117: a pair without content is left out, so the name behind it stands glued to what is before the pair.
+#[test]
+fn a_pair_that_writes_nothing_parts_no_name_from_a_word() {
+    let word = r#"{"type":"text","value":"w"}"#;
+    let strong = r#"{"type":"strong","children":[]}"#;
+    let nested = r#"{"type":"strong","children":[{"type":"emphasis","children":[{"type":"text","value":""}]}]}"#;
+    for pair in [strong, nested] {
+        writes(&format!("{word},{pair},{MENTION}"), r"\*w@u*-", 2);
+        writes(&format!("{MENTION},{pair},{TAG}"), r"\*@u#t*-", 2);
+        writes(
+            &format!("{MENTION},{pair},{ABBREVIATION}"),
+            r"\*@uHTML*-",
+            3,
+        );
+    }
+}
+
+#[test]
+fn a_name_behind_a_lost_name_keeps_its_reports() {
+    let text = r#"{"type":"text","value":"/x/"}"#;
+    written(
+        &format!("{MENTION},{ABBREVIATION},{text},{ABBREVIATION}"),
+        r"\*@uHTML\/x/HTML*-",
+        2,
     );
 }
