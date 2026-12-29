@@ -764,7 +764,7 @@ fn lost_text(doc: V<'_>, path: &str) -> Option<String> {
 /// `source`, written from `doc` with the losses `entries`, where no text or value reads back as a construct that `doc`
 /// does not hold. A write without a loss reads back as its tree and stays as it is.
 pub(crate) fn without_live_text(doc: V<'_>, source: String, entries: &[Entry]) -> String {
-    let arena = crate::Arena::for_input(&source);
+    let arena = OnceCell::new();
     without_live_text_in(doc, source, entries, &ReadBack::new(&arena))
 }
 

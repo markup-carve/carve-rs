@@ -469,7 +469,7 @@ impl super::Carve {
         }
         let first = (written.output, written.diagnostics);
         let settings = self.import_settings();
-        let arena = crate::Arena::for_input(&first.0);
+        let arena = std::cell::OnceCell::new();
         let read_back = crate::write::ReadBack::new(&arena);
         let (output, diagnostics) = crate::write::finish_losses(
             crate::view::V::Imp(tree),

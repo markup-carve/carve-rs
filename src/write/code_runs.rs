@@ -275,7 +275,7 @@ impl JoinedCode {
             }
         }
         let first = write_value(&joined, settings);
-        let arena = crate::Arena::for_input(&first.0);
+        let arena = std::cell::OnceCell::new();
         let read_back = ReadBack::new(&arena);
         finish_losses(V::Json(&joined), settings, first, &read_back, |escaped| {
             Some(escaped.write_json(joined.clone(), settings))

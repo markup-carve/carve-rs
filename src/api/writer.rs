@@ -398,7 +398,7 @@ impl CarveWriter {
         if written.diagnostics.is_empty() {
             return written;
         }
-        let read_arena = crate::Arena::for_input(&written.output);
+        let read_arena = std::cell::OnceCell::new();
         let read_back = crate::write::ReadBack::new(&read_arena);
         let finished = Self::finish_texts(tree, opts, written, &read_back);
         let arena = crate::Arena::new();
@@ -410,7 +410,7 @@ impl CarveWriter {
                 copy.document.with_mut(|doc| joined.put_in_document(doc));
                 let options = Self::with_moved_layout(opts, |record| joined.put_in_layout(record));
                 let first = Self::write_named(&copy, &options).ok()?;
-                let arena = crate::Arena::for_input(&first.output);
+                let arena = std::cell::OnceCell::new();
                 let read_back = crate::write::ReadBack::new(&arena);
                 let second = Self::finish_texts(&copy, &options, first, &read_back);
                 Some((second.output, second.diagnostics))

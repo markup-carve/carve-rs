@@ -6,12 +6,13 @@ use std::cell::OnceCell;
 
 /// The parse of the first source that is read. A source that takes no backslash is read by more than one step.
 pub(crate) struct ReadBack<'a> {
-    arena: &'a Arena,
+    /// Filled with the first source, because most writes read none.
+    arena: &'a OnceCell<Arena>,
     first: OnceCell<(&'a str, V<'a>)>,
 }
 
 impl<'a> ReadBack<'a> {
-    pub(crate) const fn new(arena: &'a Arena) -> Self {
+    pub(crate) const fn new(arena: &'a OnceCell<Arena>) -> Self {
         Self {
             arena,
             first: OnceCell::new(),
@@ -21,8 +22,9 @@ impl<'a> ReadBack<'a> {
     /// The parse of `source`, or `None` where it does not parse or the first source was another one.
     pub(super) fn of(&self, source: &str) -> Option<V<'a>> {
         if self.first.get().is_none() {
-            let source = self.arena.str(source);
-            let read = parse(source, self.arena)?;
+            let arena = self.arena.get_or_init(|| Arena::for_input(source));
+            let source = arena.str(source);
+            let read = parse(source, arena)?;
             // It is empty, so this keeps the parse.
             let _ = self.first.set((source, read));
         }

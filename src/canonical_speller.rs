@@ -17,7 +17,7 @@ impl CanonicalSpeller for Standard {
         let settings = crate::write::Settings::default();
         let first = crate::write::write_value(&doc, &settings);
         let view = crate::view::V::Json(&doc);
-        let arena = crate::Arena::for_input(&first.0);
+        let arena = std::cell::OnceCell::new();
         let read_back = crate::write::ReadBack::new(&arena);
         let finished = crate::write::finish_losses(view, &settings, first, &read_back, |escaped| {
             Some(escaped.write_json(document(), &settings))
