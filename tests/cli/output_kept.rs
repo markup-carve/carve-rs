@@ -230,6 +230,21 @@ mod targets {
                 .unwrap();
             assert!(run.success(), "{output} {report}");
         }
+        if std::path::Path::new("/proc/self/fd").exists() {
+            // A file below the descriptor of a folder is compared.
+            let before = fs::read(dir.join("a.crv")).unwrap();
+            let run = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    "exec \"$0\" render a.crv --report-losses /proc/self/fd/3/a.crv 3<.",
+                ])
+                .arg(env!("CARGO_BIN_EXE_carve"))
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(2));
+            assert_eq!(fs::read(dir.join("a.crv")).unwrap(), before);
+        }
         symlink("/dev/null", dir.join("null")).unwrap();
         let run = carve(
             &dir,

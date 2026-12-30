@@ -357,8 +357,10 @@ fn is_open_stream(path: &str) -> bool {
     ["/dev/stdout", "/dev/stderr"]
         .iter()
         .any(|stream| path == Path::new(stream))
-        || path.starts_with("/dev/fd")
-        || path.starts_with("/proc/self/fd")
+        // A path below the descriptor of a folder names a file.
+        || path
+            .parent()
+            .is_some_and(|dir| dir == Path::new("/dev/fd") || dir == Path::new("/proc/self/fd"))
 }
 
 fn validate_input(parsed: &Args) -> Result<(), String> {
