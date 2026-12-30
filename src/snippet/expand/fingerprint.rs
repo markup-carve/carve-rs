@@ -13,7 +13,7 @@ use std::hash::{BuildHasher, RandomState};
 pub(super) struct Fingerprints<'s> {
     state: &'s RandomState,
     nodes: AddrMap<usize, u64>,
-    /// The hashes of the child lists, by the address of the field that holds each.
+    /// The hashes of the child lists, by the address of the list or of the field that holds it.
     lists: RefCell<AddrMap<usize, u64>>,
 }
 
@@ -57,6 +57,8 @@ struct Print<'p, 's>(&'p Fingerprints<'s>);
 impl Print<'_, '_> {
     /// The hash of a scalar or a finished container, apart by its JSON kind.
     fn hash(self, kind: char, value: impl std::hash::Hash) -> u64 {
+        #[cfg(test)]
+        tests::HASHES.set(tests::HASHES.get() + 1);
         self.0.state.hash_one((kind, value))
     }
 
@@ -67,7 +69,8 @@ impl Print<'_, '_> {
             type_name::<&mut [Node<'_>]>(),
             type_name::<Option<&mut [Node<'_>]>>(),
         ];
-        if !lists.contains(&type_name::<T>()) {
+        // An empty list may have the address of another one.
+        if size_of_val(value) == 0 || !lists.contains(&type_name::<T>()) {
             return value.serialize(self);
         }
         let at = std::ptr::from_ref(value).cast::<()>().addr();
@@ -184,12 +187,13 @@ impl<'p, 's> ser::Serializer for Print<'p, 's> {
     ) -> Result<u64, Error> {
         self.serialize_str(name)
     }
+    /// A list from [`crate::ast::deep::serialize_children`], or another value.
     fn serialize_newtype_struct<T: Serialize + ?Sized>(
         self,
         _: &'static str,
         value: &T,
     ) -> Result<u64, Error> {
-        value.serialize(self)
+        self.field(value)
     }
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
         self,
@@ -299,6 +303,11 @@ impl ser::SerializeMap for Fold<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static HASHES: Cell<usize> = const { Cell::new(0) };
+    }
 
     const SOURCE: &str = "# A {#a}\n\n[A][] and [A][] ![b](c){k=v} ==[x]{.y}==[^n]\n\n[^n]: Note\n\n\
         ::: note [T]\n- a\n- a\n\n  b\n:::\n\n|= H |\n| 1 |\n^ Cap\n\n:index[t] $`x`\n";
@@ -330,6 +339,46 @@ mod tests {
             for (other, value) in &right {
                 assert_eq!(print == other, json == value, "{json} and {value}");
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_list_at_the_address_of_another_has_its_own_hash() -> Result<(), Error> {
+        let arena = crate::Arena::new();
+        let nodes = arena.one(Node::SoftBreak(arena.alloc(crate::ast::SoftBreak::default())));
+        let state = RandomState::new();
+        let prints = Fingerprints::of(&[], &state);
+        let none: &[Node<'_>] = nodes.get(..0).unwrap_or_default();
+        assert_eq!(none.as_ptr(), nodes.as_ptr());
+        let hash = Print(&prints).field(&*nodes)?;
+        assert_ne!(Print(&prints).field(none)?, hash);
+        Ok(())
+    }
+
+    /// The hashes one pass over the tree of `source` takes.
+    fn hashes(source: &str) -> Result<usize, crate::RenderError> {
+        let arena = crate::Arena::new();
+        let doc = crate::engine::parse_in(source, &arena)?;
+        HASHES.set(0);
+        let _ = Fingerprints::of(doc.children, &RandomState::new());
+        Ok(HASHES.get())
+    }
+
+    /// carve-rs#6484: a node hashed again for each node around it takes four times the hashes.
+    #[test]
+    fn twice_the_depth_takes_twice_the_hashes() -> Result<(), crate::RenderError> {
+        let shapes: [fn(usize) -> String; 5] = [
+            |n| format!("{}a{}\n", "[".repeat(n), "]{.x}".repeat(n)),
+            |n| format!("{}a{}\n", "[".repeat(n), "^[b]]{.x}".repeat(n)),
+            |n| format!("{}a\n", "> ".repeat(n)),
+            |n| format!("{}a\n", "- ".repeat(n)),
+            |n| format!("{}a{}\n", ":x[".repeat(n), "]".repeat(n)),
+        ];
+        for (at, shape) in shapes.iter().enumerate() {
+            let (half, whole) = (hashes(&shape(40))?, hashes(&shape(80))?);
+            assert!(half > 200, "shape {at}: {half}");
+            assert!(whole * 10 < half * 23, "shape {at}: {half} and {whole}");
         }
         Ok(())
     }
