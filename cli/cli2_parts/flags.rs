@@ -353,6 +353,13 @@ fn written_to_one_file(a: &str, b: &str) -> bool {
 }
 
 fn is_open_stream(path: &str) -> bool {
+    // Behind the descriptor of a folder, `..` leads elsewhere than the text says.
+    if Path::new(path)
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        return false;
+    }
     let path = absolute(path);
     ["/dev/stdout", "/dev/stderr"]
         .iter()
@@ -362,7 +369,7 @@ fn is_open_stream(path: &str) -> bool {
             path.strip_prefix(dir)
                 .ok()
                 .and_then(Path::to_str)
-                .is_some_and(|fd| fd.bytes().all(|byte| byte.is_ascii_digit()))
+                .is_some_and(|fd| !fd.is_empty() && fd.bytes().all(|byte| byte.is_ascii_digit()))
         })
 }
 

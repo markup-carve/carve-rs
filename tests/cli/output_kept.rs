@@ -233,19 +233,24 @@ mod targets {
         if std::path::Path::new("/proc/self/fd").exists() {
             // A file below the descriptor of a folder is compared.
             let before = fs::read(dir.join("a.crv")).unwrap();
-            fs::create_dir(dir.join("sub")).unwrap();
-            for report in ["3/a.crv 3<.", "3/../a.crv 3<sub"] {
+            fs::create_dir_all(dir.join("sub/nested")).unwrap();
+            fs::write(dir.join("fd"), &before).unwrap();
+            for (input, report) in [
+                ("a.crv", "3/a.crv 3<."),
+                ("a.crv", "3/../a.crv 3<sub"),
+                ("fd", "3/../../fd 3<sub/nested"),
+            ] {
                 let run = std::process::Command::new("sh")
                     .arg("-c")
                     .arg(format!(
-                        "exec \"$0\" render a.crv --report-losses /proc/self/fd/{report}"
+                        "exec \"$0\" render {input} --report-losses /proc/self/fd/{report}"
                     ))
                     .arg(env!("CARGO_BIN_EXE_carve"))
                     .current_dir(&dir)
                     .output()
                     .unwrap();
                 assert_eq!(run.status.code(), Some(2), "{report}");
-                assert_eq!(fs::read(dir.join("a.crv")).unwrap(), before);
+                assert_eq!(fs::read(dir.join(input)).unwrap(), before);
             }
         }
         symlink("/dev/null", dir.join("null")).unwrap();
