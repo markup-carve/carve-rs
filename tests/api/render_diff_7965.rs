@@ -62,7 +62,12 @@ fn every_staged_diff_render_case_passes() {
                 .all(|k| known.contains(&k.as_str())),
             "{id}: unknown case field"
         );
-        for key in case["options"].as_object().unwrap().keys() {
+        for key in case["options"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(key, _)| key)
+        {
             assert!(
                 matches!(
                     key.as_str(),
