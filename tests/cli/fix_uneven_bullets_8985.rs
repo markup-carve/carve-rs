@@ -117,7 +117,12 @@ fn a_bullet_beside_uneven_ones_holds_back_no_other_rule() {
 }
 
 #[test]
-fn a_bullet_above_a_comment_in_a_table_is_fixed() {
-    let source = "+ | a |\n  %% c\n  | b |\n";
-    assert_eq!(fix(source).0, source.replace('+', "-"));
+fn a_bullet_above_a_split_table_row_is_fixed() {
+    assert_fixed(
+        "+ | a |\n  %% c\n  +b |\n",
+        "- | a |\n  %% c\n  +b |\n",
+        1,
+        "comment-splits-table-row",
+        1,
+    );
 }
