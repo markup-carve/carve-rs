@@ -357,10 +357,13 @@ fn is_open_stream(path: &str) -> bool {
     ["/dev/stdout", "/dev/stderr"]
         .iter()
         .any(|stream| path == Path::new(stream))
-        // A path below the descriptor of a folder names a file.
-        || path
-            .parent()
-            .is_some_and(|dir| dir == Path::new("/dev/fd") || dir == Path::new("/proc/self/fd"))
+        // Only a number names a stream; a path below the descriptor of a folder names a file.
+        || ["/dev/fd", "/proc/self/fd"].iter().any(|dir| {
+            path.strip_prefix(dir)
+                .ok()
+                .and_then(Path::to_str)
+                .is_some_and(|fd| fd.bytes().all(|byte| byte.is_ascii_digit()))
+        })
 }
 
 fn validate_input(parsed: &Args) -> Result<(), String> {
