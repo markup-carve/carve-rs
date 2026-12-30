@@ -75,6 +75,7 @@ mod writer_colspan_limit_8944;
 mod writer_comment_closer_4757;
 mod writer_comment_lines_8620;
 mod writer_content_lines_8727;
+mod writer_copied_names_8974;
 mod writer_copied_sources_8952;
 mod writer_dash_runs_8282;
 mod writer_definition_label_7496;

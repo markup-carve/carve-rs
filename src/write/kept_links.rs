@@ -7,8 +7,10 @@ use super::code_runs::{JoinedCode, is_spelled_slot};
 use super::code_value::holds_blank_line;
 use super::copied_links::Origins;
 use super::independent_losses::{ancestors, lost_field, lost_node};
+use super::inline::is_inline_node;
 use super::lost_names::{LostNames, Names, holds_compared};
-use super::node::{for_each_slot, id, is_pointer, kind, name_field, pointer, s};
+use super::name_spots::{TreeLetters, holds_others};
+use super::node::{for_each_slot, id, is_pointer, kind, name_field, pointer, s, title};
 use super::read_back::parse;
 use super::respelling::Respelling;
 use super::stray_code::Written;
@@ -17,7 +19,7 @@ use super::{Entry, ReadBack, in_document_order};
 use crate::Arena;
 use crate::ast::NodeKind;
 use crate::chars::fold_label;
-use crate::view::V;
+use crate::view::{Arr, V};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -123,6 +125,8 @@ struct Pointers<'t> {
     by_key: HashMap<Key, Vec<Pointer<'t>>>,
     /// The sources of the citations.
     cited: HashSet<&'t str>,
+    /// The letters and signs of its source, where they are read.
+    written: Option<TreeLetters<'t>>,
 }
 
 impl<'t> Pointers<'t> {
@@ -167,13 +171,28 @@ struct Reader<'t, 'l> {
 
 impl<'t, 'l> Reader<'t, 'l> {
     /// The pointers of the tree `root`, whose reports are in `coverage`.
-    fn of_tree(root: V<'t>, coverage: &'l Coverage<'l>, with_letters: bool) -> Pointers<'t> {
+    fn of_tree(root: V<'t>, coverage: &'l Coverage<'l>) -> Pointers<'t> {
         let reader = Self {
             coverage: Some(coverage),
-            with_letters,
             with_names: true,
             ..Self::default()
         };
+        reader.read(root)
+    }
+
+    /// The same with the letters, and with those that the source holds where `is_hiding`.
+    fn of_tree_with_letters(
+        root: V<'t>,
+        coverage: &'l Coverage<'l>,
+        is_hiding: bool,
+    ) -> Pointers<'t> {
+        let mut reader = Self {
+            coverage: Some(coverage),
+            with_letters: true,
+            with_names: true,
+            ..Self::default()
+        };
+        reader.found.written = is_hiding.then(TreeLetters::default);
         reader.read(root)
     }
 
@@ -221,6 +240,9 @@ impl<'t, 'l> Reader<'t, 'l> {
             }
             self.go_back(above);
             self.is_left_out = is_left_out;
+            if step == "title" && self.counts_letters(node) {
+                self.count_label(node);
+            }
         });
     }
 
@@ -252,27 +274,69 @@ impl<'t, 'l> Reader<'t, 'l> {
         coverage.is_some_and(|coverage| coverage.reported.contains(self.path.as_str()))
     }
 
+    /// Whether a report is at the `field` of the node, where the letters of its source are read.
+    fn is_field_reported(&self, field: &str) -> bool {
+        let coverage = self.coverage.filter(|_| self.found.written.is_some());
+        let path = || format!("{}/{field}", self.path);
+        coverage.is_some_and(|coverage| coverage.reported.contains(path().as_str()))
+    }
+
     /// Whether the source holds the letters of `node`. Only the fallback stands for a lost extension with a source.
     fn counts_letters(&self, node: V<'t>) -> bool {
         self.with_names && !self.is_left_out && !(writes_source(node) && self.is_reported())
     }
 
+    /// Counts the letters that the source holds in front of the nodes in `node`.
+    fn count_before(&mut self, node: V<'t>) {
+        self.found.names.letters += letters_before(node);
+        if self.found.written.is_none() {
+            return;
+        }
+        let is_code = kind(node) == NodeKind::CodeBlock;
+        let has_syntax = is_code && !self.is_field_reported("syntax");
+        if let Some(written) = &mut self.found.written {
+            written.add_before(node, has_syntax);
+        }
+        // The title of a code block is no slot.
+        if !is_inline_node(kind(node)) && (is_code || title(node).is_none_or(Arr::is_empty)) {
+            self.count_label(node);
+        }
+    }
+
+    /// Counts the label of a group, which stands behind its title.
+    fn count_label(&mut self, node: V<'t>) {
+        let label = s(node, "groupLabel").filter(|_| !self.is_field_reported("groupLabel"));
+        if let Some(written) = &mut self.found.written {
+            written.add_label(node, label);
+        }
+    }
+
     /// Enters the content of `node`, which shows the letters from `letters` on by itself.
     fn enter_content(&mut self, node: V<'t>, letters: usize) {
-        if self.with_names && !self.is_left_out {
+        if self.with_names && !self.is_left_out && name_field(node).is_some() {
             let shown = (letters, self.found.letters.len());
             let at = (self.path.as_str(), self.steps);
-            self.found.names.add(node, at, shown);
+            let start = if self.coverage.is_none() {
+                node.offsets().map(|(start, _)| start)
+            } else {
+                self.found.written.as_ref().and_then(TreeLetters::place)
+            };
+            self.found.names.add(node, at, shown, start);
         }
         let is_counted = self.counts_letters(node);
         if is_counted {
-            self.found.names.letters += letters_before(node);
+            self.count_before(node);
+        } else if let Some(written) = &mut self.found.written {
+            written.add_lost_extension(node);
         }
         let entered = self.filled.enter(node);
         self.enter_slots(node);
         if is_counted {
             let is_empty_pair = || self.filled.is_empty_pair(node, entered);
             self.found.names.letters += letters_behind(node, is_empty_pair);
+            if let Some(written) = &mut self.found.written {
+                written.add_behind(node, is_empty_pair());
+            }
         }
     }
 
@@ -286,7 +350,7 @@ impl<'t, 'l> Reader<'t, 'l> {
         if kind(node) == NodeKind::Text && self.depth == 0 {
             self.filled.enter(node);
             if self.counts_letters(node) {
-                self.found.names.letters += letters_before(node);
+                self.count_before(node);
             }
             return;
         }
@@ -604,7 +668,7 @@ impl LostLinks {
     /// What `read`, the parse of `written`, lacks of `doc`.
     fn in_read(doc: V<'_>, (source, entries): &Written, read: V<'_>) -> Self {
         let coverage = Coverage::of(doc, entries);
-        let wanted = Reader::of_tree(doc, &coverage, false);
+        let wanted = Reader::of_tree(doc, &coverage);
         if wanted.by_key.is_empty() && wanted.names.is_empty() {
             return Self::default();
         }
@@ -629,8 +693,16 @@ impl LostLinks {
         if wanted.by_key.is_empty() && wanted.names.letters == found.names.letters {
             return Self::between(&wanted, &found, &coverage);
         }
-        let wanted = Reader::of_tree(doc, &coverage, true);
-        let found = Reader::of_source(read, &origins, true, &wanted);
+        // An equal name that another node gives would hide a lost one.
+        let is_hiding = !wanted.names.is_empty()
+            && !found.names.is_empty()
+            && wanted.names.letters != found.names.letters
+            && holds_others(&wanted.names, source);
+        let mut wanted = Reader::of_tree_with_letters(doc, &coverage, is_hiding);
+        let mut found = Reader::of_source(read, &origins, true, &wanted);
+        if let Some(written) = wanted.written.take() {
+            written.align(&mut wanted.names, (&mut found.names, source));
+        }
         Self::between(&wanted, &found, &coverage)
     }
 

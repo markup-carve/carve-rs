@@ -20,8 +20,17 @@ pub(super) struct Name<'t> {
     depth: usize,
     /// How many letters of the source stand in front of it.
     place: usize,
+    /// Where it starts in the text that it was read from, or in the letters of its tree. Nothing where that is not known.
+    pub(super) start: Option<usize>,
+    /// A number that its sign has in the tree and in the source, where that is known.
+    spot: Option<usize>,
     /// Where it starts and ends in the letters that the tree shows.
     shown: (usize, usize),
+}
+
+/// What a name with the field `field` starts with.
+pub(super) fn sign_of(field: &str) -> char {
+    if field == "name" { '#' } else { '@' }
 }
 
 /// The names of a tree in document order, and the letters that its source holds.
@@ -35,6 +44,7 @@ pub(super) struct Names<'t> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Spot<'p> {
     InFront(usize),
+    Shared(usize),
     /// Where the parse drops letters, as the number of a list, only the count of those behind it is the same.
     Behind(usize),
     Beside(&'p str, &'p str),
@@ -103,6 +113,13 @@ fn in_front<'p>(name: &Name<'_>) -> Spot<'p> {
 }
 
 impl Name<'_> {
+    /// Where it starts in the `source` that it was read from, if that spells it as it is.
+    pub(super) fn start_in(&self, source: &str) -> Option<usize> {
+        let start = self.start?;
+        let name = source.get(start..)?.strip_prefix(sign_of(self.field))?;
+        name.starts_with(self.value).then_some(start)
+    }
+
     /// The name with its place and with how deep it stands, which differs outside a lost node around it.
     fn standing(&self) -> (&str, &str, usize, usize) {
         (self.field, self.value, self.place, self.depth)
@@ -111,8 +128,14 @@ impl Name<'_> {
 
 impl<'t> Names<'t> {
     /// Adds `node` if it is a mention or a tag. `at` is its path with the number of its steps, and `shown` tells where it
-    /// stands in the letters that the tree shows.
-    pub(super) fn add(&mut self, node: V<'t>, at: (&str, usize), shown: (usize, usize)) {
+    /// stands in the letters that the tree shows. `start` is the one of the [`Name`].
+    pub(super) fn add(
+        &mut self,
+        node: V<'t>,
+        at: (&str, usize),
+        shown: (usize, usize),
+        start: Option<usize>,
+    ) {
         let Some(field) = name_field(node) else {
             return;
         };
@@ -122,12 +145,38 @@ impl<'t> Names<'t> {
             path: at.0.to_string(),
             depth: at.1,
             place: self.letters,
+            start,
+            spot: None,
             shown,
         });
     }
 
+    /// Where those with a known start do.
+    pub(super) fn starts(&self) -> impl Iterator<Item = usize> {
+        self.list.iter().filter_map(|name| name.start)
+    }
+
+    /// Sets the spot of each one.
+    pub(super) fn set_spots(&mut self, spot_of: impl Fn(&Name<'_>) -> Option<usize>) {
+        for name in &mut self.list {
+            name.spot = spot_of(name);
+        }
+    }
+
+    /// Takes out those with a spot that `is_other` gives.
+    pub(super) fn leave_out_others(&mut self, is_other: impl Fn(usize) -> bool) {
+        self.list.retain(|name| !name.spot.is_some_and(&is_other));
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.list.is_empty()
+    }
+
+    /// The sign and the value of each one.
+    pub(super) fn spelled(&self) -> impl Iterator<Item = (char, &'t str)> {
+        self.list
+            .iter()
+            .map(|name| (sign_of(name.field), name.value))
     }
 
     /// Whether `source` holds each of them at its place.
@@ -165,6 +214,7 @@ impl<'t> Names<'t> {
             source: source.list.iter().collect(),
             longer: HashSet::new(),
         };
+        open.pair_shared();
         open.pair(in_front, in_front);
         open.lengthen(in_front, in_front);
         if self.letters != source.letters {
@@ -196,6 +246,19 @@ struct Open<'p, 't, 'r> {
 }
 
 impl<'p> Open<'p, '_, '_> {
+    /// Takes out each name with a known spot that the source holds there, as it is or with more behind it.
+    fn pair_shared(&mut self) {
+        let is_known = |name: &&Name<'_>| name.spot.is_some();
+        let (tree, unknown): (Vec<_>, Vec<_>) = self.tree.drain(..).partition(is_known);
+        let (source, unknown_source): (Vec<_>, Vec<_>) = self.source.drain(..).partition(is_known);
+        (self.tree, self.source) = (tree, source);
+        let shared = |name: &Name<'_>| Spot::Shared(name.spot.unwrap_or_default());
+        self.pair(shared, shared);
+        self.lengthen(shared, shared);
+        self.tree.extend(unknown);
+        self.source.extend(unknown_source);
+    }
+
     /// Takes out each name that stands at the same spot on both sides.
     fn pair(
         &mut self,

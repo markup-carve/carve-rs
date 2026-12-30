@@ -24,6 +24,7 @@ which the published crate does not carry.
 - The WASM command no longer runs out of stack on long chains of deeply nested included files. It parses, checks and formats chains of up to 17 files in full; HTML still ends at 801 nested blocks, as in native builds (#6412).
 - An image in an inline footnote keeps the brackets of its alt text bare where the note reads them back, as in `^[![[^[b] c] d](u)]`, matching the other engines (carve#8980).
 - Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
+- The writer reports a lost mention or tag when an equal one in a copied citation or in a text stands elsewhere in the source.
 - The writer joins the attribute blocks of a link or span whose text is a caret behind a text `^[`, also where an open bracket stands before it, and reports no false loss there (#6456).
 - JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
 - Lint `deprecated-separator-row` no longer reports a row below a head, a row with a colon between hyphens or a no-break space, or a row below a first row of hyphens that has a row attribute. It now sees past a row attribute, a comment line and an empty continuation row above it (markup-carve/carve#8881).

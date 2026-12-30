@@ -44,6 +44,7 @@ mod line_end_crs;
 mod lint_marks;
 mod markers;
 mod memo;
+mod name_spots;
 pub(crate) mod node;
 mod note_pairs;
 mod pair_blocks;

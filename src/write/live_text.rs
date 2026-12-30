@@ -41,6 +41,7 @@ pub(super) use losses::Losses;
 use losses::{Beside, Host, beside_each, beside_on_line, is_flattened};
 use marks::Spot;
 use order::Order;
+pub(super) use order::SharedLetters;
 pub(super) use raw::all_text;
 use reading::Reading;
 use surplus::pointer_of;

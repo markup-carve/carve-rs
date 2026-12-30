@@ -35,7 +35,7 @@ fn first_of<'t>(node: V<'t>, fields: [&str; 2]) -> Option<&'t str> {
 }
 
 /// The parts of the source that a node gives by itself in front of the nodes in it.
-fn parts_before(node: V<'_>) -> Parts<'_> {
+pub(super) fn parts_before(node: V<'_>) -> Parts<'_> {
     let some = |fields: &[&str]| fields.iter().filter_map(|field| s(node, field)).collect();
     match kind(node) {
         NodeKind::Text
@@ -59,7 +59,7 @@ fn parts_before(node: V<'_>) -> Parts<'_> {
 }
 
 /// Those behind the nodes in it. `is_empty_pair` tells whether `node` is a pair whose content writes nothing.
-fn parts_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) -> Parts<'_> {
+pub(super) fn parts_behind(node: V<'_>, is_empty_pair: impl FnOnce() -> bool) -> Parts<'_> {
     let mut parts = match kind(node) {
         NodeKind::Image => {
             let target = first_of(node, ["key", "src"]).into_iter();
