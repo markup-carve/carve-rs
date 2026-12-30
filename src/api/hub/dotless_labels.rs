@@ -61,11 +61,15 @@ impl BrokenLinkCallback for Resolver {
         }
         let found = self.definitions.get_or_init(|| self.read()).get(&key)?;
         let size = found.url.len() + found.title.len();
-        self.remaining
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                left.checked_sub(size)
-            })
-            .ok()?;
+        let mut left = self.remaining.load(Ordering::Relaxed);
+        while let Err(now) = self.remaining.compare_exchange_weak(
+            left,
+            left.checked_sub(size)?,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            left = now;
+        }
         Some(found.clone())
     }
 }
