@@ -136,3 +136,10 @@
 6052: changelog-only catch-up for the merges after #6044, with no separate consumer change.
 6053: spec pin move to the carve 0.2.3 release tag, with no consumer-visible change.
 6070: changelog-only catch-up for the merges after 0.2.3, with no separate consumer change.
+6194: 0.2.4 - build script reads split case files; no consumer change.
+6198: 0.2.4 - moves the spec pin; no engine behavior changed.
+6236: 0.2.4 - counts repair work in a writer test; no consumer change.
+6323: 0.2.4 - moves the spec pin; no engine behavior changed.
+6449: 0.2.4 - splits one library test; no consumer change.
+6482: the callback thread came from #6195 and #6407 in this unreleased window; no release had it.
+6483: release bookkeeping for 0.2.4; versions and the changelog, no consumer change.
