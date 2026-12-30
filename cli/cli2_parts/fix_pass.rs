@@ -5,7 +5,6 @@ use super::fix_map::{EditMap, Span, fence_spans, line_spans, spans_of};
 use super::fix_references::{KeptLabels, KeptText, LostUse, References, lost_uses};
 use super::{api_fail, fence_options_fix, semantic_fix};
 use crate::api::{self, Entry, LintOptions, LintResult, PreparedLint};
-use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -15,6 +14,7 @@ use std::rc::Rc;
 mod fix_hold;
 #[path = "fix_text.rs"]
 mod fix_text;
+use fix_hold::allowed_codes;
 use fix_text::{fragment_candidate, plus_replacement};
 
 const MAX_PASSES: usize = 10;
@@ -753,39 +753,6 @@ fn lost(references: &References, fixed: &Linted, maps: &[EditMap]) -> Vec<LostUs
         return Vec::new();
     }
     lost_uses(references, &fixed.references(), maps)
-}
-
-/// The codes whose new findings hold back no fix of the run.
-fn allowed_codes(original: &Linted, fixed: &Linted, applied: &[Finding]) -> Vec<&'static str> {
-    let mut codes = Vec::new();
-    if plus_refused_allowed(original, fixed, applied) {
-        codes.push("plus-refused");
-    }
-    // The row was already wrong as text of the `+` bullet; the new marker only shows it as a table row.
-    if applied
-        .iter()
-        .any(|finding| finding.key.rule == PLUS_BULLET)
-    {
-        codes.push("markdown-table-separator-row");
-    }
-    codes
-}
-
-/// A plus-free rewrite may turn a literal plus into a new hint while the tree stays the same.
-fn plus_refused_allowed(original: &Linted, fixed: &Linted, applied: &[Finding]) -> bool {
-    fixed.has("plus-refused")
-        && applied
-            .iter()
-            .all(|finding| finding.key.rule == PLUS_ATTACH)
-        && tree_without_length(&original.source) == tree_without_length(&fixed.source)
-}
-
-fn tree_without_length(source: &str) -> Option<Value> {
-    let tree = api::parse(source.as_bytes(), &api::ParseOptions::default()).ok()?;
-    let json = api::encode_tree_with(&tree, api::EncodeOptions { positions: false });
-    let mut value = api::deep_json(&json).ok()?;
-    value.as_object_mut()?.remove("srcByteLength");
-    Some(value)
 }
 
 fn add_count(counts: &mut Counts, rule: &str, count: usize) {

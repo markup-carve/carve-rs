@@ -3,8 +3,19 @@ use super::{
     CodeText, FENCE_TITLE, Finding, Fixer, HEADING_IDS, KeptText, Linted, PLUS_ATTACH, PLUS_BULLET,
     Run, SEMANTIC_NAMES, Site, final_range,
 };
+use crate::api;
+use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
+
+/// Findings on table rows and columns, which a fixed `+` mark brings where the original line was text.
+const SHOWN_BY_BULLETS: [&str; 5] = [
+    "comment-splits-table-row",
+    "list-item-body-below-content-column",
+    "list-marker-below-content-column",
+    "markdown-table-separator-row",
+    "uneven-list-indent",
+];
 
 impl Fixer<'_> {
     /// Holds back each edit in text that is code in the fixed source, or with `all` every edit of its rule. The fix of a
@@ -127,4 +138,40 @@ impl Fixer<'_> {
         self.excluded
             .extend(of_rule.map(|finding| finding.key.clone()));
     }
+}
+
+/// The codes whose new findings hold back no fix of the run.
+pub(super) fn allowed_codes(
+    original: &Linted,
+    fixed: &Linted,
+    applied: &[Finding],
+) -> Vec<&'static str> {
+    let mut codes = Vec::new();
+    if plus_refused_allowed(original, fixed, applied) {
+        codes.push("plus-refused");
+    }
+    if applied
+        .iter()
+        .any(|finding| finding.key.rule == PLUS_BULLET)
+    {
+        codes.extend(SHOWN_BY_BULLETS);
+    }
+    codes
+}
+
+/// A plus-free rewrite may turn a literal plus into a new hint while the tree stays the same.
+fn plus_refused_allowed(original: &Linted, fixed: &Linted, applied: &[Finding]) -> bool {
+    fixed.has("plus-refused")
+        && applied
+            .iter()
+            .all(|finding| finding.key.rule == PLUS_ATTACH)
+        && tree_without_length(&original.source) == tree_without_length(&fixed.source)
+}
+
+fn tree_without_length(source: &str) -> Option<Value> {
+    let tree = api::parse(source.as_bytes(), &api::ParseOptions::default()).ok()?;
+    let json = api::encode_tree_with(&tree, api::EncodeOptions { positions: false });
+    let mut value = api::deep_json(&json).ok()?;
+    value.as_object_mut()?.remove("srcByteLength");
+    Some(value)
 }
