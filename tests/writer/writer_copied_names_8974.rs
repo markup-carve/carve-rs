@@ -791,3 +791,41 @@ fn a_standing_name_behind_an_extension_with_another_fallback_is_not_reported() {
     let source = "```mermaid\n@bob\n```\n^ @bob@bob\n\n@bob@bob x\n";
     check(&blocks, source, &losses).expect("the tree is written");
 }
+
+/// The title, the label or the attributes of such an extension can hold the name too.
+#[test]
+fn a_standing_name_in_front_of_a_lost_extension_is_not_reported() {
+    let empty = json!({"type": "heading", "level": 2, "attrs": {"id": "intro"}, "children": []});
+    let code = json!({"type": "code_block", "value": "x\n", "syntax": "mermaid",
+        "caption": {"type": "caption", "children": [paragraph(&[mention(), mention()])]}});
+    for (pointer, value, opener) in [
+        ("/source/title", json!("t @bob"), "```mermaid \"t @bob\""),
+        ("/source/groupLabel", json!("@bob"), "```mermaid [@bob]"),
+        (
+            "/attrs/keyValues",
+            json!([["t", "@bob"]]),
+            "{t=@bob}\n```mermaid",
+        ),
+    ] {
+        let mut extension = json!({"type": "block_extension", "name": "x.y", "version": "1",
+            "children": [], "fallback": [code],
+            "source": {"form": "fence", "name": "mermaid", "body": "x\n"}});
+        let mut steps = pointer.split('/').skip(1);
+        let (field, name) = (steps.next().unwrap(), steps.next().unwrap());
+        extension[field][name] = value;
+        let blocks = [
+            paragraph(&[text(" x @bob"), text("q ")]),
+            paragraph(&[mention()]),
+            extension,
+            empty.clone(),
+        ];
+        let losses = [
+            (FIELD, "/0/0/value"),
+            (NODE, "/2"),
+            (NODE, "/2/fallback/0/caption/0/1"),
+            (NODE, "/3"),
+        ];
+        let source = format!(" x \\@bobq\n\n@bob\n\n{opener}\nx\n```\n^ @bob@bob\n");
+        check(&blocks, &source, &losses).expect("the tree is written");
+    }
+}

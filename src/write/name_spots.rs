@@ -383,18 +383,11 @@ impl<'t> TreeLetters<'t> {
         }
     }
 
-    /// Looks at the lost extension `node`. A fence whose source and fallback differ can be written as either one, so the
-    /// order is not known.
+    /// Looks at the lost extension `node`. One with the source of a fence can be written as that source or as its fallback,
+    /// so the order is not known.
     pub(super) fn add_lost_extension(&mut self, node: V<'t>) {
-        let source = node.get("source");
-        let source = source.filter(|source| s(*source, "form") == Some("fence"));
-        let fallback = list(node, "fallback").and_then(|blocks| blocks.get(0));
-        if let (Some(source), Some(code)) = (source, fallback)
-            && kind(code) == NodeKind::CodeBlock
-            && s(source, "body") != s(code, "value")
-        {
-            self.is_unordered = true;
-        }
+        let form = node.get("source").and_then(|source| s(source, "form"));
+        self.is_unordered |= form == Some("fence");
     }
 
     /// Adds `node` with the nodes in it, whose names are none of the tree.
