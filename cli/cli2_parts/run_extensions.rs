@@ -287,11 +287,41 @@ fn same_output_file(input: &str, output: &str) -> bool {
     #[cfg(not(unix))]
     {
         let _ = (input_meta, output_meta);
-        std::fs::canonicalize(input)
-            .ok()
-            .zip(std::fs::canonicalize(output).ok())
-            // WASI resolves no path.
-            .map_or_else(|| absolute(input) == absolute(output), |(a, b)| a == b)
+        link_target(input) == link_target(output)
+    }
+}
+
+/// Whether both paths lead to one regular file, or to one place where no file is yet.
+fn leads_to_one_file(a: &str, b: &str) -> bool {
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a_meta), Ok(b_meta)) => a_meta.is_file() && b_meta.is_file() && same_output_file(a, b),
+        (Err(_), Err(_)) => link_target(a) == link_target(b),
+        _ => false,
+    }
+}
+
+/// The path with every link resolved, also where the last target does not exist.
+fn link_target(path: &str) -> std::path::PathBuf {
+    let mut path = Path::new(path).to_path_buf();
+    // The bound ends a loop of links.
+    for _ in 0..40 {
+        if let Ok(found) = std::fs::canonicalize(&path) {
+            return found;
+        }
+        let Ok(target) = std::fs::read_link(&path) else {
+            break;
+        };
+        path = path.parent().unwrap_or(Path::new("")).join(target);
+    }
+    let parent = match path.parent() {
+        Some(parent) if parent.as_os_str().is_empty() => Path::new("."),
+        Some(parent) => parent,
+        None => return absolute(path),
+    };
+    // WASI resolves no path.
+    match (std::fs::canonicalize(parent), path.file_name()) {
+        (Ok(parent), Some(name)) => parent.join(name),
+        _ => absolute(path),
     }
 }
 
