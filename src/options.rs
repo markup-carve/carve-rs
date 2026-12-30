@@ -1,6 +1,7 @@
 //! The options of `options.json` that affect parse, resolution and HTML
 //! (C2-H-137). Defaults come from the generated tables.
 
+use crate::api::deep_view::{is_away, on_caller};
 use crate::option_names::option_names;
 use crate::tables;
 use std::collections::BTreeMap;
@@ -249,6 +250,18 @@ impl CodeBlockRenderer {
         node: &crate::ast::owned::CodeBlock,
         default_html: &str,
     ) -> Option<String> {
+        if is_away() {
+            let render = std::sync::Arc::clone(&self.0);
+            // Kept here, as it can be too deep to drop there.
+            let node = std::sync::Arc::new(node.clone());
+            let (lent, default_html) = (std::sync::Arc::clone(&node), default_html.to_string());
+            return on_caller(move || {
+                render(&CodeBlockRequest {
+                    node: &lent,
+                    default_html: &default_html,
+                })
+            });
+        }
         crate::resolve::fragment::suspended(|| (self.0)(&CodeBlockRequest { node, default_html }))
     }
 }
@@ -353,6 +366,18 @@ impl SocialResolver {
     }
 
     pub(crate) fn call(&self, request: &SocialRequest<'_>) -> Option<String> {
+        if is_away() {
+            let resolve = std::sync::Arc::clone(&self.0);
+            let (kind, name) = (request.kind, request.name.to_string());
+            let context = request.context.cloned();
+            return on_caller(move || {
+                resolve(&SocialRequest {
+                    kind,
+                    name: &name,
+                    context: context.as_ref(),
+                })
+            });
+        }
         crate::resolve::fragment::suspended(|| (self.0)(request))
     }
 }

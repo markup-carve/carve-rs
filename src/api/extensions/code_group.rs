@@ -1,6 +1,7 @@
 //! `codeGroup` (carve-js#5068).
 
 use super::{Bundle, Claim, Form, Made, Matcher, declaration};
+use crate::api::deep_view::{is_away, on_caller};
 use crate::api::extension::ArenaRenderer;
 use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
 use crate::ast::owned::{self, Node};
@@ -46,6 +47,16 @@ impl Highlighter {
     }
 
     pub(crate) fn call(&self, request: &HighlightRequest<'_>) -> Option<String> {
+        if is_away() {
+            let (call, code) = (Arc::clone(&self.0), request.code.to_string());
+            let language = request.language.map(str::to_string);
+            return on_caller(move || {
+                call(&HighlightRequest {
+                    code: &code,
+                    language: language.as_deref(),
+                })
+            });
+        }
         (self.0)(request)
     }
 }

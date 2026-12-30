@@ -3,6 +3,7 @@
 
 use super::apparatus::output_attrs;
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
+use crate::api::deep_view::{is_away, on_caller};
 use crate::api::extension::ArenaRenderer;
 use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback, node_fallback};
 use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
@@ -34,6 +35,10 @@ impl UrlGenerator {
     }
 
     pub(crate) fn call(&self, request: &WikilinkRequest<'_>) -> Option<String> {
+        if is_away() {
+            let (call, page) = (Arc::clone(&self.0), request.page.to_string());
+            return on_caller(move || call(&WikilinkRequest { page: &page }));
+        }
         (self.0)(request)
     }
 }

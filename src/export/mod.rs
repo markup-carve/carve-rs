@@ -421,6 +421,10 @@ pub(crate) fn export_to_flat(
     options: &ExportOptions,
 ) -> Result<Exported, Error> {
     check_options(target, options)?;
+    tree.on_its_stack(|| export_checked(target, tree, options))
+}
+
+fn export_checked(target: Target, tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
     let glyphs = options.glyphs();
     let arena = crate::Arena::new();
     let Resolved {

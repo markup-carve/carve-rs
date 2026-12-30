@@ -2,6 +2,7 @@
 //! registers an [`Extension`]: its declaration, a renderer per render channel
 //! (C2-X-052) and an optional document transform (C2-X-053).
 
+use super::deep_view::{is_away, on_caller};
 use super::{Entry, Error, RenderOptions, Tree};
 use crate::html::Hooked;
 use crate::options::Mode;
@@ -69,10 +70,11 @@ pub(crate) use output::CoreReport;
 pub(crate) use output::is_void as is_void_element;
 pub use output::{Attribute, AttributeValue, Content, Element, MAX_OUTPUT_DEPTH, Output};
 use places::{Place, Places};
+use render_context::CallState;
 pub use render_context::{RenderContext, RenderNodes};
 pub(crate) use returned::Returned;
 
-/// A host renderer of extension nodes (C2-X-033, C2-X-034).
+/// A host renderer of extension nodes (C2-X-033, C2-X-034). It runs on the thread that called the engine.
 pub trait Renderer: Send + Sync {
     /// The output of one typed extension node (C2-X-083), which the host
     /// checks (C2-X-084) and writes (C2-X-085).
@@ -111,14 +113,47 @@ pub(crate) trait ArenaRenderer: Send + Sync {
     }
 }
 
-struct HostRenderer(Box<dyn Renderer>);
+struct HostRenderer(Arc<dyn Renderer>);
+
+impl HostRenderer {
+    fn render_on_caller(
+        &self,
+        node: crate::ast::owned::Node,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        let renderer = Arc::clone(&self.0);
+        let sent = cx.send();
+        // Kept here, as it can be too deep to drop there.
+        let node = Arc::new(node);
+        let lent = Arc::clone(&node);
+        let (output, ids) = on_caller(move || sent.with(|cx| renderer.render(&lent, cx)));
+        cx.call.ids.replace(ids);
+        output
+    }
+}
 
 impl ArenaRenderer for HostRenderer {
+    fn render_arena<'n, 'a>(
+        &self,
+        node: &'n crate::ast::Node<'a>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        _places: &Places<'n, 'a>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        if is_away() {
+            return self.render_on_caller(origin.node(node), cx);
+        }
+        self.0.render(&origin.node(node), cx)
+    }
+
     fn render_owned(
         &self,
         node: &crate::ast::owned::Node,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
+        if is_away() {
+            return self.render_on_caller(node.clone(), cx);
+        }
         self.0.render(node, cx)
     }
 
@@ -128,7 +163,7 @@ impl ArenaRenderer for HostRenderer {
 }
 
 /// A document transform (C2-X-053): takes a copy of the resolved render view
-/// and returns a view.
+/// and returns a view. It runs on the thread that called the engine.
 pub trait DocumentTransform: Send + Sync {
     /// # Errors
     ///
@@ -177,13 +212,18 @@ pub(crate) fn engine_transform(transform: Box<dyn EngineTransform>) -> Transform
 
 /// The transform of a registration: host code, or an engine transform.
 pub(crate) enum TransformSlot {
-    Host(Box<dyn DocumentTransform>),
+    Host(Arc<dyn DocumentTransform>),
     Engine(Box<dyn EngineTransform>),
 }
 
 impl TransformSlot {
-    fn transform(&self, view: Tree, opts: &RenderOptions) -> Result<Tree, Error> {
+    fn transform(&self, mut view: Tree, opts: &RenderOptions) -> Result<Tree, Error> {
         match self {
+            Self::Host(t) if is_away() => {
+                let transform = Arc::clone(t);
+                view.document.mark_deep();
+                on_caller(move || transform.transform(view))
+            }
             Self::Host(t) => crate::resolve::fragment::suspended(|| t.transform(view)),
             Self::Engine(t) => t.transform_for(view, opts),
         }
@@ -224,14 +264,14 @@ impl Extension {
     #[must_use]
     pub fn with_renderer(mut self, channel: Channel, renderer: impl Renderer + 'static) -> Self {
         self.renderers
-            .push((channel, Box::new(HostRenderer(Box::new(renderer)))));
+            .push((channel, Box::new(HostRenderer(Arc::new(renderer)))));
         self
     }
 
     /// Sets the document transform.
     #[must_use]
     pub fn with_transform(mut self, transform: impl DocumentTransform + 'static) -> Self {
-        self.transform = Some(TransformSlot::Host(Box::new(transform)));
+        self.transform = Some(TransformSlot::Host(Arc::new(transform)));
         self
     }
 
@@ -582,11 +622,9 @@ pub(crate) struct Host<'a> {
     fields: &'a super::extensions::HostFields,
     quotes: Option<crate::resolve::plain::QuoteGlyphs>,
     opts: &'a RenderOptions,
+    call: CallState<'a>,
     /// What a fragment rendered inside a callback stands in.
     enclosing: RefCell<crate::html::ext_output::Enclosing>,
-    /// Read from the resolved view on the first control id the render takes.
-    ids: RefCell<Option<super::standard::UsedIds>>,
-    used_ids: &'a dyn Fn() -> super::standard::UsedIds,
     /// The declarations of the view, so a slot's extension nodes read back.
     declared: Option<&'a Value>,
     escape_opaque: bool,
@@ -608,28 +646,11 @@ impl<'a> Host<'a> {
             fields,
             quotes: fields.quote_glyphs(),
             opts,
+            call: CallState::new(opts, None, used_ids),
             enclosing: RefCell::default(),
-            ids: RefCell::new(None),
-            used_ids,
             declared: declared.filter(|d| d.is_array()),
             escape_opaque,
         }
-    }
-
-    fn next_id(&self, prefix: &str) -> String {
-        let mut ids = self.ids.borrow_mut();
-        ids.get_or_insert_with(self.used_ids).next(prefix)
-    }
-
-    fn next_group_id(&self, prefix: &str, suffixes: &[String]) -> String {
-        let mut ids = self.ids.borrow_mut();
-        ids.get_or_insert_with(self.used_ids)
-            .next_group(prefix, suffixes)
-    }
-
-    fn next_tabs_id(&self, count: usize, aria: bool) -> String {
-        let mut ids = self.ids.borrow_mut();
-        ids.get_or_insert_with(self.used_ids).next_tabs(count, aria)
     }
 
     fn render_parts(
@@ -690,7 +711,7 @@ impl Host<'_> {
 
     const fn context(&self, block: bool, depth: usize, captioned: bool) -> RenderContext<'_> {
         RenderContext {
-            host: self,
+            call: &self.call,
             block,
             depth,
             captioned,

@@ -296,7 +296,7 @@ impl Writer for CarveWriter {
             let document = tree.document().in_arena(&arena);
             read_layout(crate::view::V::Doc(&document), layout)?;
         }
-        let mut written = Self::write_unwrapped(tree, opts)?;
+        let mut written = tree.on_its_stack(|| Self::write_unwrapped(tree, opts))?;
         written.diagnostics = without_marks(written.diagnostics);
         Ok(written)
     }

@@ -204,7 +204,7 @@ pub fn render<'a>(input: impl Into<Input<'a>>, opts: &RenderOptions) -> Result<S
 /// [`Error::Render`] for a loss under `strictLosses`.
 pub fn render_tree(tree: &Tree, opts: &RenderOptions) -> Result<String, Error> {
     options::validate_render_options(opts)?;
-    Ok(crate::render_tree(tree.document(), opts)?)
+    tree.on_its_stack(|| Ok(crate::render_tree(tree.document(), opts)?))
 }
 
 /// `renderWithDiagnostics`: the HTML and the record of the parse and the
@@ -237,7 +237,8 @@ pub fn render_tree_with_diagnostics(
     opts: &RenderOptions,
 ) -> Result<RenderResult, Error> {
     options::validate_render_options(opts)?;
-    let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
+    let rendered =
+        tree.on_its_stack(|| Ok(crate::render_tree_with_diagnostics(tree.document(), opts)?))?;
     finish_render(rendered, opts, false)
 }
 
@@ -348,11 +349,13 @@ pub fn encode_tree_with(tree: &Tree, opts: EncodeOptions) -> String {
     if opts.positions {
         return encode_tree(tree);
     }
-    let Ok(mut value) = crate::api::deep_json(tree.json()) else {
-        return encode_tree(tree);
+    let encode = || {
+        let mut value = crate::api::deep_json(tree.json()).ok()?;
+        strip_positions(&mut value);
+        Some(crate::api::value_json(&value))
     };
-    strip_positions(&mut value);
-    crate::api::value_json(&value)
+    let encoded = tree.on_its_stack(|| Ok(encode()));
+    encoded.ok().flatten().unwrap_or_else(|| encode_tree(tree))
 }
 
 pub(super) fn clear_node_positions(node: &mut crate::ast::owned::Node) {
@@ -381,12 +384,16 @@ pub(super) fn strip_positions(value: &mut Value) {
 /// `encodeEnvelope`: the JSON text of the envelope of a tree (C2-A-012).
 #[must_use]
 pub fn encode_envelope(tree: &Tree) -> String {
-    let document: Value = crate::api::deep_json(tree.json()).unwrap_or(Value::Null);
-    let version = document.get("astVersion").cloned().unwrap_or(Value::Null);
-    let extensions = document
-        .get("extensions")
-        .map(|e| format!(r#","extensions":{e}"#))
-        .unwrap_or_default();
+    let head = || {
+        let document: Value = crate::api::deep_json(tree.json()).unwrap_or(Value::Null);
+        let version = document.get("astVersion").cloned().unwrap_or(Value::Null);
+        let extensions = document
+            .get("extensions")
+            .map(|e| format!(r#","extensions":{e}"#))
+            .unwrap_or_default();
+        (version, extensions)
+    };
+    let (version, extensions) = tree.on_its_stack(|| Ok(head())).unwrap_or_else(|_| head());
     format!(
         r#"{{"astVersion":{version}{extensions},"document":{}}}"#,
         tree.json()
