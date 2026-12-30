@@ -30,6 +30,14 @@
       ]
     },
     {
+      "name": "extension_claims",
+      "value": 32,
+      "unit": "entries",
+      "clauses": [
+        "C2-X-089"
+      ]
+    },
+    {
       "name": "extension_depth",
       "value": 32,
       "unit": "levels",
@@ -140,6 +148,14 @@
       ]
     },
     {
+      "name": "row_empty_cells",
+      "value": 10000,
+      "unit": "entries",
+      "clauses": [
+        "C2-L-035"
+      ]
+    },
+    {
       "name": "snippet_depth",
       "value": 16,
       "unit": "levels",
@@ -162,6 +178,14 @@
       "clauses": [
         "C2-B-004",
         "C2-B-005"
+      ]
+    },
+    {
+      "name": "written_colspan",
+      "value": 1000,
+      "unit": "columns",
+      "clauses": [
+        "C2-W-145"
       ]
     }
   ]

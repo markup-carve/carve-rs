@@ -12,19 +12,29 @@
         "html/tests.json"
       ],
       "expectedFails": {
-        "js": [
-          "ticket-carve-rs-5354"
-        ],
+        "js": [],
         "php": [
           "ticket-carve-7681",
-          "ticket-carve-7683",
-          "ticket-carve-rs-5354"
+          "ticket-carve-7683"
         ],
-        "rs": [
-          "ticket-carve-rs-5354"
-        ]
+        "rs": []
       },
       "causes": [
+        {
+          "id": "html-meta-charset-stop",
+          "summary": "Input behind a meta element that names an encoding",
+          "cases": [
+            "ticket-carve-rs-6365-html"
+          ],
+          "tickets": [
+            "markup-carve/carve-rs#6365"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 0
+          }
+        },
         {
           "id": "cell-line-break",
           "summary": "HTML table cells: a <br> is a hard break and gets a continuation row (C2-M-038, C2-L-035)",
@@ -383,9 +393,9 @@
             "markup-carve/carve#8806"
           ],
           "fails": {
-            "js": 1,
-            "php": 1,
-            "rs": 1
+            "js": 0,
+            "php": 0,
+            "rs": 0
           }
         },
         {
@@ -805,6 +815,53 @@
         "rs": []
       },
       "causes": [
+        {
+          "id": "djot-empty-heading-in-container",
+          "summary": "An empty heading that a container drops is reported",
+          "cases": [
+            "ticket-carve-8879",
+            "ticket-carve-8879-div"
+          ],
+          "tickets": [
+            "markup-carve/carve#8879"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 0
+          }
+        },
+        {
+          "id": "djot-authored-class",
+          "summary": "An authored class of a task list or of math stays apart from the built-in class",
+          "cases": [
+            "ticket-carve-rs-6391"
+          ],
+          "tickets": [
+            "markup-carve/carve-rs#6391"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 0
+          }
+        },
+        {
+          "id": "djot-task-heading-line",
+          "summary": "A heading line stays in the list or code block below a task item",
+          "cases": [
+            "ticket-carve-rs-6388",
+            "ticket-carve-rs-6388-heading"
+          ],
+          "tickets": [
+            "markup-carve/carve-rs#6388"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 0
+          }
+        },
         {
           "id": "djot-writer-lint-8355",
           "summary": "Canonical escapes on reported text (carve#8355)",
@@ -2172,6 +2229,21 @@
         "rs": []
       },
       "causes": [
+        {
+          "id": "gfm-meta-charset-stop",
+          "summary": "Input behind a meta element that names an encoding",
+          "cases": [
+            "ticket-carve-rs-6365"
+          ],
+          "tickets": [
+            "markup-carve/carve-rs#6365"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 0
+          }
+        },
         {
           "id": "gfm-code-before-tag",
           "summary": "GFM code spans directly before raw HTML",

@@ -506,7 +506,7 @@
         "The separator row was removed in 0.2 and is a row of dashes here. Mark the header cells with the header mark and delete this row."
       ],
       "message_origin": "design",
-      "reports": "the second row of a table whose first row is not such a row, when every cell of it holds, inside its padding, only a run of one or more hyphens with an optional colon at either end (`-`, `---`, `:--`, `--:`, `:-:`) and has no cell prefix: the separator row 0.1 read as the end of a Markdown head, which 0.2 reads as an ordinary body row (C2-B-166); a row of hyphens at any other place, a lone first row, an empty cell and a cell with a header mark or a brace block are not reported; once per row, the range is the row (C2-B-166, C2-B-171)",
+      "reports": "the second row of a table where it stands in the same row group as the first row, so that no row below a head is reported, and where the first row is not a row of hyphens of any length itself, when every cell of the second row holds, inside its padding, only a run of one or more hyphens with an optional colon at either end (`-`, `---`, `:--`, `--:`, `:-:`) and has no cell prefix, and at least one cell has fewer than three hyphens: the separator row 0.1 read as the end of a Markdown head, which 0.2 reads as an ordinary body row (C2-B-166); a row whose every cell holds three or more hyphens is left to `markdown-table-separator-row`, whichever of the two rules is on; a row of hyphens at any other place, a lone first row, an empty cell and a cell with a header mark or a brace block are not reported; once per row, the range is the row (C2-B-166, C2-B-171)",
       "clauses": ["C2-B-166", "C2-B-171"]
     },
     {
@@ -888,10 +888,10 @@
       "severity": "warning",
       "channel": "render-loss",
       "status": "new",
-      "messages": ["Rendered the fallback of the extension \"${name}\", which has no matching renderer"],
+      "messages": [{"when": "no renderer matches the node", "text": "Rendered the fallback of the extension \"${name}\", which has no matching renderer"}, {"when": "a transform returns a node that does not validate", "text": "Invalid transform of ${name}; the core source node was retained"}, {"when": "a table cannot be drawn as a chart", "text": "${name} kept the table without a chart: ${reason}"}],
       "message_origin": "data_file",
-      "reports": "an extension node written through its fallback because no renderer matches it in the selected channel, whether or not its definition is registered (C2-X-035, C2-X-004, C2-H-076)",
-      "clauses": ["C2-H-076", "C2-X-004", "C2-X-035"]
+      "reports": "an extension node written through its fallback because no renderer matches it in the selected channel, whether or not its definition is registered (C2-X-035, C2-X-004, C2-H-076); also an extension node whose transform returned an invalid result, so the core source node was retained; also a table that `carve.tableChart` cannot draw and writes as the core does, at the cell, row or table that prevents the chart (C2-X-091)",
+      "clauses": ["C2-H-076", "C2-X-004", "C2-X-035", "C2-X-091"]
     },
     {
       "id": "extension-renderer-failed",
@@ -906,8 +906,8 @@
       "severity": "warning",
       "channel": "render-loss",
       "status": "new",
-      "reports": "a claim source could not be prepared or a host transform threw, and the core node was retained (C2-X-050, C2-X-051)",
-      "clauses": ["C2-X-050", "C2-X-051"]
+      "reports": "a claim source could not be prepared, a host transform threw or the claims in its result reached the limit of C2-X-089, and the core node was retained (C2-X-050, C2-X-051, C2-X-089)",
+      "clauses": ["C2-X-050", "C2-X-051", "C2-X-089"]
     },
     {
       "id": "fence-closer-indented",
@@ -1074,7 +1074,7 @@
     {
       "id": "gfm-delimiter-row",
       "status": "obsolete",
-      "replaced_by": "deprecated-separator-row",
+      "replaced_by": "markdown-table-separator-row",
       "why": "not found in the engine",
       "clauses": ["C2-W-106"]
     },
@@ -1704,6 +1704,17 @@
       "clauses": ["C2-I-049"]
     },
     {
+      "id": "markdown-table-separator-row",
+      "severity": "warning",
+      "channel": "lint",
+      "status": "new",
+      "default": "on",
+      "messages": ["A Markdown table separator row is an ordinary row of dashes in Carve. Mark the header cells with `|=` and delete this row."],
+      "message_origin": "design",
+      "reports": "the second row of a table where it stands in the same row group as the first row, so that no row below a head is reported, and where the first row is not a row of hyphens of any length itself, when every cell of the second row holds, inside its padding, only a run of three or more hyphens with an optional colon at either end (`---`, `:---`, `---:`, `:---:`) and has no cell prefix: the separator row of a Markdown table, left in place where Markdown reads the row above it as the head, which 0.2 reads as an ordinary body row (C2-B-166); a row whose every cell holds only hyphens, at least one of them fewer than three, is left to `deprecated-separator-row`, whichever of the two rules is on; a row of hyphens at any other place, a lone first row, an empty cell and a cell with a header mark or a brace block are not reported; once per row, the range is the row (C2-B-166, C2-B-171)",
+      "clauses": ["C2-B-166", "C2-B-171"]
+    },
+    {
       "id": "migration-loss",
       "severity": "warning",
       "channel": "render-loss",
@@ -2022,6 +2033,7 @@
     },
     {
      "id": "snippet-in-heading-id",
+     "fix": {"before": "{$ver}: 2.4.0\n\n= Upgrade to Orbit {{ $ver }}\n", "after": "{$ver}: 2.4.0\n\n{#Upgrade-to-Orbit}\n= Upgrade to Orbit {{ $ver }}\n"},
      "severity": "warning",
      "channel": "lint",
      "status": "new",
@@ -2185,7 +2197,7 @@
     {
       "id": "table-separator-near-miss",
       "status": "obsolete",
-      "replaced_by": "deprecated-separator-row",
+      "replaced_by": "markdown-table-separator-row",
       "why": "every separator row is a row of cells",
       "clauses": ["C2-W-106"]
     },

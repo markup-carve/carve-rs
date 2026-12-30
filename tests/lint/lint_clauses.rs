@@ -116,24 +116,6 @@ fn included_by_agrees(chain: &[Value], actual: &Diagnostic) -> bool {
 const HELD: Holds = &[
 ];
 
-/// The rows under `key` of the corpus with those of `tests/data/lint-cases-ahead-of-pin.json`, which take the place of
-/// the pinned rows of the same `id`.
-fn with_newer(pinned: &Value, key: &str, id: &str) -> Vec<Value> {
-    let newer = read_spec("tests/data/lint-cases-ahead-of-pin.json");
-    let newer = newer[key].as_array().expect("newer rows").clone();
-    let mut rows = pinned[key].as_array().expect("pinned rows").clone();
-    for row in &newer {
-        assert!(
-            !rows.contains(row),
-            "the pin already states {}: drop its newer row",
-            row[id]
-        );
-    }
-    rows.retain(|row| newer.iter().all(|other| other[id] != row[id]));
-    rows.extend(newer);
-    rows
-}
-
 #[test]
 fn pinned_lint_clause_cases() {
     let path = concat!(env!("OUT_DIR"), "/clause_cases.json");
@@ -143,7 +125,7 @@ fn pinned_lint_clause_cases() {
     let corpus: Value = serde::Deserialize::deserialize(&mut parser).unwrap();
     let mut checked = 0;
     let mut gate = Gate::new("lint clause cases", HELD);
-    for case in &with_newer(&corpus, "cases", "id") {
+    for case in corpus["cases"].as_array().into_iter().flatten() {
         if case["kind"] != "lint" || case["expected"].get("refusal").is_some() {
             continue;
         }
@@ -195,7 +177,6 @@ fn read_spec(path: &str) -> Value {
 #[test]
 fn lint_pairs_cover_every_catalog_rule() {
     let pairs = read_spec("spec-conformance/lint-pairs.json");
-    let pairs = &with_newer(&pairs, "pairs", "rule");
     // The pinned catalog with the rows of `build/lint-model-engine.json`.
     let catalog: Value =
         serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/lint-rules.json"))).unwrap();
@@ -208,6 +189,7 @@ fn lint_pairs_cover_every_catalog_rule() {
         })
         .filter_map(|row| row["id"].as_str())
         .collect();
+    let pairs = pairs["pairs"].as_array().expect("lint pairs");
     let mut covered: Vec<&str> = pairs
         .iter()
         .filter_map(|pair| pair["rule"].as_str())

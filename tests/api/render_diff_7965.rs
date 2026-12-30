@@ -19,6 +19,9 @@ fn options(case: &Value) -> RenderOptions {
     if let Some(shift) = case.pointer("/options/headingShift") {
         opts.heading_shift = serde_json::from_value(shift.clone()).unwrap();
     }
+    if let Some(form) = case.pointer("/options/softBreak").and_then(Value::as_str) {
+        opts.soft_break = form.parse().ok().unwrap();
+    }
     if let Some(on) = case.pointer("/options/roundtrip").and_then(Value::as_bool) {
         opts.roundtrip = on;
     }
@@ -69,6 +72,7 @@ fn every_staged_diff_render_case_passes() {
                         | "roundtrip"
                         | "extensions"
                         | "renderers"
+                        | "softBreak"
                 ),
                 "{id}: option {key}"
             );

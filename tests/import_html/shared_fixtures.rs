@@ -267,30 +267,7 @@ fn loss_problems(expected: &Expected, diagnostics: Vec<api::Entry>) -> Vec<Strin
 /// Pinned fixtures whose expected bytes a later fix moved, as carve-js and carve main already have them. Each entry
 /// gives the bytes that replace the pinned `carve` and drops its tree and losses; drop the entry once the fixture at
 /// the pin agrees.
-const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[
-    // carve#3323: a definition follows the case of its heading like an inline link.
-    (
-        "test-gfm-a8f0db2a02",
-        "= Install Steps\n\n[steps][go]\n\n[go]: #Install-Steps\n",
-    ),
-    // carve#8811: the link to the second of two equal headings takes the Carve id of that heading.
-    (
-        "test-gfm-581a7ba594",
-        "= constructoq\n\n= constructoq\n\n[a](#constructoq-2)\n",
-    ),
-    (
-        "test-gfm-7363c28e14",
-        "= constructor\n\n= constructor\n\n[a](#constructor-2)\n",
-    ),
-    (
-        "test-gfm-a0d2e749d7",
-        "= prototype\n\n= prototype\n\n[a](#prototype-2)\n",
-    ),
-    (
-        "test-gfm-a1fa4c5b20",
-        "= prototypq\n\n= prototypq\n\n[a](#prototypq-2)\n",
-    ),
-];
+const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[];
 
 fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
     if let Some((_, carve)) = CORRECTED_AHEAD_OF_PIN.iter().find(|(id, _)| *id == case.id) {
@@ -367,7 +344,7 @@ fn shared_html_import_cases() {
 
 /// Holds of the pinned manifest that carve-rs passes ahead of the pin, with the carve PR that retires them. Once the
 /// pin carries that PR the id is no longer held, and the run asks to drop it here.
-const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[("ticket-carve-rs-5354", "carve#8806")];
+const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[];
 
 /// `(fixture id, its cause)` of the pinned fixtures that a later ruling changes, until the pin moves past them.
 const SUPERSEDED: &[(&str, &str)] = &[];

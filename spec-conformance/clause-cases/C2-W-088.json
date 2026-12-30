@@ -14403,6 +14403,1252 @@
       "carve": ">\n>\n> \\*b*\n"
     },
     "from": []
-  }
+  },
+  {"id":"CC-9215","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"the texts behind a blank text that starts a continuation row keep their escapes (carve#8805)","kind":"import","html":"<table><tr><td><b>Bob<br></b> <i>CEO</i> #tag *x* [z](u)</td></tr></table>","options":{},"expected":{"carve":"| *Bob*\\ |\n+ /CEO/ \\#tag \\*x* \\[z](u) |\n","diagnostics":[{"code":"structure-unspellable","channel":"render-loss","severity":"warning","path":"/children/0/children/0/children/0/children/0/children/0/children/0"},{"code":"field-unspellable","channel":"render-loss","severity":"warning","path":"/children/0/children/0/children/0/children/0/children/0/children/1/value"}],"diagnosticsComplete":true},"from":[]},
+  {"id":"CC-9231","clauses":["C2-W-088","C2-W-067"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"the texts behind a soft break of a cell keep their escapes (carve#8805)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"Bob"},{"type":"soft_break"},{"type":"text","value":"is "},{"type":"emphasis","children":[{"type":"text","value":"CEO"}]},{"type":"text","value":" `c` "},{"type":"emphasis","children":[{"type":"text","value":"CEO"}]},{"type":"text","value":" ~s~ /e/ *x*"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| Bob is /CEO/ \\`c\\` /CEO/ \\~s~ \\/e/ \\*x* |\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0/children/0/children/0/children/0/children/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9232","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"the texts behind a hard break in a footnote of a cell keep their escapes (carve#8805)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"inline_footnote","children":[{"type":"text","value":"Bob"},{"type":"hard_break"},{"type":"text","value":"is"}]},{"type":"emphasis","children":[{"type":"text","value":"CEO"}]},{"type":"text","value":" `c` "},{"type":"emphasis","children":[{"type":"text","value":"CEO"}]},{"type":"text","value":" ~s~ /e/ *x*"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| ^[Bob\\ is]/CEO/ \\`c\\` /CEO/ \\~s~ \\/e/ \\*x* |\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0/children/0/children/0/children/0/children/0/children/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9233","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"the texts behind a blank text that starts a line of a paragraph keep their escapes (carve#8805)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"Bob"},{"type":"hard_break"},{"type":"text","value":" "},{"type":"emphasis","children":[{"type":"text","value":"CEO"}]},{"type":"text","value":" `c` "},{"type":"emphasis","children":[{"type":"text","value":"CEO"}]},{"type":"text","value":" ~s~ /e/ *x*"}]}]},"options":{},"expected":{"carve":"Bob\\\n /CEO/ \\`c\\` /CEO/ \\~s~ \\/e/ \\*x*\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/2/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9249","clauses":["C2-W-088","C2-W-059"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"the texts behind a line comment and a hard break of a cell keep their escapes (carve#8805)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"B"},{"type":"comment","form":"line","value":"c"},{"type":"hard_break"},{"type":"emphasis","children":[{"type":"text","value":"CEO"}]},{"type":"text","value":" #a *b* c"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| B %% c\\ |\n+ /CEO/ \\#a \\*b* c |\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/children/0/children/0/children/0/children/1/value","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/0/children/0/children/0/children/0/children/2","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {
+   "id": "CC-9226",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-117"
+   ],
+   "why": "C2-W-088: This comparison, like the verify comparison, covers the whole group: behind a difference it goes on from the next line of the leaf block where the parse and the tree start the same node again.",
+   "summary": "text behind a raw inline with a blank line in its value keeps its escapes",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "raw_inline",
+        "format": "html",
+        "value": "a\n\nb"
+       },
+       {
+        "type": "text",
+        "value": " *x* [c](d)"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "`a\n\nb`{=html} \\*x* \\[c](d)\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9207",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets.",
+   "summary": "text of a table cell that starts with a blank keeps its escapes",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ],
+      "children": [
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": " b"
+               },
+               {
+                "type": "text",
+                "value": " *c*"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "image",
+                "src": "i.png",
+                "alt": "i"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "|  b \\*c* | ![i](i.png) |\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/value",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+    "id": "CC-9188",
+    "clauses": [
+      "C2-W-088",
+      "C2-W-117"
+    ],
+    "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not",
+    "summary": "a text in a pair over two lines in a note keeps its escape behind the prefix of a quote",
+    "kind": "write",
+    "tree": {
+      "type": "document",
+      "astVersion": "3.0",
+      "children": [
+        {
+          "type": "block_quote",
+          "children": [
+            {
+              "type": "definition_list",
+              "children": [
+                {
+                  "type": "definition_term",
+                  "children": [
+                    {
+                      "type": "text",
+                      "value": "t"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "comment",
+                  "form": "line",
+                  "value": " c"
+                },
+                {
+                  "type": "soft_break"
+                },
+                {
+                  "type": "inline_footnote",
+                  "children": [
+                    {
+                      "type": "delete",
+                      "children": [
+                        {
+                          "type": "text",
+                          "value": "*c*"
+                        },
+                        {
+                          "type": "soft_break"
+                        },
+                        {
+                          "type": "text",
+                          "value": "b"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "options": {},
+    "expected": {
+      "carve": "> :: t\n>\n> %%  c\n> ^[{-\\*c*\n> b-}]\n"
+    },
+    "from": []
+  },
+  {
+   "id": "CC-9302",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Text written from the tree rather than verbatim reference text (C2-W-075) takes one ordered escape procedure.",
+   "summary": "imported text behind code in a braced span keeps its escape (carve#8839)",
+   "kind": "import",
+   "html": "<p><sup><code>&lt;b&gt;</code>{=html}</sup></p>",
+   "options": {},
+   "expected": {
+    "carve": "{^`<b>`\\{=html}^}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9303",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Text written from the tree rather than verbatim reference text (C2-W-075) takes one ordered escape procedure.",
+   "summary": "imported text behind code in a deleted span keeps its escape (carve#8839)",
+   "kind": "import",
+   "html": "<p><del><code>&lt;b&gt;</code>{=html}</del></p>",
+   "options": {},
+   "expected": {
+    "carve": "{-`<b>`\\{=html}-}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9304",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-067"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not",
+   "summary": "percent signs behind a soft break of a cell, which is written as a space, take one backslash, so they open no comment (carve#8837)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       {
+        "type": "table_column"
+       }
+      ],
+      "children": [
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "emphasis",
+                "children": [
+                 {
+                  "type": "soft_break"
+                 },
+                 {
+                  "type": "text",
+                  "value": "%% z"
+                 }
+                ]
+               },
+               {
+                "type": "text",
+                "value": "a"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "| {/ \\%% z/}a |\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/children/0",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9305",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-067"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not",
+   "summary": "percent signs behind small caps that end in a soft break of a cell take one backslash, since the small caps have no closing mark (carve#8837)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       {
+        "type": "table_column"
+       }
+      ],
+      "children": [
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "emphasis",
+                "children": [
+                 {
+                  "type": "small_caps",
+                  "children": [
+                   {
+                    "type": "text",
+                    "value": "x"
+                   },
+                   {
+                    "type": "soft_break"
+                   }
+                  ]
+                 },
+                 {
+                  "type": "text",
+                  "value": "%% z"
+                 }
+                ]
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "| /x \\%% z/ |\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/children/0",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/children/0/children/1",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9306",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-067"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not",
+   "summary": "the text behind a hard break in a footnote of a cell, which is written as a no-break space, keeps its escapes (carve#8837)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       {
+        "type": "table_column"
+       }
+      ],
+      "children": [
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "inline_footnote",
+                "children": [
+                 {
+                  "type": "text",
+                  "value": "y"
+                 },
+                 {
+                  "type": "hard_break"
+                 },
+                 {
+                  "type": "text",
+                  "value": "*x* [z](u)"
+                 }
+                ]
+               },
+               {
+                "type": "text",
+                "value": "a"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "| ^[y\\ \\*x* \\[z\\](u)]a |\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/children/1",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9307",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-067"
+   ],
+   "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not",
+   "summary": "percent signs behind a hard break in the annotation of a ruby in a cell take one backslash (carve#8837)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       {
+        "type": "table_column"
+       }
+      ],
+      "children": [
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "ruby",
+                "pairs": [
+                 {
+                  "type": "ruby_pair",
+                  "base": [
+                   {
+                    "type": "text",
+                    "value": "b"
+                   }
+                  ],
+                  "annotation": [
+                   {
+                    "type": "text",
+                    "value": "y"
+                   },
+                   {
+                    "type": "hard_break"
+                   },
+                   {
+                    "type": "text",
+                    "value": "%% z"
+                   }
+                  ]
+                 }
+                ]
+               },
+               {
+                "type": "text",
+                "value": "a"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "| b(y\\ \\%% z)a |\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/pairs/0/annotation/1",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9354",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Text written from the tree rather than verbatim reference text (C2-W-075) takes one ordered escape procedure.",
+   "summary": "text that spells a lost raw node stays text (carve#8851)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "code",
+        "value": "q"
+       },
+       {
+        "type": "raw_inline",
+        "format": "html",
+        "value": "a<b>"
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "code",
+        "value": "a"
+       },
+       {
+        "type": "code",
+        "value": "<b>"
+       },
+       {
+        "type": "text",
+        "value": "{=html}"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "`q``a<b>`\\{=html}\n\n`a<b>`\\{=html}\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/1/children/1"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9355",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Text written from the tree rather than verbatim reference text (C2-W-075) takes one ordered escape procedure.",
+   "summary": "text that spells a lost attribute stays text (carve#8851)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "x",
+        "attrs": {
+         "keyValues": [
+          [
+           "onclick",
+           "y"
+          ]
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "code",
+        "value": "a"
+       },
+       {
+        "type": "code",
+        "value": "b"
+       },
+       {
+        "type": "text",
+        "value": "{onclick=y}"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "x\n\n`ab`\\{onclick=y}\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/children/0/attrs"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/1/children/1"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9356",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Text written from the tree rather than verbatim reference text (C2-W-075) takes one ordered escape procedure.",
+   "summary": "text behind a copied citation source takes the backslash (carve#8851)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "citation_group",
+        "raw": "[@a]",
+        "children": [
+         {
+          "type": "citation",
+          "key": "a",
+          "namespace": "citation"
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "value": "(u)"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "[@a]\\(u)\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9357",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Text written from the tree rather than verbatim reference text (C2-W-075) takes one ordered escape procedure.",
+   "summary": "text that lost its first line feed keeps its escape (carve#8851)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "\n*h*"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "\n\\*h*\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/children/0/value"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9358",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: Text written from the tree rather than verbatim reference text (C2-W-075) takes one ordered escape procedure.",
+   "summary": "text that lost its first line feed does not start a block (carve#8851)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "\n- h"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "\n\n\\- h\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {"id":"CC-9347","clauses":["C2-W-088","C2-W-067"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a soft break at the end of a cell hides no escape of its text (carve#8843)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"},{"type":"soft_break"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"superscript","children":[{"type":"text","value":"a_b_"},{"type":"code","value":"v"}]}]}]}]}]}]}]},"options":{},"expected":{"carve":"| \\`c\\` ^\\[n] | {^a_b_`v`^} |\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0/children/0/children/0/children/0/children/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9348","clauses":["C2-W-088","C2-W-067"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"soft breaks at both ends of a cell hide no escape of its text, and each is reported (carve#8843)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"soft_break"},{"type":"text","value":" "},{"type":"soft_break"},{"type":"text","value":"`c` ^[n]"},{"type":"text","value":" "},{"type":"soft_break"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"v"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| \\`c\\` ^\\[n] | `v` |\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0/children/0/children/0/children/0/children/0","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/0/children/0/children/0/children/0/children/2","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/0/children/0/children/0/children/0/children/5","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9349","clauses":["C2-W-088","C2-W-067"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a line feed in a text of a cell hides no escape of another cell (carve#8844)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"},{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"v"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"a\nb"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| \\`c\\` ^\\[n] | `v` | a b |\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/children/0/children/2/children/0/children/0/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9350","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"two code spans that read as one hide no escape of another cell (carve#8844)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"},{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"v"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"a"},{"type":"code","value":"b"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| \\`c\\` ^\\[n] | `v` | `ab` |\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0/children/0/children/2/children/0/children/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9351","clauses":["C2-W-088","C2-W-067"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a hard break at the start of an emphasis in a keyboard key keeps the emphasis (carve#8844)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"inline_extension","name":"kbd","children":[{"type":"emphasis","children":[{"type":"hard_break"},{"type":"text","value":"x"}]}]}]}]}]}]}]}]},"options":{},"expected":{"carve":"| :kbd[{/\\ x/}] |\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0/children/0/children/0/children/0/children/0/children/0/children/0","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9309","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a cell that takes in the next one hides no escape of another row, and the content it takes in is reported (carve#8844)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"v"}]}]}]},{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"link","href":"a`b","children":[{"type":"text","value":"x"}]}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"x|y"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| \\`c\\` ^\\[n] | `v` |\n| [x](a`b) | `x|y` |\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0/children/1/children/0/children/0","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/0/children/1/children/1/children/0/children/0","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9310","clauses":["C2-W-088","C2-W-067"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a line feed in a code span of a cell hides no escape of another row (carve#8844)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"v"}]}]}]},{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"a\nb"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"w"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| \\`c\\` ^\\[n] | `v` |\n| `a b` | `w` |\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/children/1/children/0/children/0/children/0/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9311","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a braced comment that holds its closer hides no escape of another cell (carve#8844)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"},{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"v"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"x"},{"type":"comment","form":"braced","value":"q %} r"},{"type":"text","value":"y"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| \\`c\\` ^\\[n] | `v` | x{% q %} r %}y |\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/children/0/children/2/children/0/children/1/value","channel":"render-loss"},{"code":"field-unspellable","path":"/children/0/children/0/children/0/children/2/children/0/children/2/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9312","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a line comment in front of a text hides no escape of another row (carve#8844)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"v"}]}]}]},{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"x"},{"type":"comment","form":"line","value":"q"},{"type":"text","value":"y"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"code","value":"w"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| \\`c\\` ^\\[n] | `v` |\n| x %% qy | `w` |\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/children/1/children/0/children/0/children/1/value","channel":"render-loss"},{"code":"field-unspellable","path":"/children/0/children/0/children/1/children/0/children/0/children/2/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9313","clauses":["C2-W-088","C2-W-067"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a table in a list without a term keeps the escapes behind a lost break (carve#8844)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"definition_list","children":[{"type":"definition_description","children":[{"type":"paragraph","children":[{"type":"text","value":"i"}]},{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c"},{"type":"soft_break"},{"type":"text","value":"b"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"[a](u) `c"}]}]}]}]}]}]}]}]},"options":{},"expected":{"carve":": i\n\n  | \\`c b | \\[a](u) `c |\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/0/children/1/children/0/children/0/children/0/children/0/children/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9339","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: A break or a blank that the source cannot hold does not end this comparison","summary":"a paragraph text of one space from a fallback: the span behind it still takes its escapes (carve-rs#6352)","kind":"write","tree":{"type":"document","astVersion":"3.0","extensions":[{"name":"x.y","version":"1","required":false,"slots":[]}],"children":[{"type":"paragraph","children":[{"type":"inline_extension","name":"x.y","version":"1","children":[],"fallback":[{"type":"text","value":" "}]},{"type":"span","attrs":{"classes":["c"]},"children":[{"type":"text","value":"^{t=\"^[\"}^[a]"}]}]}]},"options":{},"expected":{"carve":" [\\^\\{t\\=\\\"\\^\\[\\\"\\}\\^\\[a\\]]{.c}\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0","channel":"render-loss"},{"code":"field-unspellable","path":"/children/0/children/0/fallback/0/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9340","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: A break or a blank that the source cannot hold does not end this comparison","summary":"a heading that starts with a text of one tab: the span behind it still takes its escapes (carve-rs#6352)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"heading","level":1,"children":[{"type":"text","value":"\t"},{"type":"text","value":"x"},{"type":"span","attrs":{"classes":["c"]},"children":[{"type":"text","value":"^{t=\"^[\"}^[a]"}]}]}]},"options":{},"expected":{"carve":"= \tx[\\^\\{t\\=\\\"\\^\\[\\\"\\}\\^\\[a\\]]{.c}\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/value","channel":"render-loss"}],"diagnosticsComplete":true},"from":[]},
+  {"id":"CC-9341","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: A break or a blank that the source cannot hold does not end this comparison","summary":"a line of a term that starts with a text of one space: the span behind it still takes its escapes (carve-rs#6352)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"definition_list","children":[{"type":"definition_term","children":[{"type":"text","value":"y"},{"type":"soft_break"},{"type":"text","value":" "},{"type":"text","value":"x"},{"type":"span","attrs":{"classes":["c"]},"children":[{"type":"text","value":"^{t=\"^[\"}^[a]"}]}]},{"type":"definition_description","children":[{"type":"paragraph","children":[{"type":"text","value":"a"}]}]}]}]},"options":{},"expected":{"carve":":: y\n    x[\\^\\{t\\=\\\"\\^\\[\\\"\\}\\^\\[a\\]]{.c}\n: a\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/children/2/value","channel":"render-loss"}],"diagnosticsComplete":true},"from":[]},
+  {"id":"CC-9362","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a cell that takes in the next one hides no escape of a row with a row span (carve-php#7912)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"rowspan":2,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]}]},{"type":"table_row","children":[{"type":"table_cell","header":false,"span":"rowspan","children":[]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]}]},{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]}]},{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"link","href":"a`b","children":[{"type":"text","value":"x"}]}]}]},{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"`c` ^[n]"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| \\`c\\` ^\\[n] | \\`c\\` ^\\[n] |\n| ^ | \\`c` ^\\[n] |\n| \\`c\\` ^\\[n] | \\`c\\` ^\\[n] |\n| [x](a`b) | \\`c` \\^[n] |\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0/children/3/children/0/children/0","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/0/children/3/children/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9376","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a text behind the letters of a lost raw node takes no raw format (carve#8861)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":"q"},{"type":"raw_inline","format":"html","value":"<script>alert(1)</script>"}]},{"type":"paragraph","children":[{"type":"code","value":"<script>"},{"type":"code","value":"alert(1)</script>"},{"type":"text","value":"{=html}"}]}]},"options":{},"expected":{"carve":"`q``<script>alert(1)</script>`\\{=html}\n\n`<script>alert(1)</script>`\\{=html}\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/1/children/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9377","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a text behind the letters of a lost attribute gives none (carve#8861)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"click here now","attrs":{"keyValues":[["onclick","y"]]}}]},{"type":"paragraph","children":[{"type":"text","value":"click here "},{"type":"code","value":"no"},{"type":"code","value":"w"},{"type":"text","value":"{onclick=y}"}]}]},"options":{},"expected":{"carve":"click here now\n\nclick here `now`\\{onclick=y}\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/attrs","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/1/children/2","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9378","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a raw node before the text that spells it stays raw (carve#8861)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"x","attrs":{"keyValues":[["onclick","z"]]}}]},{"type":"paragraph","children":[{"type":"raw_inline","format":"html","value":"ab"},{"type":"text","value":" "},{"type":"code","value":"a"},{"type":"code","value":"b"},{"type":"text","value":"{=html}"}]}]},"options":{},"expected":{"carve":"x\n\n`ab`{=html} `ab`\\{=html}\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/attrs","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/1/children/3","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9379","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"a raw node behind the text that spells it stays raw (carve#8861)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"x","attrs":{"keyValues":[["onclick","z"]]}}]},{"type":"paragraph","children":[{"type":"code","value":"a"},{"type":"code","value":"b"},{"type":"text","value":"{=html}"},{"type":"text","value":" "},{"type":"raw_inline","format":"html","value":"ab"}]}]},"options":{},"expected":{"carve":"x\n\n`ab`\\{=html} `ab`{=html}\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/attrs","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/1/children/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {
+   "id": "CC-9401",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: A break or a blank that the source cannot hold does not end this comparison",
+   "summary": "a span before a soft break at the end of a paragraph keeps its escapes (carve-rs#6376)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "x"
+       },
+       {
+        "type": "span",
+        "attrs": {
+         "classes": [
+          "c"
+         ]
+        },
+        "children": [
+         {
+          "type": "text",
+          "value": "^{t=\"^[\"}^[a]"
+         }
+        ]
+       },
+       {
+        "type": "soft_break"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "x[\\^\\{t\\=\\\"\\^\\[\\\"\\}\\^\\[a\\]]{.c}\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/2",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9402",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: A break or a blank that the source cannot hold does not end this comparison",
+   "summary": "a span behind a soft break that opens a paragraph keeps its escapes (carve-rs#6376)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "text",
+        "value": " x"
+       },
+       {
+        "type": "span",
+        "attrs": {
+         "classes": [
+          "c"
+         ]
+        },
+        "children": [
+         {
+          "type": "text",
+          "value": "^{t=\"^[\"}^[a]"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "\n x[\\^\\{t\\=\\\"\\^\\[\\\"\\}\\^\\[a\\]]{.c}\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0",
+      "channel": "render-loss"
+     },
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/children/1/value",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9403",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: A break or a blank that the source cannot hold does not end this comparison",
+   "summary": "a span behind a blank line of a paragraph keeps its escapes (carve-rs#6376)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "a"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "text",
+        "value": " "
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "text",
+        "value": " b"
+       },
+       {
+        "type": "span",
+        "attrs": {
+         "classes": [
+          "c"
+         ]
+        },
+        "children": [
+         {
+          "type": "text",
+          "value": "^{t=\"^[\"}^[a]"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "a\n\n b[\\^\\{t\\=\\\"\\^\\[\\\"\\}\\^\\[a\\]]{.c}\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/3",
+      "channel": "render-loss"
+     },
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/children/4/value",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9404",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: A break or a blank that the source cannot hold does not end this comparison",
+   "summary": "a span before a blank line of a paragraph keeps its escapes (carve-rs#6376)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "span",
+        "attrs": {
+         "classes": [
+          "c"
+         ]
+        },
+        "children": [
+         {
+          "type": "text",
+          "value": "^{t=\"^[\"}^[a]"
+         }
+        ]
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "soft_break"
+       },
+       {
+        "type": "text",
+        "value": "z"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "[\\^\\{t\\=\\\"\\^\\[\\\"\\}\\^\\[a\\]]{.c}\n\nz\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/2",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9405",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: A break or a blank that the source cannot hold does not end this comparison",
+   "summary": "a span before a blank line of a term keeps its escapes (carve-rs#6376)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "definition_list",
+      "children": [
+       {
+        "type": "definition_term",
+        "children": [
+         {
+          "type": "span",
+          "attrs": {
+           "classes": [
+            "c"
+           ]
+          },
+          "children": [
+           {
+            "type": "text",
+            "value": "^{t=\"^[\"}^[a]"
+           }
+          ]
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "soft_break"
+         },
+         {
+          "type": "text",
+          "value": "z"
+         }
+        ]
+       },
+       {
+        "type": "definition_description",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "d"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": ":: [\\^\\{t\\=\\\"\\^\\[\\\"\\}\\^\\[a\\]]{.c}\n\n   z\n: d\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/0/children/2",
+      "channel": "render-loss"
+     },
+     {
+      "code": "structure-unspellable",
+      "path": "/children/0/children/1",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-9406",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: A break or a blank that the source cannot hold does not end this comparison",
+   "summary": "a span before a line feed in a text keeps its escapes (carve-rs#6376)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "span",
+        "attrs": {
+         "classes": [
+          "c"
+         ]
+        },
+        "children": [
+         {
+          "type": "text",
+          "value": "^{t=\"^[\"}^[a]"
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "value": "\nb"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "[\\^\\{t\\=\\\"\\^\\[\\\"\\}\\^\\[a\\]]{.c}\nb\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/children/1/value",
+      "channel": "render-loss"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {"id":"CC-9393","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-117: No such loss is silent.","summary":"the backticks of a text in front of a comment without a spelling take their escapes (carve#8862)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"``[z](u)`c`"},{"type":"comment","form":"braced","value":"q %} r"},{"type":"text","value":"y"}]}]},"options":{},"expected":{"carve":"\\`\\`\\[z](u)\\`c\\`{% q %} r %}y\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/1/value","channel":"render-loss"},{"code":"field-unspellable","path":"/children/0/children/2/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9394","clauses":["C2-W-088","C2-W-069","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-069: Where the bare delimiter would not open or close at that position (C2-I-047, C2-I-048), or the content holds the same delimiter in a position that would pair, the braced form is written C2-W-117: No such loss is silent.","summary":"strong text and the text behind a comment without a spelling take their escapes (carve#8862)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"strong","children":[{"type":"text","value":"$`m`"}]},{"type":"comment","form":"braced","value":"q %} r"},{"type":"text","value":"c` d"}]}]},"options":{},"expected":{"carve":"*$\\`m\\`*{% q %} r %}c\\` d\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/1/value","channel":"render-loss"},{"code":"field-unspellable","path":"/children/0/children/2/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9395","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-117: No such loss is silent.","summary":"the backticks of a text in front of a lost break at the end take their escapes (carve#8862)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"``[z](u)`c`"},{"type":"soft_break"}]}]},"options":{},"expected":{"carve":"\\`\\`\\[z](u)\\`c\\`\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9397","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-117: No such loss is silent.","summary":"the blocks beside a paragraph with a loss keep their bare backticks (carve#8862)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a `b"}]},{"type":"paragraph","children":[{"type":"text","value":"``[z](u)`c`"},{"type":"comment","form":"braced","value":"q %} r"}]},{"type":"paragraph","children":[{"type":"text","value":"c `d"}]}]},"options":{},"expected":{"carve":"a `b\n\n\\`\\`\\[z](u)\\`c\\`{% q %} r %}\n\nc `d\n","diagnostics":[{"code":"field-unspellable","path":"/children/1/children/1/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9439","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-117: No such loss is silent.","summary":"a link in front of a line comment in a paragraph stays a link where the comment takes a text that spells one (carve#8883)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"link","href":"u","children":[{"type":"text","value":"[a](u)"}]},{"type":"comment","form":"line","value":"q"},{"type":"text","value":"[z](u)"}]}]},"options":{},"expected":{"carve":"[\\[a\\](u)](u) %% q[z](u)\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/1/value","channel":"render-loss"},{"code":"field-unspellable","path":"/children/0/children/2/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9440","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-117: No such loss is silent.","summary":"a link in front of a line comment in a cell stays a link where the comment takes a text that spells one (carve#8883)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"link","href":"u","children":[{"type":"text","value":"[a](u)"}]},{"type":"comment","form":"line","value":"q"},{"type":"text","value":"[z](u)"}]}]}]}]}]}]},"options":{},"expected":{"carve":"| [\\[a\\](u)](u) %% q[z](u) |\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/children/0/children/0/children/0/children/1/value","channel":"render-loss"},{"code":"field-unspellable","path":"/children/0/children/0/children/0/children/0/children/0/children/2/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9452","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-117: No such loss is silent.","summary":"an image behind a line comment that starts a paragraph has a report (carve#8886)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"comment","form":"line","value":"q"},{"type":"image","src":"u","alt":"a"}]}]},"options":{},"expected":{"carve":"%% q![a](u)\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9453","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-117: No such loss is silent.","summary":"a raw node behind a line comment that starts a paragraph has a report (carve#8886)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"comment","form":"line","value":"q"},{"type":"raw_inline","format":"html","value":"<b>"}]}]},"options":{},"expected":{"carve":"%% q`<b>`{=html}\n","diagnostics":[{"code":"structure-unspellable","path":"/children/0/children/0","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9454","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-117: No such loss is silent.","summary":"a backtick in front of a line comment takes an escape, so the image between stays (carve#8887)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"`x`"},{"type":"image","src":"u","alt":"a"},{"type":"comment","form":"line","value":"q"},{"type":"code","value":"b"},{"type":"strong","children":[{"type":"text","value":"a"}]}]}]},"options":{},"expected":{"carve":"\\`x\\`![a](u) %% q`b`*a*\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/2/value","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/3","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/4","channel":"render-loss"},{"code":"field-unspellable","path":"/children/0/children/4/children/0/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9455","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-117: No such loss is silent.","summary":"a backtick in front of a line comment that takes a code span and an image takes an escape (carve#8887)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"`x`w"},{"type":"comment","form":"line","value":"q"},{"type":"code","value":"b"},{"type":"image","src":"u","alt":"a"}]}]},"options":{},"expected":{"carve":"\\`x\\`w %% q`b`![a](u)\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/1/value","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/2","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/3","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9456","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-117: No such loss is silent.","summary":"a backtick below a lost div title keeps its escape (carve#8888)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"div","title":[{"type":"text","value":"a\n"}],"children":[{"type":"paragraph","children":[{"type":"text","value":"`}"},{"type":"raw_inline","format":"html","value":"a"}]}]}]},"options":{},"expected":{"carve":":::\n\\`}`a`{=html}\n:::\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/title","channel":"render-loss"},{"code":"field-unspellable","path":"/children/0/title/0/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9457","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-117: No such loss is silent.","summary":"a list marker in a text below a lost div title keeps its escape (carve#8888)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"div","title":[{"type":"text","value":"a\n"}],"children":[{"type":"paragraph","children":[{"type":"text","value":"- x"}]}]}]},"options":{},"expected":{"carve":":::\n\\- x\n:::\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/title","channel":"render-loss"},{"code":"field-unspellable","path":"/children/0/title/0/value","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9435","clauses":["C2-W-088","C2-W-112","C2-W-117","C2-W-124"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-112: For a supplied tree the writer reports `structure-unspellable` for the second span and writes its content into the first. C2-W-124: A loss is reported at the node that did not read back, not at a wrapper around it.","summary":"a title whose code spans are joined is not lost: its text gives no class, and only the second span is reported (carve#8861)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"xyz","attrs":{"classes":["x"]}}]},{"type":"div","title":[{"type":"code","value":"<"},{"type":"code","value":"b>"},{"type":"text","value":"{.x}"}],"children":[{"type":"paragraph","children":[{"type":"text","value":"i"}]}]}]},"options":{},"expected":{"carve":"xyz\n\n::: \"`<b>`\\{.x}\"\ni\n:::\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/attrs","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/1/title/1","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9436","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"an empty title moves no text onto a node (carve#8861)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":"a"},{"type":"code","value":"b"},{"type":"text","value":"{.x}"}]},{"type":"paragraph","children":[{"type":"text","value":"xyz","attrs":{"classes":["x"]}}]}],"metadata":{"title":[]}},"options":{},"expected":{"carve":"`ab`\\{.x}\n\nxyz\n","diagnostics":[{"code":"field-unspellable","path":"/metadata/title","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/1","channel":"render-loss"},{"code":"field-unspellable","path":"/children/1/children/0/attrs","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9437","clauses":["C2-W-088","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not","summary":"the children of an extension that is written as its fallback spell nothing (carve#8861)","kind":"write","tree":{"type":"document","astVersion":"3.0","extensions":[{"name":"x.y","version":"1","required":false,"slots":[]}],"children":[{"type":"paragraph","children":[{"type":"text","value":"xyz","attrs":{"classes":["x"]}}]},{"type":"paragraph","children":[{"type":"inline_extension","name":"x.y","version":"1","props":{"k":"v"},"children":[{"type":"text","value":"[Read more](u)"}],"fallback":[{"type":"link","href":"u","children":[{"type":"text","value":"Read more"}]}]}]}]},"options":{},"expected":{"carve":"xyz\n\n[Read more](u)\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/attrs","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/1/children/0","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9438","clauses":["C2-W-088","C2-W-112","C2-W-117"],"why":"C2-W-088: Compare it with the tree and report each construct it holds that the tree does not C2-W-112: For a supplied tree the writer reports `structure-unspellable` for the second span and writes its content into the first.","summary":"a text that spells an attribute line takes the backslash, not the code span at the end (carve#8861)","kind":"write","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"g\n\n{.x}\njk"},{"type":"code","value":"l"},{"type":"code","value":"n","attrs":{"classes":["x"]}}]}]},"options":{},"expected":{"carve":"g\n\n\\{.x}\njk`ln`{.x}\n","diagnostics":[{"code":"field-unspellable","path":"/children/0/children/0/value","channel":"render-loss"},{"code":"structure-unspellable","path":"/children/0/children/2","channel":"render-loss"}],"diagnosticsComplete":true,"diagnosticsOrdered":true},"from":[]},
+  {"id":"CC-9591","clauses":["C2-W-088","C2-I-047"],"why":"C2-I-047: A delimiter can open when the character before it is not a word character and the character after it is not whitespace.","summary":"a star or slash directly behind a mention or a tag is no potential opener of a reported kind (carve#8963)","kind":"format","input":"@u*b* \\*d*\n\n#t/b/ \\/d/\n","options":{},"expected":{"carve":"@u*b* \\*d*\n\n#t/b/ \\/d/\n"},"from":[]},
+  {"id":"CC-9590","clauses":["C2-W-088","C2-W-166"],"why":"C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report","summary":"an image opener in a text note that stays open before a caret link reports its bracket, so every bracket of that kind takes a backslash (carve#8979)","kind":"format","input":"^[![^[][^][%]![[^] %%](u)\n","options":{},"expected":{"carve":"^\\[!\\[^\\[][\\^][%]![\\[^\\] %%](u)\n","diagnostics":[],"diagnosticsComplete":true},"from":[]}
  ]
 }
