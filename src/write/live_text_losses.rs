@@ -1,21 +1,22 @@
 //! Where a write reports losses: whole nodes, and fields of a node. Only what stands there can be lost.
 
 use crate::api::Entry;
+use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use crate::write::node::{list, pointer, s, ty};
 use crate::write::note_pairs::writes_fallback;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Debug, Default)]
-pub(super) struct Losses {
+pub(in crate::write) struct Losses {
     /// The addresses of the nodes.
-    nodes: HashSet<usize>,
+    nodes: AddrSet<usize>,
     /// The fields of each node, by their path in it.
-    fields: HashMap<usize, HashSet<String>>,
+    fields: AddrMap<usize, HashSet<String>>,
 }
 
 impl Losses {
-    pub(super) fn of(doc: V<'_>, entries: &[Entry]) -> Self {
+    pub(in crate::write) fn of(doc: V<'_>, entries: &[Entry]) -> Self {
         let mut losses = Self::default();
         for path in entries.iter().filter_map(|entry| entry.path.as_deref()) {
             let (host, field) = host_at(doc, path);
@@ -30,18 +31,18 @@ impl Losses {
         losses
     }
 
-    pub(super) fn has(&self, node: V<'_>) -> bool {
+    pub(in crate::write) fn has(&self, node: V<'_>) -> bool {
         self.nodes.contains(&node.addr())
     }
 
-    pub(super) fn has_field(&self, node: V<'_>, field: &str) -> bool {
+    pub(in crate::write) fn has_field(&self, node: V<'_>, field: &str) -> bool {
         let fields = self.fields.get(&node.addr());
         fields.is_some_and(|fields| fields.contains(field))
     }
 
     /// The only slot of `node` that is written: an extension that has no source gives way to its fallback (C2-A-175,
     /// C2-X-023).
-    pub(super) fn only_slot(&self, node: V<'_>) -> Option<&'static str> {
+    pub(in crate::write) fn only_slot(&self, node: V<'_>) -> Option<&'static str> {
         let is_fallback = match ty(node) {
             "block_extension" => node.get("source").is_none() || self.has(node),
             "inline_extension" => {

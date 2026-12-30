@@ -44,7 +44,7 @@ fn stages(call: &str) -> Option<&'static [Stage]> {
 }
 
 fn channel_ids(channel: &str) -> Vec<String> {
-    serde_json::from_str::<Value>(include_str!("../../spec-data/lint-rules.json"))
+    serde_json::from_str::<Value>(include_str!(concat!(env!("OUT_DIR"), "/lint-rules.json")))
         .ok()
         .and_then(|v| v.get("rules").and_then(Value::as_array).cloned())
         .unwrap_or_default()

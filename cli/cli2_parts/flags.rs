@@ -620,7 +620,7 @@ fn url_policy(value: &Value) -> Result<api::UrlPolicy, i32> {
 fn set_loss_options(args: &Args, options: &mut RenderOptions) -> Result<(), i32> {
     if let Some(codes) = value(args, "allow-loss").and_then(Value::as_array) {
         let rules: Value =
-            serde_json::from_str(include_str!("../../spec-data/lint-rules.json")).unwrap();
+            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/lint-rules.json"))).unwrap();
         // C2-T-027: an export code is a value of --allow-loss only for an export.
         let exporting = str_value(args, "to").is_some_and(|to| to != "html");
         for code in codes.iter().filter_map(Value::as_str) {

@@ -42,15 +42,16 @@ impl Message {
 }
 
 fn catalog() -> BTreeMap<String, Rule> {
-    serde_json::from_str::<Catalog>(include_str!("../spec-data/lint-rules.json")).map_or_else(
-        |_| BTreeMap::new(),
-        |data| {
-            data.rules
-                .into_iter()
-                .map(|rule| (rule.id.clone(), rule))
-                .collect()
-        },
-    )
+    serde_json::from_str::<Catalog>(include_str!(concat!(env!("OUT_DIR"), "/lint-rules.json")))
+        .map_or_else(
+            |_| BTreeMap::new(),
+            |data| {
+                data.rules
+                    .into_iter()
+                    .map(|rule| (rule.id.clone(), rule))
+                    .collect()
+            },
+        )
 }
 
 fn guidance() -> BTreeMap<String, String> {

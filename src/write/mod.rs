@@ -6,6 +6,7 @@
 //! This engine places every opener found by a repair round of C2-W-088, with
 //! the work limit of C2-W-133; the bytes are those the clauses define (C2-W-010).
 
+mod align_runs;
 mod attrs;
 mod backtick_kind;
 mod blank_lines;
@@ -24,6 +25,7 @@ mod counter;
 pub(crate) mod empty_bodies;
 mod extension;
 mod facts;
+mod false_signs;
 pub(crate) mod format_fields;
 mod lead_cuts;
 pub(crate) use facts::{joined_text_ranges, locate_wraps};
@@ -45,6 +47,7 @@ mod memo;
 mod name_spots;
 pub(crate) mod node;
 mod note_pairs;
+mod pair_blocks;
 mod pairs;
 mod raw_text;
 mod read_back;
@@ -118,6 +121,7 @@ use repair::{SavedGroup, group_node_ids, refuse_repair, repair_budget, written_e
 
 pub(crate) use blocks::include_spelling;
 pub(crate) use extension::div_record;
+pub(crate) use false_signs::with_false_signs;
 pub(crate) use finish::finish_losses;
 pub(crate) use kept_links::with_kept_links;
 pub(crate) use lost_attribute_lines::with_lost_sections_and_lines;

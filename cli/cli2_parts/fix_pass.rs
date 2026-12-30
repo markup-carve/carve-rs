@@ -166,15 +166,15 @@ impl Linted {
         sites
     }
 
-    /// The sites of the findings a fix of `before` added, or `None` where it added none.
-    fn added_sites(&self, before: &Self, plus_refused_allowed: bool) -> Option<BTreeSet<Site>> {
+    /// The sites of the findings a fix of `before` added, except those of `allowed` codes, or `None` where it added none.
+    fn added_sites(&self, before: &Self, allowed: &[&str]) -> Option<BTreeSet<Site>> {
         let was = before.counts();
         let added: HashSet<&str> = self
             .counts()
             .into_iter()
             .filter(|(code, count)| *count > was.get(code).copied().unwrap_or(0))
             .map(|(code, _)| code)
-            .filter(|code| !(plus_refused_allowed && *code == "plus-refused"))
+            .filter(|code| !allowed.contains(code))
             .filter(|code| !crate::lint::is_migration_notice(code))
             .collect();
         if added.is_empty() {
@@ -385,10 +385,7 @@ impl Fixer<'_> {
                     continue;
                 }
             }
-            let added = fixed.added_sites(
-                original,
-                plus_refused_allowed(original, fixed, &run.applied),
-            );
+            let added = fixed.added_sites(original, &allowed_codes(original, fixed, &run.applied));
             // A run that ends at the limit may repeat one edit that leaves its own finding, as in `~{~`.
             let ended = run.maps.len() < MAX_PASSES;
             if added.is_none() && lost.is_empty() && !self.holds_back() && ended {
@@ -756,6 +753,22 @@ fn lost(references: &References, fixed: &Linted, maps: &[EditMap]) -> Vec<LostUs
         return Vec::new();
     }
     lost_uses(references, &fixed.references(), maps)
+}
+
+/// The codes whose new findings hold back no fix of the run.
+fn allowed_codes(original: &Linted, fixed: &Linted, applied: &[Finding]) -> Vec<&'static str> {
+    let mut codes = Vec::new();
+    if plus_refused_allowed(original, fixed, applied) {
+        codes.push("plus-refused");
+    }
+    // The row was already wrong as text of the `+` bullet; the new marker only shows it as a table row.
+    if applied
+        .iter()
+        .any(|finding| finding.key.rule == PLUS_BULLET)
+    {
+        codes.push("markdown-table-separator-row");
+    }
+    codes
 }
 
 /// A plus-free rewrite may turn a literal plus into a new hint while the tree stays the same.

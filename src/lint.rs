@@ -340,7 +340,6 @@ fn lint_core<'a>(
         holders,
     };
     let mut out = Vec::new();
-    let line_model = lines::lines(source, &positions.all);
     if tree.is_some() {
         let references: HashSet<&str> = positions
             .all
@@ -365,6 +364,8 @@ fn lint_core<'a>(
         let mut positions = positions;
         let mut joined = Vec::new();
         joined_rows(source, tree, &mut positions, &values, &mut joined, &std::cell::OnceCell::new());
+        // Behind `joined_rows`: a joined row has no `pos`, and its first line starts behind the container prefixes too.
+        let line_model = lines::lines(source, &positions.all);
         let nodes = TreeNodes {
             values: &values,
             joined,
