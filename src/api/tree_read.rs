@@ -1,5 +1,6 @@
 //! Public tree reader calls with host extension declarations.
 
+use super::deep_view::{is_held_deep, on_deep_stack};
 use super::{AnnotationRanges, Error, Tree, Value, deep_json, extension};
 
 /// The reader settings every tree call takes (C2-T-005, C2-A-203):
@@ -24,15 +25,22 @@ impl Tree {
         document: &crate::ast::owned::Document,
         options: &TreeReadOptions<'_>,
     ) -> Result<Tree, Error> {
-        let mut value = crate::ast::owned::to_value(document)
-            .map_err(|e| crate::reader::TreeError::json(e.to_string()))?;
-        if let Some(map) = value.as_object_mut() {
-            map.insert("type".into(), "document".into());
+        let build = || {
+            let mut value = crate::ast::owned::to_value(document)
+                .map_err(|e| crate::reader::TreeError::json(e.to_string()))?;
+            if let Some(map) = value.as_object_mut() {
+                map.insert("type".into(), "document".into());
+            }
+            let mut read = decode_tree(&crate::api::value_json(&value), options)?.into_document();
+            // The reader caps `srcByteLength` at the JSON length; the document keeps its own.
+            read.src_byte_length = document.src_byte_length;
+            Tree::from_owned(read, None)
+        };
+        if is_held_deep(&document.children) {
+            on_deep_stack(build)
+        } else {
+            build()
         }
-        let mut read = decode_tree(&crate::api::value_json(&value), options)?.into_document();
-        // The reader caps `srcByteLength` at the JSON length; the document keeps its own.
-        read.src_byte_length = document.src_byte_length;
-        Tree::from_owned(read, None)
     }
 }
 

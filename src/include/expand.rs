@@ -459,7 +459,7 @@ fn ask(
         .and_then(|value| serde_json::from_value(value.clone()).ok())
         .unwrap_or_default();
     let request = Request::with_options(node.path, node.section, options, frame.file);
-    let super::IncludeAnswer { text, id } = (exp.cfg.resolver)(&request)?;
+    let super::IncludeAnswer { text, id } = super::resolve(&exp.cfg.resolver, &request)?;
     let text = String::from_utf8(text).map_err(|_| Cause::NonText)?;
     if text.contains('\0') {
         return Err(Cause::NonText);

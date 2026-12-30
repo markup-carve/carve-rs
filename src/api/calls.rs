@@ -322,11 +322,14 @@ pub fn lint<'a>(input: impl Into<Input<'a>>, opts: &LintOptions) -> Result<LintR
 /// order (C2-N-083).
 #[must_use]
 pub fn include_dependencies(tree: &Tree) -> Vec<Dependency> {
-    let arena = Arena::new();
-    let doc = tree.document().in_arena_deep(&arena);
-    let mut out = Vec::new();
-    crate::include::dependencies(doc.children, tree.top.as_deref(), &mut out);
-    out
+    let read = || {
+        let arena = Arena::new();
+        let doc = tree.document().in_arena_deep(&arena);
+        let mut out = Vec::new();
+        crate::include::dependencies(doc.children, tree.top.as_deref(), &mut out);
+        out
+    };
+    tree.on_its_stack(|| Ok(read())).unwrap_or_else(|_| read())
 }
 
 /// `encodeTree`: the JSON text of the bare tree (C2-A-012).

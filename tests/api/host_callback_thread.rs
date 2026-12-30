@@ -467,3 +467,172 @@ fn a_transform_changes_the_view() -> Result<(), Error> {
     assert_eq!(html, "<p>x!</p>");
     Ok(())
 }
+
+/// An engine call of a host with the view it holds and the source of that view.
+type Use = fn(&Tree, &str) -> Result<(), Error>;
+
+const USES: [(&str, Use); 11] = [
+    ("rebuild", |view, _| {
+        let document = view.clone().into_document();
+        let built = Tree::try_from_document(&document, &TreeReadOptions::default())?;
+        assert_eq!(api::encode_tree(&built.clone()), api::encode_tree(view));
+        Ok(())
+    }),
+    ("write with a layout", |view, source| {
+        let mut opts = api::WriteOptions::default();
+        opts.layout = Some(api::parse_with_layout(source, &ParseOptions::default())?.layout);
+        let written = Carve::new().write_with_diagnostics(view, &opts)?;
+        assert!(written.source.contains('X'));
+        Ok(())
+    }),
+    ("decode", |view, _| {
+        let none = api::AnnotationRanges::default();
+        let mut read = TreeReadOptions::default();
+        read.annotations = Some(&none);
+        api::decode_tree(&api::encode_tree(view), &read).map(drop)
+    }),
+    ("patch", |view, source| {
+        let other = api::parse(source, &ParseOptions::default())?;
+        let read = TreeReadOptions::default();
+        api::create_reversible_tree_patch(&other, view, &read).map(drop)
+    }),
+    ("changes", |view, source| {
+        let other = api::parse(source, &ParseOptions::default())?;
+        let read = TreeReadOptions::default();
+        api::summarize_tree_changes(&other, view, &read).map(drop)
+    }),
+    ("merge", |view, _| {
+        api::merge_tree(view, view, view, &TreeReadOptions::default()).map(drop)
+    }),
+    ("typography", |view, _| {
+        api::smart_typography_tree(view, api::TreeTypographyOptions::default()).map(drop)
+    }),
+    ("dependencies", |view, _| {
+        assert!(api::include_dependencies(view).is_empty());
+        Ok(())
+    }),
+    ("editor document", |view, _| {
+        let opts = api::prosemirror::ProseMirrorOptions::default();
+        api::prosemirror::to_prosemirror(view, &opts).map(drop)
+    }),
+    ("tables", |view, _| {
+        let opts = api::TablePreservationOptions::default();
+        api::render_with_table_preservation(view, api::PreservationTarget::Html, opts).map(drop)
+    }),
+    ("source patch", |view, source| {
+        let snapshot = api::SourceSnapshot::parse(source, &ParseOptions::default())?;
+        api::create_source_patch(&snapshot, view, &TreeReadOptions::default()).map(drop)
+    }),
+];
+
+/// The tree reader takes 200 levels (C2-A-171): the first view is within them, the second one is past them.
+#[test]
+fn a_hook_uses_a_deep_view() {
+    for (depth, (name, run)) in [12, 25].into_iter().flat_map(|d| USES.map(|u| (d, u))) {
+        let source = chain(depth) + "\nSee {{ $s0 }}\n";
+        let text = source.clone();
+        let host = transforming(move |view| run(&view, &text).map(|()| view));
+        let opts = RenderOptions::default();
+        let result = on_default_stack(|| host.render_with_diagnostics(source.as_str(), &opts));
+        for entry in result.unwrap().diagnostics {
+            let refused = depth == 25 && entry.message.contains("nesting exceeds 200 levels");
+            assert!(refused, "{name} at {depth}: {}", entry.message);
+        }
+    }
+}
+
+/// A host can keep the view of one render and compare it with that of the next one.
+#[test]
+fn a_hook_compares_two_deep_views() {
+    type Compare = fn(&Tree, &Tree) -> Result<(), Error>;
+    const COMPARE: [Compare; 4] = [
+        |a, b| api::diff_tree(a, b).map(drop),
+        |a, b| api::summarize_tree_changes(a, b, &TreeReadOptions::default()).map(drop),
+        |a, b| api::render_diff(a, b, &RenderOptions::default()).map(drop),
+        |a, b| {
+            let views = [a, b].map(|v| Carve::new().render_view_tree(v, &RenderOptions::default()));
+            views.into_iter().try_for_each(|view| view.map(drop))
+        },
+    ];
+    let source = chain(25) + "\nSee {{ $s0 }}\n";
+    for (index, compare) in COMPARE.into_iter().enumerate() {
+        let kept = Mutex::new(None);
+        let host = transforming(move |view| {
+            if let Some(before) = kept.lock().unwrap().replace(view.clone()) {
+                compare(&before, &view)?;
+            }
+            Ok(view)
+        });
+        let opts = RenderOptions::default();
+        on_default_stack(|| {
+            for source in [&source, &source.replace('X', "Y")] {
+                let result = host
+                    .render_with_diagnostics(source.as_str(), &opts)
+                    .unwrap();
+                assert!(
+                    result.diagnostics.is_empty(),
+                    "{index}: {:?}",
+                    result.diagnostics
+                );
+            }
+        });
+    }
+}
+
+/// A `fromTree` callback calls back into the engine, so it is not handed over.
+#[test]
+fn an_editor_callback_in_a_hook_runs_on_its_thread() -> Result<(), Error> {
+    use carve::api::prosemirror::{Callback, ProseMirrorOptions, to_prosemirror};
+    let calls = Calls::default();
+    let seen = calls.clone();
+    let mut callback = Callback::default();
+    callback.from_tree = Some(Arc::new(move |_, _| {
+        seen.add("fromTree");
+        Ok(None)
+    }));
+    let mut opts = ProseMirrorOptions::default();
+    let entry = ("host".to_string(), callback.into());
+    opts.mapping.nodes.push(entry);
+    let host = transforming(move |view| to_prosemirror(&view, &opts).map(|_| view));
+    let result =
+        host.render_with_diagnostics("{$v}: x\n\n{{ $v }}\n", &RenderOptions::default())?;
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert_eq!(calls.take(), BTreeSet::from(["fromTree"]));
+    Ok(())
+}
+
+/// The parse of the request needs the deep stack too, with a resolver or without one.
+#[test]
+fn a_json_view_parses_deep_spans() {
+    let source = "[".repeat(110) + "X" + &"]{.x}".repeat(110) + "\n\n{{ part.crv }}\n";
+    let request = serde_json::json!({"call": "renderView", "source": source}).to_string();
+    let calls = Calls::default();
+    let (_, opts) = every_hook(&calls).unwrap();
+    let includes = opts.includes.unwrap();
+    let replies = on_default_stack(|| {
+        let replies = [
+            api::json::call(&request),
+            api::json::call_with_includes(&request, includes),
+        ];
+        assert_eq!(calls.take(), BTreeSet::from(["include"]));
+        replies
+    });
+    assert!(replies.iter().all(|reply| reply.contains("\"X\"")));
+    assert!(replies[1].contains("Included."), "{}", replies[1]);
+}
+
+#[test]
+fn the_transforms_of_a_json_request_hold_a_deep_view() {
+    let source = "# Title\n\n".to_string() + &chain(40) + "\nSee {{ $s0 }}\n";
+    for change in [
+        serde_json::json!({"name": "test.t", "after": "/children/0", "setLevel": 2}),
+        serde_json::json!({"name": "test.t", "after": "/children/0/children/0", "setValue": "T"}),
+        serde_json::json!({"name": "test.t", "after": "/children/0", "insert": {"type": "thematic_break"}}),
+    ] {
+        let request = serde_json::json!({
+            "call": "render", "source": source, "host": {"documentTransforms": [change]},
+        });
+        let reply = on_default_stack(|| api::json::call(&request.to_string()));
+        assert!(reply.starts_with("{\"ok\":{\"html\":"), "{reply}");
+    }
+}

@@ -1,7 +1,7 @@
 //! The document transforms of the conformance host's `documentTransforms`
 //! (`api::json`), which need no host code.
 
-use super::{DocumentTransform, Error, Tree, Value};
+use super::{DocumentTransform, EngineTransform, Error, Tree, Value};
 
 /// A conformance-harness transform with no host code: inserts `node` after the node at the JSON
 /// pointer `after` (the `documentTransforms` form of the conformance host).
@@ -10,6 +10,8 @@ pub(crate) struct InsertTransform {
     pub(crate) after: String,
     pub(crate) node: Value,
 }
+
+impl EngineTransform for InsertTransform {}
 
 impl DocumentTransform for InsertTransform {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
@@ -37,6 +39,8 @@ pub(crate) struct SetValueTransform {
     pub(crate) value: String,
 }
 
+impl EngineTransform for SetValueTransform {}
+
 impl DocumentTransform for SetValueTransform {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         let mut value: Value = crate::api::deep_json(&crate::api::encode_tree(&view))
@@ -60,6 +64,8 @@ pub(crate) struct SetLevelTransform {
     pub(crate) after: String,
     pub(crate) level: i64,
 }
+
+impl EngineTransform for SetLevelTransform {}
 
 impl DocumentTransform for SetLevelTransform {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {

@@ -40,7 +40,7 @@ thread_local! {
     static DEEP: Cell<bool> = const { Cell::new(false) };
     /// Where this thread sends the calls of the host, while another one waits for them.
     static CALLER: RefCell<Option<Sender<Call>>> = const { RefCell::new(None) };
-    /// Whether this thread runs a host callback of a deep run.
+    /// Whether this thread runs a host callback of a deep run, or engine code for one.
     static SERVING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -74,13 +74,18 @@ pub(crate) fn on_caller<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'st
 
 /// Runs engine code over `nodes` that a host callback passes back: on a deep stack where they need one.
 pub(super) fn over_nodes<T: Send>(nodes: &[Node], run: impl Fn() -> T + Send + Sync) -> T {
-    if SERVING.get() && nests_deep(nodes) {
+    if is_held_deep(nodes) {
         let (smart, quotes) = plain::text_typography();
         let on_deep = || Ok(plain::with_text_typography(smart, quotes.as_ref(), &run));
         on_deep_stack(on_deep).unwrap_or_else(|_| run())
     } else {
         run()
     }
+}
+
+/// Whether a host callback of a deep run holds `nodes`, which are too deep for its stack.
+pub(super) fn is_held_deep(nodes: &[Node]) -> bool {
+    SERVING.get() && nests_deep(nodes)
 }
 
 /// Whether the nodes nest past what one snippet use holds, or hold slots or metadata, which this does not walk.
@@ -116,12 +121,14 @@ pub(crate) fn on_deep_stack<T: Send>(
         return run();
     }
     let limits = expand::limits();
+    let held = SERVING.get();
     let mut waiting = Some(run);
     let (caller, calls) = channel::<Call>();
     let done = std::thread::scope(|scope| {
         let waiting = &mut waiting;
         let run = move || {
             DEEP.set(true);
+            SERVING.set(held);
             let _caller = crate::scoped::replace(&CALLER, Some(caller));
             Some(expand::with_limits(limits, waiting.take()?))
         };

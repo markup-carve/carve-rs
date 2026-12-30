@@ -234,6 +234,8 @@ pub fn summarize_tree_changes(
             .into()
         })
     };
-    let (left, right) = (wire(before)?, wire(after)?);
-    Ok(summary::semantic_tree_changes(&left, &right, true))
+    before.on_the_stack_of_both(after, || {
+        let (left, right) = (wire(before)?, wire(after)?);
+        Ok(summary::semantic_tree_changes(&left, &right, true))
+    })
 }

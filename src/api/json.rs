@@ -55,7 +55,16 @@ fn call_read(request: &str, includes: Option<Includes>) -> String {
     de.disable_recursion_limit();
     let parsed =
         <Value as serde::Deserialize>::deserialize(&mut de).and_then(|v| de.end().map(|()| v));
-    respond(request, parsed, includes)
+    let view = parsed
+        .as_ref()
+        .is_ok_and(|req| req.get("call").and_then(Value::as_str) == Some("renderView"));
+    let respond = || respond(request, parsed, includes);
+    if view {
+        // The view is also written and dropped once per level.
+        super::deep_view::on_deep_stack(|| Ok(respond())).unwrap_or_else(|e| failed(&e))
+    } else {
+        respond()
+    }
 }
 
 fn failed(e: &Error) -> String {
@@ -78,7 +87,6 @@ fn respond(request: &str, parsed: serde_json::Result<Value>, includes: Option<In
             // A copy of a deep result would recurse once per level.
             format!(r#"{{"ok":{}}}"#, crate::api::value_json(&result))
         }
-        Ok(Reply::Text(result)) => format!(r#"{{"ok":{result}}}"#),
         Ok(Reply::Tree(fields, tree)) => with_tree(fields, &tree),
         Err(e) => failed(&e),
     }
@@ -158,8 +166,6 @@ pub fn status(response: &str) -> i32 {
 enum Reply {
     Value(Value),
     Tree(Map<String, Value>, String),
-    /// The JSON text of a result.
-    Text(String),
 }
 
 fn with_tree(fields: Map<String, Value>, tree: &str) -> String {
@@ -236,11 +242,8 @@ fn other_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Resu
     if matches!(name, "parse" | "parseWithDiagnostics" | "parseWithLayout") {
         return parse_call(host, name, req, opts);
     }
-    if name == "renderView" {
-        return view_call(host, req, opts).map(Reply::Text);
-    }
     match name {
-        "render" | "renderWithDiagnostics" => render_call(host, name, req, opts),
+        "render" | "renderWithDiagnostics" | "renderView" => render_call(host, name, req, opts),
         "lint" => lint_call(req, opts),
         "format" | "formatWithDiagnostics" => format_call(host, name, req, opts),
         "mergeTree" | "createSourcePatch" | "applySourcePatch" | "formatSourcePatch" => {
@@ -336,37 +339,29 @@ fn render_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Res
     let o = &opts.options;
     if req.get("tree").is_some() {
         let tree = tree(host, req)?;
+        if name == "renderView" {
+            return view_reply(&host.render_view_tree(&tree, o)?);
+        }
         if name == "render" {
             return Ok(json!({ "html": host.render_tree(&tree, o)? }));
         }
         return Ok(rendered(&host.render_tree_with_diagnostics(&tree, o)?));
     }
     let bytes = source(req)?;
+    if name == "renderView" {
+        return view_reply(&host.render_view(input(&bytes), o)?);
+    }
     if name == "render" {
         return Ok(json!({ "html": host.render(input(&bytes), o)? }));
     }
     Ok(rendered(&host.render_with_diagnostics(input(&bytes), o)?))
 }
 
-fn view_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<String, Error> {
-    let o = &opts.options;
-    // The source is read here, as its includes come from a resolver of the host.
-    let (tree, source_len) = if req.get("tree").is_some() {
-        let tree = tree(host, req)?;
-        super::options::validate_render_options(o)?;
-        let source_len = super::render_view::view_source_len(&tree);
-        (tree, source_len)
-    } else {
-        host.view_source(input(&source(req)?), o)?
-    };
-    // The view is also written and dropped once per level.
-    super::deep_view::on_deep_stack(move || {
-        let view = host.render_view_tree_inner(&tree, o, source_len)?;
-        let tree = view
-            .to_value()
-            .map_err(|e| Error::option("renderView", e.to_string()))?;
-        Ok(format!(r#"{{"tree":{}}}"#, crate::api::value_json(&tree)))
-    })
+fn view_reply(view: &super::RenderView) -> Result<Value, Error> {
+    let tree = view
+        .to_value()
+        .map_err(|e| Error::option("renderView", e.to_string()))?;
+    Ok(Value::Object(Map::from_iter([("tree".to_string(), tree)])))
 }
 
 /// `host.limits` of the conformance harness (conformance/README.md): the
@@ -447,7 +442,7 @@ fn host(req: &Value) -> Result<Carve, Error> {
                 .unwrap_or("1")
                 .to_string();
             let after = text("after")?;
-            let transform: Box<dyn super::DocumentTransform> = if let Some(node) = node {
+            let transform: Box<dyn super::extension::EngineTransform> = if let Some(node) = node {
                 Box::new(super::extension::InsertTransform { after, node })
             } else if let Some(value) = set_value {
                 Box::new(super::extension::SetValueTransform { after, value })
@@ -459,7 +454,7 @@ fn host(req: &Value) -> Result<Carve, Error> {
             };
             let mut extension =
                 super::Extension::new(super::ExtensionDeclaration::new(text("name")?, version));
-            extension.transform = Some(super::extension::TransformSlot::Host(transform.into()));
+            extension.transform = Some(super::extension::engine_transform(transform));
             host.register_extension(extension)?;
         }
     }

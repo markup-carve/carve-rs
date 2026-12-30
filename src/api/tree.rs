@@ -2,7 +2,7 @@
 //! forms.
 
 use super::Value;
-use super::deep_view::{drop_deep, on_deep_stack};
+use super::deep_view::{drop_deep, is_held_deep, on_deep_stack};
 use super::error::Error;
 use super::{clear_node_positions, extension, writer};
 use crate::ast::owned::Document;
@@ -86,9 +86,9 @@ impl Drop for Lazy {
 impl From<Document> for Lazy {
     fn from(document: Document) -> Self {
         Self {
+            deep: is_held_deep(&document.children),
             document: document.into(),
             pending: std::sync::Mutex::new(Document::default()),
-            deep: false,
         }
     }
 }
@@ -132,7 +132,7 @@ impl Lazy {
         let out = f(&mut document);
         let deep = self.deep;
         *self = document.into();
-        self.deep = deep;
+        self.deep |= deep;
         out
     }
 }
@@ -204,6 +204,15 @@ impl Tree {
         } else {
             run()
         }
+    }
+
+    /// [`Tree::on_its_stack`] for engine code over two trees.
+    pub(super) fn on_the_stack_of_both<T: Send>(
+        &self,
+        other: &Self,
+        run: impl FnOnce() -> Result<T, Error> + Send,
+    ) -> Result<T, Error> {
+        if self.is_deep() { self } else { other }.on_its_stack(run)
     }
 
     /// The wire form as a JSON value, without a round trip through text

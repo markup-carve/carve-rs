@@ -163,20 +163,12 @@ impl Carve {
         input: impl Into<Input<'a>>,
         opts: &RenderOptions,
     ) -> Result<RenderView, Error> {
-        let (tree, source_len) = self.view_source(input.into(), opts)?;
-        self.render_view_deep(&tree, opts, source_len)
-    }
-
-    /// The tree [`Self::render_view`] resolves, and its source length.
-    pub(super) fn view_source(
-        &self,
-        input: Input<'_>,
-        opts: &RenderOptions,
-    ) -> Result<(Tree, usize), Error> {
         super::options::validate_render_options(opts)?;
+        let input = input.into();
         super::check_length(input.len(), opts)?;
         let source_len = input.len();
-        Ok((self.parse_tree_claiming(input, opts)?, source_len))
+        let tree = self.parse_tree_claiming(input, opts)?;
+        self.render_view_deep(&tree, opts, source_len)
     }
 
     /// Returns the render view of a validated supplied tree, without changing it.
@@ -186,7 +178,8 @@ impl Carve {
     /// The same option errors as [`Self::render_tree`].
     pub fn render_view_tree(&self, tree: &Tree, opts: &RenderOptions) -> Result<RenderView, Error> {
         super::options::validate_render_options(opts)?;
-        self.render_view_deep(tree, opts, view_source_len(tree))
+        let source_len = usize::try_from(tree.document().src_byte_length.unwrap_or(0)).unwrap_or(0);
+        self.render_view_deep(tree, opts, source_len)
     }
 
     fn render_view_deep(
@@ -202,7 +195,7 @@ impl Carve {
         }
     }
 
-    pub(super) fn render_view_tree_inner(
+    fn render_view_tree_inner(
         &self,
         tree: &Tree,
         opts: &RenderOptions,
@@ -259,11 +252,6 @@ impl Carve {
             },
         )
     }
-}
-
-/// The source length of a supplied tree, which its render view counts against.
-pub(super) fn view_source_len(tree: &Tree) -> usize {
-    usize::try_from(tree.document().src_byte_length.unwrap_or(0)).unwrap_or(0)
 }
 
 /// The slot order is the same order used by the generated AST child walker.
