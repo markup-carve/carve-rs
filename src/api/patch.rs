@@ -225,9 +225,11 @@ pub fn diff_tree(a: &Tree, b: &Tree) -> Result<JsonPatch, Error> {
             )
         })
     };
-    let mut out = Vec::new();
-    diff_value(&encoded(a)?, &encoded(b)?, "", &mut out);
-    JsonPatch::from_value(Value::Array(out))
+    a.on_the_stack_of_both(b, || {
+        let mut out = Vec::new();
+        diff_value(&encoded(a)?, &encoded(b)?, "", &mut out);
+        JsonPatch::from_value(Value::Array(out))
+    })
 }
 
 /// `applyPatch`: applies a JSON Patch to the encoded tree and decodes the

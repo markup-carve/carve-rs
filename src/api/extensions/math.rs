@@ -4,6 +4,7 @@ use super::apparatus::output_attrs;
 use super::{
     Bundle, Claim, Form, Made, Matcher, bare_fallback, declaration, fence_source, moved_fallback,
 };
+use crate::api::deep_view::{is_away, on_caller};
 use crate::api::extension::ArenaRenderer;
 use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
 use serde_json::{Value, json};
@@ -36,6 +37,11 @@ impl MathBuilder {
     }
 
     pub(crate) fn call(&self, request: &MathRequest<'_>) -> Result<String, Error> {
+        if is_away() {
+            let (call, tex) = (Arc::clone(&self.0), request.tex.to_string());
+            let display = request.display;
+            return on_caller(move || call(&MathRequest { tex: &tex, display }));
+        }
         (self.0)(request)
     }
 }

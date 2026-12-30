@@ -23,6 +23,7 @@ mod error_table_7850;
 mod extension_factories_5626;
 #[path = "../support/holds.rs"]
 mod holds;
+mod host_callback_thread;
 mod import_entry_5629;
 mod import_source_format_6054;
 mod include_region_7844;

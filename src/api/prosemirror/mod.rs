@@ -242,6 +242,11 @@ pub struct Mapping {
 }
 
 impl Mapping {
+    fn calls_host(&self) -> bool {
+        let mut entries = self.nodes.iter().chain(&self.marks);
+        entries.any(|(_, entry)| matches!(entry, MappingEntry::Callback(_)))
+    }
+
     /// The mapping of its JSON form, `{"nodes": {...}, "marks": {...}}`,
     /// with declared entries only (`as`, `class`, `attributes`, `content`,
     /// `carve`).
@@ -576,14 +581,20 @@ impl<'a> From<&'a PmNode> for ProseMirrorInput<'a> {
 /// or the engine error when the tree cannot be resolved.
 pub fn to_prosemirror(tree: &Tree, options: &ProseMirrorOptions) -> Result<ProseMirrorDoc, Error> {
     options.mapping.check()?;
-    (|| {
-        let value = render::resolved_value(tree)?;
-        let (doc, blanked) = render::Renderer::new(options).render(&value)?;
+    let convert = |value: &_| {
+        let (doc, blanked) = render::Renderer::new(options).render(value)?;
         let mut doc = node::pm_from_value(doc)?;
         references::mark_definitions(&mut doc, &references::fragment_definitions(tree));
         Ok(ProseMirrorDoc { doc, blanked })
-    })()
-    .map_err(Error::into_prosemirror_render)
+    };
+    // A `fromTree` callback calls back into the renderer, so its whole conversion stays on the thread of the host.
+    let converted = if options.mapping.calls_host() {
+        tree.on_its_stack(|| render::resolved_value(tree))
+            .and_then(|value| convert(&value))
+    } else {
+        tree.on_its_stack(|| convert(&render::resolved_value(tree)?))
+    };
+    converted.map_err(Error::into_prosemirror_render)
 }
 
 /// The checked tree of a ProseMirror document, with the report: origins,

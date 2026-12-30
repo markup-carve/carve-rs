@@ -2,6 +2,7 @@
 //! forms.
 
 use super::Value;
+use super::deep_view::{drop_deep, is_held_deep, on_deep_stack};
 use super::error::Error;
 use super::{clear_node_positions, extension, writer};
 use crate::ast::owned::Document;
@@ -47,11 +48,13 @@ pub(super) struct Lazy {
     pub(super) document: std::sync::OnceLock<Document>,
     /// Validated during import; moved to `document` on first access.
     pending: std::sync::Mutex<Document>,
+    /// A view with snippet copies that a host callback holds, on a stack too small to copy or drop it.
+    deep: bool,
 }
 
 impl Clone for Lazy {
     fn clone(&self) -> Self {
-        Self {
+        let copy = || Self {
             document: self.document.clone(),
             pending: std::sync::Mutex::new(
                 self.pending
@@ -59,6 +62,23 @@ impl Clone for Lazy {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone(),
             ),
+            deep: self.deep,
+        };
+        if self.deep {
+            on_deep_stack(|| Ok(copy())).unwrap_or_else(|_| copy())
+        } else {
+            copy()
+        }
+    }
+}
+
+impl Drop for Lazy {
+    fn drop(&mut self) {
+        if self.deep {
+            let document = self.take();
+            if !document.children.is_empty() {
+                drop_deep(document);
+            }
         }
     }
 }
@@ -66,6 +86,7 @@ impl Clone for Lazy {
 impl From<Document> for Lazy {
     fn from(document: Document) -> Self {
         Self {
+            deep: is_held_deep(&document.children),
             document: document.into(),
             pending: std::sync::Mutex::new(Document::default()),
         }
@@ -77,7 +98,12 @@ impl Lazy {
         Self {
             document: std::sync::OnceLock::new(),
             pending: std::sync::Mutex::new(document),
+            deep: false,
         }
+    }
+
+    pub(super) const fn mark_deep(&mut self) {
+        self.deep = true;
     }
 
     fn get(&self) -> &Document {
@@ -104,7 +130,9 @@ impl Lazy {
     pub(super) fn with_mut<R>(&mut self, f: impl FnOnce(&mut Document) -> R) -> R {
         let mut document = self.take();
         let out = f(&mut document);
+        let deep = self.deep;
         *self = document.into();
+        self.deep |= deep;
         out
     }
 }
@@ -155,7 +183,36 @@ impl Tree {
 
     /// The JSON wire form of the tree.
     pub(crate) fn json(&self) -> &str {
-        self.json.get_or_init(|| crate::owned_json(self.document()))
+        self.json.get_or_init(|| {
+            let encode = || crate::owned_json(self.document());
+            self.on_its_stack(|| Ok(encode()))
+                .unwrap_or_else(|_| encode())
+        })
+    }
+
+    pub(super) const fn is_deep(&self) -> bool {
+        self.document.deep
+    }
+
+    /// Runs engine code that recurses over the tree, on a deep stack for a view a host callback holds.
+    pub(crate) fn on_its_stack<T: Send>(
+        &self,
+        run: impl FnOnce() -> Result<T, Error> + Send,
+    ) -> Result<T, Error> {
+        if self.document.deep {
+            on_deep_stack(run)
+        } else {
+            run()
+        }
+    }
+
+    /// [`Tree::on_its_stack`] for engine code over two trees.
+    pub(super) fn on_the_stack_of_both<T: Send>(
+        &self,
+        other: &Self,
+        run: impl FnOnce() -> Result<T, Error> + Send,
+    ) -> Result<T, Error> {
+        if self.is_deep() { self } else { other }.on_its_stack(run)
     }
 
     /// The wire form as a JSON value, without a round trip through text

@@ -290,13 +290,15 @@ impl Writer for CarveWriter {
     }
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
-        if let Some(layout) = &opts.layout {
-            check_extensions(&opts.extensions)?;
-            let arena = crate::Arena::new();
-            let document = tree.document().in_arena(&arena);
-            read_layout(crate::view::V::Doc(&document), layout)?;
-        }
-        let mut written = Self::write_unwrapped(tree, opts)?;
+        let mut written = tree.on_its_stack(|| {
+            if let Some(layout) = &opts.layout {
+                check_extensions(&opts.extensions)?;
+                let arena = crate::Arena::new();
+                let document = tree.document().in_arena(&arena);
+                read_layout(crate::view::V::Doc(&document), layout)?;
+            }
+            Self::write_unwrapped(tree, opts)
+        })?;
         written.diagnostics = without_marks(written.diagnostics);
         Ok(written)
     }

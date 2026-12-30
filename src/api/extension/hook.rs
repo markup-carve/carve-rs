@@ -145,7 +145,7 @@ impl Host<'_> {
             cx,
             aria,
         }
-        .render(node, &|count| self.next_tabs_id(count, aria))
+        .render(node, &|count| self.call.next_tabs_id(count, aria))
     }
 
     fn finished<'n, 'a>(

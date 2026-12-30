@@ -326,9 +326,12 @@ pub fn assess_table_preservation(
             })
         });
     let mut walk = TableWalker::new(target, options.max_diagnostics, html_flattens_table);
-    for (index, node) in tree.document().children.iter().enumerate() {
-        walk.visit(node, &format!("/children/{index}"));
-    }
+    tree.on_its_stack(|| {
+        for (index, node) in tree.document().children.iter().enumerate() {
+            walk.visit(node, &format!("/children/{index}"));
+        }
+        Ok(())
+    })?;
     walk.report.truncated = walk.report.total_diagnostics > walk.report.diagnostics.len();
     if options.strict_preservation && walk.report.total_diagnostics > 0 {
         return Err(Error::Preservation {
@@ -385,7 +388,7 @@ impl super::Carve {
                 self.write_export_flat(kind, &tree, &crate::export::ExportOptions::default())?
             }
         } else {
-            let rendered = self.render_pipeline(
+            let rendered = self.render_deep(
                 tree.into_owned(),
                 options.html.unwrap_or(&default_html),
                 false,

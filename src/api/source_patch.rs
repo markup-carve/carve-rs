@@ -424,6 +424,14 @@ pub fn create_source_patch(
     target: &Tree,
     read: &TreeReadOptions<'_>,
 ) -> Result<SourcePatchResult, Error> {
+    target.on_its_stack(|| plan_source_patch(snapshot, target, read))
+}
+
+fn plan_source_patch(
+    snapshot: &SourceSnapshot,
+    target: &Tree,
+    read: &TreeReadOptions<'_>,
+) -> Result<SourcePatchResult, Error> {
     super::validate_tree(&snapshot.parsed.tree, read)?;
     super::validate_tree(target, read)?;
     if super::merge::same_readback(&snapshot.parsed.tree, target)? {

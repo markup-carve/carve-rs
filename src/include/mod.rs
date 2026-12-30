@@ -175,6 +175,7 @@ pub(crate) fn region_span(
     Some((start, end, range.from))
 }
 
+use crate::api::deep_view::{is_away, on_caller};
 use std::sync::Arc;
 
 /// C2-N-007: the error causes a resolver returns.
@@ -269,6 +270,22 @@ impl IncludeAnswer {
 
 /// C2-N-007, C2-N-008: the answer for a directive, or a cause.
 pub type Resolver = Arc<dyn Fn(&Request<'_>) -> Result<IncludeAnswer, Cause> + Send + Sync>;
+
+/// Asks the resolver, on the thread that called the engine.
+fn resolve(resolver: &Resolver, request: &Request<'_>) -> Result<IncludeAnswer, Cause> {
+    if !is_away() {
+        return resolver(request);
+    }
+    let resolver = Arc::clone(resolver);
+    let path = request.path.to_string();
+    let section = request.section.map(str::to_string);
+    let from = request.from.map(str::to_string);
+    let options = request.options.clone();
+    on_caller(move || {
+        let request = Request::with_options(&path, section.as_deref(), options, from.as_deref());
+        resolver(&request)
+    })
+}
 
 /// The value of the `includes` option (C2-N-003).
 #[derive(Clone)]

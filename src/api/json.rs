@@ -442,7 +442,7 @@ fn host(req: &Value) -> Result<Carve, Error> {
                 .unwrap_or("1")
                 .to_string();
             let after = text("after")?;
-            let transform: Box<dyn super::DocumentTransform> = if let Some(node) = node {
+            let transform: Box<dyn super::extension::EngineTransform> = if let Some(node) = node {
                 Box::new(super::extension::InsertTransform { after, node })
             } else if let Some(value) = set_value {
                 Box::new(super::extension::SetValueTransform { after, value })
@@ -454,7 +454,7 @@ fn host(req: &Value) -> Result<Carve, Error> {
             };
             let mut extension =
                 super::Extension::new(super::ExtensionDeclaration::new(text("name")?, version));
-            extension.transform = Some(super::extension::TransformSlot::Host(transform));
+            extension.transform = Some(super::extension::engine_transform(transform));
             host.register_extension(extension)?;
         }
     }

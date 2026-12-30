@@ -1,9 +1,13 @@
 //! Context helpers supplied to typed extension render callbacks.
 
 use std::borrow::Cow;
+use std::cell::{OnceCell, RefCell};
+use std::sync::Arc;
 
-use super::{Attribute, Content, Host, Output, RenderOptions};
+use super::{Attribute, Content, Output, RenderOptions};
 use crate::api::ast::Node;
+use crate::api::deep_view::over_nodes;
+use crate::api::standard::UsedIds;
 use crate::options::{Mode, Profile, UrlPolicy};
 
 mod sealed {
@@ -31,44 +35,124 @@ impl RenderNodes for crate::api::ast::Children {
     }
 }
 
+fn copied<N: RenderNodes + ?Sized>(nodes: &N) -> Vec<Node> {
+    let nodes = nodes.owned_nodes();
+    over_nodes(&nodes, || nodes.to_vec())
+}
+
+/// What the renderers of one render share.
+pub(super) struct CallState<'a> {
+    opts: &'a RenderOptions,
+    /// Read from the resolved view on the first control id the render takes.
+    pub(super) ids: RefCell<Option<UsedIds>>,
+    used_ids: &'a dyn Fn() -> UsedIds,
+    /// The copy of `opts` that the thread of the host reads.
+    sent_opts: OnceCell<Arc<RenderOptions>>,
+}
+
+impl<'a> CallState<'a> {
+    pub(super) fn new(
+        opts: &'a RenderOptions,
+        ids: Option<UsedIds>,
+        used_ids: &'a dyn Fn() -> UsedIds,
+    ) -> Self {
+        Self {
+            opts,
+            ids: RefCell::new(ids),
+            used_ids,
+            sent_opts: OnceCell::new(),
+        }
+    }
+
+    fn next_id(&self, prefix: &str) -> String {
+        let mut ids = self.ids.borrow_mut();
+        ids.get_or_insert_with(self.used_ids).next(prefix)
+    }
+
+    fn next_group_id(&self, prefix: &str, suffixes: &[String]) -> String {
+        let mut ids = self.ids.borrow_mut();
+        ids.get_or_insert_with(self.used_ids)
+            .next_group(prefix, suffixes)
+    }
+
+    pub(super) fn next_tabs_id(&self, count: usize, aria: bool) -> String {
+        let mut ids = self.ids.borrow_mut();
+        ids.get_or_insert_with(self.used_ids).next_tabs(count, aria)
+    }
+}
+
+/// A [`RenderContext`] on its way to the thread of the host. It takes the ids along, which come back with the output.
+pub(super) struct SentContext {
+    opts: Arc<RenderOptions>,
+    ids: UsedIds,
+    block: bool,
+    depth: usize,
+    captioned: bool,
+}
+
+impl SentContext {
+    pub(super) fn with<T>(self, run: impl FnOnce(&RenderContext<'_>) -> T) -> (T, Option<UsedIds>) {
+        let call = CallState::new(&self.opts, Some(self.ids), &UsedIds::default);
+        let out = run(&RenderContext {
+            call: &call,
+            block: self.block,
+            depth: self.depth,
+            captioned: self.captioned,
+        });
+        (out, call.ids.into_inner())
+    }
+}
+
 /// What a renderer receives beside the node: the render host of C2-X-033,
 /// with these members and no others.
 pub struct RenderContext<'a> {
-    pub(super) host: &'a Host<'a>,
+    pub(super) call: &'a CallState<'a>,
     pub(crate) block: bool,
     pub(super) depth: usize,
     pub(crate) captioned: bool,
 }
 
 impl RenderContext<'_> {
+    pub(super) fn send(&self) -> SentContext {
+        let call = self.call;
+        let opts = call.sent_opts.get_or_init(|| Arc::new(call.opts.clone()));
+        SentContext {
+            opts: Arc::clone(opts),
+            ids: call.ids.take().unwrap_or_else(call.used_ids),
+            block: self.block,
+            depth: self.depth,
+            captioned: self.captioned,
+        }
+    }
+
     /// The blocks, as the core writes them: content output (C2-X-083).
     #[must_use]
     pub fn blocks<N: RenderNodes + ?Sized>(&self, nodes: &N) -> Output {
-        Output::Content(Content::blocks(nodes.owned_nodes().into_owned(), None))
+        Output::Content(Content::blocks(copied(nodes), None))
     }
 
     /// The blocks as the body of a container at `depth` (C2-H-042): every
     /// line as the core writes it there.
     #[must_use]
     pub fn blocks_at<N: RenderNodes + ?Sized>(&self, nodes: &N, depth: usize) -> Output {
-        Output::Content(Content::blocks(
-            nodes.owned_nodes().into_owned(),
-            Some(depth),
-        ))
+        Output::Content(Content::blocks(copied(nodes), Some(depth)))
     }
 
     /// The inlines, as the core writes them: content output (C2-X-083).
     #[must_use]
     pub fn inlines<N: RenderNodes + ?Sized>(&self, nodes: &N) -> Output {
-        Output::Content(Content::inlines(nodes.owned_nodes().into_owned()))
+        Output::Content(Content::inlines(copied(nodes)))
     }
 
     /// The plain text of inline nodes, as an accessible name reads it.
     #[must_use]
     pub fn plain_text<N: RenderNodes + ?Sized>(&self, nodes: &N) -> String {
-        let mut out = String::new();
-        crate::api::standard::owned_plain_text(&nodes.owned_nodes(), &mut out, 0);
-        out
+        let nodes = nodes.owned_nodes();
+        over_nodes(&nodes, || {
+            let mut out = String::new();
+            crate::api::standard::owned_plain_text(&nodes, &mut out, 0);
+            out
+        })
     }
 
     /// C2-X-033: the attributes of an element for `node` (its `attrs` and,
@@ -78,7 +162,7 @@ impl RenderContext<'_> {
     #[must_use]
     pub fn attributes(&self, node: &Node) -> Vec<Attribute> {
         let mut pairs: Vec<Attribute> = Vec::new();
-        let source_line = (self.block && self.host.opts.source_lines)
+        let source_line = (self.block && self.call.opts.source_lines)
             .then(|| node.pos().map(|pos| pos.start_line))
             .flatten();
         // C2-H-013: emit the language and direction before filtering authored keys.
@@ -119,43 +203,43 @@ impl RenderContext<'_> {
     /// host maps `idPrefix` when it writes the id.
     #[must_use]
     pub fn next_id(&self, prefix: &str) -> String {
-        self.host.next_id(prefix)
+        self.call.next_id(prefix)
     }
 
     /// The next group id of a standard scheme that writes the ids with `suffixes`; each scheme has
     /// its own count (C2-X-048).
     pub(crate) fn next_group_id(&self, prefix: &str, suffixes: &[String]) -> String {
-        self.host.next_group_id(prefix, suffixes)
+        self.call.next_group_id(prefix, suffixes)
     }
 
     /// The `labels` render option (C2-H-125).
     #[must_use]
     pub fn labels(&self) -> &crate::labels::Labels {
-        &self.host.opts.labels
+        &self.call.opts.labels
     }
 
     /// The render profile (C2-H-140).
     #[must_use]
     pub fn profile(&self) -> Profile {
-        self.host.opts.profile
+        self.call.opts.profile
     }
 
     /// The URL policy of the render (C2-H-160).
     #[must_use]
     pub fn url_policy(&self) -> &UrlPolicy {
-        &self.host.opts.url_policy
+        &self.call.opts.url_policy
     }
 
     /// The render mode (C2-H-122).
     #[must_use]
     pub fn mode(&self) -> Mode {
-        self.host.opts.mode
+        self.call.opts.mode
     }
 
     /// Whether blocks carry their source line (C2-H-016).
     #[must_use]
     pub fn source_lines(&self) -> bool {
-        self.host.opts.source_lines
+        self.call.opts.source_lines
     }
 
     /// The indentation level of the node's block, in two-space units
@@ -174,11 +258,11 @@ impl RenderContext<'_> {
 
     /// The render options of the call.
     pub(crate) fn options(&self) -> &RenderOptions {
-        self.host.opts
+        self.call.opts
     }
 
     pub(crate) fn label(&self, key: &str) -> Option<&str> {
-        self.host.opts.labels.get(key)
+        self.call.opts.labels.get(key)
     }
 }
 

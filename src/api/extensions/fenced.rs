@@ -3,6 +3,7 @@
 use super::{
     Bundle, Claim, Form, Made, Matcher, bare_fallback, declaration, fence_source, moved_fallback,
 };
+use crate::api::deep_view::{is_away, on_caller};
 use crate::api::extension::ArenaRenderer;
 use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
 use crate::ast::owned::Node;
@@ -65,6 +66,10 @@ impl DiagramBuilder {
     }
 
     pub(crate) fn call(&self, request: &DiagramRequest<'_>) -> Result<String, Error> {
+        if is_away() {
+            let (call, source) = (Arc::clone(&self.0), request.source.to_string());
+            return on_caller(move || call(&DiagramRequest { source: &source }));
+        }
         (self.0)(request)
     }
 }

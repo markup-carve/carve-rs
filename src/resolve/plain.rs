@@ -23,6 +23,11 @@ pub fn with_text_typography<T>(
     run()
 }
 
+/// What [`with_text_typography`] set on this thread.
+pub(crate) fn text_typography() -> (bool, Option<QuoteGlyphs>) {
+    (generated_smart(), TEXT_QUOTES.with_borrow(Clone::clone))
+}
+
 /// Whether the current render writes smart punctuation as glyphs.
 #[must_use]
 pub fn generated_smart() -> bool {

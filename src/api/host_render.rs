@@ -381,7 +381,8 @@ impl Carve {
     pub fn render_tree(&self, tree: &Tree, opts: &RenderOptions) -> Result<String, Error> {
         options::validate_render_options(opts)?;
         if self.plain() {
-            let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
+            let rendered = tree
+                .on_its_stack(|| Ok(crate::render_tree_with_diagnostics(tree.document(), opts)?))?;
             return Ok(finish_render(rendered, opts, true)?.html);
         }
         Ok(self.render_deep(tree.clone(), opts, true, None)?.html)
