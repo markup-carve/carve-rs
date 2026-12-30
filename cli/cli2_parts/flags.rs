@@ -255,10 +255,9 @@ fn validate_args(parsed: &Args) -> Result<(), String> {
     }
     validate_modes(parsed)?;
     validate_format_output(parsed)?;
-    validate_output_report(parsed)?;
+    validate_report_paths(parsed)?;
     validate_input(parsed)?;
     validate_directory(parsed)?;
-    validate_report_pair(parsed)?;
     validate_include_root(parsed)?;
     Ok(())
 }
@@ -317,18 +316,49 @@ fn validate_format_output(parsed: &Args) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_output_report(parsed: &Args) -> Result<(), String> {
-    if let Some(out) = str_value(parsed, "output") {
-        for report in ["report-includes", "report-losses"] {
-            if let Some(path) = str_value(parsed, report)
-                && path != "-"
-                && absolute(out) == absolute(path)
-            {
-                return Err("output and report cannot share a path".into());
-            }
+/// C2-T-015, C2-T-053: a report never replaces an input, the product or the other report.
+fn validate_report_paths(parsed: &Args) -> Result<(), String> {
+    let reports: Vec<&str> = ["report-includes", "report-losses"]
+        .into_iter()
+        .filter_map(|name| str_value(parsed, name))
+        .filter(|path| *path != "-")
+        .collect();
+    for report in &reports {
+        if str_value(parsed, "output").is_some_and(|out| written_to_one_file(report, out)) {
+            return Err("output and report cannot share a path".into());
+        }
+        if parsed
+            .files
+            .iter()
+            .any(|input| input != "-" && report_replaces(report, input))
+        {
+            return Err(format!("a report cannot replace an input: {report}"));
         }
     }
+    if let [a, b] = reports[..]
+        && written_to_one_file(a, b)
+    {
+        return Err("two reports cannot write the same path".into());
+    }
     Ok(())
+}
+
+fn report_replaces(report: &str, path: &str) -> bool {
+    absolute(report) == absolute(path) || !is_open_stream(report) && leads_to_one_file(report, path)
+}
+
+/// Either path may be an open stream, which is compared by its absolute path only.
+fn written_to_one_file(a: &str, b: &str) -> bool {
+    report_replaces(a, b) && report_replaces(b, a)
+}
+
+fn is_open_stream(path: &str) -> bool {
+    let path = absolute(path);
+    ["/dev/stdout", "/dev/stderr"]
+        .iter()
+        .any(|stream| path == Path::new(stream))
+        || path.starts_with("/dev/fd")
+        || path.starts_with("/proc/self/fd")
 }
 
 fn validate_input(parsed: &Args) -> Result<(), String> {
@@ -377,25 +407,13 @@ fn validate_directory(parsed: &Args) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_report_pair(parsed: &Args) -> Result<(), String> {
-    if let (Some(a), Some(b)) = (
-        str_value(parsed, "report-includes"),
-        str_value(parsed, "report-losses"),
-    ) && a != "-"
-        && b != "-"
-        && absolute(a) == absolute(b)
-    {
-        return Err("two reports cannot write the same path".into());
-    }
-    Ok(())
-}
-
-fn absolute(path: &str) -> std::path::PathBuf {
+fn absolute(path: impl AsRef<Path>) -> std::path::PathBuf {
     let mut out = std::env::current_dir().unwrap_or_default();
-    for part in Path::new(path).components() {
+    for part in path.as_ref().components() {
         use std::path::Component;
         match part {
-            Component::RootDir => out = Path::new("/").to_path_buf(),
+            // Keeps the drive of a Windows path.
+            Component::RootDir => out.push("/"),
             Component::CurDir => {}
             Component::ParentDir => {
                 out.pop();
