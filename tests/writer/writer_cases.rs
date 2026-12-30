@@ -14,7 +14,42 @@ use holds::{Gate, Holds};
 use serde_json::Value;
 
 /// `(entry id, reason)` of the `write` and `format` clause cases.
-const HELD: Holds = &[];
+const HELD: Holds = &[
+    ("CC-9367", "carve-rs#6263: a leading blank of a cell stays"),
+    (
+        "CC-9390",
+        "carve#8736: the comment in a span beside a lost code boundary",
+    ),
+    ("CC-9391", "carve-rs#6263: a lost mention is reported twice"),
+    (
+        "CC-9392",
+        "carve#8736: the comment in the emphasis of a caption",
+    ),
+    (
+        "CC-9433",
+        "carve#8736: a lost soft break with attributes is reported twice",
+    ),
+    (
+        "CC-9502",
+        "carve#8736: a lost soft break at the start of a paragraph leaves a blank line",
+    ),
+    (
+        "CC-9503",
+        "carve#8736: the same with attributes on the paragraph",
+    ),
+    (
+        "CC-9528",
+        "carve-rs#6263: a text that reads back is reported behind a paragraph of a soft break",
+    ),
+    (
+        "CC-9529",
+        "carve-rs#6263: a text that reads back is reported behind a paragraph of a soft break",
+    ),
+    (
+        "CC-9539",
+        "carve#8736: an empty text between two soft breaks has no report",
+    ),
+];
 
 /// `(example id, reason)` of the `write` examples.
 const EXAMPLES_HELD: Holds = &[];
