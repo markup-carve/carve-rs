@@ -74,6 +74,7 @@ carve-rs 0.2.4 keeps more of your document when formatting, importing and export
 - BBCode import reads a marker behind a literal bracket, ends a code tag at its own closer, and refuses malformed bytes with an encoding error instead of replacing them (#6303, #6396).
 - Folder import checks links and images in raw HTML and no longer rewrites a link to a numbered heading id (#6344, #6347).
 - `--output` keeps its file when a run gives no result, and keeps an input of the same name when the run has no result for it (markup-carve/carve#8913). Includes of an entry file outside the include root resolve from its own directory (#6394, #6405, #6410).
+- A report path that leads to an input, to `--output` or to the other report is refused with status 2, also through a link. Before, the report replaced that file (#6490, markup-carve/carve#9001).
 
 ### Improvements
 
