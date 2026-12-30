@@ -103,6 +103,15 @@ fn writer_names_round_trip_the_catalog_and_their_writer() {
     }
 }
 
+/// A cast is public API: a new catalog name takes the next discriminant and moves none of 0.2.3.
+#[test]
+fn a_new_standard_name_keeps_the_published_discriminants() {
+    assert_eq!(StandardExtension::Autolink as isize, 0);
+    assert_eq!(StandardExtension::Tabs as isize, 35);
+    assert_eq!(StandardExtension::Wiki as isize, 39);
+    assert_eq!(StandardExtension::TableChart as isize, 40);
+}
+
 #[test]
 fn migrated_envelope_document_keeps_its_own_declarations() {
     let input = json!({

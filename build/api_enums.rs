@@ -60,6 +60,10 @@ pub(super) fn gen_node_types(schema: &Value) -> String {
     code
 }
 
+/// Names added after 0.2.3, in the order they came. Their variants stand last, so that the discriminants of the
+/// published ones stay; append only.
+const ADDED_EXTENSIONS: &[&str] = &["carve.tableChart"];
+
 /// Named standard extension choices from the pinned extension catalog.
 pub(super) fn gen_standard_extensions(catalog: &Value) -> String {
     let mut names: Vec<_> = catalog["extensions"]
@@ -75,7 +79,8 @@ pub(super) fn gen_standard_extensions(catalog: &Value) -> String {
         ])
         .map(|name| (camel(name.trim_start_matches("carve.")), name.to_owned()))
         .collect();
-    names.sort_by(|left, right| left.1.cmp(&right.1));
+    let added = |name: &str| ADDED_EXTENSIONS.iter().position(|row| *row == name);
+    names.sort_by(|left, right| (added(&left.1), &left.1).cmp(&(added(&right.1), &right.1)));
     names.dedup_by(|left, right| left.1 == right.1);
     let mut code = String::from(
         "// Generated from extensions.json.\n/// A standard extension of the pinned catalog.\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n#[non_exhaustive]\npub enum StandardExtension {\n",

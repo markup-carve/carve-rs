@@ -267,6 +267,7 @@ fn standard_other(name: &str) -> Option<Bundle> {
         }
         "carve.listTable" => Some(list_table(ListTableOptions::default())),
         "carve.colorSwatch" => Some(color_swatch(ColorSwatchOptions::default())),
+        "carve.tableChart" => Some(table_chart(TableChartOptions::default())),
         "carve.tabNormalize" => tab_normalize(TabNormalizeOptions::default()).ok(),
         "carve.inlineFootnotesToParentheses" => Some(inline_footnotes_to_parentheses(
             InlineFootnotesToParenthesesOptions::default(),

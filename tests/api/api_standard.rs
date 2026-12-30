@@ -11,8 +11,6 @@ use serde_json::{Value, json};
 /// Cases held, each with its cause; a held case must keep failing and be a case of the runner.
 #[rustfmt::skip]
 const HELD: &[&str] = &[
-    // carve#8878: a panel takes the attributes of its tab, stated after the pinned spec.
-    "CC-1233",
 ];
 
 fn call(request: &Value) -> Value {

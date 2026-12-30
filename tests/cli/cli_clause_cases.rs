@@ -77,12 +77,12 @@ fn run_case(case: &Value) -> Option<String> {
     {
         problems.push(format!("stdoutJson\n{stdout}\nwant\n{json}"));
     }
-    // C2-T-039: `null` means no failure line opens standard error.
-    match want["stderrCategory"].as_str() {
-        Some(category) if !stderr.starts_with(&format!("carve[{category}]:")) => {
+    // C2-T-039: `null` means no failure line opens standard error; a case without the field leaves it open.
+    match want.get("stderrCategory").map(Value::as_str) {
+        Some(Some(category)) if !stderr.starts_with(&format!("carve[{category}]:")) => {
             problems.push(format!("stderr {stderr}"));
         }
-        None if stderr.starts_with("carve[") => problems.push(format!("stderr {stderr}")),
+        Some(None) if stderr.starts_with("carve[") => problems.push(format!("stderr {stderr}")),
         _ => {}
     }
     for (key, text) in [
