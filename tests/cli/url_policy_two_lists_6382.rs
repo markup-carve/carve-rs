@@ -33,3 +33,29 @@ fn a_malformed_url_policy_is_a_usage_error() {
         );
     }
 }
+
+#[test]
+fn one_list_or_none_is_a_policy() -> std::io::Result<()> {
+    let source = std::env::temp_dir().join(format!("carve-url-policy-{}.crv", std::process::id()));
+    std::fs::write(&source, "x [l](https://a.b)\n")?;
+    for (policy, href) in [
+        (r#"{"allow":["https"]}"#, "https://a.b"),
+        (r#"{"allow":["ftp"]}"#, ""),
+        (r#"{"allow":[]}"#, ""),
+        (r#"{"deny":["https"]}"#, ""),
+        (r#"{"deny":[]}"#, "https://a.b"),
+        ("{}", "https://a.b"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_carve"))
+            .args(["render", "--url-policy", policy])
+            .arg(&source)
+            .output()?;
+        assert_eq!(output.status.code(), Some(0), "{policy}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!("<p>x <a href=\"{href}\">l</a></p>\n"),
+            "{policy}"
+        );
+    }
+    Ok(())
+}
