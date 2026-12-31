@@ -12,7 +12,10 @@ use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use std::collections::HashSet;
 
+mod failed_caption;
+mod late_lint;
 mod trials;
+pub(super) use late_lint::{lint_waits, take_authored_before_lint};
 use trials::authored_reads_back;
 
 /// Past this many references a group whose verbatim texts do not read back together keeps the rest from the tree.
@@ -86,15 +89,15 @@ pub(super) fn take_verbatim_references<'t>(
 
 /// C2-W-075: a kind round can stop at a missing tree-spelled reference without recording a loss. If the
 /// verbatim reference form reads back, it needs no reported-opener pass. The final restoration still runs after
-/// the C2-W-146 pair test.
+/// the C2-W-146 pair test. True where the group takes an authored form.
 pub(super) fn take_authored_blocks<'t>(
     w: &mut Writer<'t>,
     (doc, group): (N<'t>, Arr<'t>),
     (first, reported): (bool, usize),
     cache: GroupReads<'_>,
-) {
+) -> bool {
     if w.sp.losses.len() == reported || w.authored.is_none() || w.lines.is_empty() {
-        return;
+        return false;
     }
     let omitted: HashSet<_> =
         w.sp.losses
@@ -105,7 +108,7 @@ pub(super) fn take_authored_blocks<'t>(
             .collect();
     let titles = OmittedTitles::new((doc, group, first), omitted);
     if titles.only_cr_lost(w, reported) {
-        return;
+        return false;
     }
     // No spelling keeps a CR at a line end, so it makes no block fail (C2-W-016).
     let lost: HashSet<usize> =
@@ -128,7 +131,7 @@ pub(super) fn take_authored_blocks<'t>(
         && (rest.is_empty()
             || titles.read(w, group, group_source(w, first), cache) != Readback::Other)
     {
-        return;
+        return false;
     }
     let lines = w.lines.clone();
     let losses = w.sp.losses.len();
@@ -136,10 +139,10 @@ pub(super) fn take_authored_blocks<'t>(
     let mut tested = None;
     let by_leaf = authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
         || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles);
-    if by_leaf
+    let is_taken = by_leaf
         || lazy_lines_read_back(w, (group, first), &[failing, rest].concat(), cache, &titles)
-        || authored_group_reads_back(w, (group, first), cache, &titles)
-    {
+        || authored_group_reads_back(w, (group, first), cache, &titles);
+    if is_taken {
         let retained: Vec<_> =
             w.sp.losses
                 .drain(reported..losses)
@@ -158,6 +161,7 @@ pub(super) fn take_authored_blocks<'t>(
         w.lines = lines;
     }
     w.authored_leaves = AuthoredLeaves::default();
+    is_taken
 }
 
 /// The steps of a group that reads back with authored leaf blocks.

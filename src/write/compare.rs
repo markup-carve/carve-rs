@@ -431,7 +431,7 @@ pub(super) fn reported_comment_closer(
 // Source extensions may substitute a core tree, and include children
 // are resolution results, so those subtrees require the full comparison.
 // The joined value of the text children is as invariant.
-fn different_children(expected: V<'_>, actual: V<'_>) -> bool {
+pub(super) fn different_children(expected: V<'_>, actual: V<'_>) -> bool {
     use crate::ast::NodeKind;
     let host = kind(expected);
     if matches!(
