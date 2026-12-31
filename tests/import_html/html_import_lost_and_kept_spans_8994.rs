@@ -13,10 +13,10 @@ fn import(html: &str) -> (String, Vec<String>) {
         .unwrap();
     assert_eq!(again, imported.source, "{html}");
     let losses = imported.diagnostics.iter();
-    let losses = losses.filter(|entry| entry.code.ends_with("-unspellable"));
+    let losses = losses.filter(|entry| entry.code.as_str().ends_with("-unspellable"));
     let losses = losses.map(|entry| {
         let path = entry.path.as_deref().unwrap_or_default();
-        format!("{}@{path}", entry.code)
+        format!("{}@{path}", entry.code.as_str())
     });
     (imported.source, losses.collect())
 }

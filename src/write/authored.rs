@@ -487,6 +487,15 @@ pub(super) fn authored_content(w: &Writer<'_>, leaf: N<'_>) -> Option<String> {
         append_authored_break(b, to, &mut at, &mut prefixes, &mut text, &decode)?;
     }
     text.push_str(&prefixes.strip(&decode(at, to)?));
+    // C2-W-022, C2-W-079: a last hard break ends its line, unless a closing quote or a pipe stands behind it.
+    let is_line_end = node::title(leaf).is_none() && kind(leaf) != NodeKind::CellParagraph;
+    if is_line_end
+        && kids
+            .last()
+            .is_some_and(|last| kind(last) == NodeKind::HardBreak)
+    {
+        text.truncate(text.trim_end_matches([' ', '\t']).len());
+    }
     Some(normalize_authored_content(&text, kids, leaf))
 }
 
@@ -583,8 +592,7 @@ pub(super) fn append_authored_break(
         text.push('\n');
         prefixes.prefix = next.to_string();
     } else {
-        // C2-W-022, C2-W-079: the backslash ends its line, so no blank stands behind it.
-        text.push_str(spelled.trim_end_matches([' ', '\t']));
+        text.push_str(&spelled);
     }
     *at = end;
     Some(())
