@@ -306,7 +306,7 @@ mod tests {
     }
 
     /// Quotes, includes and fallbacks in each other, each with a use behind the inner one.
-    fn chain<'a>(arena: &'a Arena) -> Document<'a> {
+    fn chain(arena: &Arena) -> Document<'_> {
         let mut nodes = arena.one(snippet_use(arena, "v"));
         for level in 0..LEVELS {
             let node = match level % 100 {

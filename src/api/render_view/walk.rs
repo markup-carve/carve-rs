@@ -154,13 +154,13 @@ pub(super) fn walk_json<E>(
                 open_fields(node, Rows { rows, from: 0 }, &mut open);
             }
             Some(OpenMut::Slots(value, rows)) if !rows.at_nodes() => {
-                open_fields(value, rows, &mut open)
+                open_fields(value, rows, &mut open);
             }
             Some(OpenMut::Slots(Value::Array(items), _)) => {
-                open.push(OpenMut::Items(items.iter_mut()))
+                open.push(OpenMut::Items(items.iter_mut()));
             }
             Some(OpenMut::Slots(value, _)) if value.get("type").is_some() => {
-                open.push(OpenMut::Node(value))
+                open.push(OpenMut::Node(value));
             }
             _ => {}
         }
