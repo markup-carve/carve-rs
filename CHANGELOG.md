@@ -11,6 +11,14 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-31
+
+carve-rs 0.2.5 fixes a line of attribute text that 0.2.4 could add above a table.
+
+### Fixes
+
+- HTML import and `write` no longer put a line such as `\{widths=,30}` as text above a table when a column without a width or alignment stands before one that has it. The list of widths or alignments is left out, the other lists of the table stay, and the report names the table's `columns` once. This was a regression in 0.2.4 (#6494, markup-carve/carve-js#7077).
+
 ## [0.2.4] - 2026-12-31
 
 carve-rs 0.2.4 keeps more of your document when formatting, importing and exporting, caps includes at 1,000 per document and can draw charts from tables.
