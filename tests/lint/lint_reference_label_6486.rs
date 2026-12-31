@@ -33,6 +33,33 @@ fn a_label_among_open_brackets_is_reported_on_every_line() {
 }
 
 #[test]
+fn at_the_depth_cap_the_label_closes_the_note() {
+    let open = |marks: usize| "[".repeat(marks);
+    for (marks, expected) in [(198, 1), (199, 0), (200, 1)] {
+        assert_eq!(
+            starts(&format!("{} ^[ [^a %% b]", open(marks))).len(),
+            expected,
+            "{marks}"
+        );
+    }
+    // The first caret pair closes the note, so the last one stands outside.
+    assert_eq!(
+        starts(&format!("{} ^[[^c]^[[^b][^a %% b]", open(199))).len(),
+        1
+    );
+    // The star took the last entry, so the note opened with one left.
+    assert_eq!(
+        starts(&format!("{} ^[[^a %%\n*[^a %% b]", open(198))).len(),
+        1
+    );
+    // The first pair closes a note, which keeps its entry in another read.
+    let notes = "^[^[".repeat(100);
+    assert_eq!(starts(&format!("{notes}][x][ %%]\n![ %%][]]")), [0; 0]);
+    // Each line opens two entries.
+    assert_eq!(starts(&"![^[ [^a %% b]\n".repeat(120)).len(), 99);
+}
+
+#[test]
 fn what_closes_around_the_label_still_decides() {
     // At the depth cap `[x]` opens nothing, so its `]` closes the note.
     let capped = format!("{} ^[ [^a %% b] [x]", "[".repeat(199));

@@ -30,8 +30,8 @@ pub(crate) struct LabelContent {
     cuts: Vec<CutLabel>,
     /// The last `]` with a link tail behind it, which may form an image.
     last_tail: Option<usize>,
-    /// The first `^[`, and the last `]` outside the line comments.
     first_note: Option<usize>,
+    /// The last `]` outside the line comments.
     last_closer: Option<usize>,
     budget: usize,
 }
@@ -101,11 +101,17 @@ impl LabelContent {
             return false;
         };
         let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
+        // At the depth cap a bracket in a note finds no entry, so the `]` of the label may close it. The
+        // passes differ in what stands open, but no more than the marks in front.
+        let may_be_full = self.openers.marks_until(comment.end) >= INLINE_DEPTH;
+        let may_close_note = self.first_note.is_some_and(|note| note < cut.inner)
+            && (may_be_full || self.last_closer >= Some(comment.end));
+        let may_be_alt = self.last_tail >= Some(comment.end) && self.openers.in_image(cut.inner);
         is_plain(part(cut.inner..cut.comment))
             && behind <= comment.end
             && is_plain(part(behind..comment.end))
-            && (self.last_closer < Some(comment.end) || self.first_note.is_none_or(|note| note >= cut.inner))
-            && (self.last_tail < Some(comment.end) || !self.openers.in_image(cut.inner))
+            && !may_close_note
+            && !may_be_alt
     }
 
     /// Reads `window` behind `open`, with the comment as text.
@@ -346,8 +352,11 @@ impl Openers {
     /// C2-I-118: whether the entries in front of `window` and in it may reach the cap.
     fn may_reach_cap(&self, window: &Range<usize>) -> bool {
         let (from, open) = self.stack(window.start).map_or((0, 0), |stack| (stack.at, stack.count));
-        let until = |end: usize| self.marks.partition_point(|&at| at < end);
-        open + until(window.end) - until(from) >= INLINE_DEPTH
+        open + self.marks_until(window.end) - self.marks_until(from) >= INLINE_DEPTH
+    }
+
+    fn marks_until(&self, end: usize) -> usize {
+        self.marks.partition_point(|&at| at < end)
     }
 
     fn images_reach_on(&mut self) {
