@@ -32,6 +32,25 @@ struct Placed<'a> {
     site: Option<UseSite>,
 }
 
+impl Placed<'_> {
+    /// Adds where each node stands for a use that stood at `own`.
+    fn origins(&self, own: Origin, out: &mut Vec<Origin>) {
+        let Placement { nodes, origins } = &self.placement;
+        // A wrapper or a spelled use stands for the use; an unwrapped copy for its definition.
+        if let Some(from) = origins
+            && from.len() == nodes.len()
+        {
+            out.extend(from);
+            return;
+        }
+        let used = match (own, self.site) {
+            (Origin::Authored(index), Some(site)) => Origin::Used { index, site },
+            _ => own,
+        };
+        out.extend(nodes.iter().map(|_| used));
+    }
+}
+
 /// The nodes for each use by its address. They go into the lists after the walk, which borrows the lists.
 type Uses<'a> = AddrMap<usize, Placed<'a>>;
 
@@ -149,7 +168,7 @@ impl<'a> Pass<'a, '_> {
         let Some(slots) = slots else { return };
         let order = self.declared.ordered(name, slots.iter().map(|s| s.name));
         let mut slots: Vec<_> = slots.iter_mut().collect();
-        slots.sort_by_key(|slot| order.iter().position(|name| *name == slot.name));
+        slots.sort_by_cached_key(|slot| order.iter().position(|name| *name == slot.name));
         open.extend(slots.into_iter().map(|slot| Open::Nodes(slot.nodes.iter_mut())));
     }
 
@@ -209,39 +228,32 @@ impl<'a> Pass<'a, '_> {
     /// Fills the list with the nodes for its uses. Returns for each node whether it stands for a use.
     #[allow(clippy::mut_mut)] // the expanded list replaces the arena slice
     fn rebuild(&mut self, list: &mut &'a mut [Node<'a>], uses: &mut Uses<'a>) -> Vec<bool> {
-        let keeps = self.keeps_origins();
-        let before = if keeps { self.side.kept.take(list) } else { None };
+        let mut origins = self.keeps_origins().then(|| Vec::with_capacity(list.len()));
+        let before = origins.as_ref().and_then(|_| self.side.kept.take(list));
         let mut out = Vec::with_capacity(list.len());
-        let mut origins = Vec::new();
         let mut copied = Vec::with_capacity(list.len());
         for (i, n) in list.iter_mut().enumerate() {
-            let own = before.as_ref().and_then(|b| b.get(i).copied()).unwrap_or(Origin::Authored(i));
             let placed = match n {
                 Node::SnippetUse(_) => uses.remove(&n.payload_addr()),
                 _ => None,
             };
-            let Some(Placed { placement, site }) = placed else {
+            if let Some(origins) = &mut origins {
+                let own = before.as_ref().and_then(|b| b.get(i).copied()).unwrap_or(Origin::Authored(i));
+                match &placed {
+                    Some(placed) => placed.origins(own, origins),
+                    None => origins.push(own),
+                }
+            }
+            let Some(Placed { placement, .. }) = placed else {
                 out.push(take(self.arena, n));
-                origins.push(own);
                 copied.push(false);
                 continue;
             };
-            // A wrapper or a spelled use stands for the use; an unwrapped copy for its definition.
-            match placement.origins {
-                Some(from) if from.len() == placement.nodes.len() => origins.extend(from),
-                _ => {
-                    let used = match (own, site) {
-                        (Origin::Authored(index), Some(site)) => Origin::Used { index, site },
-                        _ => own,
-                    };
-                    origins.extend(placement.nodes.iter().map(|_| used));
-                }
-            }
             copied.extend(placement.nodes.iter().map(|_| true));
             out.extend(placement.nodes);
         }
         *list = self.arena.fill(out.into_iter());
-        if keeps {
+        if let Some(origins) = origins {
             self.side.kept.set(list, origins);
         }
         copied
