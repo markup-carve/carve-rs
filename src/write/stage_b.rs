@@ -474,10 +474,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if self.escape_lone_carets_early(original, losses) {
             return;
         }
-        // carve#8862: `stray_code` escapes the backticks beside a node that is lost.
-        let is_stray_code =
-            fallback.unread_content().next().is_some() && fallback.asks_only_backticks();
-        if !is_stray_code && self.plain_fallback(fallback, verified) {
+        if !fallback.is_stray_code() && self.plain_fallback(fallback, verified) {
             return;
         }
         if self.note_now_or_later(original) {
