@@ -76,7 +76,7 @@ pub struct CutLabel {
     /// Where the text of the label starts.
     pub inner: usize,
     /// Whether every pass has the same entries open once the label closes: it is one of a footnote
-    /// reference, or of a link or image whose text leaves nothing open.
+    /// reference, or of a link whose text leaves nothing open.
     pub apart: bool,
 }
 
@@ -266,12 +266,6 @@ static FORM_START: ByteSet = ByteSet::new(
 /// Whether no form starts in `text` but line breaks.
 pub(super) fn is_plain(text: &str) -> bool {
     text.bytes().all(|b| b == b'\n' || !FORM_START.has(b))
-}
-
-/// Whether only brackets, bare marks and line breaks start in `text`: nothing that hides a bracket,
-/// and no caret pair or note.
-pub(super) fn starts_no_atom(text: &str) -> bool {
-    text.bytes().all(|b| matches!(b, b'\n' | b'[' | b']' | b'!' | b'*' | b'/') || !FORM_START.has(b))
 }
 
 /// ASCII punctuation, which a backslash escapes.
@@ -993,21 +987,6 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         label
     }
 
-    /// Whether the pair that `top` opened and the `]` at `i` closes leaves nothing open, whether it
-    /// forms a link or image or not.
-    fn pairs_apart(&self, top: &Bracket, i: usize) -> bool {
-        let is_kind = match top.kind {
-            BKind::Plain => true,
-            // The alt text takes nothing that a read settles.
-            BKind::Image { .. } => is_plain(self.t.get(top.inner..i).unwrap_or("")),
-            _ => false,
-        };
-        is_kind
-            && self.open_delims.len() == top.delim_base
-            && self.last_star.is_none()
-            && self.last_slash.is_none()
-    }
-
     fn log_cut(&mut self, label: &Label, inner: usize, apart: bool) {
         if let (Some(log), &Label::Unclosed(comment)) = (&mut self.log, label) {
             log.cuts.push(CutLabel { comment, inner, apart });
@@ -1246,7 +1225,10 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             return;
         }
         let label = self.label(i + 2);
-        let apart = self.log.is_some() && self.pairs_apart(top, i);
+        let apart = top.kind == BKind::Plain
+            && self.open_delims.len() == top.delim_base
+            && self.last_star.is_none()
+            && self.last_slash.is_none();
         self.log_cut(&label, i + 2, apart);
         if let Label::Ok(e, end) = label {
             let key = self.label_key(i + 2, e);

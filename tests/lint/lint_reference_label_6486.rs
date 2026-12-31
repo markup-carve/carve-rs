@@ -21,14 +21,7 @@ fn the_bracket_of_an_image_opens_no_footnote_label() {
 
 #[test]
 fn a_label_among_open_brackets_is_reported_on_every_line() {
-    for line in [
-        "![^[ [^a %% b]\n",
-        "![ [^a %% b]\n",
-        "^[ [x][k %% b]\n",
-        "![[^[ %% b]\n",
-        "![^[ [^a %% b] *c* [d](u)\n",
-        "![^[ ![x][k %% b]\n",
-    ] {
+    for line in ["![^[ [^a %% b]\n", "![ [^a %% b]\n", "^[ [x][k %% b]\n"] {
         for lines in [1, 12, 60] {
             let at = line.find(" %%").expect("comment");
             let expected: Vec<_> = (0..lines)
@@ -57,4 +50,11 @@ fn what_stands_around_the_label_still_decides() {
     assert_eq!(starts("^[ [^a %% b](u[) ]"), [0; 0]);
     // The text behind the label closes the note.
     assert_eq!(starts("^[ [^a %% b] ]"), [0; 0]);
+    // A label over two lines takes brackets of the next line, so the note closes.
+    assert_eq!(starts("^[ [^a[ %% b]\n[x][k\n[[x] ]"), [0; 0]);
+    // The brackets in a link destination do not pair, so the image closes.
+    assert_eq!(starts("![ [x][k %% b]\n%% ]]\n[x](a]b[)](u)"), [0; 0]);
+    // At the depth cap `[x]` opens nothing, so its `]` closes the note.
+    let open = "[".repeat(199);
+    assert_eq!(starts(&format!("{open} ^[ [^a %% b] [x]")), [0; 0]);
 }

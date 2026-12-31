@@ -1,7 +1,7 @@
 //! C2-I-077 for lint: whether a line comment starts inside a label that its text would close. The
 //! reader answers it: the content is read again with the comment as text (the ruling on carve#8399).
 
-use super::scan::{Bufs, CutLabel, OpenStack, ScanLog, is_plain, starts_no_atom};
+use super::scan::{Bufs, CutLabel, OpenStack, ScanLog, is_plain};
 use super::token::{K, Kind, Sort, Tok};
 use super::atoms::{Label, comment_start, label};
 use super::content::Content;
@@ -28,7 +28,8 @@ pub(crate) struct LabelContent {
     openers: Openers,
     /// The labels that the comments left unclosed.
     cuts: Vec<CutLabel>,
-    far: FarClosers,
+    /// The last `]` with a link tail behind it, which may form an image.
+    last_tail: Option<usize>,
     budget: usize,
 }
 
@@ -47,7 +48,7 @@ impl LabelContent {
             starts: starts(lines, content),
             openers: Openers::of(tokens, &content.text, log.stacks),
             cuts: log.cuts,
-            far: FarClosers::of(&content.text),
+            last_tail: content.text.rfind("](").max(content.text.rfind("][")),
         })
     }
 
@@ -83,8 +84,8 @@ impl LabelContent {
     }
 
     /// Whether the first read shows that the text of `comment` closes a label. It met the label, and
-    /// nothing else in it or behind it changes how the brackets of the next lines pair, so the rest of
-    /// the content reads alike. Only a note around the label may turn it into a bracket (C2-I-089), or an
+    /// nothing else in it or behind it changes what stands open on the next line, so the rest of the
+    /// content reads alike. Only a note around the label may turn it into a bracket (C2-I-089), or an
     /// image take it as alt text (C2-I-074).
     fn closes_apart(&self, comment: &Range<usize>) -> bool {
         let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
@@ -95,15 +96,11 @@ impl LabelContent {
             return false;
         };
         let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
-        // An entry that only one of the reads leaves open matters to a `]` that closes one above.
-        let is_alike = if self.far.last < Some(comment.start) { starts_no_atom } else { is_plain };
-        behind <= comment.end
-            && is_alike(part(cut.inner..cut.comment))
-            && is_alike(part(behind..comment.end))
-            // The `]` of the label itself is the only one that closes nothing behind it.
-            && FarClosers::of(part(behind - 1..comment.end)).last == Some(0)
+        is_plain(part(cut.inner..cut.comment))
+            && behind <= comment.end
+            && is_plain(part(behind..comment.end))
             && !self.openers.in_note(cut.inner)
-            && (self.far.last_tail < Some(comment.end) || !self.openers.in_image(cut.inner))
+            && (self.last_tail < Some(comment.end) || !self.openers.in_image(cut.inner))
     }
 
     /// Reads `window` behind `open`, with the comment as text.
@@ -125,57 +122,6 @@ impl LabelContent {
                 // A label holds no `]`, so one behind the comment ends the alt text of an image.
                 .any(|label| closers(text.get(at..label.end - 1).unwrap_or("")).next().is_none())
         })
-    }
-}
-
-/// Each `]` that may close what opened above its line. A `[` counts for one of its own only where
-/// surely no escape, atom, label or link tail takes it.
-#[derive(Default)]
-struct FarClosers {
-    last: Option<usize>,
-    /// The last one with a link tail behind it, which may form an image.
-    last_tail: Option<usize>,
-}
-
-impl FarClosers {
-    fn of(text: &str) -> Self {
-        let mut far = Self::default();
-        let mut start = 0;
-        for line in text.split('\n') {
-            far.read_line(line, start);
-            start += line.len() + 1;
-        }
-        far
-    }
-
-    fn read_line(&mut self, line: &str, start: usize) {
-        let bytes = line.as_bytes();
-        let has_atoms = line.contains(['\\', '`', '{', '<']);
-        let mut open = 0_usize;
-        // Up to the next `]`, also behind the end of a link tail.
-        let mut is_taken = false;
-        for (at, byte) in bytes.iter().enumerate() {
-            let next = bytes.get(at + 1);
-            match byte {
-                b'[' if !has_atoms && !is_taken => {
-                    open += 1;
-                    is_taken = next == Some(&b'^') || line[..at].ends_with(']');
-                }
-                b'(' if line[..at].ends_with(']') => is_taken = true,
-                b']' => {
-                    is_taken = false;
-                    if open > 0 {
-                        open -= 1;
-                        continue;
-                    }
-                    self.last = Some(start + at);
-                    if matches!(next, Some(b'(' | b'[')) {
-                        self.last_tail = self.last;
-                    }
-                }
-                _ => {}
-            }
-        }
     }
 }
 
