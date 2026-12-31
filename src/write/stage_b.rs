@@ -8,10 +8,12 @@ use super::{
     group_end, group_source, reads_as, refuse_repair, reset_lines,
 };
 use crate::ast::NodeKind;
+use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::inline;
 use crate::write::node::kind;
+use bulk::FailedBulk;
 use plain::Outcome;
 use std::collections::{HashMap, HashSet};
 
@@ -33,6 +35,8 @@ mod attribute_quote;
 mod backticks;
 #[path = "stage_b_brackets.rs"]
 mod brackets;
+#[path = "stage_b_bulk.rs"]
+mod bulk;
 #[path = "stage_b_cell_backticks.rs"]
 mod cell_backticks;
 #[path = "stage_b_choices.rs"]
@@ -136,6 +140,8 @@ struct StageB<'w, 't, 'r> {
     restarted: bool,
     /// C2-W-099: the bare first line asked for the blank line above it.
     context_blank: bool,
+    /// How often the group was written.
+    writes: usize,
 }
 
 impl<'w, 't, 'r> StageB<'w, 't, 'r> {
@@ -154,10 +160,12 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             restart: None,
             restarted: false,
             context_blank: false,
+            writes: 0,
         }
     }
 
     fn write(&mut self) {
+        self.writes += 1;
         reset_lines(self.w);
         blocks::write_blocks(self.w, self.group, "", 0, false);
     }
@@ -328,6 +336,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if !self.may_parse() {
             return;
         }
+        let candidate = self.bulk_candidate();
         let mut verified = self.compare();
         if self.round.equal {
             // CC-9233: a text of blanks alone leaves the lines as they would be without it.
@@ -344,13 +353,15 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if self.exposed_closers_read_back(&verified) {
             return;
         }
+        let repeatable = verified.constructs.is_empty() && self.is_again(&candidate);
         // A kind in the candidate can repair its dependent closer.
         if !verified.constructs.is_empty() {
             brackets::drop_behind_except_backticks(&mut verified);
             super::check::drop_early_trials(&mut verified);
             super::check::drop_dependent_trials(&mut verified);
         }
-        self.fallback(bare, &verified, choices, original, losses);
+        let failed = (&verified, repeatable.then_some(&candidate));
+        self.fallback(bare, failed, choices, original, losses);
     }
 
     fn exposed_closers_read_back(&mut self, verified: &Check<'t>) -> bool {
@@ -420,7 +431,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
     fn fallback(
         &mut self,
         bare: &Check<'t>,
-        verified: &Check<'t>,
+        (verified, bulk): (&Check<'t>, Option<&FailedBulk<'t>>),
         choices: &Choices<'t>,
         original: &SavedGroup<'t>,
         losses: usize,
@@ -445,11 +456,18 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         }
         original.clone().restore(self.w, losses, self.group);
         self.apply_fallback(verified, choices);
-        self.write();
+        let is_repeated = self.write_unless_repeated(bulk);
         if !self.may_parse() {
             return;
         }
-        let fallback = self.compare();
+        let other;
+        let fallback = if is_repeated {
+            self.charge_repeated();
+            verified
+        } else {
+            other = self.compare();
+            &other
+        };
         if self.round.equal {
             self.prune_verified_carets(&verified.escapes);
             return;
@@ -457,10 +475,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if self.escape_lone_carets_early(original, losses) {
             return;
         }
-        // carve#8862: `stray_code` escapes the backticks beside a node that is lost.
-        let is_stray_code =
-            fallback.unread_content().next().is_some() && fallback.asks_only_backticks();
-        if !is_stray_code && self.plain_fallback(&fallback, verified) {
+        if !fallback.is_stray_code() && self.plain_fallback(fallback, verified) {
             return;
         }
         if self.note_now_or_later(original) {
@@ -472,7 +487,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             self.w,
             (self.doc, self.group),
             bare,
-            if hidden { &fallback } else { verified },
+            if hidden { fallback } else { verified },
             self.round.last,
             self.reported,
         );
@@ -642,7 +657,7 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
     if w.sp.losses.len() == before {
         return;
     }
-    let lost: HashSet<_> =
+    let lost: AddrSet<_> =
         w.sp.losses
             .get(before..)
             .unwrap_or(&[])
@@ -650,8 +665,8 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
             .filter_map(|loss| loss.node)
             .collect();
     let fallbacks = written_fallbacks(w, before);
-    let mut drop = HashSet::new();
-    let mut within = HashMap::new();
+    let mut drop = AddrSet::default();
+    let mut within = AddrMap::default();
     let mut nodes: Vec<_> = group.iter().map(|node| (node, false)).collect();
     while let Some((node, seen)) = nodes.pop() {
         if !seen {

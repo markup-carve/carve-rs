@@ -158,6 +158,24 @@ impl<'t> SavedGroup<'t> {
         }
     }
 
+    /// Whether both states ask the writer for the same text: the same escapes and nothing else in either.
+    pub(super) fn asks_the_same(&self, other: &Self) -> bool {
+        self.holds_only_escapes()
+            && other.holds_only_escapes()
+            && self.blank_first == other.blank_first
+            && self.escapes == other.escapes
+    }
+
+    fn holds_only_escapes(&self) -> bool {
+        self.attempts.is_empty()
+            && self.lost.is_empty()
+            && self.lost_keys.is_empty()
+            && self.forms.is_empty()
+            && self.round_forms.is_empty()
+            && self.glued.is_empty()
+            && self.braced_anyway.is_empty()
+    }
+
     pub(super) fn lines(&self) -> &[String] {
         &self.lines
     }

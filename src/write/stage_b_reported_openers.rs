@@ -63,6 +63,11 @@ impl<'t> Check<'t> {
         nodes.filter(|node| kind(*node) != NodeKind::Comment)
     }
 
+    /// carve#8862: whether `stray_code` escapes the backticks beside a node that is lost.
+    pub(super) fn is_stray_code(&self) -> bool {
+        self.unread_content().next().is_some() && self.asks_only_backticks()
+    }
+
     /// Whether the escapes that are missing all stand before backticks.
     pub(super) fn asks_only_backticks(&self) -> bool {
         !self.escapes.is_empty() && self.escapes.iter().all(is_backtick)

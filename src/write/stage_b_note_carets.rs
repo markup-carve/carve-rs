@@ -517,6 +517,7 @@ pub(in crate::write) fn keep_lost_pairs<'t>(
         restart: None,
         restarted: false,
         context_blank: false,
+        writes: 0,
     };
     let certain = stage.certain_pairs(&pairs);
     let kept = stage.holds_closer(&pairs) && stage.write_bare_openers(&pairs, &certain);

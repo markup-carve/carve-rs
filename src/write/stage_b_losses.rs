@@ -7,10 +7,9 @@ use super::super::report_unread;
 use super::super::state::Writer;
 use super::Check;
 use crate::ast::NodeKind;
-use crate::hash::AddrSet;
+use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use std::cell::LazyCell;
-use std::collections::HashMap;
 
 pub(super) fn report_losses<'t>(
     w: &mut Writer<'_>,
@@ -125,7 +124,7 @@ impl Below {
     }
 }
 
-pub(super) fn below(node: V<'_>, within: &HashMap<usize, Below>) -> Below {
+pub(super) fn below(node: V<'_>, within: &AddrMap<usize, Below>) -> Below {
     let mut below = Below::default();
     for_each_slot(node, false, &mut |slot, _, _| {
         for loss in slot.iter().filter_map(|child| within.get(&id(child))) {

@@ -1,9 +1,11 @@
 //! The trials that write the blocks of a group as authored, one more at a time.
 
 use super::super::authored_titles::{OmittedTitles, Readback};
+use super::super::compare::count_read;
 use super::super::node::{N, id};
 use super::super::state::Writer;
-use super::super::{GroupReads, blocks, reset_lines, written_text};
+use super::super::{GroupReads, blocks, group_source, reset_lines};
+use super::failed_caption::{caption_leaf, misreads_caption};
 use super::{MAX_VERBATIM_TRIALS, authored_content};
 use crate::view::Arr;
 
@@ -17,20 +19,21 @@ pub(super) fn authored_reads_back<'t>(
     cache: GroupReads<'_>,
     titles: &OmittedTitles<'t>,
 ) -> bool {
-    let mut leaves = AuthoredContents {
+    let mut contents = AuthoredContents {
         rest: leaves.iter(),
         read: Vec::new(),
     };
     let mut trials = 0;
-    let mut kept = 0;
+    // No trial before the one of a misread caption reads back, so that one is the first.
+    let mut kept = trials_before_caption(w, (group, first), leaves, cache);
     let mut step = 1;
     loop {
         if trials >= MAX_VERBATIM_TRIALS {
             return false;
         }
-        let leaves = leaves.first(w, kept + step);
+        let leaves = contents.first(w, kept + step);
         let end = leaves.len();
-        if end == kept {
+        if end <= kept {
             return false;
         }
         write_authored(w, group, leaves, end);
@@ -45,11 +48,37 @@ pub(super) fn authored_reads_back<'t>(
         step = 1;
         *tested = Some(w.lines.clone());
         trials += 1;
-        let text = written_text(w, group, first);
+        let text = group_source(w, first);
         if titles.read(w, group, text, cache) == Readback::Equal {
             return true;
         }
     }
+}
+
+/// How many of `leaves` stand before the caption of the group, where the group as written misreads that caption and each
+/// leaf is in reach of a trial. The reads that this saves stay part of the work budget (C2-W-133).
+fn trials_before_caption(
+    w: &mut Writer<'_>,
+    (group, first): (Arr<'_>, bool),
+    leaves: &[N<'_>],
+    cache: GroupReads<'_>,
+) -> usize {
+    let before = leaves.len().saturating_sub(1);
+    let last = leaves.last().map(|leaf| id(*leaf));
+    let is_misread = (1..MAX_VERBATIM_TRIALS).contains(&before)
+        && last == caption_leaf(group)
+        && misreads_caption(w, (group, first), cache)
+        && leaves
+            .iter()
+            .all(|leaf| authored_content(w, *leaf).is_some());
+    if !is_misread {
+        return 0;
+    }
+    let source = group_source(w, first);
+    for _ in 0..before {
+        count_read(w, &source);
+    }
+    before
 }
 
 /// The authored contents of the blocks that have one. Each costs a scan of its line, so they are read as the trials
