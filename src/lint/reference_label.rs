@@ -70,9 +70,18 @@ fn may_cut_label(source: &str, from: usize, comment: &Range<'_>) -> bool {
     }
     let before = source.get(from..comment.start).unwrap_or("");
     match closers(before).next_back().and_then(|at| before.get(at + 1..)) {
-        Some(behind) => behind.starts_with('[') || behind.contains("[^"),
-        None => before.contains("[^"),
+        Some(behind) => behind.starts_with('[') || may_open_note_label(behind),
+        None => may_open_note_label(before),
     }
+}
+
+/// Whether a `[^` in `text` may open a footnote reference. The bracket of an image opener does not,
+/// but a backslash may take the `!` from it.
+fn may_open_note_label(text: &str) -> bool {
+    text.match_indices("[^").any(|(at, _)| {
+        let front = text.get(..at).unwrap_or("");
+        front.strip_suffix('!').is_none_or(|front| front.ends_with('\\'))
+    })
 }
 
 /// The node that holds the inline content of a comment.

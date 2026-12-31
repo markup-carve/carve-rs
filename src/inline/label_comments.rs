@@ -1,9 +1,9 @@
 //! C2-I-077 for lint: whether a line comment starts inside a label that its text would close. The
 //! reader answers it: the content is read again with the comment as text (the ruling on carve#8399).
 
-use super::scan::{Bufs, OpenStack};
+use super::scan::{Bufs, CutLabel, OpenStack, ScanLog, is_plain, starts_no_atom};
 use super::token::{K, Kind, Sort, Tok};
-use super::atoms::comment_start;
+use super::atoms::{Label, comment_start, label};
 use super::content::Content;
 use super::{ContentKind, Join, Piece, with_scanned_tokens};
 use crate::ast::{CommentForm, ImageRefForm, LinkRefForm, Node};
@@ -26,6 +26,9 @@ pub(crate) struct LabelContent {
     /// The content and source offset of each piece.
     starts: Vec<(usize, usize)>,
     openers: Openers,
+    /// The labels that the comments left unclosed.
+    cuts: Vec<CutLabel>,
+    far: FarClosers,
     budget: usize,
 }
 
@@ -37,12 +40,14 @@ impl LabelContent {
             .iter()
             .map(|line| source.get(line.clone()).unwrap_or(""))
             .collect();
-        scan(&raw.join("\n"), kind, Bufs::with_stacks(), |tokens, content, stacks| Self {
+        scan(&raw.join("\n"), kind, Bufs::with_log(), |tokens, content, log| Self {
             budget: READS * content.text.len(),
             text: content.text.clone(),
             kind,
             starts: starts(lines, content),
-            openers: Openers::of(tokens, &content.text, stacks),
+            openers: Openers::of(tokens, &content.text, log.stacks),
+            cuts: log.cuts,
+            far: FarClosers::of(&content.text),
         })
     }
 
@@ -56,7 +61,11 @@ impl LabelContent {
         let line_end = self.starts.get(piece).map_or(self.text.len(), |next| next.0 - 1);
         let end = line_end.min(line + (comment.end - source));
         // C2-B-138: no atom runs past a line that holds only a comment; as text it bars none.
-        let mut window = if self.text.get(line..start).is_some_and(is_blank_line) {
+        let is_line = self.text.get(line..start).is_some_and(is_blank_line);
+        if !is_line && self.closes_apart(&(start..end)) {
+            return true;
+        }
+        let mut window = if is_line {
             0..self.text.len()
         } else {
             self.openers.window(start, end, self.text.len())
@@ -71,6 +80,30 @@ impl LabelContent {
             open = self.openers.reopen(&mut window, capped);
         }
         self.label_holds_comment(open, &window, &(start..end))
+    }
+
+    /// Whether the first read shows that the text of `comment` closes a label. It met the label, and
+    /// nothing else in it or behind it changes how the brackets of the next lines pair, so the rest of
+    /// the content reads alike. Only a note around the label may turn it into a bracket (C2-I-089), or an
+    /// image take it as alt text (C2-I-074).
+    fn closes_apart(&self, comment: &Range<usize>) -> bool {
+        let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
+        let Some(cut) = self.cuts.get(first).filter(|cut| cut.apart && comment.contains(&cut.comment)) else {
+            return false;
+        };
+        let Label::Ok(_, behind) = label(&self.text, cut.inner, false) else {
+            return false;
+        };
+        let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
+        // An entry that only one of the reads leaves open matters to a `]` that closes one above.
+        let is_alike = if self.far.last < Some(comment.start) { starts_no_atom } else { is_plain };
+        behind <= comment.end
+            && is_alike(part(cut.inner..cut.comment))
+            && is_alike(part(behind..comment.end))
+            // The `]` of the label itself is the only one that closes nothing behind it.
+            && FarClosers::of(part(behind - 1..comment.end)).last == Some(0)
+            && !self.openers.in_note(cut.inner)
+            && (self.far.last_tail < Some(comment.end) || !self.openers.in_image(cut.inner))
     }
 
     /// Reads `window` behind `open`, with the comment as text.
@@ -95,6 +128,57 @@ impl LabelContent {
     }
 }
 
+/// Each `]` that may close what opened above its line. A `[` counts for one of its own only where
+/// surely no escape, atom, label or link tail takes it.
+#[derive(Default)]
+struct FarClosers {
+    last: Option<usize>,
+    /// The last one with a link tail behind it, which may form an image.
+    last_tail: Option<usize>,
+}
+
+impl FarClosers {
+    fn of(text: &str) -> Self {
+        let mut far = Self::default();
+        let mut start = 0;
+        for line in text.split('\n') {
+            far.read_line(line, start);
+            start += line.len() + 1;
+        }
+        far
+    }
+
+    fn read_line(&mut self, line: &str, start: usize) {
+        let bytes = line.as_bytes();
+        let has_atoms = line.contains(['\\', '`', '{', '<']);
+        let mut open = 0_usize;
+        // Up to the next `]`, also behind the end of a link tail.
+        let mut is_taken = false;
+        for (at, byte) in bytes.iter().enumerate() {
+            let next = bytes.get(at + 1);
+            match byte {
+                b'[' if !has_atoms && !is_taken => {
+                    open += 1;
+                    is_taken = next == Some(&b'^') || line[..at].ends_with(']');
+                }
+                b'(' if line[..at].ends_with(']') => is_taken = true,
+                b']' => {
+                    is_taken = false;
+                    if open > 0 {
+                        open -= 1;
+                        continue;
+                    }
+                    self.last = Some(start + at);
+                    if matches!(next, Some(b'(' | b'[')) {
+                        self.last_tail = self.last;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// The content offset and the source offset of each line, both behind its padding.
 fn starts(lines: &[Range<usize>], content: &Content<'_, '_>) -> Vec<(usize, usize)> {
     let mut joined = 0;
@@ -114,7 +198,7 @@ fn scan<R>(
     text: &str,
     kind: ContentKind,
     bufs: Bufs,
-    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, Vec<OpenStack>) -> R,
+    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, ScanLog) -> R,
 ) -> R {
     let mut at = 0;
     let pieces: Vec<_> = text
@@ -131,7 +215,7 @@ fn scan<R>(
         .collect();
     let source = Source::original_text(text);
     with_scanned_tokens(&source, &pieces, kind, bufs, |scanned, content, _, scratch| {
-        inspect(&scanned.toks, content, scratch.scan.stacks.take().unwrap_or_default())
+        inspect(&scanned.toks, content, scratch.scan.log.take().unwrap_or_default())
     })
 }
 
@@ -350,16 +434,26 @@ impl Openers {
         }
     }
 
+    /// Whether an image opener that formed nothing is open at `at`.
+    fn in_image(&self, at: usize) -> bool {
+        let next = self.images.partition_point(|image| image.start < at);
+        let last = next.checked_sub(1).and_then(|last| self.images.get(last));
+        last.is_some_and(|image| at < image.end)
+    }
+
+    /// Whether a note is open at `at`.
+    fn in_note(&self, at: usize) -> bool {
+        let next = self.notes.partition_point(|note| note.end <= at);
+        self.notes.get(next).is_some_and(|note| note.start < at)
+    }
+
     /// The part of the content that decides about the comment from `start` to `end`.
     fn window(&self, start: usize, end: usize, content_end: usize) -> Range<usize> {
         let from = last_until(&self.settled, start);
-        let next = self.notes.partition_point(|note| note.end <= start);
-        let unsettled = self.notes.get(next).is_some_and(|note| note.start < start)
+        let unsettled = self.in_note(start)
             || self.unsettled.is_some_and(|note| note < start);
         // C2-I-074: an image that closes behind the comment takes the brackets in it as its alt text.
-        let images = self.images.partition_point(|image| image.start < start);
-        let in_image = images.checked_sub(1).and_then(|at| self.images.get(at));
-        let runs_on = unsettled || in_image.is_some_and(|image| start < image.end);
+        let runs_on = unsettled || self.in_image(start);
         from..if runs_on { content_end } else { end }
     }
 

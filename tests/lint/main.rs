@@ -45,6 +45,7 @@ mod lint_platform_autolink_0_1_port;
 mod lint_ported_rules;
 mod lint_reference_label_6172;
 mod lint_reference_label_6176;
+mod lint_reference_label_6486;
 mod lint_reference_label_8481;
 mod lint_reference_label_8504;
 mod lint_reference_label_8547;

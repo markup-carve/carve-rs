@@ -71,6 +71,13 @@ impl TextNotes {
         self.0.get(number)
     }
 
+    /// Whether some span starts in front of `at`.
+    fn closed_before(&self, at: usize) -> bool {
+        let behind = self.0.partition_point(|note| note.start < at);
+        let last = behind.checked_sub(1).and_then(|number| self.0.get(number));
+        last.is_some_and(|note| note.reach > 0)
+    }
+
     /// Whether `at` stands inside a span.
     fn covers(&self, at: usize) -> bool {
         if self.0.last().is_none_or(|note| note.reach <= at) {
@@ -154,6 +161,11 @@ impl Notes {
     /// Whether the caret pair at `at` stands in the span of a note that is text.
     pub(super) fn covers(&self, at: usize) -> bool {
         self.texts.covers(at) || self.added.covers(at)
+    }
+
+    /// Whether a note in front of `at` that is text closed in some pass.
+    pub(super) fn closed_before(&self, at: usize) -> bool {
+        self.texts.closed_before(at) || self.added.closed_before(at)
     }
 
     /// Whether no pass read the note at `start` so far: an atom hid it from the first one, in which

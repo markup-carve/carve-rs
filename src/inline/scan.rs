@@ -70,11 +70,30 @@ pub struct OpenStack {
     pub openers: String,
 }
 
+/// A label that a line comment left unclosed (C2-I-077).
+pub struct CutLabel {
+    pub comment: usize,
+    /// Where the text of the label starts.
+    pub inner: usize,
+    /// Whether every pass has the same entries open once the label closes: it is one of a footnote
+    /// reference, or of a link or image whose text leaves nothing open.
+    pub apart: bool,
+}
+
+/// What a scan logs for the lint of comments in labels.
+#[derive(Default)]
+pub struct ScanLog {
+    /// The open entries at line starts.
+    pub stacks: Vec<OpenStack>,
+    /// In source order, by comment and by label.
+    pub cuts: Vec<CutLabel>,
+}
+
 /// The least distance of two logged stacks. A stack holds at most as many entries as the cap, so
 /// the log stays linear.
 const STACK_GAP: usize = 256;
 
-/// The stacks of one scan, kept for the next content.
+/// The buffers of one scan, kept for the next content.
 #[derive(Default)]
 pub struct Bufs {
     brackets: Vec<Bracket>,
@@ -82,14 +101,14 @@ pub struct Bufs {
     /// Shared by the passes over one content.
     pub(super) memo: TextMemo,
     pub comments: Vec<(usize, usize)>,
-    /// The open entries at line starts in the last pass; `None` keeps no log.
-    pub stacks: Option<Vec<OpenStack>>,
+    /// The log of the last pass; `None` keeps none.
+    pub log: Option<ScanLog>,
 }
 
 impl Bufs {
-    pub fn with_stacks() -> Self {
+    pub fn with_log() -> Self {
         Self {
-            stacks: Some(Vec::new()),
+            log: Some(ScanLog::default()),
             ..Self::default()
         }
     }
@@ -138,7 +157,7 @@ struct Scanner<'r, 'e, 'a> {
     text_notes_gone: usize,
     /// Text notes on `brackets`.
     text_notes_open: usize,
-    stacks: Option<Vec<OpenStack>>,
+    log: Option<ScanLog>,
     i: usize,
     /// Where the scan ends, and from where on it may end in front of that.
     end: usize,
@@ -185,15 +204,16 @@ pub(super) fn scan_pass<'a>(
     images: &AltImages,
     notes: &mut Notes,
 ) -> (Read<'a>, PassNotes) {
-    let mut stacks = bufs.stacks.take();
-    if let Some(stacks) = &mut stacks {
-        stacks.clear();
+    let mut log = bufs.log.take();
+    if let Some(log) = &mut log {
+        log.stacks.clear();
+        log.cuts.clear();
     }
     let mut comments = std::mem::take(&mut bufs.comments);
     comments.clear();
     let mut s = Scanner::new(c, env, toks, bufs, images, notes);
     s.comments = comments;
-    s.stacks = stacks;
+    s.log = log;
     s.goal = span.goal;
     s.may_stop_short = span.may_stop_short;
     s.recording = span.records.then(RestReading::default);
@@ -218,13 +238,13 @@ pub(super) fn scan_pass<'a>(
         pass_notes,
         brackets,
         open_delims,
-        stacks,
+        log,
         recording: rest,
         ..
     } = s;
     bufs.brackets = brackets;
     bufs.open_delims = open_delims;
-    bufs.stacks = stacks;
+    bufs.log = log;
     let out = Scanned { toks, comments };
     let read = Read {
         out,
@@ -242,6 +262,17 @@ static FORM_START: ByteSet = ByteSet::new(
     tables::BRACED_MARKS.as_bytes(),
     None,
 );
+
+/// Whether no form starts in `text` but line breaks.
+pub(super) fn is_plain(text: &str) -> bool {
+    text.bytes().all(|b| b == b'\n' || !FORM_START.has(b))
+}
+
+/// Whether only brackets, bare marks and line breaks start in `text`: nothing that hides a bracket,
+/// and no caret pair or note.
+pub(super) fn starts_no_atom(text: &str) -> bool {
+    text.bytes().all(|b| matches!(b, b'\n' | b'[' | b']' | b'!' | b'*' | b'/') || !FORM_START.has(b))
+}
 
 /// ASCII punctuation, which a backslash escapes.
 static PUNCTUATION: ByteSet = ByteSet::new(b"!\"#$%&'()*+,-./", b":;<=>?@[\\]^_`{|}~", None);
@@ -299,7 +330,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             last_caret: None,
             text_notes_gone: 0,
             text_notes_open: 0,
-            stacks: None,
+            log: None,
             i: 0,
             end: t.len(),
             goal: usize::MAX,
@@ -919,7 +950,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
 
     /// C2-I-087: `[^label]`; with no label the `[` is text.
     fn footnote_ref(&mut self, i: usize) -> bool {
-        if let Label::Ok(e, end) = self.label(i + 2) {
+        let label = self.label(i + 2);
+        // A note that a pass read as one took the caret pair as a bracket there.
+        let apart = self.log.is_some() && !self.notes.closed_before(i);
+        self.log_cut(&label, i + 2, apart);
+        if let Label::Ok(e, end) = label {
             // C2-B-224 lists no footnote label: `\|` stays in its key.
             let key = fold_label(self.t.get(i + 2..e).unwrap_or(""));
             if !key.is_empty() {
@@ -956,6 +991,27 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             self.alts.lines.keep(Depth::default());
         }
         label
+    }
+
+    /// Whether the pair that `top` opened and the `]` at `i` closes leaves nothing open, whether it
+    /// forms a link or image or not.
+    fn pairs_apart(&self, top: &Bracket, i: usize) -> bool {
+        let is_kind = match top.kind {
+            BKind::Plain => true,
+            // The alt text takes nothing that a read settles.
+            BKind::Image { .. } => is_plain(self.t.get(top.inner..i).unwrap_or("")),
+            _ => false,
+        };
+        is_kind
+            && self.open_delims.len() == top.delim_base
+            && self.last_star.is_none()
+            && self.last_slash.is_none()
+    }
+
+    fn log_cut(&mut self, label: &Label, inner: usize, apart: bool) {
+        if let (Some(log), &Label::Unclosed(comment)) = (&mut self.log, label) {
+            log.cuts.push(CutLabel { comment, inner, apart });
+        }
     }
 
     fn comments_on(&self) -> bool {
@@ -1189,7 +1245,10 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             self.fail_pair(top);
             return;
         }
-        if let Label::Ok(e, end) = self.label(i + 2) {
+        let label = self.label(i + 2);
+        let apart = self.log.is_some() && self.pairs_apart(top, i);
+        self.log_cut(&label, i + 2, apart);
+        if let Label::Ok(e, end) = label {
             let key = self.label_key(i + 2, e);
             if !key.is_empty() {
                 self.link(
@@ -1450,10 +1509,10 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     }
 
     fn log_stack(&mut self) {
-        let Some(stacks) = &self.stacks else {
+        let Some(log) = &self.log else {
             return;
         };
-        if stacks.last().is_some_and(|last| self.i < last.at + STACK_GAP) {
+        if log.stacks.last().is_some_and(|last| self.i < last.at + STACK_GAP) {
             return;
         }
         let stack = OpenStack {
@@ -1461,8 +1520,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             count: self.depth(),
             openers: self.openers(),
         };
-        if let Some(stacks) = &mut self.stacks {
-            stacks.push(stack);
+        if let Some(log) = &mut self.log {
+            log.stacks.push(stack);
         }
     }
 
