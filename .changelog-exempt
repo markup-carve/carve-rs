@@ -145,3 +145,4 @@
 6483: release bookkeeping for 0.2.4; versions and the changelog, no consumer change.
 6491: release bookkeeping for 0.2.4; moves the spec pin to the tagged commit, no consumer change.
 6493: replaces a deprecated standard library call from this unreleased window; same behavior, no consumer change.
+6496: release bookkeeping for 0.2.5; versions and the changelog, no consumer change.
