@@ -47,18 +47,24 @@ fn column_entry(column: V<'_>, field: &str) -> String {
     }
 }
 
-fn column_list(table: V<'_>, field: &str) -> Option<String> {
+/// C2-B-211, C2-B-212: one empty entry makes a whole list invalid, so a list that needs one is left out and reported.
+fn column_list(w: Option<&mut Writer<'_>>, table: V<'_>, field: &str) -> Option<String> {
     let cols = columns(table);
     let last = cols
         .iter()
         .rposition(|c| !column_entry(c, field).is_empty())?;
-    Some(
-        cols.iter()
-            .take(last + 1)
-            .map(|c| column_entry(c, field))
-            .collect::<Vec<_>>()
-            .join(","),
-    )
+    let entries: Vec<_> = cols
+        .iter()
+        .take(last + 1)
+        .map(|c| column_entry(c, field))
+        .collect();
+    if entries.iter().any(String::is_empty) {
+        if let Some(w) = w {
+            lose(w, table, Some("columns"));
+        }
+        return None;
+    }
+    Some(entries.join(","))
 }
 
 fn is_header_row(row: V<'_>) -> bool {
@@ -248,8 +254,8 @@ fn table_keys(
     header_rows: Option<usize>,
 ) -> BlockParts {
     let mut keys = Vec::new();
-    let aligns = column_list(table, "align");
-    let valigns = column_list(table, "valign");
+    let aligns = column_list(w.as_deref_mut(), table, "align");
+    let valigns = column_list(w.as_deref_mut(), table, "valign");
     if let Some(w) = w.as_deref_mut() {
         for c in columns(table) {
             if s(c, "valign") == Some("baseline") {
@@ -257,7 +263,7 @@ fn table_keys(
             }
         }
     }
-    let widths = column_list(table, "width");
+    let widths = column_list(w.as_deref_mut(), table, "width");
     let foot = rows_of(table, NodeKind::TableFoot).len();
     if let Some(a) = aligns {
         keys.push(("aligns".into(), a));
