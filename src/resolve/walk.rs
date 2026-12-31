@@ -43,7 +43,8 @@ impl<'r, 'a, C: Copy> Slots<'r, 'a, C> {
         self.structural(n, ctx);
     }
 
-    fn structural(&mut self, n: &'r Node<'a>, ctx: C) {
+    /// The lists of [`order::slot_lists`], without the named slots of an extension.
+    pub(crate) fn structural(&mut self, n: &'r Node<'a>, ctx: C) {
         for part in order::slot_lists(n).into_iter().rev() {
             self.push(part, ctx);
         }

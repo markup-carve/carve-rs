@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Default)]
 pub(super) struct Placement<'a> {
-    nodes: Vec<Node<'a>>,
-    origins: Option<Vec<Origin>>,
+    pub(super) nodes: Vec<Node<'a>>,
+    pub(super) origins: Option<Vec<Origin>>,
 }
 
 struct Frame<'a> {
@@ -138,7 +138,8 @@ impl<'a> Pass<'a, '_> {
         })
     }
 
-    pub(super) fn plan_node(&mut self, node: &mut Node<'a>) {
+    /// Records a use of the copy being planned, and the marks of its other nodes.
+    pub(super) fn plan_node(&mut self, node: &Node<'a>) {
         if let Node::SnippetUse(u) = node {
             if let Some(uses) = &mut self.planning {
                 let nested = ast::SnippetUse {
@@ -160,7 +161,6 @@ impl<'a> Pass<'a, '_> {
         ) {
             self.side.marks.insert(node.payload_addr(), self.admitted);
         }
-        self.walk_node(node);
     }
 
     fn finish(&mut self, mut frame: Frame<'a>) -> Vec<Node<'a>> {
