@@ -2,7 +2,7 @@
 //! the depth of one file (C2-A-171), and the host sizes the stack on WASM.
 
 use super::work::Placement;
-use super::{AddrMap, Node, Origin, Pass, PathMode, SlotMut, TreeKind, UseSite, ast, take};
+use super::{Node, Origin, Pass, PathMode, SlotMut, TreeKind, UseSite, ast, take};
 use crate::ast::ExtensionSlot;
 use std::slice::IterMut;
 
@@ -51,8 +51,8 @@ impl Placed<'_> {
     }
 }
 
-/// The nodes for each use by its address. They go into the lists after the walk, which borrows the lists.
-type Uses<'a> = AddrMap<usize, Placed<'a>>;
+/// The nodes for each use below a node, by its address. They go into the lists after the walk, which borrows the lists.
+type Uses<'a> = Vec<(usize, Option<Placed<'a>>)>;
 
 /// Opens the lists pushed from `at` on in their own order.
 fn in_order(open: &mut [impl Sized], at: usize) {
@@ -65,41 +65,99 @@ impl<'a> Pass<'a, '_> {
     /// Expands the uses in the list, or plans them, in document order.
     #[allow(clippy::mut_mut)] // a list with a use is rebuilt into a new arena slice
     pub(super) fn walk_list(&mut self, list: &mut &'a mut [Node<'a>]) {
-        let mut uses = Uses::default();
-        let mut open = vec![Open::Nodes(list.iter_mut())];
-        while let Some(last) = open.last_mut() {
-            if let Open::Nodes(rest) = last {
-                if let Some(n) = rest.next() {
-                    self.visit(n, &mut open, &mut uses);
-                } else {
-                    open.pop();
-                }
-                continue;
+        let mut own = Vec::new();
+        for (i, n) in list.iter_mut().enumerate() {
+            if self.planning.is_some() {
+                self.plan_node(n);
             }
-            match open.pop() {
-                Some(Open::File(file)) => self.file = file,
-                Some(Open::Core(core)) => self.core = core,
-                Some(Open::Json(field)) => self.walk_field(field),
-                Some(Open::Nodes(_)) | None => {}
+            match n {
+                Node::SnippetUse(_) if self.planning.is_some() => {}
+                Node::SnippetUse(u) => own.push((i, self.expanded(u))),
+                _ => self.walk_below(n),
             }
         }
-        self.splice(list, uses);
+        if !own.is_empty() {
+            let mut own = own.into_iter().peekable();
+            self.rebuild(list, |i, _| {
+                own.next_if(|(at, _)| *at == i).map(|(_, placed)| placed)
+            });
+        }
     }
 
-    fn visit<'r>(&mut self, n: &'r mut Node<'a>, open: &mut Vec<Open<'r, 'a>>, uses: &mut Uses<'a>) {
-        if self.planning.is_some() {
-            self.plan_node(n);
+    /// Expands the uses below the node.
+    fn walk_below(&mut self, node: &mut Node<'a>) {
+        let mut uses = Uses::new();
+        let mut open = Vec::new();
+        let mut rest = IterMut::default();
+        self.descend(node, &mut rest, &mut open);
+        loop {
+            while let Some(n) = rest.next() {
+                if self.planning.is_some() {
+                    self.plan_node(n);
+                }
+                match n {
+                    Node::SnippetUse(_) if self.planning.is_some() => {}
+                    Node::SnippetUse(u) => {
+                        let addr = std::ptr::from_ref(&**u).addr();
+                        let placed = self.expanded(u);
+                        uses.push((addr, Some(placed)));
+                    }
+                    _ => self.descend(n, &mut rest, &mut open),
+                }
+            }
+            let Some(last) = open.pop() else { break };
+            rest = self.close(last);
         }
+        if !uses.is_empty() {
+            self.splice(node, uses);
+        }
+    }
+
+    /// Goes on with the nodes in `n`, and with `rest` after them.
+    fn descend<'r>(
+        &mut self,
+        n: &'r mut Node<'a>,
+        rest: &mut IterMut<'r, Node<'a>>,
+        open: &mut Vec<Open<'r, 'a>>,
+    ) {
+        if matches!(n, Node::SnippetDefinition(_)) {
+            return;
+        }
+        if self.has_slots(n) {
+            open.push(Open::Nodes(std::mem::take(rest)));
+            self.open_slots(n, open);
+            return;
+        }
+        let inner = n.children_mut().unwrap_or_default().iter_mut();
+        if inner.len() > 0 {
+            let outer = std::mem::replace(rest, inner);
+            if outer.len() > 0 {
+                open.push(Open::Nodes(outer));
+            }
+        }
+    }
+
+    /// Whether the walk needs more of the node than its children: another slot, a JSON field or the file of an include.
+    fn has_slots(&self, n: &Node<'a>) -> bool {
+        self.settings.origins || matches!(n, Node::Include(_)) || n.has_other_slots()
+    }
+
+    /// Ends what was open last. Returns the nodes that go on from there.
+    fn close<'r>(&mut self, last: Open<'r, 'a>) -> IterMut<'r, Node<'a>> {
+        match last {
+            Open::Nodes(nodes) => return nodes,
+            Open::File(file) => self.file = file,
+            Open::Core(core) => self.core = core,
+            Open::Json(field) => self.walk_field(field),
+        }
+        IterMut::default()
+    }
+
+    /// Opens every slot of the node, the first one innermost.
+    fn open_slots<'r>(&mut self, n: &'r mut Node<'a>, open: &mut Vec<Open<'r, 'a>>) {
         let addr = n.payload_addr();
         let at = open.len();
         match n {
-            Node::SnippetDefinition(_) => {}
-            Node::SnippetUse(u) => {
-                if self.planning.is_none() {
-                    let placed = self.expanded(u);
-                    uses.insert(addr, placed);
-                }
-            }
             Node::Include(i) => self.open_include(i, open),
             Node::BlockExtension(e) => {
                 open.push(Open::Nodes(e.children.iter_mut()));
@@ -121,7 +179,9 @@ impl<'a> Pass<'a, '_> {
                 let ty = n.type_name();
                 n.for_each_slot_mut(&mut |slot| match slot {
                     SlotMut::List(list) => open.push(Open::Nodes(list.iter_mut())),
-                    SlotMut::One(node) => open.push(Open::Nodes(std::slice::from_mut(node).iter_mut())),
+                    SlotMut::One(node) => {
+                        open.push(Open::Nodes(std::slice::from_mut(node).iter_mut()))
+                    }
                     SlotMut::Json(..) => self.open_json(Some(addr), slot, ty, open),
                 });
             }
@@ -155,7 +215,12 @@ impl<'a> Pass<'a, '_> {
             caption = caption.filter(|_| self.settings.tree == TreeKind::OwnedView);
         }
         open.extend(caption.map(|c| Open::Nodes(std::slice::from_mut(c).iter_mut())));
-        self.open_json(None, SlotMut::Json(&mut i.metadata, "metadata"), "include", open);
+        self.open_json(
+            None,
+            SlotMut::Json(&mut i.metadata, "metadata"),
+            "include",
+            open,
+        );
     }
 
     /// C2-X-020: the named slots in declared order.
@@ -169,7 +234,11 @@ impl<'a> Pass<'a, '_> {
         let order = self.declared.ordered(name, slots.iter().map(|s| s.name));
         let mut slots: Vec<_> = slots.iter_mut().collect();
         slots.sort_by_cached_key(|slot| order.iter().position(|name| *name == slot.name));
-        open.extend(slots.into_iter().map(|slot| Open::Nodes(slot.nodes.iter_mut())));
+        open.extend(
+            slots
+                .into_iter()
+                .map(|slot| Open::Nodes(slot.nodes.iter_mut())),
+        );
     }
 
     /// The nodes of a fallback stand between the entry of the state and its return.
@@ -200,16 +269,26 @@ impl<'a> Pass<'a, '_> {
         }
     }
 
-    /// Puts the nodes for each use in its place.
-    #[allow(clippy::mut_mut)] // a list with a use is rebuilt into a new arena slice
-    fn splice(&mut self, list: &mut &'a mut [Node<'a>], mut uses: Uses<'a>) {
-        let mut open = vec![list];
-        while !uses.is_empty()
+    /// Puts the nodes for each use below the node in its place.
+    fn splice(&mut self, node: &mut Node<'a>, mut uses: Uses<'a>) {
+        uses.sort_unstable_by_key(|(addr, _)| *addr);
+        let at = |uses: &Uses<'a>, n: &Node<'a>| {
+            uses.binary_search_by_key(&n.payload_addr(), |(addr, _)| *addr)
+        };
+        let mut left = uses.len();
+        let mut open = Vec::new();
+        lists(node, &mut open);
+        in_order(&mut open, 0);
+        while left > 0
             && let Some(list) = open.pop()
         {
-            let is_placed = |n: &Node<'a>| matches!(n, Node::SnippetUse(_)) && uses.contains_key(&n.payload_addr());
+            let is_placed = |n: &Node<'a>| matches!(n, Node::SnippetUse(_)) && at(&uses, n).is_ok();
             let copied = if list.iter().any(is_placed) {
-                self.rebuild(list, &mut uses)
+                self.rebuild(list, |_, n| {
+                    let placed = at(&uses, n).ok().and_then(|i| uses.get_mut(i)?.1.take());
+                    left -= usize::from(placed.is_some());
+                    placed
+                })
             } else {
                 Vec::new()
             };
@@ -222,23 +301,30 @@ impl<'a> Pass<'a, '_> {
             }
             in_order(&mut open, at);
         }
-        debug_assert!(uses.is_empty());
+        debug_assert_eq!(left, 0);
     }
 
     /// Fills the list with the nodes for its uses. Returns for each node whether it stands for a use.
     #[allow(clippy::mut_mut)] // the expanded list replaces the arena slice
-    fn rebuild(&mut self, list: &mut &'a mut [Node<'a>], uses: &mut Uses<'a>) -> Vec<bool> {
+    fn rebuild(
+        &mut self,
+        list: &mut &'a mut [Node<'a>],
+        mut placed: impl FnMut(usize, &Node<'a>) -> Option<Placed<'a>>,
+    ) -> Vec<bool> {
         let mut origins = self.keeps_origins().then(|| Vec::with_capacity(list.len()));
         let before = origins.as_ref().and_then(|_| self.side.kept.take(list));
         let mut out = Vec::with_capacity(list.len());
         let mut copied = Vec::with_capacity(list.len());
         for (i, n) in list.iter_mut().enumerate() {
             let placed = match n {
-                Node::SnippetUse(_) => uses.remove(&n.payload_addr()),
+                Node::SnippetUse(_) => placed(i, n),
                 _ => None,
             };
             if let Some(origins) = &mut origins {
-                let own = before.as_ref().and_then(|b| b.get(i).copied()).unwrap_or(Origin::Authored(i));
+                let own = before
+                    .as_ref()
+                    .and_then(|b| b.get(i).copied())
+                    .unwrap_or(Origin::Authored(i));
                 match &placed {
                     Some(placed) => placed.origins(own, origins),
                     None => origins.push(own),
@@ -268,6 +354,9 @@ impl<'a> Pass<'a, '_> {
 /// Every list of a node that the walk visits, in document order.
 #[allow(clippy::mut_mut)] // a list with a use is rebuilt into a new arena slice
 fn lists<'r, 'a>(n: &'r mut Node<'a>, open: &mut Vec<&'r mut &'a mut [Node<'a>]>) {
+    if !n.has_other_slots() && n.children().is_none_or(<[_]>::is_empty) {
+        return;
+    }
     let slots = match n {
         Node::SnippetDefinition(_) => return,
         Node::BlockExtension(e) => {
@@ -296,13 +385,18 @@ fn lists<'r, 'a>(n: &'r mut Node<'a>, open: &mut Vec<&'r mut &'a mut [Node<'a>]>
 #[cfg(test)]
 mod tests {
     use crate::Arena;
-    use crate::ast::{BlockExtension, BlockQuote, Document, Include, Node, SnippetDefinition, SnippetUse, Text};
+    use crate::ast::{
+        BlockExtension, BlockQuote, Document, Include, Node, SnippetDefinition, SnippetUse, Text,
+    };
     use crate::snippet::expand::{PathMode, Settings, TreeKind, expand};
 
     const LEVELS: usize = 10_000;
 
     fn snippet_use<'a>(arena: &'a Arena, name: &'a str) -> Node<'a> {
-        Node::SnippetUse(arena.alloc(SnippetUse { name, ..Default::default() }))
+        Node::SnippetUse(arena.alloc(SnippetUse {
+            name,
+            ..Default::default()
+        }))
     }
 
     /// Quotes, includes and fallbacks in each other, each with a use behind the inner one.
@@ -326,17 +420,25 @@ mod tests {
             };
             nodes = arena.fill([node, snippet_use(arena, "gone")].into_iter());
         }
-        let text = |value| Node::Text(arena.alloc(Text { value, ..Default::default() }));
+        let text = |value| {
+            Node::Text(arena.alloc(Text {
+                value,
+                ..Default::default()
+            }))
+        };
         let definition = SnippetDefinition {
             name: "v",
             children: arena.one(text("X")),
             ..Default::default()
         };
         let definition = Node::SnippetDefinition(arena.alloc(definition));
-        let mut nodes = vec![definition, Node::BlockQuote(arena.alloc(BlockQuote {
-            children: nodes,
-            ..Default::default()
-        }))];
+        let mut nodes = vec![
+            definition,
+            Node::BlockQuote(arena.alloc(BlockQuote {
+                children: nodes,
+                ..Default::default()
+            })),
+        ];
         Document {
             children: arena.nodes(&mut nodes),
             ..Default::default()
@@ -357,7 +459,11 @@ mod tests {
                 paths: PathMode::Keep,
             };
             let guard = expand(&mut doc, &arena, settings, &mut findings);
-            let mut nodes = doc.children.last().and_then(Node::children).unwrap_or_default();
+            let mut nodes = doc
+                .children
+                .last()
+                .and_then(Node::children)
+                .unwrap_or_default();
             let mut levels = 0;
             while let [inner, Node::Text(spelled)] = nodes {
                 assert_eq!(spelled.value, "{{ $gone }}");
@@ -368,9 +474,16 @@ mod tests {
                 };
             }
             assert!(matches!(nodes, [Node::Text(t)] if t.value == "X"));
-            (guard.is_some(), levels, findings.len())
+            let in_file = findings
+                .iter()
+                .filter(|f| f.file.as_deref() == Some("f.crv"))
+                .count();
+            (guard.is_some(), levels, findings.len(), in_file)
         };
         let thread = std::thread::Builder::new().stack_size(1 << 18).spawn(run);
-        assert_eq!(thread.ok().and_then(|t| t.join().ok()), Some((true, LEVELS, LEVELS)));
+        assert_eq!(
+            thread.ok().and_then(|t| t.join().ok()),
+            Some((true, LEVELS, LEVELS, LEVELS - 100))
+        );
     }
 }
