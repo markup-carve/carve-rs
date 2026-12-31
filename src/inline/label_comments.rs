@@ -30,6 +30,9 @@ pub(crate) struct LabelContent {
     cuts: Vec<CutLabel>,
     /// The last `]` with a link tail behind it, which may form an image.
     last_tail: Option<usize>,
+    /// The first `^[`, and the last `]` outside the line comments.
+    first_note: Option<usize>,
+    last_closer: Option<usize>,
     budget: usize,
 }
 
@@ -48,6 +51,8 @@ impl LabelContent {
             starts: starts(lines, content),
             openers: Openers::of(tokens, &content.text, log.stacks),
             cuts: log.cuts,
+            first_note: content.text.find("^["),
+            last_closer: last_closer(tokens, &content.text),
             last_tail: content.text.rfind("](").max(content.text.rfind("][")),
         })
     }
@@ -84,12 +89,12 @@ impl LabelContent {
     }
 
     /// Whether the first read shows that the text of `comment` closes a label. It met the label, and
-    /// nothing else in it or behind it changes what stands open on the next line, so the rest of the
-    /// content reads alike. Only a note around the label may turn it into a bracket (C2-I-089), or an
-    /// image take it as alt text (C2-I-074).
+    /// nothing else in the label or behind it opens or closes anything. So only a `]` below may decide
+    /// otherwise: it closes a note, in which the label is a bracket or one in front of it pairs
+    /// otherwise (C2-I-089), or an image that takes the label as alt text (C2-I-074).
     fn closes_apart(&self, comment: &Range<usize>) -> bool {
         let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
-        let Some(cut) = self.cuts.get(first).filter(|cut| cut.apart && comment.contains(&cut.comment)) else {
+        let Some(cut) = self.cuts.get(first).filter(|cut| !cut.of_image && comment.contains(&cut.comment)) else {
             return false;
         };
         let Label::Ok(_, behind) = label(&self.text, cut.inner, false) else {
@@ -99,7 +104,7 @@ impl LabelContent {
         is_plain(part(cut.inner..cut.comment))
             && behind <= comment.end
             && is_plain(part(behind..comment.end))
-            && !self.openers.in_note(cut.inner)
+            && (self.last_closer < Some(comment.end) || self.first_note.is_none_or(|note| note >= cut.inner))
             && (self.last_tail < Some(comment.end) || !self.openers.in_image(cut.inner))
     }
 
@@ -123,6 +128,19 @@ impl LabelContent {
                 .any(|label| closers(text.get(at..label.end - 1).unwrap_or("")).next().is_none())
         })
     }
+}
+
+/// The last `]` in `text` that stands in no line comment.
+fn last_closer(tokens: &[Tok<'_>], text: &str) -> Option<usize> {
+    let is_comment = |token: &&Tok<'_>| {
+        matches!(&token.k, K::Leaf { node: Node::Comment(comment), .. } if comment.form == CommentForm::Line)
+    };
+    let mut comments = tokens.iter().rev().filter(is_comment).peekable();
+    let mut closers = text.rmatch_indices(']').map(|(at, _)| at);
+    closers.find(|&at| {
+        while comments.next_if(|comment| comment.v0 > at).is_some() {}
+        comments.peek().is_none_or(|comment| comment.v1 <= at)
+    })
 }
 
 /// The content offset and the source offset of each line, both behind its padding.
@@ -387,16 +405,11 @@ impl Openers {
         last.is_some_and(|image| at < image.end)
     }
 
-    /// Whether a note is open at `at`.
-    fn in_note(&self, at: usize) -> bool {
-        let next = self.notes.partition_point(|note| note.end <= at);
-        self.notes.get(next).is_some_and(|note| note.start < at)
-    }
-
     /// The part of the content that decides about the comment from `start` to `end`.
     fn window(&self, start: usize, end: usize, content_end: usize) -> Range<usize> {
         let from = last_until(&self.settled, start);
-        let unsettled = self.in_note(start)
+        let next = self.notes.partition_point(|note| note.end <= start);
+        let unsettled = self.notes.get(next).is_some_and(|note| note.start < start)
             || self.unsettled.is_some_and(|note| note < start);
         // C2-I-074: an image that closes behind the comment takes the brackets in it as its alt text.
         let runs_on = unsettled || self.in_image(start);

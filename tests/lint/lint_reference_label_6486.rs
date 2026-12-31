@@ -33,28 +33,41 @@ fn a_label_among_open_brackets_is_reported_on_every_line() {
 }
 
 #[test]
-fn what_stands_around_the_label_still_decides() {
-    // The note closes below, so the caret pair in it is a bracket.
-    assert_eq!(starts("^[ [^a %% b]\n]"), [0; 0]);
+fn what_closes_around_the_label_still_decides() {
+    // At the depth cap `[x]` opens nothing, so its `]` closes the note.
+    let capped = format!("{} ^[ [^a %% b] [x]", "[".repeat(199));
+    for source in [
+        // The note closes below, so the caret pair in it is a bracket.
+        "^[ [^a %% b]\n]",
+        // The image closes below and takes the brackets as alt text.
+        "![ [^a %% b]\n](u)",
+        // The caret pair is a bracket with a link tail, so the note closes on the last line.
+        "^[n [^a %% b]\n]\n[^a %% b](u)\n]",
+        // The second comment settles, and the image closes behind it.
+        "![ [x][k %% b]\n %% b]]\n](u)",
+        // The bracket of the last line is no opener, so its tail makes the image.
+        "![b [x][k %% b]\n\\[^a %% b](u)",
+        // The link tail takes the last `[`, so the note closes.
+        "^[ [^a %% b](u[) ]",
+        // The text behind the label closes the note.
+        "^[ [^a %% b] ]",
+        // A label over two lines takes brackets of the next line, so the note closes.
+        "^[ [^a[ %% b]\n[x][k\n[[x] ]",
+        // The brackets in a link destination do not pair, so the image closes.
+        "![ [x][k %% b]\n%% ]]\n[x](a]b[)](u)",
+        // The note closes only without the comment. Then `[^c]` is a bracket and `[x]` its label.
+        "^[[^c][x][k %% b]\n]",
+        "^[ ^[ ][x][k %% b]\n]",
+        // And here the brackets are the title of a link.
+        "^[[^c](u \"[x][k %% b]\")\n]",
+        // The note never closed in the first read.
+        "^[[^c]([)[^a %% b]\n]",
+        "^[[^a %% b]\n![^[[]][[]]]",
+        &capped,
+    ] {
+        assert_eq!(starts(source), [0; 0], "{source:?}");
+    }
     // A link in a note may have a label.
     assert_eq!(starts("^[ [x][k %% b]\n]"), [8]);
-    // The image closes below and takes the brackets as alt text.
-    assert_eq!(starts("![ [^a %% b]\n](u)"), [0; 0]);
-    // The caret pair is a bracket with a link tail, so the note closes on the last line.
-    assert_eq!(starts("^[n [^a %% b]\n]\n[^a %% b](u)\n]"), [0; 0]);
-    // The second comment settles, and the image closes behind it.
-    assert_eq!(starts("![ [x][k %% b]\n %% b]]\n](u)"), [0; 0]);
-    // The bracket of the last line is no opener, so its tail makes the image.
-    assert_eq!(starts("![b [x][k %% b]\n\\[^a %% b](u)"), [0; 0]);
-    // The link tail takes the last `[`, so the note closes.
-    assert_eq!(starts("^[ [^a %% b](u[) ]"), [0; 0]);
-    // The text behind the label closes the note.
-    assert_eq!(starts("^[ [^a %% b] ]"), [0; 0]);
-    // A label over two lines takes brackets of the next line, so the note closes.
-    assert_eq!(starts("^[ [^a[ %% b]\n[x][k\n[[x] ]"), [0; 0]);
-    // The brackets in a link destination do not pair, so the image closes.
-    assert_eq!(starts("![ [x][k %% b]\n%% ]]\n[x](a]b[)](u)"), [0; 0]);
-    // At the depth cap `[x]` opens nothing, so its `]` closes the note.
-    let open = "[".repeat(199);
-    assert_eq!(starts(&format!("{open} ^[ [^a %% b] [x]")), [0; 0]);
+    assert_eq!(starts("^[[^c] [x][k %% b]\n]"), [12]);
 }

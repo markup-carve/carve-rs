@@ -75,9 +75,8 @@ pub struct CutLabel {
     pub comment: usize,
     /// Where the text of the label starts.
     pub inner: usize,
-    /// Whether every pass has the same entries open once the label closes: it is one of a footnote
-    /// reference, or of a link whose text leaves nothing open.
-    pub apart: bool,
+    /// Whether it is the label of an image.
+    pub of_image: bool,
 }
 
 /// What a scan logs for the lint of comments in labels.
@@ -945,9 +944,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     /// C2-I-087: `[^label]`; with no label the `[` is text.
     fn footnote_ref(&mut self, i: usize) -> bool {
         let label = self.label(i + 2);
-        // A note that a pass read as one took the caret pair as a bracket there.
-        let apart = self.log.is_some() && !self.notes.closed_before(i);
-        self.log_cut(&label, i + 2, apart);
+        self.log_cut(&label, i + 2, false);
         if let Label::Ok(e, end) = label {
             // C2-B-224 lists no footnote label: `\|` stays in its key.
             let key = fold_label(self.t.get(i + 2..e).unwrap_or(""));
@@ -987,9 +984,13 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         label
     }
 
-    fn log_cut(&mut self, label: &Label, inner: usize, apart: bool) {
+    fn log_cut(&mut self, label: &Label, inner: usize, of_image: bool) {
         if let (Some(log), &Label::Unclosed(comment)) = (&mut self.log, label) {
-            log.cuts.push(CutLabel { comment, inner, apart });
+            log.cuts.push(CutLabel {
+                comment,
+                inner,
+                of_image,
+            });
         }
     }
 
@@ -1225,11 +1226,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             return;
         }
         let label = self.label(i + 2);
-        let apart = top.kind == BKind::Plain
-            && self.open_delims.len() == top.delim_base
-            && self.last_star.is_none()
-            && self.last_slash.is_none();
-        self.log_cut(&label, i + 2, apart);
+        self.log_cut(&label, i + 2, matches!(top.kind, BKind::Image { .. }));
         if let Label::Ok(e, end) = label {
             let key = self.label_key(i + 2, e);
             if !key.is_empty() {
