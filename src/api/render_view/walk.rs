@@ -193,7 +193,7 @@ fn open_fields<'v>(value: &'v mut Value, rows: Rows, open: &mut Vec<OpenMut<'v>>
 
 #[cfg(test)]
 mod tests {
-    use super::{walk_json, walk_view};
+    use super::{Rows, rows_of, slot_rows, walk_json, walk_view};
     use crate::Arena;
     use crate::ast::{BlockQuote, Document, Node};
     use crate::view::V;
@@ -260,6 +260,39 @@ mod tests {
         assert!(
             at("t1") < at("t2") && at("t2") < at("c") && at("h1") < at("h2") && at("s1") < at("s2")
         );
+    }
+
+    /// `Rows::under` opens each field once, with all its rows.
+    #[test]
+    fn the_rows_of_one_field_stand_together() {
+        for (ty, rows) in slot_rows()["nodes"].as_object().into_iter().flatten() {
+            assert_eq!(
+                Some(rows_of(Some(ty)).len()),
+                rows.as_array().map(Vec::len),
+                "{ty}"
+            );
+            let mut open = vec![Rows {
+                rows: rows_of(Some(ty)),
+                from: 0,
+            }];
+            while let Some(rows) = open.pop() {
+                let mut heads: Vec<_> = rows.heads().collect();
+                heads.dedup();
+                let under: Vec<_> = heads.iter().filter_map(|head| rows.under(head)).collect();
+                assert_eq!(
+                    under.iter().map(|(_, rows)| rows.rows.len()).sum::<usize>(),
+                    rows.rows.len(),
+                    "{ty}"
+                );
+                assert!(!heads.contains(&"*") || heads.len() == 1, "{ty}");
+                open.extend(
+                    under
+                        .into_iter()
+                        .map(|(_, rows)| rows)
+                        .filter(|rows| !rows.at_nodes()),
+                );
+            }
+        }
     }
 
     #[test]
