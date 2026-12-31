@@ -583,7 +583,8 @@ pub(super) fn append_authored_break(
         text.push('\n');
         prefixes.prefix = next.to_string();
     } else {
-        text.push_str(&spelled);
+        // C2-W-022, C2-W-079: the backslash ends its line, so no blank stands behind it.
+        text.push_str(spelled.trim_end_matches([' ', '\t']));
     }
     *at = end;
     Some(())
