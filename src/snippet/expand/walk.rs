@@ -180,7 +180,7 @@ impl<'a> Pass<'a, '_> {
                 n.for_each_slot_mut(&mut |slot| match slot {
                     SlotMut::List(list) => open.push(Open::Nodes(list.iter_mut())),
                     SlotMut::One(node) => {
-                        open.push(Open::Nodes(std::slice::from_mut(node).iter_mut()))
+                        open.push(Open::Nodes(std::slice::from_mut(node).iter_mut()));
                     }
                     SlotMut::Json(..) => self.open_json(Some(addr), slot, ty, open),
                 });
