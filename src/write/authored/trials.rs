@@ -1,6 +1,7 @@
 //! The trials that write the blocks of a group as authored, one more at a time.
 
 use super::super::authored_titles::{OmittedTitles, Readback};
+use super::super::compare::count_read;
 use super::super::node::{N, id};
 use super::super::state::Writer;
 use super::super::{GroupReads, blocks, group_source, reset_lines};
@@ -55,9 +56,9 @@ pub(super) fn authored_reads_back<'t>(
 }
 
 /// How many of `leaves` stand before the caption of the group, where the group as written misreads that caption and each
-/// leaf is in reach of a trial.
+/// leaf is in reach of a trial. The reads that this saves stay part of the work budget (C2-W-133).
 fn trials_before_caption(
-    w: &Writer<'_>,
+    w: &mut Writer<'_>,
     (group, first): (Arr<'_>, bool),
     leaves: &[N<'_>],
     cache: GroupReads<'_>,
@@ -70,7 +71,14 @@ fn trials_before_caption(
         && leaves
             .iter()
             .all(|leaf| authored_content(w, *leaf).is_some());
-    if is_misread { before } else { 0 }
+    if !is_misread {
+        return 0;
+    }
+    let source = group_source(w, first);
+    for _ in 0..before {
+        count_read(w, &source);
+    }
+    before
 }
 
 /// The authored contents of the blocks that have one. Each costs a scan of its line, so they are read as the trials

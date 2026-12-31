@@ -456,14 +456,15 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         }
         original.clone().restore(self.w, losses, self.group);
         self.apply_fallback(verified, choices);
+        let is_repeated = self.write_unless_repeated(bulk);
+        if !self.may_parse() {
+            return;
+        }
         let other;
-        let fallback = if bulk.is_some_and(|bulk| self.repeats(bulk)) {
+        let fallback = if is_repeated {
+            self.charge_repeated();
             verified
         } else {
-            self.write();
-            if !self.may_parse() {
-                return;
-            }
             other = self.compare();
             &other
         };

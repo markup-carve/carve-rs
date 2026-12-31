@@ -1,9 +1,10 @@
 //! The lint pass of a group with a loss, which waits where the authored blocks would replace all that it writes.
 
+use super::super::compare::count_read;
 use super::super::node::{self, N, id};
 use super::super::repair::SavedGroup;
 use super::super::state::{NoteRepair, Writer};
-use super::super::{GroupReads, lint_marks};
+use super::super::{GroupReads, group_source, lint_marks};
 use super::failed_caption::{caption_leaf, misreads_caption};
 use super::{authored_leaves, differs_in_escapes, take_authored_blocks};
 use crate::ast::NodeKind;
@@ -53,12 +54,12 @@ pub(in crate::write) fn take_authored_before_lint<'t>(
 ) -> bool {
     let saved = SavedGroup::new(w, group);
     let losses = w.sp.losses.len();
-    let spent = (w.parses, w.work_chars);
+    // The read that the lint pass takes stays part of the work budget (C2-W-133).
+    count_read(w, &group_source(w, first));
     if take_authored_blocks(w, (doc, group), (first, reported), cache) {
         return true;
     }
     saved.restore(w, losses, group);
-    (w.parses, w.work_chars) = spent;
     lint_marks::finish(w, group, first, cache, true);
     take_authored_blocks(w, (doc, group), (first, reported), cache)
 }

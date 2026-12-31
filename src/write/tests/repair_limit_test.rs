@@ -104,3 +104,29 @@ fn a_refused_table_behind_a_comment_stays_refused() {
         assert!(codes.contains(&"writer-refused"), "{limit}: {codes:?}");
     }
 }
+
+/// C2-W-133: a reported-openers candidate that repeats the bulk candidate is charged only where the budget covers it.
+#[test]
+fn a_repeated_candidate_stays_in_the_budget() {
+    let content = |value: &str| serde_json::json!([{"type": "text", "value": value}]);
+    let tree = serde_json::json!({"type": "document", "children": [
+        {"type": "table", "columns": [{"type": "table_column"}],
+         "caption": {"type": "caption", "children": [
+            {"type": "paragraph", "children": content("{k=\"{\"}")}]},
+         "children": [{"type": "table_body", "children": [
+            {"type": "table_row", "children": [{"type": "table_cell", "header": false, "children": [
+                {"type": "cell_paragraph", "children": content("{k=\"{\"} 1")}]}]}]}]}]});
+    let write = |limit: usize| {
+        let pool = Pool::new();
+        let mut writer = Writer::new(&pool, false);
+        writer.work_limit = limit;
+        writer.work_cap = limit;
+        write_document(&mut writer, V::Json(&tree));
+        writer.work_chars
+    };
+    let work = write(repair::WORK_FLOOR);
+    assert!(work > 0);
+    for limit in 0..work {
+        assert!(write(limit) <= limit, "{limit}");
+    }
+}
