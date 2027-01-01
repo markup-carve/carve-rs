@@ -129,7 +129,7 @@ use inline::{
     delimited_node, element, flanking_fallback, flanking_safe, flanks, inline, is_edge, may_flank,
     punctuation_readers, single_line,
 };
-use metadata::{block_frontmatter, frontmatter, unwritten_note_metadata};
+use metadata::{block_frontmatter, frontmatter, unwritten_note_definitions};
 use pairing::{
     autolinks_of, flattened_inlines, inline_literal, inlines, mark_delimiter, slot_inlines,
 };

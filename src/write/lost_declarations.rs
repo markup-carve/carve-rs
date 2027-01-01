@@ -23,8 +23,13 @@ pub(crate) fn reportable(list: Option<&[ExtensionDeclaration]>) -> Vec<&Extensio
 }
 
 /// The names of the extensions whose nodes `doc` was written with in their source form (C2-X-023), by the `entries` of
-/// that write. The nodes that an include resolved to stand in the source of its file.
-pub(crate) fn written_names(doc: V<'_>, entries: &[Entry]) -> HashSet<String> {
+/// that write. `gives` tells whether the reader makes a node of an extension from a source name. The nodes that an
+/// include resolved to stand in the source of its file.
+pub(crate) fn written_names(
+    doc: V<'_>,
+    entries: &[Entry],
+    gives: impl Fn(&str, &str) -> bool,
+) -> HashSet<String> {
     let mut structures = HashSet::new();
     let mut fields = HashSet::new();
     for entry in entries {
@@ -42,8 +47,9 @@ pub(crate) fn written_names(doc: V<'_>, entries: &[Entry]) -> HashSet<String> {
         let is_lost = structures.contains(path);
         if is_extension(node)
             && !is_lost
-            && node.get("source").is_some()
+            && let Some(source) = node.get("source")
             && let Some(name) = s(node, "name")
+            && gives(name, s(source, "name").unwrap_or(""))
         {
             names.insert(name.to_string());
         }

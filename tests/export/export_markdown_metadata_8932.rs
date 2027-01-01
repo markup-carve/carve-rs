@@ -9,11 +9,13 @@ use std::sync::Arc;
 const DROPPED: &str = "markdown-metadata-dropped";
 const CHAPTER: &str = "---\nt: c\n---\n\nChapter.\n\n---yaml\nz: 1\n---\n";
 
-/// Options in which `c.crv` is a file with two metadata blocks.
+/// Options in which `c.crv` is a file with two metadata blocks and `a.crv` one with an abbreviation definition.
 fn with_chapter() -> RenderOptions {
     let resolver = Arc::new(|request: &Request<'_>| {
         (request.path == "c.crv")
-            .then(|| api::IncludeAnswer::new(CHAPTER.as_bytes().to_vec(), "c.crv".to_string()))
+            .then_some(CHAPTER)
+            .or_else(|| (request.path == "a.crv").then_some("*[CPU]: unit\n"))
+            .map(|text| api::IncludeAnswer::new(text.as_bytes().to_vec(), request.path.to_string()))
             .ok_or(Cause::NotFound)
     });
     let mut options = RenderOptions::default();
@@ -135,6 +137,19 @@ fn the_blocks_of_a_repeated_note_are_reported_although_it_is_not_written() {
     assert_eq!(export(&tree).output, "T[^a]\n\n[^a]: x\n\n    Chapter.\n");
     let twice = [(1, 3), (7, 9), (1, 3), (7, 9)];
     assert_eq!(lines(&tree), dropped(&twice));
+}
+
+/// C2-T-084: a definition in a note that is not written is unused, except where a written `<abbr>` carries it.
+#[test]
+fn an_abbreviation_in_a_repeated_note_is_reported_only_where_nothing_uses_it() {
+    let note = "[^a]: x\n\n[^a]: y\n\n  {{ a.crv }}\n";
+    let unused = ("markdown-abbreviation-dropped".to_string(), 1, 1);
+    for (source, losses) in [
+        (format!("T[^a]\n\n{note}"), vec![unused]),
+        (format!("CPU[^a]\n\n{note}\n*[CPU]: unit\n"), vec![]),
+    ] {
+        assert_eq!(lines(&tree(&source)), losses, "{source}");
+    }
 }
 
 #[test]

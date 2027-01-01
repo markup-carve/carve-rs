@@ -143,6 +143,28 @@ fn one_node_in_its_source_form_gives_the_declaration_back() {
 }
 
 #[test]
+fn a_source_name_that_no_matcher_of_the_call_takes_gives_no_declaration_back() {
+    let options = with(&[StandardExtension::Spoiler]);
+    for (source, renamed, losses) in [
+        ("::: spoiler\nt\n:::\n", "::: spoiler\nt\n:::\n", vec![]),
+        (
+            "::: spoiler\nt\n:::\n",
+            "::: xyz\nt\n:::\n",
+            vec![LIST.into()],
+        ),
+    ] {
+        let mut tree = parsed(source, StandardExtension::Spoiler);
+        if renamed != source {
+            tree["children"][0]["source"]["name"] = json!("xyz");
+        }
+        assert_eq!(written(&tree, &options), (renamed.into(), losses));
+        // A reader without the extension has no say about the name.
+        let plain = written(&tree, &WriteOptions::default());
+        assert_eq!(plain, (renamed.into(), vec![]));
+    }
+}
+
+#[test]
 fn a_parsed_tree_keeps_its_list_with_and_without_the_extension() {
     let tree = parsed(TABS, StandardExtension::Tabs);
     assert_eq!(tree["extensions"].as_array().map(Vec::len), Some(2));

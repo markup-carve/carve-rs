@@ -2,6 +2,7 @@
 //! block is reported.
 
 use super::super::common::written_blocks;
+use super::blocks::block_abbreviation_def;
 use super::blocks_more::note_children;
 use super::{Exporter, HashSet, NodeId, R, State, children, footnote_definitions, sv, ty};
 use serde_json::Value;
@@ -31,8 +32,9 @@ pub(super) fn block_frontmatter<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R
     Ok(String::new())
 }
 
-/// Reports the metadata blocks in the note definitions that are not written, such as a repeated one.
-pub(super) fn unwritten_note_metadata(m: &mut State<'_, '_>) -> Result<(), crate::api::Error> {
+/// Reports the metadata blocks and the abbreviation definitions (C2-T-084) in the note definitions that are not
+/// written, such as a repeated one.
+pub(super) fn unwritten_note_definitions(m: &mut State<'_, '_>) -> Result<(), crate::api::Error> {
     let written: HashSet<NodeId<'_>> = footnote_definitions(m.x)
         .into_iter()
         .map(NodeId::of)
@@ -44,6 +46,10 @@ pub(super) fn unwritten_note_metadata(m: &mut State<'_, '_>) -> Result<(), crate
             "footnote" => !written.contains(&NodeId::of(node)),
             "frontmatter" if is_lost => {
                 block_frontmatter(m, node)?;
+                continue;
+            }
+            "abbreviation_def" if is_lost => {
+                block_abbreviation_def(m, node)?;
                 continue;
             }
             "snippet_definition" => continue,

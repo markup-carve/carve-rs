@@ -4,6 +4,7 @@ use super::{Tree, WriteOptions, WriterResult};
 use crate::api::standard::Standard;
 use crate::api::{Carve, ExtensionDeclaration, Input, ParseOptions, WriterExtension, extensions};
 use crate::write::lost_declarations::{reportable, written_names};
+use std::collections::HashSet;
 
 /// Whether `tree` declares an extension that the source in `written` does not give back.
 pub(super) fn is_lost(tree: &Tree, opts: &WriteOptions, written: &WriterResult) -> bool {
@@ -13,8 +14,17 @@ pub(super) fn is_lost(tree: &Tree, opts: &WriteOptions, written: &WriterResult) 
     }
     let arena = crate::Arena::new();
     let document = tree.document().in_arena(&arena);
-    let names = written_names(crate::view::V::Doc(&document), &written.diagnostics);
-    let claimed = claimed_declarations(&opts.extensions);
+    let Claimed {
+        declarations: claimed,
+        sources,
+    } = Claimed::of(&opts.extensions);
+    // A reader with the extensions of the call makes no node from a source name that their matchers do not take.
+    let gives = |name: &str, source: &str| {
+        !claimed.iter().any(|own| own.name == name)
+            || sources.contains(&(name.to_string(), source.to_string()))
+    };
+    let document = crate::view::V::Doc(&document);
+    let names = written_names(document, &written.diagnostics, gives);
     let (used, unused): (Vec<_>, Vec<_>) = declared
         .into_iter()
         .partition(|entry| names.contains(&entry.name));
@@ -33,19 +43,41 @@ pub(super) fn is_lost(tree: &Tree, opts: &WriteOptions, written: &WriterResult) 
     }
 }
 
-/// What a parse with the extensions `names` declares for the nodes it claims.
-fn claimed_declarations(names: &[WriterExtension]) -> Vec<ExtensionDeclaration> {
-    let mut claimed = Vec::new();
-    for name in names {
-        let mut standard = Standard::default();
-        if standard.enable(name.as_str(), false).is_ok() {
-            claimed.extend(standard.declarations());
+/// What a parse with the extensions of a call declares for the nodes it claims, and the source name of each extension.
+#[derive(Default)]
+struct Claimed {
+    declarations: Vec<ExtensionDeclaration>,
+    sources: HashSet<(String, String)>,
+}
+
+impl Claimed {
+    fn of(names: &[WriterExtension]) -> Self {
+        let mut claimed = Self::default();
+        for name in names {
+            let mut standard = Standard::default();
+            if standard.enable(name.as_str(), false).is_ok() {
+                for declaration in standard.declarations() {
+                    // `carve.tabs` takes the source name `tabs`, as each of these extensions does.
+                    let source = declaration.name.rsplit('.').next().unwrap_or_default();
+                    let source = source.to_string();
+                    claimed.sources.insert((declaration.name.clone(), source));
+                    claimed.declarations.push(declaration);
+                }
+            }
+            let Some(bundle) = extensions::standard(name.as_str()) else {
+                continue;
+            };
+            let members = bundle.extensions.into_iter();
+            claimed
+                .declarations
+                .extend(members.map(|member| member.declaration));
+            let matchers = bundle.matchers.iter();
+            claimed.sources.extend(
+                matchers.map(|matcher| (matcher.extension().into(), matcher.name().into())),
+            );
         }
-        let bundle = extensions::standard(name.as_str());
-        let members = bundle.into_iter().flat_map(|bundle| bundle.extensions);
-        claimed.extend(members.map(|member| member.declaration));
+        claimed
     }
-    claimed
 }
 
 /// The declarations of a parse of `source` with the extensions `names`.
