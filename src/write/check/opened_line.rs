@@ -154,12 +154,10 @@ fn compare_line<'t>(
         ..Check::default()
     };
     compare_inlines(w, &mut probe, line, children(block), owner);
+    let reported = if report { &probe.constructs[..] } else { &[] };
+    let constructs: HashSet<_> = reported.iter().map(|(n, at)| (id(*n), *at)).collect();
     for &(node, at) in &probe.escapes {
-        let construct = report
-            && probe
-                .constructs
-                .iter()
-                .any(|&(n, a)| a == at && id(n) == id(node));
+        let construct = constructs.contains(&(id(node), at));
         c.opened_lines.push(OpenedEscape {
             node,
             at,
