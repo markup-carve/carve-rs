@@ -41,7 +41,11 @@ fn write(
 #[test]
 fn a_node_that_its_enabled_matcher_does_not_give_is_written_as_its_fallback() -> Result<(), Failure>
 {
-    let lost = vec!["structure-unspellable /children/0/children/0".to_string()];
+    let lost = [
+        "field-unspellable /extensions",
+        "structure-unspellable /children/0/children/0",
+    ];
+    let lost = lost.map(str::to_string).to_vec();
     for (name, source, slots) in [
         ("carve.spoiler", "spoiler", &[][..]),
         ("carve.term", "term", &["text"][..]),
@@ -71,7 +75,13 @@ fn a_source_name_that_the_enabled_matcher_does_not_know_is_lost() -> Result<(), 
         "source": {"form": "inline", "name": "other", "body": "a"}});
     let (written, lost) = write("carve.spoiler", &node, &[], &["carve.spoiler"])?;
     assert_eq!(written, "a\n");
-    assert_eq!(lost, ["structure-unspellable /children/0/children/0"]);
+    assert_eq!(
+        lost,
+        [
+            "field-unspellable /extensions",
+            "structure-unspellable /children/0/children/0"
+        ]
+    );
     Ok(())
 }
 
@@ -113,8 +123,8 @@ fn a_claim_that_holds_a_node_of_another_bundle_keeps_its_source() -> Result<(), 
     tree["children"][0]["children"][0]["source"]["name"] = json!("term");
     let request = json!({"call": "writeWithDiagnostics", "tree": tree, "options": options});
     let written = call(&request)?;
-    let lost = &written["diagnostics"][0]["path"];
-    assert_eq!(lost, "/children/0/children/0", "{written}");
+    let lost = [0, 1].map(|at| &written["diagnostics"][at]["path"]);
+    assert_eq!(lost, ["/extensions", "/children/0/children/0"], "{written}");
     Ok(())
 }
 

@@ -174,7 +174,11 @@ fn a_break_in_a_fallback_is_a_loss_only_where_the_source_is_lost() {
         (
             "q",
             "{$v}: qa b",
-            vec![at.to_string(), format!("{at}/fallback/1")],
+            vec![
+                "/extensions".to_string(),
+                at.to_string(),
+                format!("{at}/fallback/1"),
+            ],
         ),
     ] {
         tree["children"][0]["children"] = json!([text(before), extension]);

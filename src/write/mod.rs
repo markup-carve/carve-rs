@@ -78,6 +78,7 @@ mod lost;
 mod lost_attribute_lines;
 mod lost_caption_ends;
 mod lost_captions;
+pub(crate) mod lost_declarations;
 mod lost_names;
 mod read_form;
 mod repair;
