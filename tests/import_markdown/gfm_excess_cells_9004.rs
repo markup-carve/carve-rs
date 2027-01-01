@@ -291,3 +291,20 @@ fn a_table_that_lost_cells_is_degraded_also_where_the_loss_is_allowed() {
         assert_eq!(tables(&input), expected, "{input:?}");
     }
 }
+
+#[test]
+fn the_ends_of_a_label_stand_in_are_no_pipes() {
+    // Every stand-in of a pipe in front of U+203D.
+    let held: String = ['\u{2016}', '\u{2051}', '\u{2e17}', '\u{203b}']
+        .into_iter()
+        .chain('\u{2020}'..='\u{2027}')
+        .chain('\u{2030}'..='\u{203c}')
+        .collect();
+    let row = r"| [a\\|b] | drop |";
+    let input = format!("| a |\n|---|\n{row}\n\n{held}\n");
+    assert_eq!(
+        losses(&input, ImportFormat::Gfm),
+        [loss(row, 2, "drop")],
+        "{input:?}"
+    );
+}

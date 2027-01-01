@@ -128,10 +128,16 @@ pub fn export_markdown(x: &mut Exporter<'_>, roundtrip: bool) -> R {
     })
 }
 
-/// `written` with a start that does not read as frontmatter: a break as `***`, a text line behind a backslash.
+/// `written` with a start that a reader takes as it is meant. What would be frontmatter becomes a break `***` or a text
+/// line behind a backslash. A byte-order mark is text here, but a reader takes it off, which could open a block.
 fn guard_start(mut written: String, opens_with_break: bool) -> String {
     if !crate::api::opens_frontmatter(&written) {
-        return written;
+        return match written.strip_prefix('\u{feff}') {
+            Some(text) if !text.starts_with(|c: char| c == '\n' || c.is_alphabetic()) => {
+                format!("&#xFEFF;{text}")
+            }
+            _ => written,
+        };
     }
     if opens_with_break {
         written.replace_range(..3, "***");

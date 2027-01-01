@@ -3,13 +3,20 @@
 use super::numeric_refs::unheld;
 use comrak::nodes::{AstNode, NodeValue};
 
+/// Each as long as the escaped bracket, so no source position moves.
 const KEYS: [char; 4] = ['§', '¶', '¤', '¿'];
+/// More of them, for an input that holds all of [`KEYS`].
+const MORE_KEYS: [std::ops::RangeInclusive<char>; 2] =
+    ['\u{2C2}'..='\u{2C5}', '\u{2D2}'..='\u{2DF}'];
 
 pub(super) fn rewrite(input: &str) -> Option<(String, char)> {
     if !input.contains("[^") || !input.contains("\\]") {
         return None;
     }
-    let key = unheld(input, KEYS)?;
+    let key = unheld(
+        input,
+        KEYS.into_iter().chain(MORE_KEYS.into_iter().flatten()),
+    )?;
     let ranges = escaped_closing_ranges(input);
     if ranges.is_empty() {
         return None;

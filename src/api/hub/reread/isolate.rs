@@ -9,8 +9,9 @@ use comrak::nodes::AstNode;
 const ISOLATE: char = '\u{2069}';
 
 /// Format characters comrak treats like U+2069 outside autolinks.
-const KEYS: [char; 6] = [
-    '\u{206A}', '\u{206B}', '\u{206C}', '\u{206D}', '\u{206E}', '\u{206F}',
+const KEYS: [char; 13] = [
+    '\u{206A}', '\u{206B}', '\u{206C}', '\u{206D}', '\u{206E}', '\u{206F}', '\u{2061}', '\u{2062}',
+    '\u{2063}', '\u{2064}', '\u{FFF9}', '\u{FFFA}', '\u{FFFB}',
 ];
 
 /// The input with each U+2069 swapped for the key, or `None`.

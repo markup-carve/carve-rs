@@ -198,3 +198,24 @@ fn a_text_line_behind_a_byte_order_mark_stays_text() {
         assert!(back.contains("k: a") && back.contains("\\-"), "{back}");
     }
 }
+
+#[test]
+fn a_mark_that_starts_the_text_keeps_the_line_a_paragraph() {
+    for (line, written) in [
+        ("# A", "&#xFEFF;# <abbr title=\"x\">A</abbr>\n"),
+        ("- b", "&#xFEFF;- b\n"),
+        ("> b", "&#xFEFF;> b\n"),
+        (" # b", "&#xFEFF; # b\n"),
+        ("1. b", "&#xFEFF;1. b\n"),
+        ("b", "\u{feff}b\n"),
+    ] {
+        let output = export(&core(&format!("*[A]: x\n\n\u{feff}{line}\n"))).output;
+        assert_eq!(output, written);
+        let back = Carve::new()
+            .import_document(&output, &ImportOptions::new(ImportFormat::Gfm))
+            .unwrap()
+            .source;
+        let html = carve::api::render(&back, &carve::api::RenderOptions::default()).unwrap();
+        assert!(html.starts_with("<p>"), "{back:?}: {html}");
+    }
+}

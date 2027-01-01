@@ -11,10 +11,11 @@ use comrak::nodes::{AstNode, NodeValue};
 
 /// Punctuation that stands in for the pipe; the first one the input lacks.
 const KEYS: [char; 4] = ['\u{2016}', '\u{2051}', '\u{2E17}', '\u{203B}'];
-/// More of it, for an input that holds all of [`KEYS`].
-const MORE_KEYS: [std::ops::RangeInclusive<char>; 3] = [
+/// More of it, for an input that holds all of [`KEYS`], without the U+203D of `reread::Keys`.
+const MORE_KEYS: [std::ops::RangeInclusive<char>; 4] = [
     '\u{2020}'..='\u{2027}',
-    '\u{2030}'..='\u{2043}',
+    '\u{2030}'..='\u{203C}',
+    '\u{203E}'..='\u{2043}',
     '\u{2E00}'..='\u{2E2E}',
 ];
 
