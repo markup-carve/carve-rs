@@ -1,6 +1,13 @@
 //! Merge the declarations of newly claimed extension nodes into an owned document.
 
 use crate::api::ExtensionDeclaration;
+use crate::ast::owned;
+
+/// C2-A-017, C2-X-054: a later transform reads what this one inserts or marks by the root.
+pub(super) fn declare(doc: &mut owned::Document, name: &str, slots: &[&str]) {
+    let used = [super::declaration(name, slots)];
+    doc.extensions = merge(&used, doc.extensions.as_deref());
+}
 
 pub(super) fn merge(
     used: &[ExtensionDeclaration],

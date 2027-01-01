@@ -1,0 +1,172 @@
+//! C2-A-029, C2-X-054: the view a host transform receives declares what the transforms before it added.
+use carve::RenderOptions;
+use carve::api::extensions::{
+    Bundle, HeadingNumbersOptions, HeadingPermalinksOptions, Position, TableOfContentsOptions,
+    heading_numbers, heading_permalinks, table_of_contents,
+};
+use carve::api::{
+    self, Carve, DocumentTransform, Error, Extension, ExtensionDeclaration, StandardExtension,
+    Tree, TreeReadOptions,
+};
+use std::sync::{Arc, Mutex};
+
+const STANDARD: [&str; 14] = [
+    "carve.autolink",
+    "carve.codeCallouts",
+    "carve.externalLinks",
+    "carve.glossary",
+    "carve.headingNumbers",
+    "carve.headingPermalinks",
+    "carve.headingReference",
+    "carve.index",
+    "carve.semanticSpan",
+    "carve.smartQuotes",
+    "carve.tabNormalize",
+    "carve.tableChart",
+    "carve.toc",
+    "carve.tocPlacement",
+];
+
+const DOCUMENT: &str = "= A :index[b] :x[y] \"q\"^[n]\n\nSee [A][], </#B> and https://example.com.\n\n\
+== B\n\n``` js\nx // <1>\n```\n1. one\n\n::: toc\n:::\n\n::: glossary\n: t\n  d\n:::\n\n::: index\n:::\n\n\
+{chart=bar}\n|= x |= y |\n| 1 | 2 |\n\n> = C\n";
+
+/// Returns its view through the tree reader, as a binding does.
+struct Reread(Arc<Mutex<Vec<ExtensionDeclaration>>>);
+
+impl DocumentTransform for Reread {
+    fn transform(&self, view: Tree) -> Result<Tree, Error> {
+        let tree = api::decode_tree(&api::encode_tree(&view), &TreeReadOptions::default())?;
+        *self.0.lock().unwrap() = tree.document().extensions.clone().unwrap_or_default();
+        Ok(tree)
+    }
+}
+
+/// The render with a host transform after the transforms of `host`, and the declarations it saw.
+fn reread(host: &Carve, source: &str) -> (String, Vec<ExtensionDeclaration>) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut with = host.clone();
+    let declaration = ExtensionDeclaration::new("host.transform", "1");
+    with.register_extension(Extension::new(declaration).with_transform(Reread(Arc::clone(&seen))))
+        .unwrap();
+    let opts = RenderOptions::default();
+    let plain = host.render_with_diagnostics(source, &opts).unwrap();
+    let out = with.render_with_diagnostics(source, &opts).unwrap();
+    assert_eq!(out.html, plain.html);
+    assert_eq!(out.diagnostics, plain.diagnostics);
+    let seen = seen.lock().unwrap().clone();
+    (out.html, seen)
+}
+
+fn host(bundles: impl IntoIterator<Item = Bundle>) -> Carve {
+    let mut host = Carve::new();
+    for bundle in bundles {
+        host.register(bundle).unwrap();
+    }
+    host
+}
+
+fn declared(name: &str, slots: &[&str]) -> ExtensionDeclaration {
+    let mut declaration = ExtensionDeclaration::new(name, "1");
+    declaration.slots = slots.iter().map(ToString::to_string).collect();
+    declaration
+}
+
+fn permalinks() -> Bundle {
+    heading_permalinks(HeadingPermalinksOptions::default())
+}
+
+fn numbers() -> Bundle {
+    heading_numbers(HeadingNumbersOptions::default())
+}
+
+fn toc() -> Bundle {
+    table_of_contents(TableOfContentsOptions::default())
+}
+
+#[test]
+fn heading_numbers_are_declared() {
+    let (html, seen) = reread(&host([numbers()]), "= A\n");
+    assert_eq!(
+        html,
+        "<section id=\"A\">\n  <h1><span class=\"section-number\">1</span> A</h1>\n</section>"
+    );
+    assert_eq!(seen, [declared("carve.headingNumbers", &[])]);
+}
+
+#[test]
+fn heading_permalinks_are_declared() {
+    let (html, seen) = reread(&host([permalinks()]), "= A\n");
+    assert!(html.contains("class=\"permalink\""), "{html}");
+    assert_eq!(seen, [declared("carve.headingPermalinks", &[])]);
+}
+
+#[test]
+fn a_table_of_contents_is_declared() {
+    let (html, seen) = reread(&host([toc()]), "= A\n");
+    assert!(html.starts_with("<nav class=\"toc\""), "{html}");
+    assert_eq!(seen, [declared("carve.toc", &["list"])]);
+    // Without an entry the transform inserts no node.
+    assert_eq!(reread(&host([toc()]), "a\n").1, []);
+}
+
+#[test]
+fn the_three_together_are_each_declared_once() {
+    let (_, seen) = reread(&host([toc(), permalinks(), numbers()]), DOCUMENT);
+    assert_eq!(
+        seen,
+        [
+            declared("carve.headingNumbers", &[]),
+            declared("carve.headingPermalinks", &[]),
+            declared("carve.toc", &["list"]),
+        ]
+    );
+}
+
+#[test]
+fn the_options_keep_the_view_readable() {
+    let mut links = HeadingPermalinksOptions::default();
+    links.prepend = true;
+    links.show_on_hover = true;
+    links.copy_to_clipboard = true;
+    links.lowercase_ids = true;
+    let mut contents = TableOfContentsOptions::default();
+    contents.collapsible = true;
+    contents.position = Position::Bottom;
+    reread(
+        &host([heading_permalinks(links), table_of_contents(contents)]),
+        DOCUMENT,
+    );
+}
+
+/// C2-X-022: the list copies titles, whose claimed nodes must not stand in the fallback.
+#[test]
+fn a_title_with_an_extension_node_keeps_a_core_fallback() {
+    let mut carve = Carve::new();
+    for name in ["carve.index", "carve.toc"] {
+        enable(&mut carve, name);
+    }
+    reread(&carve, "= A :index[b]\n\n::: index\n:::\n");
+}
+
+#[test]
+fn every_standard_transform_hands_out_a_readable_view() {
+    for name in STANDARD {
+        let mut carve = Carve::new();
+        enable(&mut carve, name);
+        reread(&carve, DOCUMENT);
+    }
+    let mut forward = Carve::new();
+    let mut backward = Carve::new();
+    for (first, last) in STANDARD.into_iter().zip(STANDARD.into_iter().rev()) {
+        enable(&mut forward, first);
+        enable(&mut backward, last);
+    }
+    reread(&forward, DOCUMENT);
+    reread(&backward, DOCUMENT);
+}
+
+fn enable(carve: &mut Carve, name: &str) {
+    let name: StandardExtension = name.parse().unwrap();
+    carve.enable_standard(name, true).unwrap();
+}

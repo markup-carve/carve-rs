@@ -1,8 +1,10 @@
 //! Opt-in navigation and link transforms carried forward from the 0.1 host.
 
-use super::{Bundle, declaration};
+use super::declarations::declare;
+use super::{Bundle, core_fallback, declaration};
 use crate::api::extension::{ArenaRenderer, EngineTransform, engine_transform, places::InPlace};
 use crate::api::{Channel, DocumentTransform, Error, Extension, Tree};
+use crate::ast::owned;
 use json_walk::{rewrite, visit, visit_read};
 pub(super) use references::unplace_copied_marks;
 use references::{Reference, frozen_xref, marked_data};
@@ -290,6 +292,7 @@ impl DocumentTransform for HeadingPermalinks {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         let top = view.top.clone();
         let mut doc = view.into_document();
+        declare(&mut doc, "carve.headingPermalinks", &[]);
         references::freeze(&mut doc, "carve.headingPermalinks");
         edit(&Tree::lazy_view(doc, top), |doc| {
             freeze_xrefs(doc, "carve.headingPermalinks");
@@ -422,6 +425,7 @@ impl EngineTransform for HeadingNumbers {
     }
 
     fn transform_owned(&self, doc: &mut crate::ast::owned::Document) {
+        declare(doc, "carve.headingNumbers", &[]);
         references::freeze(doc, "carve.headingNumbers");
         let mut titles = tree::heading_texts(doc);
         let labels = tree::number_headings(doc, self.0.min_level);
@@ -596,10 +600,14 @@ fn toc_entries(doc: &Value) -> Vec<(u8, String, Vec<Value>)> {
     }
     entries
 }
+const TOC: &str = "carve.toc";
+const TOC_SLOTS: &[&str] = &["list"];
+
 struct TableOfContents(TableOfContentsOptions);
 impl DocumentTransform for TableOfContents {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
-        edit(&view, |doc| {
+        let mut inserted = false;
+        let mut view = edit(&view, |doc| {
             let entries: Vec<_> = toc_entries(doc)
                 .into_iter()
                 .filter(|(level, _, _)| *level >= self.0.min_level && *level <= self.0.max_level)
@@ -607,7 +615,7 @@ impl DocumentTransform for TableOfContents {
             let Some(list) = list_node(&entries, matches!(self.0.list_type, ListType::Ol)) else {
                 return;
             };
-            let mut node = json!({"type":"block_extension","name":"carve.toc","version":"1",
+            let mut node = json!({"type":"block_extension","name":TOC,"version":"1",
                 "children":[],"attrs":{"classes":[self.0.css_class]},"slots":{"list":[list.clone()]},
                 "fallback":[list]});
             if self.0.collapsible
@@ -624,8 +632,27 @@ impl DocumentTransform for TableOfContents {
                 } else {
                     children.push(node);
                 }
+                inserted = true;
             }
-        })
+        })?;
+        if inserted {
+            view.document.with_mut(|doc| self.declare_inserted(doc));
+        }
+        Ok(view)
+    }
+}
+
+impl TableOfContents {
+    /// Declares the inserted table and gives its fallback core content (C2-X-022).
+    fn declare_inserted(&self, doc: &mut owned::Document) {
+        let table = match self.0.position {
+            Position::Top => doc.children.first_mut(),
+            Position::Bottom => doc.children.last_mut(),
+        };
+        if let Some(owned::Node::BlockExtension(table)) = table {
+            core_fallback::lower(&mut table.fallback);
+        }
+        declare(doc, TOC, TOC_SLOTS);
     }
 }
 
@@ -633,7 +660,7 @@ impl EngineTransform for TableOfContents {}
 /// Creates the `table_of_contents` extension bundle.
 #[must_use]
 pub fn table_of_contents(options: TableOfContentsOptions) -> Bundle {
-    toc_bundle("carve.toc", TableOfContents(options), false)
+    toc_bundle(TOC, TableOfContents(options), false)
 }
 
 struct TocPlacement;
@@ -685,7 +712,7 @@ fn toc_bundle(name: &str, transform: impl EngineTransform + 'static, placed: boo
                 if placed {
                     tree::PLACEMENT_SLOTS
                 } else {
-                    &["list"]
+                    TOC_SLOTS
                 },
             ),
             renderers: vec![
@@ -787,7 +814,12 @@ fn linkify_text(source: &str, url: &regex::Regex, allowed: &[String]) -> Option<
         } else {
             format!("mailto:{word}")
         };
-        result.push(json!({"type":"autolink","href":href,"text":word}));
+        // C2-A-216: a text equal to the destination is not written.
+        result.push(if href == word {
+            json!({"type":"autolink","href":href})
+        } else {
+            json!({"type":"autolink","href":href,"text":word})
+        });
         last = found.start() + word.len();
     }
     if result.is_empty() {

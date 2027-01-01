@@ -4,7 +4,7 @@
 
 use super::references::{frozen_xref, marked_data};
 use super::{CrossrefStyle, HeadingNumbersOptions, count_heading, nest};
-use crate::api::extensions::core_fallback;
+use crate::api::extensions::{core_fallback, declarations::declare};
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Attrs, Node};
 use crate::ast::preorder::{View, Walk, WalkMut, visit_mut};
@@ -350,7 +350,7 @@ pub(super) const PLACEMENT: &str = "carve.tocPlacement";
 pub(super) const PLACEMENT_SLOTS: &[&str] = &["title", "body", "list"];
 const PLACEMENT_BUDGET_BYTES: usize = 1_000_000;
 const PLACEMENT_BUDGET_FACTOR: usize = 8;
-/// What `declare` adds to the carve-js view before it measures it.
+/// What its declaration adds to the carve-js view before it measures it.
 const PLACEMENT_DECLARATION: &str = r#"{"name":"carve.tocPlacement","version":"1","required":false,"slots":["title","body","list"]}"#;
 
 /// One window's list, shared by every placement of that window, and what
@@ -394,16 +394,7 @@ pub(super) fn place_tocs(doc: &mut owned::Document) {
         open_levels: Vec::new(),
     };
     placer.place(&mut doc.children, 1);
-    declare_placement(doc);
-}
-
-/// C2-A-017: a later transform reads the slot order of the placed tables from the root.
-fn declare_placement(doc: &mut owned::Document) {
-    let list = doc.extensions.get_or_insert_default();
-    if !list.iter().any(|e| e.name == PLACEMENT) {
-        list.push(super::super::declaration(PLACEMENT, PLACEMENT_SLOTS));
-        list.sort_by(|a, b| a.name.cmp(&b.name));
-    }
+    declare(doc, PLACEMENT, PLACEMENT_SLOTS);
 }
 
 /// carve-js bounds repeated placements by the smaller of the claimed source
