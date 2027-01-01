@@ -52,10 +52,6 @@ const HELD: Holds = &[
     ("CC-9812", "carve#8736: a generated writer case"),
     ("CC-9815", "carve#8736: a generated writer case"),
     ("CC-9816", "carve#8736: a generated writer case"),
-    (
-        "CC-9817",
-        "carve#9041: a div of an included file counts for the run",
-    ),
 ];
 
 /// `(example id, reason)` of the `write` examples.

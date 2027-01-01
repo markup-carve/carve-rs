@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 /// Cases held, each with its cause; a held case must keep failing and be a case of the runner.
 #[rustfmt::skip]
 const HELD: &[&str] = &[
-    "CC-9818", // carve#9041: a div of an included file in the recorded body
 ];
 
 /// Cases of the standard extension corpus held: the headings of an included file (carve#8925).
