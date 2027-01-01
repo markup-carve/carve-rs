@@ -1,10 +1,4 @@
-# Upgrading to 0.2.1
-
-## Typed include requests and migration envelopes
-
-An include resolver now receives `Request::options` as `api::ast::IncludeOptions`, with typed `lines`, `region`, `rows`, `cols`, `shift`, and `code` members. Previously it was a `serde_json::Value` object. Code that inspected `request.options["region"]` should use `request.options.region.as_deref()`. `Request::with_options` constructs a request from decoded options.
-
-`MigrationResult::envelope` now exposes its decoded `document`, `ast_version`, and extension declarations through accessors. `json()` remains available for transport. Previously a host had to parse that JSON to inspect these members.
+# Upgrading from 0.2.5
 
 ## Format calls refuse `includes`
 
@@ -13,14 +7,22 @@ An include resolver now receives `Request::options` as `api::ast::IncludeOptions
 To find a missing file, pass the resolver to `parseWithDiagnostics` or `lint`:
 
 ```rust
-// 0.2.0: format.includes = Some(includes);
-//        let written = host.format_with_diagnostics(source, &format)?;
-// 0.2.1:
+// Before: format.includes = Some(includes);
+//         let written = host.format_with_diagnostics(source, &format)?;
+// After:
 let mut lint = carve::api::LintOptions::default();
 lint.includes = Some(includes);
 let missing = carve::api::lint(source, &lint)?.diagnostics;
-let written = host.format_with_diagnostics(source, &FormatOptions::default())?;
+let written = host.format_with_diagnostics(source, &carve::api::FormatOptions::default())?;
 ```
+
+# Upgrading to 0.2.1
+
+## Typed include requests and migration envelopes
+
+An include resolver now receives `Request::options` as `api::ast::IncludeOptions`, with typed `lines`, `region`, `rows`, `cols`, `shift`, and `code` members. Previously it was a `serde_json::Value` object. Code that inspected `request.options["region"]` should use `request.options.region.as_deref()`. `Request::with_options` constructs a request from decoded options.
+
+`MigrationResult::envelope` now exposes its decoded `document`, `ast_version`, and extension declarations through accessors. `json()` remains available for transport. Previously a host had to parse that JSON to inspect these members.
 
 ## Layout records and node kinds
 
