@@ -241,7 +241,12 @@ impl Carve {
         if !valid && let Input::Bytes(bytes) = input {
             crate::write::format_fields::locate(crate::view::V::Json(&doc), bytes, &mut written);
         }
-        Ok(written_with(parsed.diagnostics, output, written))
+        let mut result = written_with(parsed.diagnostics, output, written);
+        // Without a resolver the cap held back only `include-no-resolver`, which `format` never reports (C2-N-005).
+        if parse_opts.includes.is_some() {
+            result.suppressed_diagnostics = parsed.suppressed_diagnostics;
+        }
+        Ok(result)
     }
 
     pub(super) fn prepare_format(
@@ -337,5 +342,6 @@ fn written_with(parsed: Vec<Entry>, source: String, written: Vec<Entry>) -> Writ
     WriteResult {
         source,
         diagnostics,
+        suppressed_diagnostics: 0,
     }
 }

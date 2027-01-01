@@ -21,6 +21,7 @@ mod ast_schema;
 mod common;
 mod error_table_7850;
 mod extension_factories_5626;
+mod format_include_findings_6487;
 #[path = "../support/holds.rs"]
 mod holds;
 mod host_callback_thread;

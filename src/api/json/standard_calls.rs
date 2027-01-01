@@ -24,7 +24,17 @@ pub(super) fn format_call(
     if name == "format" {
         super::super::refuse_losses(written.clone())?;
     }
-    Ok(json!({ "source": written.source, "diagnostics": entries(&written.diagnostics) }))
+    let mut reply = Map::new();
+    reply.insert("source".into(), written.source.into());
+    reply.insert("diagnostics".into(), entries(&written.diagnostics));
+    // As in the answer of `writeWithDiagnostics`, no key means 0.
+    if written.suppressed_diagnostics > 0 {
+        reply.insert(
+            "suppressedDiagnostics".into(),
+            written.suppressed_diagnostics.into(),
+        );
+    }
+    Ok(reply.into())
 }
 
 pub(super) fn tree_call(host: &Carve, name: &str, req: &Value) -> Result<Value, Error> {

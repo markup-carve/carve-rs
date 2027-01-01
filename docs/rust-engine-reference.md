@@ -31,7 +31,7 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `render` | `api::render(input, &RenderOptions)`, `api::render_tree(&Tree, &RenderOptions)` | available |
 | `renderView` | `api::render_view(input, &RenderOptions)`, `Carve::render_view` and `Carve::render_view_tree` return a typed `RenderView` document with typed snippet origins; `carve ast --view render` exposes its JSON form on the CLI | available |
 | `renderWithDiagnostics` | `api::render_with_diagnostics`, `api::render_tree_with_diagnostics` return `RenderResult { html, diagnostics, suppressed_diagnostics }` | available |
-| `format`, `formatWithDiagnostics` | `Carve::format`, `Carve::format_with_diagnostics` (returns `WriteResult { source, diagnostics }`) | available |
+| `format`, `formatWithDiagnostics` | `Carve::format`, `Carve::format_with_diagnostics` (returns `WriteResult { source, diagnostics, suppressed_diagnostics }`) | available |
 | `write`, `writeWithDiagnostics` | `Carve::write`, `Carve::write_with_diagnostics` (returns `WriteResult`), `Carve::write_to(target, ...)` (returns `WriterResult { output, diagnostics, suppressed_diagnostics }`) | `html`, `carve`, `markdown`, `plain` and `ansi` built in |
 | `lint` | `api::lint(input, &LintOptions) -> Result<LintResult, Error>`; `LintResult` carries `diagnostics` and `suppressed_diagnostics` (C2-T-024) | available |
 | `prepareLint` | `api::prepare_lint(input, &LintOptions) -> Result<PreparedLint, Error>`; `PreparedLint::lint()` lints it with the captured options | available |
@@ -213,7 +213,7 @@ Every variant with fields, every reason enum and `Error` itself are `#[non_exhau
 
 ## Diagnostics
 
-A record entry is `api::Entry` with the library fields of C2-T-020: `code`, `severity`, `channel`, `message`, and, where they apply, `path`, `range` (`start_offset` and `end_offset` in UTF-8 bytes), `file` and `foreign_type`. It serializes with the spec's camelCase names. Include entries past `include_diagnostics` (100) are held back and counted in `suppressed_diagnostics` (C2-T-024).
+A record entry is `api::Entry` with the library fields of C2-T-020: `code`, `severity`, `channel`, `message`, and, where they apply, `path`, `range` (`start_offset` and `end_offset` in UTF-8 bytes), `file` and `foreign_type`. It serializes with the spec's camelCase names. Include entries past `include_diagnostics` (100) are held back and counted in `suppressed_diagnostics` (C2-T-024); `format` with a resolver counts them too. Its JSON answer has `suppressedDiagnostics` only when the number is above 0, as the answer of `write` does.
 
 A GFM import (`ImportFormat::Gfm`) adds one entry per Markdown construct on the `import-assessment` channel, ahead of its losses. Its code is `markdown-` plus the construct (`markdown-link`, `markdown-gfm-footnote-definition`), and `assessment` (`api::Assessment`) adds `sourceLine` (1-based line in the input), `fidelity` (`preserved`, `normalized`, `degraded` or `dropped`) and `confidence` (`exact`, or `inferred` when a loss of the import is laid on it). A kept construct has severity `info`; a degraded or dropped one `warning`. `carve import` leaves these entries out of its output, and `carve import --directory` puts them in `migration-report.json` without marking the file for review.
 

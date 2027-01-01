@@ -154,7 +154,7 @@ let patch = JsonPatch::from_value(json!([{"op": "bogus", "path": ""}]));
 | `StreamingSession::new(Options)` | `StreamingSession::new(StreamingOptions { render, positions })`; `StreamingOptions::from(render_options)` keeps positions |
 | `TablePreservationOptions::parse: Option<&Options>` | `Option<&ParseOptions>` |
 | `Parsed`, `ParsedLayout`, `Rendered`, `Migrated`, `Linted` | `ParseResult`, `LayoutResult`, `RenderResult`, `MigrationResult`, `LintResult` |
-| `Written { output, diagnostics }` and its `From` conversions to and from `WriteResult` | `WriterResult { output, diagnostics }`; `WriteResult { source, diagnostics }` stays the result of `write_with_diagnostics` and `format_with_diagnostics` |
+| `Written { output, diagnostics }` and its `From` conversions to and from `WriteResult` | `WriterResult { output, diagnostics }`; `WriteResult { source, diagnostics, suppressed_diagnostics }` is the result of `write_with_diagnostics` and `format_with_diagnostics` |
 | `api::lint(&prepared, &options)` (the options were ignored), `LintArgument` | `prepared.lint()`; `api::lint` takes a source only |
 | `Options::labels: BTreeMap<String, String>` | `RenderOptions::labels: Labels`, one field per core key (`labels.endnotes`), qualified extension keys in `labels.extensions`; `Labels::get` and `Labels::set` take the option spelling |
 | `ImportOptions::labels: BTreeMap<String, String>` | `HtmlImportOptions::labels: Option<Labels>` |

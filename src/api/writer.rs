@@ -172,6 +172,8 @@ pub struct WriteResult {
     pub source: String,
     /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
+    /// The entries a cap held back, such as include failures past 100 (C2-T-024).
+    pub suppressed_diagnostics: usize,
 }
 
 impl From<super::RenderResult> for WriterResult {
@@ -190,6 +192,7 @@ impl WriterResult {
         WriteResult {
             source: self.output,
             diagnostics: self.diagnostics,
+            suppressed_diagnostics: self.suppressed_diagnostics,
         }
     }
 }
