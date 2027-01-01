@@ -175,6 +175,7 @@ mod writer_note_heading_continuation_6502;
 mod writer_note_lone_brackets_6454;
 mod writer_other_backslashes_8737;
 mod writer_pair_closers_6505;
+mod writer_pair_cross_node_6505;
 mod writer_paired_span_parity;
 mod writer_pairs;
 mod writer_pairs_behind_a_loss;

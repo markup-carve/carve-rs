@@ -45,15 +45,12 @@ fn a_raw_mark_inside_another_form_leaves_the_braces() -> Result<(), Error> {
     Ok(())
 }
 
-/// A bare pair would end at the mark of the raw value too, and lose the strong without a report.
+/// Neither form holds the whole content. Braces would end at the mark of the raw value and keep `z ` alone, while the
+/// bare closer pairs with that mark and keeps all behind it.
 #[test]
-fn a_live_raw_mark_keeps_the_braces() -> Result<(), Error> {
+fn a_live_raw_mark_leaves_the_pair_bare() -> Result<(), Error> {
     let nodes = [cited("z *} z"), code("y"), text("*a")];
-    check(
-        &[strong(&nodes)],
-        "{*z *} z`y`\\*a*}\n",
-        &[(NODE, "/0/0/0")],
-    )
+    check(&[strong(&nodes)], "*z *} z`y`\\*a*\n", &[(NODE, "/0/0/0")])
 }
 
 /// C2-W-059: the text behind the closer in a comment value.
