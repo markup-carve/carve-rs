@@ -372,6 +372,7 @@ pub(super) const BLOCKS: &[(&str, BlockFn)] = &[
     ("figure_group", block_figure_group),
     ("raw_block", block_raw_block),
     ("abbreviation_def", block_abbreviation_def),
+    ("frontmatter", block_frontmatter),
     ("link_reference_definition", block_link_reference_definition),
 ];
 

@@ -513,6 +513,8 @@ pub enum DiagnosticCode {
     MarkdownTableSeparatorRow,
     /// The `markdown-abbreviation-dropped` built-in code.
     MarkdownAbbreviationDropped,
+    /// The `markdown-metadata-dropped` built-in code.
+    MarkdownMetadataDropped,
 }
 
 impl DiagnosticCode {
@@ -707,6 +709,7 @@ const SORTED: &[DiagnosticCode] = &[
     DiagnosticCode::MarkdownMathBlock,
     DiagnosticCode::MarkdownMathFlow,
     DiagnosticCode::MarkdownMathText,
+    DiagnosticCode::MarkdownMetadataDropped,
     DiagnosticCode::MarkdownParagraph,
     DiagnosticCode::MarkdownSetextHeading,
     DiagnosticCode::MarkdownStrikethrough,

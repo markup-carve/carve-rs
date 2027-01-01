@@ -105,6 +105,7 @@ mod blocks_more;
 mod entry;
 mod escape;
 mod inline;
+mod metadata;
 mod pairing;
 mod table;
 
@@ -114,8 +115,8 @@ use blocks::{
     write_block,
 };
 use blocks_more::{
-    Shown, code_block, each_owned_node, footnote_section, frontmatter, heading_slugs,
-    holds_slug_heading, list_block, quote, visible_footnotes, with_marker,
+    Shown, code_block, each_owned_node, footnote_section, heading_slugs, holds_slug_heading,
+    list_block, quote, visible_footnotes, with_marker,
 };
 pub use entry::export_markdown;
 use escape::{
@@ -128,6 +129,7 @@ use inline::{
     delimited_node, element, flanking_fallback, flanking_safe, flanks, inline, is_edge, may_flank,
     punctuation_readers, single_line,
 };
+use metadata::{block_frontmatter, frontmatter, unwritten_note_metadata};
 use pairing::{
     autolinks_of, flattened_inlines, inline_literal, inlines, mark_delimiter, slot_inlines,
 };

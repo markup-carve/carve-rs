@@ -31,6 +31,7 @@ mod export_markdown_list_table_captions_8809;
 mod export_markdown_list_table_keys_6507;
 mod export_markdown_list_table_references;
 mod export_markdown_list_table_span_7178;
+mod export_markdown_metadata_8932;
 mod export_markdown_note_labels_8894;
 mod export_markdown_ports_7226_7246_7248_7249;
 mod export_markdown_raw_escapes_6125;
