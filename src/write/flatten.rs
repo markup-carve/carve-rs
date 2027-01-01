@@ -158,7 +158,7 @@ fn has_outer_blank(node: V<'_>) -> bool {
     for_each_slot(node, false, &mut |nodes, _, _| {
         let content = || nodes.iter().filter(|node| !is_break(Some(*node)));
         let starts = content().next().filter(is_text);
-        let stops = content().last().filter(is_text);
+        let stops = content().next_back().filter(is_text);
         found = found
             || starts.is_some_and(|node| text(node).starts_with(is_blank))
             || stops.is_some_and(|node| text(node).ends_with(is_blank))

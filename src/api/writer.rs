@@ -530,7 +530,8 @@ impl CarveWriter {
         opts: &WriteOptions,
         first: WriterResult,
     ) -> WriterResult {
-        if first.diagnostics.is_empty() {
+        if first.diagnostics.is_empty() || crate::write::loses_only_cell_blocks(&first.diagnostics)
+        {
             return first;
         }
         let scope = crate::write::SourceScope::new(

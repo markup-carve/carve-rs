@@ -40,7 +40,7 @@ pub(crate) fn finish_losses(
 
 /// Whether the write with the reports `entries` lost nothing but blocks of table cells. Their text stands in the source, which
 /// reads back as the tree with that text, so it holds no live text, no stray code and no row that a second write changes.
-fn loses_only_cell_blocks(entries: &[Entry]) -> bool {
+pub(crate) fn loses_only_cell_blocks(entries: &[Entry]) -> bool {
     let is_kept = |entry: &Entry| {
         entry.mark == WriterMark::Flattened || !has_loss(std::slice::from_ref(entry))
     };

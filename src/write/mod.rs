@@ -122,7 +122,7 @@ use repair::{SavedGroup, group_node_ids, refuse_repair, repair_budget, written_e
 pub(crate) use blocks::include_spelling;
 pub(crate) use extension::div_record;
 pub(crate) use false_signs::with_false_signs;
-pub(crate) use finish::finish_losses;
+pub(crate) use finish::{finish_losses, loses_only_cell_blocks};
 pub(crate) use kept_links::with_kept_links;
 pub(crate) use lost_attribute_lines::with_lost_sections_and_lines;
 pub(crate) use lost_caption_ends::with_lost_caption_ends;

@@ -154,7 +154,7 @@ pub(crate) fn write_owned_normalized(
     let mut written = result.entries;
     let is_changed = !coalesced.is_empty()
         || !losses.is_empty()
-        || trimmed.as_ref().is_some_and(|paths| !paths.is_empty());
+        || trimmed.as_ref().is_some_and(|paths| paths.is_changed);
     if is_changed {
         super::entry::drop_flattened(&mut written);
     }
