@@ -5,9 +5,8 @@ use super::super::inline::code_span;
 use super::super::node::{N, children, id, kind, s, text};
 use super::super::state::Writer;
 use crate::ast::NodeKind;
-use crate::hash::AddrSet;
 use crate::write::grammar::byte;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
 /// A run of backticks as written: the lengths it offers as a closer, and as an opener.
@@ -199,7 +198,7 @@ fn row_runs<'t>(w: &Writer<'t>, row: N<'t>) -> BTreeMap<usize, Vec<Run<'t>>> {
 pub(super) fn paired_backticks<'t>(w: &Writer<'t>, row: N<'t>) -> Vec<(N<'t>, usize)> {
     let mut paired = Vec::new();
     for runs in row_runs(w, row).into_values() {
-        let mut closers = AddrSet::default();
+        let mut closers = HashSet::new();
         for run in runs.into_iter().rev() {
             let is_closed = run.opens.iter().any(|size| closers.contains(size));
             if let Some((node, at)) = run.text.filter(|_| is_closed) {

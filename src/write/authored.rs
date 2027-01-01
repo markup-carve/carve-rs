@@ -12,6 +12,7 @@ use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use std::cell::LazyCell;
+use std::collections::HashSet;
 
 mod failed_caption;
 mod trials;
@@ -522,8 +523,8 @@ fn normalize_authored_content(text: &str, kids: Arr<'_>, leaf: N<'_>) -> String 
 }
 
 /// The source lines after the first of each multiline braced comment below `nodes`.
-fn braced_comment_continuation_lines(nodes: Arr<'_>) -> AddrSet<i64> {
-    let mut lines = AddrSet::default();
+fn braced_comment_continuation_lines(nodes: Arr<'_>) -> HashSet<i64> {
+    let mut lines = HashSet::new();
     let mut pending: Vec<N<'_>> = nodes.iter().collect();
     while let Some(n) = pending.pop() {
         if kind(n) == NodeKind::Comment
@@ -729,7 +730,7 @@ pub(super) fn verbatim_references<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<N<'
 
 /// C2-B-085: the first definition of a term wins.
 pub(super) fn read_abbreviations(doc: V<'_>) -> scope::Terms {
-    let mut seen = AddrSet::default();
+    let mut seen = HashSet::new();
     let mut terms = Vec::new();
     for c in children(doc) {
         if kind(c) != NodeKind::AbbreviationDef {

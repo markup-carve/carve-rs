@@ -9,8 +9,8 @@ use super::super::{
 };
 use super::{fits_budget, losses::report_losses, narrow_losses};
 use crate::ast::{Node, NodeKind};
-use crate::hash::AddrSet;
 use crate::view::{Arr, V};
+use std::collections::HashSet;
 
 /// One bar more than the longest arrow has decides whether a run stays text (C2-I-115).
 const HEAD_MAX: usize = 4;
@@ -117,7 +117,7 @@ pub(in crate::write) fn spell_joined_signs<'t>(
 /// A comparison that stops at another loss does not see every field, so a field reported before stays reported. The
 /// value of a text is left out: the lost sign itself can be what moved it.
 pub(super) fn keep_field_losses(w: &mut Writer<'_>, before: &[Loss], reported: usize) {
-    let again: AddrSet<_> =
+    let again: HashSet<_> =
         w.sp.losses
             .iter()
             .skip(reported)
@@ -182,7 +182,7 @@ fn roll_back_losses(w: &mut Writer<'_>, reported: usize) {
 
 /// The repairs a failed parse asks for, without the escapes of its constructs, which give a kind.
 fn requested_escapes<'c, 't>(check: &'c Check<'t>) -> impl Iterator<Item = (N<'t>, usize)> + 'c {
-    let constructs: AddrSet<_> = check
+    let constructs: HashSet<_> = check
         .constructs
         .iter()
         .map(|(node, at)| (id(*node), *at))

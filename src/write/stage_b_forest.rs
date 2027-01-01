@@ -2,10 +2,10 @@
 
 use crate::ast::NodeKind;
 use crate::ast::{Attrs, Node};
-use crate::hash::AddrSet;
 use crate::view::{Arr, JsonTree, V};
 use crate::write::grammar;
 use crate::write::node::kind;
+use std::collections::HashSet;
 
 /// Every text leaf is `[ ` inside a span. Escaping that bracket prevents a
 /// competing opener, while the restricted attributes cannot change the tree.
@@ -101,7 +101,7 @@ fn safe_imported_attrs(attrs: V<'_>) -> bool {
     if pairs.is_empty() {
         return false;
     }
-    let mut keys = AddrSet::default();
+    let mut keys = HashSet::new();
     pairs.iter().all(|pair| {
         let Some(items) = pair.as_array() else {
             return false;
@@ -150,7 +150,7 @@ fn safe_attrs(attrs: &Attrs<'_>) -> bool {
     if attrs.id.is_some() || !attrs.classes.is_empty() || attrs.key_values.is_empty() {
         return false;
     }
-    let mut keys = AddrSet::default();
+    let mut keys = HashSet::new();
     attrs.key_values.iter().all(|&(key, value)| {
         // The typed fast path has always required single-line values.
         !value.contains('\n') && safe_pair(key, value) && keys.insert(key)
