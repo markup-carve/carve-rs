@@ -134,6 +134,37 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
+    /// A first block that a profile degrades to paragraphs. Returns whether the item ends with it.
+    fn item_degraded(
+        &mut self,
+        first: &Node<'_>,
+        next: Option<&Node<'_>>,
+        open: &str,
+        depth: usize,
+        tight: bool,
+    ) -> bool {
+        // Before its text, whose labels may exhaust the budget (C2-H-205).
+        self.profile_loss(first, true);
+        let paras = self.degraded_written(first).unwrap_or_default();
+        let mut it = paras.iter();
+        let head = it.next().map_or_else(String::new, |p| {
+            if tight {
+                p.clone()
+            } else {
+                format!("<p>{p}</p>")
+            }
+        });
+        if next.is_none() && paras.len() < 2 {
+            self.line(depth, &format!("{open}{head}</li>"));
+            return true;
+        }
+        self.line(depth, &format!("{open}{head}"));
+        for p in it {
+            self.line(depth + 1, &format!("<p>{p}</p>"));
+        }
+        false
+    }
+
     /// `next` is the second child that is shown, and `rest` all behind `first`.
     fn item_visible(
         &mut self,
@@ -146,25 +177,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
     ) {
         // C2-H-165 with C2-H-007: a block a profile degrades is paragraphs.
         if self.degrades(first) {
-            // Before its text, whose labels may exhaust the budget (C2-H-205).
-            self.profile_loss(first, true);
-            let paras = self.degraded_written(first).unwrap_or_default();
-            let mut it = paras.iter();
-            let head = it.next().map_or_else(String::new, |p| {
-                if tight {
-                    p.clone()
-                } else {
-                    format!("<p>{p}</p>")
-                }
-            });
-            if next.is_none() && paras.len() < 2 {
-                self.line(depth, &format!("{open}{head}</li>"));
+            if self.item_degraded(first, next, open, depth, tight) {
                 self.report_suppressed(rest);
                 return;
-            }
-            self.line(depth, &format!("{open}{head}"));
-            for p in it {
-                self.line(depth + 1, &format!("<p>{p}</p>"));
             }
         } else if self.item_captioned_include(first, rest, open, depth, tight) {
             return;

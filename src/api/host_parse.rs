@@ -105,7 +105,11 @@ impl Carve {
         claims: &mut Vec<Entry>,
     ) -> Result<Option<crate::ast::Document<'a>>, Error> {
         let host = Self::lint_host(extensions)?;
-        if host.claims_nothing() || !preorder::any(doc.children, View::Fields, |node| lint_candidate(&host, node)) {
+        if host.claims_nothing()
+            || !preorder::any(doc.children, View::Fields, |node| {
+                lint_candidate(&host, node)
+            })
+        {
             return Ok(None);
         }
         let mut tree = Tree::lazy_view(doc.owned_deep(arena), None);

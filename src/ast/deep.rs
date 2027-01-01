@@ -4,7 +4,7 @@
 
 use super::{Document, Node, owned, owned_nodes};
 use crate::Arena;
-use crate::hash::AddrSet;
+use crate::hash::{AddrMap, AddrSet};
 use crate::owned_str::{Converted, Texts};
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
@@ -217,7 +217,40 @@ impl owned::Document {
     }
 }
 
+/// The copy of a child list. The outermost call copies the parts from the inside out; the copy of the list around a
+/// part then takes it over.
+pub(super) fn clone_children(nodes: &[owned::Node]) -> owned::Children {
+    if CLONING.get() {
+        let done = CLONED.with_borrow_mut(|done| done.remove(&nodes.as_ptr().addr()));
+        return done.unwrap_or_else(|| nodes.iter().cloned().collect());
+    }
+    if IN_PARTS {
+        clone_in_parts(nodes)
+    } else {
+        nodes.iter().cloned().collect()
+    }
+}
+
+fn clone_in_parts(nodes: &[owned::Node]) -> owned::Children {
+    let _cloning = crate::scoped::set(&CLONING, true);
+    let mut copy = owned::Children::new();
+    for part in lists(nodes).iter().rev().filter(|l| l.is_part()) {
+        copy = part.nodes.iter().cloned().collect();
+        if part.addr() != nodes.as_ptr().addr() {
+            CLONED.with_borrow_mut(|done| done.insert(part.addr(), std::mem::take(&mut copy)));
+        }
+    }
+    if copy.is_empty() {
+        // One copy holds the whole tree.
+        return nodes.iter().cloned().collect();
+    }
+    copy
+}
+
 thread_local! {
+    /// Whether a copy of a child list runs, and the parts of it that no list has taken over yet.
+    static CLONING: Cell<bool> = const { Cell::new(false) };
+    static CLONED: RefCell<AddrMap<usize, owned::Children>> = RefCell::default();
     /// The addresses of the lists that the running conversion leaves out.
     static LEFT_OUT: RefCell<AddrSet<usize>> = RefCell::default();
     static LEAVES_OUT: Cell<bool> = const { Cell::new(false) };
@@ -311,7 +344,8 @@ fn arena_slot<'v, 'a>(slots: &'v mut [super::ExtensionSlot<'a>], name: &str) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{LEVELS, Texts, lists, owned};
+    use super::{CLONED, LEVELS, Texts, clone_in_parts, lists, owned};
+    use crate::hash::AddrMap;
     use crate::ast::owned::wire::{arena_to_value, in_parts};
     use crate::{Arena, RenderOptions};
 
@@ -365,6 +399,8 @@ mod tests {
             assert_eq!(arena_to_value(&doc)?, whole);
             let copy = doc.owned_in(&arena);
             assert_eq!(doc.owned_in_parts(Texts::of_arena(&arena)), copy);
+            assert_eq!(clone_in_parts(&copy.children), copy.children);
+            assert!(CLONED.with_borrow(AddrMap::is_empty));
             let whole = owned::to_value(&copy)?;
             let parts = in_parts(&copy.children, owned::to_value, || owned::to_value(&copy))?;
             assert_eq!(parts, whole);

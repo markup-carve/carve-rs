@@ -43,7 +43,7 @@ pub(super) fn walk(view: &mut Value, visit: &mut impl FnMut(&mut Value) -> bool)
 pub(super) fn walk_files(view: &mut Value, visit: &mut impl FnMut(&mut Value, usize) -> bool) {
     let declared = DeclaredSlots::of(view.get("extensions"));
     let mut includes = 0;
-    let mut open: Vec<(&mut Value, usize)> = Vec::new();
+    let mut open = Vec::new();
     open.extend(view.get_mut("children").map(|body| (body, 0)));
     while let Some((value, file)) = open.pop() {
         let is_node = value.get("type").is_some();
@@ -99,10 +99,12 @@ fn fields<'v>(
     f: &mut impl FnMut(&'v mut Value),
 ) {
     let extension = map.contains_key("slots").then(|| map.get("name").cloned());
-    let mut present: Vec<(usize, &mut Value)> = map
+    let mut present: Vec<_> = map
         .iter_mut()
         .filter(|(_, value)| value.is_array() || value.is_object())
-        .filter_map(|(key, value)| Some((SLOT_FIELDS.iter().position(|field| field == key)?, value)))
+        .filter_map(|(key, value)| {
+            Some((SLOT_FIELDS.iter().position(|field| field == key)?, value))
+        })
         .collect();
     present.sort_unstable_by_key(|(at, _)| *at);
     for (at, value) in present {
@@ -119,29 +121,49 @@ fn fields<'v>(
             .into_iter()
             .map(str::to_string)
             .collect();
-        let mut named: Vec<(usize, &mut Value)> = slots
+        let mut named: Vec<_> = slots
             .iter_mut()
             .filter_map(|(key, value)| Some((order.iter().position(|name| name == key)?, value)))
             .collect();
         named.sort_unstable_by_key(|(at, _)| *at);
-        named.into_iter().for_each(|(_, value)| f(value));
+        for (_, value) in named {
+            f(value);
+        }
     }
 }
 
 pub(super) fn view_ids(view: &Value) -> HashSet<String> {
     let mut ids = HashSet::new();
-    let mut copy = view.clone();
-    walk(&mut copy, &mut |node| {
-        if let Some(id) = node.pointer("/attrs/id").and_then(Value::as_str) {
-            ids.insert(id.to_string());
+    let mut open: Vec<_> = view.get("children").into_iter().collect();
+    while let Some(value) = open.pop() {
+        if let Some(items) = value.as_array() {
+            open.extend(items);
+            continue;
         }
-        if ty(node) == "heading"
-            && let Some(id) = node.get("generatedId").and_then(Value::as_str)
+        let Some(map) = value.as_object() else {
+            continue;
+        };
+        if !map.contains_key("type") {
+            open.extend(map.values());
+            continue;
+        }
+        let id = value.pointer("/attrs/id").and_then(Value::as_str);
+        ids.extend(id.map(str::to_string));
+        if ty(value) == "heading" {
+            let id = value.get("generatedId").and_then(Value::as_str);
+            ids.extend(id.map(str::to_string));
+        }
+        for (_, inner) in map
+            .iter()
+            .filter(|(key, _)| SLOT_FIELDS.contains(&key.as_str()))
         {
-            ids.insert(id.to_string());
+            // The names of the slots are no fields, so the lists open here.
+            match inner.as_object().filter(|_| inner.get("type").is_none()) {
+                Some(lists) => open.extend(lists.values()),
+                None => open.push(inner),
+            }
         }
-        true
-    });
+    }
     ids
 }
 
@@ -185,40 +207,41 @@ pub(super) fn core_nodes(nodes: &[Value]) -> Vec<Value> {
 }
 
 fn holds_extension(value: &Value) -> bool {
-    if let Some(items) = value.as_array() {
-        return items.iter().any(holds_extension);
+    let mut open = vec![value];
+    while let Some(value) = open.pop() {
+        if let Some(items) = value.as_array() {
+            open.extend(items);
+        } else if let Some(map) = value.as_object() {
+            if super::is_extension(map) {
+                return true;
+            }
+            let inner = map.iter().filter(|(key, _)| super::descends(key, false));
+            open.extend(inner.map(|(_, child)| child));
+        }
     }
-    let Some(map) = value.as_object() else {
-        return false;
-    };
-    super::is_extension(map)
-        || map
-            .iter()
-            .any(|(key, child)| super::descends(key, false) && holds_extension(child))
+    false
 }
 
 /// A copy of content without its ids, which stay where it was written (C2-X-055).
 pub(super) fn without_ids(mut nodes: Vec<Value>) -> Vec<Value> {
-    nodes.iter_mut().for_each(drop_ids);
-    nodes
-}
-
-fn drop_ids(nodes: &mut Value) {
-    if let Some(items) = nodes.as_array_mut() {
-        items.iter_mut().for_each(drop_ids);
-    } else if let Some(map) = nodes.as_object_mut() {
-        if let Some(attrs) = map.get_mut("attrs").and_then(|attrs| attrs.as_object_mut()) {
-            attrs.remove("id");
-            if attrs.is_empty() {
-                map.remove("attrs");
+    let mut open: Vec<_> = nodes.iter_mut().collect();
+    while let Some(value) = open.pop() {
+        if value.is_array() {
+            open.extend(value.as_array_mut().into_iter().flatten());
+        } else if let Some(map) = value.as_object_mut() {
+            if let Some(attrs) = map.get_mut("attrs").and_then(|attrs| attrs.as_object_mut()) {
+                attrs.remove("id");
+                if attrs.is_empty() {
+                    map.remove("attrs");
+                }
             }
-        }
-        for (key, child) in map {
-            if super::descends(key, false) {
-                drop_ids(child);
-            }
+            let inner = map
+                .iter_mut()
+                .filter(|(key, _)| super::descends(key, false));
+            open.extend(inner.map(|(_, child)| child));
         }
     }
+    nodes
 }
 
 pub(super) fn claim_directive(name: &str, authored: &Value, body: &[Value]) -> Value {

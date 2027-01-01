@@ -6,6 +6,7 @@ mod common;
 #[path = "../support/holds.rs"]
 mod holds;
 mod include_absolute_option;
+mod include_chain_8983;
 mod include_clauses;
 mod include_findings_rs_pa;
 mod include_footnotes_8826;

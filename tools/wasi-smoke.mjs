@@ -173,13 +173,14 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
     }
     return found === files * depth;
   };
-  // The HTML ends at WALK_CAP of src/resolve/mod.rs, so this checks only that it is closed (carve#8983).
-  const closed = (r) =>
-    r.html.split("<blockquote>").length > 800 &&
-    r.html.split("<blockquote>").length === r.html.split("</blockquote>").length;
+  // Every block of the chain and the text in the last file (carve#8983).
+  const whole = (r) =>
+    r.html.split("<blockquote>").length === files * depth + 1 &&
+    r.html.split("</blockquote>").length === files * depth + 1 &&
+    r.html.split('<span class="x">').length === depth + 1;
   for (const [name, ok] of [
-    ["render", closed],
-    ["renderWithDiagnostics", closed],
+    ["render", whole],
+    ["renderWithDiagnostics", whole],
     ["renderView", (r) => quotes(r.tree)],
     ["parse", (r) => quotes(r.tree)],
     ["parseWithDiagnostics", (r) => quotes(r.tree)],
@@ -224,7 +225,10 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
   };
   // The formatter widens a fence past those of the included files.
   const fences = (text) => text.trimEnd().replace(/:+/g, ":");
-  const closed = (r) => r.html.split("<div").length > 800 && r.html.split("<div").length === r.html.split("</div>").length;
+  const closed = (r) =>
+    r.html.split("<div").length === files * depth + 1 &&
+    r.html.split("</div>").length === files * depth + 1 &&
+    r.html.includes(">End</h");
   for (const [name, options, ok] of [
     ["render", {}, closed],
     ["render", { headingShift: 1 }, closed],
@@ -273,8 +277,7 @@ for (const [kind, block] of [
     return found;
   };
   for (const [name, ok] of [
-    // The HTML ends before the use in the last file (carve#8983).
-    ["render", (r) => r.html.startsWith("<p>X <strong>b</strong></p>")],
+    ["render", (r) => r.html.split("X <strong>b</strong>").length === 3 && r.html.includes("X <strong>b</strong> end")],
     // The definition and both uses.
     ["renderView", (r) => texts(r.tree) === 3],
     ["lint", (r) => !r.diagnostics.some((d) => d.code.startsWith("snippet-"))],
@@ -289,6 +292,43 @@ for (const [kind, block] of [
     if (!got.ok || !ok(got.ok)) {
       failed++;
       console.error("FAIL chain with a snippet", kind, name, got.trap ?? JSON.stringify(got.error) ?? "wrong result");
+    }
+  }
+}
+// A document transform works on the whole chain too (carve-rs#6500).
+for (const [kind, block] of [
+  ["quotes", (inner) => inner.map((line) => `${"> ".repeat(199)}${line}`.trimEnd())],
+  [
+    "divs",
+    (inner) => {
+      const levels = Array.from({ length: 199 }, (_, i) => ":".repeat(201 - i));
+      return [...levels.map((fence) => `${fence} a`), ...inner, ...levels.toReversed()];
+    },
+  ],
+]) {
+  const files = 17;
+  const last = ["{#deep}", "= Deep", "", "A :term[x] and </#deep> :index[w] ^[note]"];
+  const source = (i) => `${block(i + 1 < files ? [`{{ call-${kind}-${i + 1}.crv }}`] : last).join("\n")}\n`;
+  for (let i = 1; i < files; i++) await writeFile(join(root, `call-${kind}-${i}.crv`), source(i));
+  const includes = { root: "/carve-root", file: "main.crv" };
+  const opened = kind === "quotes" ? "<blockquote>" : '<div class="a">';
+  for (const name of ["cite", "glossary", "tabs", "index", "toc", "references", "headingNumbers", "headingPermalinks", "codeCallouts"]) {
+    const extension = `carve.${name}`;
+    const options = { includes, extensions: [extension], renderers: { [extension]: "standard" } };
+    for (const [target, ok] of [
+      ["render", (r) => r.html.split(opened).length === files * 199 + 1 && r.html.includes('href="#deep"') && r.html.includes('id="fn1"')],
+      ["renderView", (r) => r.tree.type === "document"],
+    ]) {
+      let got;
+      try {
+        got = (await call({ call: target, source: source(0), options }, { "/carve-root": root })).response;
+      } catch (e) {
+        got = { trap: String(e) };
+      }
+      if (!got.ok || !ok(got.ok)) {
+        failed++;
+        console.error("FAIL chain with a transform", kind, name, target, got.trap ?? JSON.stringify(got.error) ?? "wrong result");
+      }
     }
   }
 }

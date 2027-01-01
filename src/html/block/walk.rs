@@ -5,6 +5,7 @@ use super::{Node, Renderer};
 use crate::html::table::Cells;
 
 /// What is left of an open block. The last step runs first.
+#[derive(Clone, Copy)]
 pub(in crate::html) enum Step<'r, 'a> {
     /// Sibling blocks at a depth.
     Blocks(&'r [Node<'a>], usize),
@@ -175,5 +176,105 @@ impl CaptionTag {
             Self::Figure => "</figcaption>",
             Self::Table => "</caption>",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Arena;
+    use crate::ast::{
+        BlockExtension, BlockQuote, Div, Document, List, ListItem, ListSpacing, Node, Paragraph,
+        Table, TableBody, TableCell, TableColumn, TableRow, Text,
+    };
+    use crate::options::RenderOptions;
+
+    const LEVELS: usize = 10_000;
+
+    fn table<'a>(arena: &'a Arena, children: &'a mut [Node<'a>]) -> Node<'a> {
+        let cell = Node::TableCell(arena.alloc(TableCell {
+            children,
+            ..Default::default()
+        }));
+        let row = Node::TableRow(arena.alloc(TableRow {
+            children: arena.one(cell),
+            ..Default::default()
+        }));
+        let body = Node::TableBody(arena.alloc(TableBody {
+            children: arena.one(row),
+            ..Default::default()
+        }));
+        Node::Table(arena.alloc(Table {
+            children: arena.one(body),
+            columns: arena.one(Node::TableColumn(arena.alloc(TableColumn::default()))),
+            ..Default::default()
+        }))
+    }
+
+    /// Containers of every kind in each other.
+    fn chain(arena: &Arena) -> Document<'_> {
+        let text = Node::Text(arena.alloc(Text {
+            value: "INNERMOST",
+            ..Default::default()
+        }));
+        let mut children = arena.one(Node::Paragraph(arena.alloc(Paragraph {
+            children: arena.one(text),
+            ..Default::default()
+        })));
+        for level in 0..LEVELS {
+            let node = match level % 5 {
+                0 => Node::BlockQuote(arena.alloc(BlockQuote {
+                    children,
+                    ..Default::default()
+                })),
+                1 => Node::Div(arena.alloc(Div {
+                    children,
+                    ..Default::default()
+                })),
+                2 => Node::BlockExtension(arena.alloc(BlockExtension {
+                    fallback: children,
+                    ..Default::default()
+                })),
+                3 => table(arena, children),
+                _ => {
+                    let item = ListItem {
+                        children,
+                        ..Default::default()
+                    };
+                    Node::List(arena.alloc(List {
+                        spacing: ListSpacing::Loose,
+                        children: arena.one(Node::ListItem(arena.alloc(item))),
+                        ..Default::default()
+                    }))
+                }
+            };
+            children = arena.one(node);
+        }
+        Document {
+            children,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_chain_of_containers_renders_on_a_small_stack() {
+        let run = || {
+            let arena = Arena::new();
+            let html = crate::html::render(&chain(&arena), &RenderOptions::default());
+            let count = |tag: &str| html.matches(tag).count();
+            (
+                count("INNERMOST"),
+                count("<blockquote>"),
+                count("</blockquote>"),
+                count("</div>"),
+                count("</td>"),
+                count("</li>"),
+            )
+        };
+        let each = LEVELS / 5;
+        let thread = std::thread::Builder::new().stack_size(1 << 18).spawn(run);
+        assert_eq!(
+            thread.ok().and_then(|t| t.join().ok()),
+            Some((1, each, each, each, each, each))
+        );
     }
 }

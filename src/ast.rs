@@ -314,8 +314,14 @@ pub mod owned {
     /// let nodes: Vec<Node> = children.into();
     /// assert_eq!(nodes.len(), 1);
     /// ```
-    #[derive(Clone, Debug, Default, PartialEq)]
+    #[derive(Debug, Default, PartialEq)]
     pub struct Children(smallvec::SmallVec<[Node; 1]>);
+
+    impl Clone for Children {
+        fn clone(&self) -> Self {
+            super::deep::clone_children(self)
+        }
+    }
 
     impl Children {
         /// Creates an empty child list.

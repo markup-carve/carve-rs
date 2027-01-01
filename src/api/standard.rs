@@ -715,7 +715,8 @@ impl UsedIds {
             used.ids.insert(id.to_string());
         }
         preorder::visit(view.children, View::All, |node| {
-            used.ids.extend(node.attrs().and_then(|a| a.id).map(str::to_string));
+            used.ids
+                .extend(node.attrs().and_then(|a| a.id).map(str::to_string));
             if let crate::ast::Node::Heading(heading) = node {
                 used.ids.extend(heading.generated_id.map(str::to_string));
             }

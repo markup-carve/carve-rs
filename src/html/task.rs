@@ -77,7 +77,7 @@ struct TaskTextCollector<'r, 'a> {
 }
 
 impl TaskTextCollector<'_, '_> {
-    fn visit<'r, 'a>(&mut self, mut walk: Walk<'r, Node<'a>, ()>) {
+    fn visit(&mut self, mut walk: Walk<'_, Node<'_>, ()>) {
         while let Some((node, ())) = walk.next() {
             let inline = match node {
                 Node::Paragraph(p) => Some(&*p.children),

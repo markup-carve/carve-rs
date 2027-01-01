@@ -3,7 +3,7 @@
 use super::Renderer;
 use super::attrs::El;
 use super::block::{CaptionTag, Step};
-use crate::ast::{Node, Table, TableCellScope};
+use crate::ast::{Node, Table, TableCell, TableCellScope};
 use crate::hash::AddrMap;
 use crate::resolve::order::addr;
 use crate::resolve::table::layout;
@@ -280,6 +280,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
         out.push_str(if header { "<th" } else { "<td" });
         el.write_into(self.filter(), &mut out);
         out.push('>');
+        self.out = out;
+        self.cell_content(x, place.depth, header);
+    }
+
+    /// The content of a cell behind its opening tag. What takes lines of its own is left as steps.
+    fn cell_content(&mut self, x: &'r TableCell<'a>, depth: usize, header: bool) {
+        let mut out = std::mem::take(&mut self.out);
         let rest = if let [Node::CellParagraph(p)] = &*x.children {
             self.leaf_into(p.children, &mut out);
             &[]
@@ -293,12 +300,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         self.steps.push(Step::CellEnd {
             from: self.out.len(),
-            depth: place.depth,
+            depth,
             header,
             started: std::mem::replace(&mut self.started, false),
         });
         self.out.push('\n');
-        self.steps.push(Step::CellBlocks(rest, place.depth + 1));
+        self.steps.push(Step::CellBlocks(rest, depth + 1));
     }
 
     fn cell_first(&mut self, children: &'r [Node<'a>], out: &mut String) -> &'r [Node<'a>] {

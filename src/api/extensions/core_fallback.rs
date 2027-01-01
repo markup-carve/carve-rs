@@ -2,8 +2,8 @@
 //! the core nodes that render as it does without a renderer (C2-X-035).
 
 use super::semantic_span::SEMANTIC_SPAN_KEYS;
-use crate::ast::preorder::{self, View};
 use crate::ast::owned::{Attrs, BlockExtension, Children, Div, InlineExtension, Node, Span, Text};
+use crate::ast::preorder::{self, View};
 use crate::snippet::expand::core_form::{
     is_captioned_fence, is_extension, lower_lists, move_block,
 };

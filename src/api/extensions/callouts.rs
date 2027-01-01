@@ -173,9 +173,7 @@ fn bind_tree(nodes: &mut [Node]) {
     }
 }
 
-fn slot_lists(
-    slots: Option<&mut owned::ExtensionSlots>,
-) -> impl Iterator<Item = &mut [Node]> {
+fn slot_lists(slots: Option<&mut owned::ExtensionSlots>) -> impl Iterator<Item = &mut [Node]> {
     slots
         .into_iter()
         .flat_map(owned::ExtensionSlots::iter_mut)

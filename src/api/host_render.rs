@@ -34,7 +34,10 @@ pub(super) fn render_quote_view(
     mut tree: Tree,
     quotes: &crate::resolve::plain::QuoteGlyphs,
 ) -> Result<Tree, Error> {
-    fn write_glyph(map: &mut serde_json::Map<String, Value>, quotes: &crate::resolve::plain::QuoteGlyphs) {
+    fn write_glyph(
+        map: &mut serde_json::Map<String, Value>,
+        quotes: &crate::resolve::plain::QuoteGlyphs,
+    ) {
         if map.get("type").and_then(Value::as_str) != Some("smart_punctuation") {
             return;
         }

@@ -767,7 +767,11 @@ impl Pass<'_> {
                 crate::snippet::expand::keep_mark(authored, node);
                 continue;
             }
-            let below = if matches!(node, Node::Include(_)) { 1 } else { depth + 1 };
+            let below = if matches!(node, Node::Include(_)) {
+                1
+            } else {
+                depth + 1
+            };
             walk.enter(node, View::Children, &below);
         }
         Ok(())
@@ -1143,16 +1147,19 @@ pub(crate) fn core_fallbacks(node: &mut JsonNode) {
 
 /// Gives each claimed node below `value` as its own fallback: the tabs of a claimed body are claimed after their content.
 pub(crate) fn unclaim(value: &mut Value) {
-    match value {
-        Value::Array(items) => {
-            if items.iter().any(is_claimed) {
-                let nodes = std::mem::take(items).into_iter();
-                *items = nodes.flat_map(own_fallback).collect();
+    let mut open = vec![value];
+    while let Some(value) = open.pop() {
+        match value {
+            Value::Array(items) => {
+                if items.iter().any(is_claimed) {
+                    let nodes = std::mem::take(items).into_iter();
+                    *items = nodes.flat_map(own_fallback).collect();
+                }
+                open.extend(items);
             }
-            items.iter_mut().for_each(unclaim);
+            Value::Object(map) => open.extend(map.values_mut()),
+            _ => {}
         }
-        Value::Object(map) => map.values_mut().for_each(unclaim),
-        _ => {}
     }
 }
 
@@ -1206,59 +1213,68 @@ fn core_extension(map: &JsonNode) -> bool {
 }
 
 pub(crate) fn holds_core_extension(value: &Value) -> bool {
-    match value {
-        Value::Array(items) => items.iter().any(holds_core_extension),
-        Value::Object(map) => {
-            core_extension(map) || {
+    let mut open = vec![value];
+    while let Some(value) = open.pop() {
+        match value {
+            Value::Array(items) => open.extend(items),
+            Value::Object(map) if core_extension(map) => return true,
+            Value::Object(map) => {
                 let extension = is_extension(map);
-                map.iter()
-                    .any(|(key, child)| descends(key, extension) && holds_core_extension(child))
+                let inner = map.iter().filter(|(key, _)| descends(key, extension));
+                open.extend(inner.map(|(_, child)| child));
             }
+            _ => {}
         }
-        _ => false,
     }
+    false
 }
 
 /// The unqualified inline extensions of `value` as the spans that the renderer writes for them (C2-A-124).
 pub(crate) fn lower_core_extensions(value: &mut Value) {
-    match value {
-        Value::Array(items) => items.iter_mut().for_each(lower_core_extensions),
-        Value::Object(map) if core_extension(map) => {
-            let mut children = map.remove("children").unwrap_or_else(|| json!([]));
-            lower_core_extensions(&mut children);
-            let name = map.get("name").and_then(Value::as_str).unwrap_or_default();
-            let attrs = map.get("attrs");
-            let mut span_attrs = Map::new();
-            if let Some(id) = attrs.and_then(|a| a.get("id")) {
-                span_attrs.insert("id".into(), id.clone());
+    let mut open = vec![value];
+    while let Some(value) = open.pop() {
+        match value {
+            Value::Array(items) => open.extend(items),
+            Value::Object(map) if core_extension(map) => {
+                *map = core_span(map);
+                open.extend(map.get_mut("children"));
             }
-            let mut cls = vec![Value::from(format!("ext-{name}"))];
-            cls.extend(classes(attrs));
-            span_attrs.insert("classes".into(), Value::Array(cls));
-            if let Some(key_values) = attrs.and_then(|a| a.get("keyValues")) {
-                span_attrs.insert("keyValues".into(), key_values.clone());
+            Value::Object(map) => {
+                let extension = is_extension(map);
+                let inner = map.iter_mut();
+                let inner = inner.filter(|(key, _)| descends(key, extension));
+                open.extend(inner.map(|(_, child)| child));
             }
-            let mut span = Map::new();
-            span.insert("type".into(), "span".into());
-            span.insert("attrs".into(), Value::Object(span_attrs));
-            span.insert("children".into(), children);
-            for key in ["pos", "lang", "dir"] {
-                if let Some(value) = map.remove(key) {
-                    span.insert(key.into(), value);
-                }
-            }
-            *map = span;
+            _ => {}
         }
-        Value::Object(map) => {
-            let extension = is_extension(map);
-            for (key, child) in map.iter_mut() {
-                if descends(key, extension) {
-                    lower_core_extensions(child);
-                }
-            }
-        }
-        _ => {}
     }
+}
+
+/// The span of an unqualified inline extension, with the children as they are.
+fn core_span(map: &mut JsonNode) -> JsonNode {
+    let name = map.get("name").and_then(Value::as_str).unwrap_or_default();
+    let attrs = map.get("attrs");
+    let mut span_attrs = Map::new();
+    if let Some(id) = attrs.and_then(|a| a.get("id")) {
+        span_attrs.insert("id".into(), id.clone());
+    }
+    let mut cls = vec![Value::from(format!("ext-{name}"))];
+    cls.extend(classes(attrs));
+    span_attrs.insert("classes".into(), Value::Array(cls));
+    if let Some(key_values) = attrs.and_then(|a| a.get("keyValues")) {
+        span_attrs.insert("keyValues".into(), key_values.clone());
+    }
+    let children = map.remove("children").unwrap_or_else(|| json!([]));
+    let mut span = Map::new();
+    span.insert("type".into(), "span".into());
+    span.insert("attrs".into(), Value::Object(span_attrs));
+    span.insert("children".into(), children);
+    for key in ["pos", "lang", "dir"] {
+        if let Some(value) = map.remove(key) {
+            span.insert(key.into(), value);
+        }
+    }
+    span
 }
 
 /// C2-X-031: the claimed node passes the reader checks in a document that

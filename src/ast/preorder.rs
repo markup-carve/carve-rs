@@ -36,7 +36,7 @@ macro_rules! extension_lists {
     }};
 }
 
-impl<'a> Lists for Node<'a> {
+impl Lists for Node<'_> {
     fn lists<'r>(&'r self, view: View, f: &mut dyn FnMut(bool, &'r [Self])) {
         match self {
             Node::BlockExtension(e) => {
@@ -248,5 +248,76 @@ pub(crate) fn any<N: Lists>(nodes: &[N], view: View, mut f: impl FnMut(&N) -> bo
 pub(crate) fn reverse_from<T>(open: &mut [T], at: usize) {
     if let Some(added) = open.get_mut(at..) {
         added.reverse();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{View, Walk, WalkMut, any};
+    use crate::Arena;
+    use crate::ast::{BlockExtension, ExtensionSlot, Node, Text};
+
+    fn text<'a>(arena: &'a Arena, value: &'a str) -> Node<'a> {
+        Node::Text(arena.alloc(Text {
+            value,
+            ..Default::default()
+        }))
+    }
+
+    fn nodes(arena: &Arena) -> &mut [Node<'_>] {
+        let slot = ExtensionSlot {
+            name: "s",
+            nodes: arena.one(text(arena, "slot")),
+        };
+        let extension = Node::BlockExtension(arena.alloc(BlockExtension {
+            children: arena.fill([text(arena, "a"), text(arena, "b")].into_iter()),
+            fallback: arena.one(text(arena, "fallback")),
+            slots: Some(arena.slice([slot].into_iter())),
+            ..Default::default()
+        }));
+        arena.fill([extension, text(arena, "end")].into_iter())
+    }
+
+    #[test]
+    fn each_view_gives_its_lists_in_document_order() {
+        let arena = Arena::new();
+        for (view, expected) in [
+            (View::Fields, "a b fallback end"),
+            (View::Children, "a b end"),
+            (View::Shown, "a b slot end"),
+            (View::All, "a b fallback slot end"),
+        ] {
+            let nodes = nodes(&arena);
+            let mut read = Vec::new();
+            let mut walk = Walk::new(nodes, ());
+            while let Some((node, ())) = walk.next() {
+                if let Node::Text(t) = node {
+                    read.push(t.value);
+                }
+                walk.enter(node, view, &());
+            }
+            assert_eq!(read.join(" "), expected);
+            let has_slot = any(nodes, view, |n| matches!(n, Node::Text(t) if t.value == "slot"));
+            assert_eq!(has_slot, expected.contains("slot"));
+
+            let mut changed = Vec::new();
+            let mut walk = WalkMut::new(nodes, 0);
+            while let Some((node, level)) = walk.next() {
+                if let Node::Text(t) = &*node {
+                    changed.push((t.value, level));
+                }
+                walk.enter_apart(node, view, &(level + 1), &9);
+            }
+            let values: Vec<_> = changed.iter().map(|(value, _)| *value).collect();
+            assert_eq!(values.join(" "), expected);
+            for (value, level) in changed {
+                let own = match value {
+                    "slot" => 9,
+                    "end" => 0,
+                    _ => 1,
+                };
+                assert_eq!(level, own, "{value}");
+            }
+        }
     }
 }
