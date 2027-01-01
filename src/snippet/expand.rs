@@ -13,6 +13,7 @@ mod matching;
 mod naming;
 mod scopes;
 mod transform;
+mod twins;
 mod walk;
 mod work;
 pub(crate) use copying::copy_cost;
@@ -20,6 +21,7 @@ use copying::{Copy, is_node};
 use extension::Copied;
 pub(crate) use naming::name_copies;
 pub(crate) use transform::*;
+pub(crate) use twins::first_twin;
 use work::json_holds_note;
 
 use super::origin::{Origin, UseSite};
@@ -54,6 +56,8 @@ pub(crate) struct Side {
     pub marks: AddrMap<usize, usize>,
     /// The root nodes of each copy: the include whose file holds the definition, 0 for the top.
     pub scope: AddrMap<usize, usize>,
+    /// The first include for each further one that a claim made of it.
+    pub twins: AddrMap<usize, usize>,
     /// The definitions of included files, which a roundtrip template marks.
     pub included_defs: crate::hash::AddrSet<usize>,
     pub budget: Option<Budget>,
@@ -101,12 +105,16 @@ pub(crate) fn with_side<R>(f: impl FnOnce(Option<&Side>) -> R) -> R {
     SIDE.with(|s| f(s.borrow().as_ref()))
 }
 
-/// The include whose file holds the definition `n` is a copy of, 0 for the top level.
+/// The [`first_twin`] of the include whose file holds the definition `n` is a copy of, 0 for the top level.
 pub(crate) fn copy_scope(n: &Node<'_>) -> Option<usize> {
     SIDE.with(|s| {
         s.borrow()
             .as_ref()
-            .and_then(|side| side.scope.get(&n.payload_addr()).copied())
+            .and_then(|side| {
+                let include = side.scope.get(&n.payload_addr())?;
+                Some(side.twins.get(include).unwrap_or(include))
+            })
+            .copied()
     })
 }
 
@@ -660,6 +668,9 @@ pub(crate) fn expand<'a>(
     let mut side = pass.side;
     side.budget = Some(pass.budget);
     side.included_defs = included_defs;
+    if side.scope.values().any(|include| *include != 0) {
+        side.twins = twins::twins(doc.children);
+    }
     install(Some(side))
 }
 

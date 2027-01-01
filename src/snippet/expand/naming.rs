@@ -2,7 +2,7 @@
 //! part of the view has neither the side tables nor the include around it (C2-N-092).
 
 use super::matching::each_node;
-use super::{AddrMap, Arena, Kept, Node, SlotMut, copy_scope, owned, restore};
+use super::{AddrMap, Arena, Kept, Node, SlotMut, copy_scope, first_twin, owned, restore};
 use crate::resolve::files::{INCLUDE, OWN, copy_number, name_file};
 
 /// Names the files and numbers the includes of `view`, whose side tables are `kept`. False where no copy has a file of
@@ -28,23 +28,23 @@ pub(crate) fn name_copies(view: &mut owned::Document, kept: Kept) -> bool {
     true
 }
 
-/// The number of each include, new where a transform gave none, by its [`Node::payload_addr`].
+/// The number of each include, new where a transform gave none, by the address of its [`first_twin`].
 fn numbers(nodes: &[Node<'_>]) -> AddrMap<usize, usize> {
     let mut found = Vec::new();
     each_node(nodes, &mut |n| {
         if matches!(n, Node::Include(_)) {
-            found.push((n.payload_addr(), copy_number(n.data(), INCLUDE)));
+            found.push((first_twin(n.payload_addr()), copy_number(n.data(), INCLUDE)));
         }
     });
-    let mut last = found.iter().filter_map(|(_, number)| *number).max().unwrap_or(0);
-    let number = |(at, number): (usize, Option<usize>)| {
-        let number = number.unwrap_or_else(|| {
+    let mut numbers: AddrMap<usize, usize> = found.iter().filter_map(|(at, number)| Some((*at, (*number)?))).collect();
+    let mut last = numbers.values().max().copied().unwrap_or(0);
+    for (at, _) in found {
+        numbers.entry(at).or_insert_with(|| {
             last += 1;
             last
         });
-        (at, number)
-    };
-    found.into_iter().map(number).collect()
+    }
+    numbers
 }
 
 struct Names<'a> {
@@ -62,7 +62,7 @@ impl<'a> Names<'a> {
         }
         let (mut around, mut named) = (around, named);
         if matches!(n, Node::Include(_))
-            && let Some(number) = self.includes.get(&n.payload_addr()).copied()
+            && let Some(number) = self.includes.get(&first_twin(n.payload_addr())).copied()
         {
             self.name(n, INCLUDE, number);
             (around, named) = (number, None);

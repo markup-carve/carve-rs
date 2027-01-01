@@ -119,7 +119,7 @@ pub struct Files<'a> {
     reaches: Vec<(&'a str, usize, usize, usize)>,
     /// The first definition node at each included destination (C2-N-087).
     first_definitions: HashMap<(&'a str, usize), Pos>,
-    /// The file of each expanded include, by [`Node::payload_addr`].
+    /// The file of each expanded include, by the address that stands for it in the side tables of the snippets.
     includes: AddrMap<usize, usize>,
     /// The file of each include that a transform numbered.
     numbered: HashMap<usize, usize>,
@@ -283,7 +283,8 @@ impl<'a> Files<'a> {
                     start_offset: pos.start(),
                     end_offset: pos.end(),
                 });
-                self.includes.insert(n.payload_addr(), self.list.len());
+                let include = crate::snippet::expand::first_twin(n.payload_addr());
+                self.includes.entry(include).or_insert(self.list.len());
                 if let Some(number) = copy_number(i.data, INCLUDE) {
                     self.numbered.entry(number).or_insert(self.list.len());
                 }

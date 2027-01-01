@@ -683,3 +683,29 @@ fn an_include_in_a_claimed_body_moves_no_other_file() {
         assert!(images(&html).iter().all(|src| src == "/q"), "{html}");
     }
 }
+
+/// A claim leaves each include of its body in the fallback as well.
+#[test]
+fn a_snippet_beside_or_in_a_claimed_body_resolves_in_the_file_that_defines_it() {
+    let files: Files = &[
+        ("x", "x\n\n{.x}\n[r]: /x\n"),
+        ("q", "{$s}: ![A][r]\n\n{{ $s }}\n\n{.q}\n[r]: /q\n"),
+    ];
+    for source in [
+        "{{ q }}\n\n::: details [T]\n{{ x }}\n:::\n\n{{ x }}\n\n{{ $s }}\n",
+        "::: details [T]\n{{ x }}\n:::\n\n{{ q }}\n\n{{ $s }}\n",
+        "::: details [T]\n{{ x }}\n\n{{ q }}\n:::\n\n{{ $s }}\n",
+        "::: details [T]\n::: spoiler [T]\n{{ x }}\n\n{{ q }}\n:::\n:::\n\n{{ $s }}\n",
+    ] {
+        let source = format!("[r]: /outer\n\n{source}");
+        for bundles in [
+            vec![details(), spoiler()],
+            vec![numbers(), details(), spoiler()],
+            vec![details().without_renderers(), spoiler()],
+        ] {
+            let html = rendered(&host(bundles), &source, files);
+            assert_eq!(images(&html), ["/q", "/q"], "{source}{html}");
+            assert_eq!(html.matches("class=\"q\"").count(), 2, "{source}{html}");
+        }
+    }
+}

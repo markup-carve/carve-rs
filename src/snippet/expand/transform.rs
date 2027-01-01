@@ -1,6 +1,7 @@
 //! Side tables carried across document transforms.
 
-use super::matching::{Seen, each_node, each_seen, match_nodes};
+use super::matching::{Seen, each_seen, match_nodes};
+use super::twins::{Includes, Key, first_twin};
 use super::{
     AddrMap, Arena, Budget, Carrier, Finding, Guard, Node, SIDE, SlotMut, TRANSFORMING, ast, copy_scope,
     included_side, install, owned, registry_walk, spelled, with_side,
@@ -13,12 +14,12 @@ use std::hash::RandomState;
 struct Carried {
     carrier: Option<Carrier>,
     mark: Option<usize>,
-    /// The include of the copy's definition by its place among the includes, 0 for the top.
+    /// The include of the copy's definition by its place in [`Kept::includes`] from 1, 0 for the top.
     scope: Option<usize>,
 }
 
 impl Carried {
-    /// Enters what the node at `addr` carries; `includes` holds the includes of its view.
+    /// Enters what the node at `addr` carries; `includes` holds the addresses of [`Kept::includes`] in its view.
     fn give(&self, side: &mut super::Side, addr: usize, includes: &[usize]) {
         if let Some(c) = &self.carrier {
             side.carriers.insert(addr, c.clone());
@@ -39,6 +40,8 @@ impl Carried {
 pub(crate) struct Kept {
     /// Each carrying node with what it carries, in document order.
     nodes: Vec<(Seen, Carried)>,
+    /// The includes of the view.
+    includes: Vec<Key>,
     /// What the fingerprints and places are hashed with.
     state: RandomState,
     budget: Option<Budget>,
@@ -57,14 +60,10 @@ pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
         let Some(side) = side else {
             return Kept::default();
         };
-        let mut includes = HashMap::new();
-        each_node(nodes, &mut |n| {
-            if matches!(n, Node::Include(_)) {
-                let at = includes.len() + 1;
-                includes.insert(n.payload_addr(), at);
-            }
-        });
         let state = RandomState::new();
+        let found = Includes::of(nodes, &state).found;
+        let places = found.iter().zip(1..).map(|((_, addr), at)| (*addr, at));
+        let includes: AddrMap<usize, usize> = places.collect();
         let mut kept = Vec::new();
         each_seen(nodes, &state, &mut |n, seen| {
             let at = n.payload_addr();
@@ -85,6 +84,7 @@ pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
         });
         Kept {
             nodes: kept,
+            includes: found.into_iter().map(|(key, _)| key).collect(),
             state,
             budget: side.budget,
         }
@@ -104,13 +104,13 @@ pub(crate) fn restore_some(nodes: &[Node<'_>], kept: &mut Kept) -> Option<Guard>
     if kept.nodes.is_empty() {
         return install(Some(side));
     }
-    let mut includes = Vec::new();
+    let (first, twins) = Includes::of(nodes, &kept.state).twins();
+    side.twins = twins;
+    let includes = kept.includes.iter().map(|key| first.get(key).copied().unwrap_or(0));
+    let includes: Vec<_> = includes.collect();
     let mut addrs = Vec::new();
     let mut found = Vec::new();
     each_seen(nodes, &kept.state, &mut |n, seen| {
-        if matches!(n, Node::Include(_)) {
-            includes.push(n.payload_addr());
-        }
         addrs.push(n.payload_addr());
         found.push(seen);
     });
@@ -169,6 +169,7 @@ pub(crate) fn copy_files(view: &owned::Document) -> HashMap<usize, usize> {
 #[derive(Default)]
 struct Places {
     next: usize,
+    numbers: usize,
     copies: Vec<(usize, usize)>,
     includes: AddrMap<usize, usize>,
 }
@@ -181,8 +182,9 @@ impl Places {
         self.next += 1;
         match n {
             Node::Include(_) => {
-                let number = self.includes.len() + 1;
-                self.includes.insert(n.payload_addr(), number);
+                self.numbers += 1;
+                let number = self.numbers;
+                self.includes.entry(first_twin(n.payload_addr())).or_insert(number);
                 n.for_each_child(&mut |c| self.walk(c));
             }
             Node::BlockExtension(e) => self.extension(&*e.children, e.slots.as_deref()),
