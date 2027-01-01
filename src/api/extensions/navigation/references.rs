@@ -5,7 +5,7 @@ use super::{Value, tree};
 use crate::ast::LinkRefForm;
 use crate::ast::owned::{self, Node};
 use crate::ast::preorder::{View, WalkMut};
-use crate::html::frozen_use;
+use crate::html::frozen_use::FrozenUse;
 use crate::snippet::expand::{copy_files, has_copies};
 use std::collections::{HashMap, HashSet};
 
@@ -133,12 +133,10 @@ impl Targets {
         href.and_then(|href| href.strip_prefix('#'))
             .is_some_and(|id| self.ids.contains(id))
             && (key.is_some_and(|key| namespace == Some("link") && !self.defines(key, file))
-                || frozen.and_then(Value::as_object).is_some_and(|data| {
-                    data.values().any(|v| {
-                        v.as_str()
-                            .is_some_and(|s| s.starts_with(frozen_use::REFERENCE))
-                    })
-                }))
+                || matches!(
+                    frozen.and_then(FrozenUse::of),
+                    Some(FrozenUse::Reference { .. })
+                ))
     }
 }
 
@@ -192,7 +190,8 @@ pub(super) fn freeze(doc: &mut owned::Document, owner: &str) {
     heading_references(doc, &mut |reference| match reference {
         Reference::Link(link) if link.key.is_some() => {
             let key = link.key.as_deref().unwrap_or_default();
-            let marker = frozen_reference(key, link.ref_form);
+            let form = link.ref_form.unwrap_or(LinkRefForm::Full);
+            let marker = FrozenUse::Reference { form, key }.mark();
             let mut data = link
                 .data
                 .take()
@@ -208,17 +207,8 @@ pub(super) fn freeze(doc: &mut owned::Document, owner: &str) {
     });
 }
 
-fn frozen_reference(key: &str, form: Option<LinkRefForm>) -> String {
-    let form = match form {
-        Some(LinkRefForm::Collapsed) => 'c',
-        Some(LinkRefForm::Shortcut) => 's',
-        _ => 'f',
-    };
-    format!("{}{form}{key}", frozen_use::REFERENCE)
-}
-
 pub(super) fn frozen_xref(key: &str) -> String {
-    format!("{}{key}", frozen_use::XREF)
+    FrozenUse::Xref { key }.mark()
 }
 
 pub(super) fn marked_data(data: Option<Box<Value>>, owner: &str, marker: String) -> Value {

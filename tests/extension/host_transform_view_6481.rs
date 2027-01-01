@@ -189,6 +189,22 @@ fn frozen_heading_references_survive_the_reader() {
     }
 }
 
+/// Only the data of the two heading transforms marks a link; that of a host keeps the link.
+#[test]
+fn the_data_of_a_host_freezes_no_link() {
+    for mark in ["heading-xref\u{1f}Z", "heading-reference\u{1f}fZ"] {
+        let parsed = api::parse("= B\n\n[pay](#B)\n", &api::ParseOptions::default()).unwrap();
+        let mut wire: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+        wire["extensions"] = serde_json::json!([ExtensionDeclaration::new("ex.note", "1")]);
+        wire["children"][1]["children"][0]["data"] = serde_json::json!({"ex.note": mark});
+        let tree = api::decode_tree(&wire.to_string(), &TreeReadOptions::default()).unwrap();
+        let mut opts = RenderOptions::default();
+        opts.profile = Profile::Comment;
+        let html = Carve::new().render_tree(&tree, &opts).unwrap();
+        assert!(html.contains(">pay</a>"), "{html}");
+    }
+}
+
 #[test]
 fn every_standard_transform_hands_out_a_readable_view() {
     for name in STANDARD {
