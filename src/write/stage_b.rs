@@ -353,6 +353,9 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             }
             return;
         }
+        if self.settles_bulk(&verified) {
+            return;
+        }
         // A proposed bulk opener escape can expose a closer of its enclosing pair. That closer belongs to the
         // bulk candidate under C2-W-088, before an authored-source fallback can keep the earlier spelling.
         if self.exposed_closers_read_back(&verified) {
@@ -369,6 +372,25 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         }
         let failed = (&verified, repeatable.then_some(&candidate));
         self.fallback(bare, failed, choices, original, losses);
+    }
+
+    /// C2-W-088, C2-W-117: a bulk candidate that differs only at the losses its write reported reads back as far as any
+    /// spelling can, so it keeps every escape of its kinds.
+    fn settles_bulk(&mut self, verified: &Check<'t>) -> bool {
+        let is_explained = self.w.sp.losses.len() > self.reported;
+        if self.w.authored.is_some() || !is_explained || !verified.misses_only_reported(self.w) {
+            return false;
+        }
+        let at = (self.doc, self.group);
+        report_losses(
+            self.w,
+            at,
+            verified,
+            verified,
+            self.round.last,
+            self.reported,
+        );
+        true
     }
 
     fn exposed_closers_read_back(&mut self, verified: &Check<'t>) -> bool {

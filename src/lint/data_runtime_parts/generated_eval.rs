@@ -520,7 +520,7 @@ impl<'a> Eval<'_, 'a> {
         over: LookupOver,
         key: &LookupKey,
         memo: Option<(usize, LookupKey, Vec<LookupKey>)>,
-    ) -> Vec<(usize, u32)> {
+    ) -> std::rc::Rc<[(usize, u32)]> {
         let saved_item = self.item.take();
         let mut found = self.records.lookup_list(guard.site, key);
         found.retain(|&(_, at)| {
@@ -528,8 +528,9 @@ impl<'a> Eval<'_, 'a> {
             truth(&(guard.test)(self))
         });
         self.item = saved_item;
+        let found: std::rc::Rc<[_]> = found.into();
         if let Some(tag) = memo {
-            self.records.store_guarded(tag, found.clone());
+            self.records.store_guarded(tag, std::rc::Rc::clone(&found));
         }
         found
     }

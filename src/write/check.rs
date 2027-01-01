@@ -443,11 +443,23 @@ impl<'t> Check<'t> {
         self.escapes.len() + self.forms.len() + self.retracted.len()
     }
 
+    /// C2-W-117: whether the comparison ran to its end and differs only at losses the write itself reported.
+    pub(super) fn misses_only_reported(&self, w: &Writer<'_>) -> bool {
+        self.stop_node.is_none()
+            && self.unread.is_empty()
+            && self.asks_no_change()
+            && (self.losses.iter())
+                .all(|(node, field)| w.sp.lost.contains_place(id(*node), field.as_deref()))
+    }
+
     /// Whether the comparison found no difference.
     pub(super) fn asks_nothing(&self) -> bool {
+        self.asks_no_change() && self.losses.is_empty()
+    }
+
+    fn asks_no_change(&self) -> bool {
         self.changes() == 0
             && !self.misaligned
-            && self.losses.is_empty()
             && self.trials.is_empty()
             && self.constructs.is_empty()
             && self.opened_lines.is_empty()
