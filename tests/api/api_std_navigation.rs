@@ -85,6 +85,21 @@ fn navigation_factories_preserve_heading_and_link_behavior() {
     );
 }
 
+/// carve#8928: a scheme is compared without case and the destination stays as written.
+#[test]
+fn autolink_reads_the_mailto_scheme_in_any_case() {
+    for address in ["MAILTO:a@b.co", "Mailto:a@b.co", "mailto:A@B.co"] {
+        let linked = html(
+            &format!("Mail {address}, or c@d.org.\n"),
+            extensions::autolink(extensions::AutolinkOptions::default()),
+        );
+        let expected = format!(
+            "<a href=\"{address}\">{address}</a>, or <a href=\"mailto:c@d.org\">c@d.org</a>."
+        );
+        assert!(linked.contains(&expected), "{linked}");
+    }
+}
+
 #[test]
 fn link_policy_filters_domains() {
     let options = {
