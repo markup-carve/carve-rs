@@ -8,7 +8,7 @@ use crate::write::node::{list, s};
 pub(super) fn braces_hold(w: &mut super::Writer<'_>, nodes: Arr<'_>, mark: char) -> bool {
     // The writer leaves the mark bare in a ruby or a fallback.
     let content = content_sketch(w, nodes, Some(mark));
-    !content.contains(mark) || in_braces(&content, mark) != Some(false)
+    !content.contains(&format!("{mark}}}")) || in_braces(&content, mark) != Some(false)
 }
 
 /// Whether braces keep a pair around `nodes` at least as whole as bare marks do. A raw mark before a brace ends the
@@ -30,6 +30,7 @@ fn content_sketch(w: &mut super::Writer<'_>, nodes: Arr<'_>, live: Option<char>)
         out: String::new(),
         pending: Vec::new(),
         live,
+        has_raw_backtick: false,
     };
     sketch.queue(nodes.iter(), false);
     while let Some(step) = sketch.pending.pop() {
@@ -53,6 +54,8 @@ struct Sketch<'t> {
     pending: Vec<Step<'t>>,
     /// The mark that stays as it is in the text of a ruby or a fallback.
     live: Option<char>,
+    /// Whether a raw value can have opened a code span.
+    has_raw_backtick: bool,
 }
 
 impl<'t> Sketch<'t> {
@@ -70,14 +73,14 @@ impl<'t> Sketch<'t> {
             NodeKind::SoftBreak => self.out.push('\n'),
             NodeKind::HardBreak => self.out.push_str("\\\n"),
             NodeKind::NonBreakingSpace => self.out.push_str("\\ "),
-            // A backtick of the span can end a span that a raw value opens.
-            NodeKind::Code | NodeKind::Math | NodeKind::RawInline | NodeKind::LiteralInline => {
+            NodeKind::Code | NodeKind::Math | NodeKind::RawInline | NodeKind::LiteralInline
+                if self.has_raw_backtick =>
+            {
                 let value = s(node, "value").unwrap_or_default();
                 self.out.push_str(&code_span(value));
             }
             NodeKind::CitationGroup => {
-                let raw = super::edges::raw_text(node).unwrap_or(".");
-                self.out.push_str(raw);
+                self.add_raw(super::edges::raw_text(node).unwrap_or("."));
             }
             NodeKind::SmallCaps => self.queue(children(node).iter(), is_bare),
             NodeKind::Ruby => self.queue_ruby(node),
@@ -109,7 +112,9 @@ impl<'t> Sketch<'t> {
             } else {
                 (" %% ", "")
             };
-            self.out.extend([open, value, close]);
+            self.out.push_str(open);
+            self.add_raw(value);
+            self.out.push_str(close);
         } else if super::edges::empty_wrapper(node) {
             // It writes nothing.
         } else if children(node).is_empty() {
@@ -124,6 +129,11 @@ impl<'t> Sketch<'t> {
             self.pending.push(Step::Mark(close));
             self.queue(children(node).iter(), is_bare);
         }
+    }
+
+    fn add_raw(&mut self, value: &str) {
+        self.has_raw_backtick |= value.contains(ch::TICK);
+        self.out.push_str(value);
     }
 
     /// A text that the read-back check can escape: it opens no form, but a backtick in it can end a code span.

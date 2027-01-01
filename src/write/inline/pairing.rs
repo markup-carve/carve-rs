@@ -46,6 +46,8 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
         .map(|child| (child, Marks::Direct))
         .collect();
     let mut pairs = false;
+    // Without a brace behind a mark nothing can end the braces early, so the reader is not asked.
+    let mut holds_brace = false;
     while let Some((child, marks)) = pending.pop() {
         match kind(child) {
             NodeKind::Text => {
@@ -54,10 +56,12 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
                     return true;
                 }
                 pairs |= marks == Marks::Bare && bare_mark_pairs(value, mark, |_| false);
+                holds_brace |= value.contains(ch::RBRACE);
             }
             NodeKind::CitationGroup => {
                 let raw = super::edges::raw_text(child).unwrap_or("[");
                 pairs |= bare_mark_pairs(raw, mark, |at| crate::pair_marks::escaped(raw, at));
+                holds_brace |= raw.contains([ch::RBRACE, ch::TICK]);
             }
             // C2-A-175: the pairs of a ruby are written as its text.
             NodeKind::Ruby => {
@@ -69,14 +73,17 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
                     pending.extend(fallback.iter().map(|node| (node, Marks::Bare)));
                 }
             }
+            NodeKind::Comment => holds_brace = true,
             other => {
-                if !grammar::bracket_barrier(other) {
+                if grammar::bracket_barrier(other) {
+                    holds_brace = true;
+                } else {
                     pending.extend(children(child).iter().map(|node| (node, marks.below())));
                 }
             }
         }
     }
-    pairs && braces_hold(w, children(node), mark)
+    pairs && (!holds_brace || braces_hold(w, children(node), mark))
 }
 
 impl Marks {
