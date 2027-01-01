@@ -756,3 +756,36 @@ fn equal_snippets_in_a_heading_without_positions_keep_their_file() {
     let html = host.render_tree(&tree, &RenderOptions::default()).unwrap();
     assert_eq!(images(&html), ["/q", "/q", "/q"], "{html}");
 }
+
+#[test]
+fn a_node_equal_to_a_snippet_copy_keeps_its_own_file_without_positions() {
+    let host = host(vec![numbers()]);
+    let check = |source: &str, files: Files, expected: &[&str]| {
+        let tree = without_positions(&parsed(&host, source, files));
+        let html = host.render_tree(&tree, &RenderOptions::default()).unwrap();
+        assert_eq!(images(&html), expected, "{source}{html}");
+    };
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n![A][r]\n\n[r]: /q\n")];
+    check(
+        "{{ q }}\n\n= Ho {{ $s }}\n\n[r]: /top\n",
+        files,
+        &["/q", "/q"],
+    );
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n[r]: /q\n")];
+    let source = "{{ q }}\n\n= ![A][r] x {{ $s }} y ![A][r]\n\n[r]: /top\n";
+    check(source, files, &["/top", "/q", "/top"]);
+}
+
+#[test]
+fn an_include_in_nested_claims_without_positions_is_one_include() {
+    let host = host(vec![details(), ext::spoiler(Default::default())]);
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n[r]: /q\n")];
+    for inner in ["{{ q @code:js }}", "{{ q @lines:9 }}"] {
+        let source = format!(
+            "::: details\n::: spoiler\n{inner}\n:::\n\n{{{{ q }}}}\n:::\n\nZ {{{{ $s }}}}\n\n[r]: /outer\n"
+        );
+        let tree = without_positions(&parsed(&host, &source, files));
+        let html = host.render_tree(&tree, &RenderOptions::default()).unwrap();
+        assert_eq!(images(&html), ["/q"], "{source}{html}");
+    }
+}

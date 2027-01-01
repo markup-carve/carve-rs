@@ -19,6 +19,10 @@ struct Carried {
 }
 
 impl Carried {
+    const fn any(&self) -> bool {
+        self.carrier.is_some() || self.mark.is_some() || self.scope.is_some()
+    }
+
     /// Enters what the node at `addr` carries; `includes` holds the addresses of [`Kept::includes`] in its view.
     fn give(&self, side: &mut super::Side, addr: usize, includes: &[usize]) {
         if let Some(c) = &self.carrier {
@@ -38,7 +42,7 @@ impl Carried {
 /// view a document transform returns: its nodes have new addresses there (C2-H-215, C2-N-092).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Kept {
-    /// Each carrying node with what it carries, in document order.
+    /// Each carrying node with what it carries and each node equal to one, in document order.
     nodes: Vec<(Seen, Carried)>,
     /// The includes of the view.
     includes: Vec<Key>,
@@ -78,10 +82,9 @@ pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
                     }
                 }),
             };
-            if carried.carrier.is_some() || carried.mark.is_some() || carried.scope.is_some() {
-                kept.push((seen, carried));
-            }
+            kept.push((seen, carried));
         });
+        Seen::with_equal(&mut kept, Carried::any);
         Kept {
             nodes: kept,
             includes: found.into_iter().map(|(key, _)| key).collect(),
@@ -147,8 +150,7 @@ pub(crate) fn has_copies() -> bool {
 /// C2-N-092: the file of each snippet copy in a view the document transforms
 /// read, by the place of the copy in a pre-order walk. The includes count from 1.
 pub(crate) fn copy_files(view: &owned::Document) -> HashMap<usize, usize> {
-    let mut kept = TRANSFORMING.with_borrow(Clone::clone);
-    kept.nodes.retain(|(_, carried)| carried.scope.is_some());
+    let kept = TRANSFORMING.with_borrow(Clone::clone);
     let arena = Arena::new();
     let doc = view.in_arena(&arena);
     let _guard = restore(doc.children, kept);

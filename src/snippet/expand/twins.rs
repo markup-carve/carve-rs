@@ -3,7 +3,7 @@
 
 use super::{AddrMap, Node, SIDE};
 use crate::ast::Include;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 
 /// The file, path and position of an include with those of the includes around it, hashed, and its number among the
@@ -14,9 +14,7 @@ pub(super) type Key = (u64, usize);
 pub(super) struct Includes<'s> {
     state: &'s RandomState,
     pub(super) found: Vec<(Key, usize)>,
-    equal: HashMap<u64, usize>,
-    /// In a fallback: the numbers of the includes of its extension that have no position, in their order.
-    claimed: Option<HashMap<u64, VecDeque<usize>>>,
+    numbers: Numbers,
 }
 
 impl<'s> Includes<'s> {
@@ -24,8 +22,7 @@ impl<'s> Includes<'s> {
         let mut includes = Self {
             state,
             found: Vec::new(),
-            equal: HashMap::new(),
-            claimed: None,
+            numbers: Numbers::default(),
         };
         includes.walk(nodes, 0);
         includes
@@ -68,46 +65,81 @@ impl<'s> Includes<'s> {
                 return;
             }
         };
-        let start = self.found.len();
+        let start = self.numbers.order.len();
         self.walk(children, around);
         for slot in slots.into_iter().flatten() {
             self.walk(slot.nodes, around);
         }
-        self.fallback(fallback, around, start);
-    }
-
-    /// The includes from `start` on stand in the children and slots of the extension, and again in its fallback.
-    fn fallback(&mut self, nodes: &[Node<'_>], around: u64, start: usize) {
-        let inner = self.claimed.is_some();
-        if !inner && !self.equal.is_empty() {
-            let mut claimed: HashMap<_, VecDeque<_>> = HashMap::new();
-            for ((hash, number), _) in self.found.iter().skip(start) {
-                claimed.entry(*hash).or_default().push_back(*number);
-            }
-            self.claimed = Some(claimed);
+        let end = self.numbers.order.len();
+        if start == end {
+            self.walk(fallback, around);
+            return;
         }
-        self.walk(nodes, around);
-        if !inner {
-            self.claimed = None;
-        }
+        let next = HashMap::new();
+        let outer = self.numbers.again.replace(Again { start, end, next });
+        self.walk(fallback, around);
+        self.numbers.again = outer;
+        self.numbers.forget(end);
     }
 
     fn include(&mut self, include: &Include<'_>, addr: usize, around: u64) -> u64 {
         let place = include.pos.map(|pos| (pos.start(), pos.end()));
         let hash = self.state.hash_one((around, include.file, include.path, place));
-        let number = if place.is_some() { 0 } else { self.number(hash) };
+        let number = if place.is_some() { 0 } else { self.numbers.take(hash) };
         self.found.push(((hash, number), addr));
         hash
     }
+}
 
-    /// The number of an include without a position: that of its twin, or the next one.
-    fn number(&mut self, hash: u64) -> usize {
-        let twin = self.claimed.as_mut().and_then(|claimed| claimed.get_mut(&hash)?.pop_front());
-        twin.unwrap_or_else(|| {
-            let equal = self.equal.entry(hash).or_default();
-            *equal += 1;
-            *equal - 1
-        })
+/// The numbers of the includes without a position, by the hash that equal ones share.
+#[derive(Default)]
+struct Numbers {
+    last: HashMap<u64, usize>,
+    /// The includes outside of finished fallbacks: the hash of each, and by hash the place in this list with the number.
+    order: Vec<u64>,
+    placed: HashMap<u64, Vec<(usize, usize)>>,
+    again: Option<Again>,
+}
+
+/// The includes from `start` to `end` in [`Numbers::order`] stand in the children and slots of an extension, and again
+/// in the fallback that is walked.
+struct Again {
+    start: usize,
+    end: usize,
+    /// The index in [`Numbers::placed`] of the next one of each hash.
+    next: HashMap<u64, usize>,
+}
+
+impl Numbers {
+    /// The number of an include: that of its twin, or the next one.
+    fn take(&mut self, hash: u64) -> usize {
+        let number = self.twin(hash).unwrap_or_else(|| {
+            let last = self.last.entry(hash).or_default();
+            *last += 1;
+            *last
+        });
+        let placed = self.placed.entry(hash).or_default();
+        placed.push((self.order.len(), number));
+        self.order.push(hash);
+        number
+    }
+
+    fn twin(&mut self, hash: u64) -> Option<usize> {
+        let again = self.again.as_mut()?;
+        let placed = self.placed.get(&hash)?;
+        let first = || placed.partition_point(|(at, _)| *at < again.start);
+        let next = again.next.entry(hash).or_insert_with(first);
+        let (at, number) = *placed.get(*next)?;
+        *next += 1;
+        (at < again.end).then_some(number)
+    }
+
+    fn forget(&mut self, end: usize) {
+        for hash in self.order.drain(end..) {
+            if let Some(placed) = self.placed.get_mut(&hash) {
+                placed.pop();
+            }
+        }
     }
 }
 
