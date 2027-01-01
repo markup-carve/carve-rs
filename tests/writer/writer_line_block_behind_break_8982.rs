@@ -326,3 +326,36 @@ fn a_line_block_behind_a_split_text_is_not_lost_as_a_whole() -> Result<(), Error
     }
     Ok(())
 }
+
+/// C2-B-123: blanks in front of a colon run do not keep it from closing its line block.
+#[test]
+fn every_indented_colon_line_behind_a_cr_keeps_its_escape() -> Result<(), Error> {
+    let cr = paragraph(&json!([text("\r")]));
+    for blanks in [" ", "\t"] {
+        let closer = format!("{blanks}:::");
+        check(
+            &[block(
+                "block_quote",
+                &json!([cr, lines(&[":::", &closer, &closer, "b"])]),
+            )],
+            &format!("> \r\n>\n> ::: |\n> \\:::\n> {blanks}\\:::\n> {blanks}\\:::\n> b\n> :::\n"),
+            &[(FIELD, "/0/0/0/value")],
+        )?;
+    }
+    Ok(())
+}
+
+/// A paragraph that starts with a CR and holds more is not the block of the CR in front of it.
+#[test]
+fn a_cr_in_front_of_content_is_not_the_lost_one() -> Result<(), Error> {
+    let cr = paragraph(&json!([text("\r")]));
+    let kept = paragraph(&json!([text("\r"), block("strong", &json!([text("a")]))]));
+    check(
+        &[block(
+            "block_quote",
+            &json!([cr, kept, lines(&[":::", "b"])]),
+        )],
+        "> \r\n>\n> \r*a*\n>\n> ::: |\n> \\:::\n> b\n> :::\n",
+        &[(FIELD, "/0/0/0/value")],
+    )
+}

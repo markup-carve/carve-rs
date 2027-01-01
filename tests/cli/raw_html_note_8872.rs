@@ -203,3 +203,19 @@ fn a_discarded_output_has_no_note() -> Result<()> {
     assert!(err.ends_with(&format!("\n{NOTE}")), "{err}");
     Ok(())
 }
+
+/// A note that standard error does not take leaves the written output and its status alone.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unwritable_note_fails_no_run() -> Result<()> {
+    let dir = files("full")?;
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full")?;
+    let result = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args(["render", "inline.crv"])
+        .current_dir(&dir)
+        .stderr(full)
+        .output()?;
+    assert_eq!(result.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&result.stdout).contains("&lt;b&gt;"));
+    Ok(())
+}

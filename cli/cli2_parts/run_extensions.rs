@@ -18,7 +18,8 @@ fn finish_run(args: &Args, ran: Result<i32, i32>, reports: &RunReports) -> i32 {
         Ok(status)
     });
     if reports.escaped_raw_html {
-        eprintln!("carve: raw HTML escaped; pass --raw-html to allow it");
+        // The output is written: a closed standard error fails no run over a note.
+        let _ = writeln!(std::io::stderr(), "carve: raw HTML escaped; pass --raw-html to allow it");
     }
     let code = code.and_then(|status| {
         write_reports(args, reports, |path| path == "-")?;

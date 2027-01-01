@@ -54,9 +54,10 @@ pub(super) fn holds_cr_lines(node: V<'_>) -> bool {
     found
 }
 
-/// Whether `read` can be the block of a paragraph of CRs: a paragraph whose first text is one CR.
-fn starts_with_cr(read: V<'_>) -> bool {
-    kind(read) == NodeKind::Paragraph
+/// Whether `read` can be the block of a paragraph of CRs: it starts with a CR and holds no other content, which would be
+/// that of the next paragraph.
+fn is_kept_cr(read: V<'_>) -> bool {
+    holds_cr_lines(read)
         && children(read)
             .first()
             .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
@@ -65,7 +66,7 @@ fn starts_with_cr(read: V<'_>) -> bool {
 /// Whether `node` takes no block of the parse, which holds `read` in its place. `is_short`: the parse holds fewer blocks
 /// than the tree. It can hold more where a line block ends early, so the count alone does not decide.
 pub(super) fn takes_no_block(node: V<'_>, read: Option<V<'_>>, is_short: bool) -> bool {
-    let is_other = is_short || !read.is_some_and(starts_with_cr);
+    let is_other = is_short || !read.is_some_and(is_kept_cr);
     holds_only_breaks(node) || is_other && holds_cr_lines(node)
 }
 

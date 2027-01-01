@@ -167,13 +167,13 @@ pub(super) fn escape_closers<'t>(w: &Writer<'t>, c: &mut Check<'t>, lines: Arr<'
     }
 }
 
-/// Whether `node` is a text of three or more colons, with blanks behind them at most.
+/// Whether `node` is a text of three or more colons, with blanks around them at most.
 fn is_bare_div_line(node: V<'_>) -> bool {
     let value = if kind(node) == NodeKind::Text {
         text(node)
     } else {
         ""
     };
-    let run = value.trim_end_matches([' ', '\t']);
+    let run = value.trim_matches([' ', '\t']);
     run.len() >= 3 && run.bytes().all(|b| b == b':')
 }
