@@ -515,7 +515,7 @@ fn flatten_file(
     let mut expanded: Value = api::deep_json(&api::encode_tree(&parsed.tree))
         .map_err(|e| fail("ast-json-invalid", e))?;
     expand_include_nodes(&mut expanded);
-    let flat_json = api::json_text::write(&expanded);
+    let flat_json = api::value_json(&expanded);
     api::json_payload::drop_value_iteratively(expanded);
     let flat_tree = api::decode_tree(&flat_json, &api::TreeReadOptions::default())
         .map_err(api_fail)?;
