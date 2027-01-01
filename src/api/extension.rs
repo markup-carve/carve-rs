@@ -517,6 +517,11 @@ impl Registry {
             let Some(transform) = &ext.transform else {
                 continue;
             };
+            // C2-N-092: host code can take the files from the nodes; engine transforms keep them.
+            let named = match transform {
+                TransformSlot::Host(_) => crate::snippet::expand::Named::of(view.document()),
+                TransformSlot::Engine(_) => None,
+            };
             // An unchanged view has the same duplicate count, so counting
             // every result keeps the outcome without comparing wire forms.
             let failure = match transform.transform(view.clone(), opts) {
@@ -528,6 +533,12 @@ impl Registry {
                     } else {
                         held = Some(after);
                         view = next;
+                        if let Some(named) = named
+                            && view.document.with_mut(|doc| named.mend(doc))
+                        {
+                            view.json = std::sync::OnceLock::new();
+                            held = None;
+                        }
                         None
                     }
                 }

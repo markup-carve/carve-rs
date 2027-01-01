@@ -1,13 +1,12 @@
 //! Side tables carried across document transforms.
 
-use super::files::Named;
 use super::matching::{Seen, each_seen, match_nodes};
 use super::{
     Arena, Budget, Carrier, Finding, Guard, Node, SIDE, SlotMut, TRANSFORMING, ast, included_side, is_copy,
     install, owned, registry_walk, spelled, with_side,
 };
 use crate::ast::preorder::{self, View, WalkMut};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::hash::RandomState;
 
 /// What one node carries in the side tables, kept across a document transform.
@@ -47,16 +46,9 @@ pub(crate) struct Kept {
     /// What the fingerprints and places are hashed with.
     state: RandomState,
     budget: Option<Budget>,
-    /// The files that the nodes of the copies name.
-    named: Named,
 }
 
 impl Kept {
-    /// Gives `view`, which a transform returned, the names of files back that the transform took from it.
-    pub(crate) fn mend(&self, view: &mut owned::Document) {
-        self.named.mend(view);
-    }
-
     /// Whether the view holds a snippet copy.
     pub(super) fn holds_copies(&self) -> bool {
         self.nodes.iter().any(|(_, c)| c.copy)
@@ -64,7 +56,7 @@ impl Kept {
 }
 
 /// The side tables of the running render, keyed by the content of each node.
-pub(crate) fn keep(nodes: &[Node<'_>], named: Named) -> Kept {
+pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
     with_side(|side| {
         let Some(side) = side else {
             return Kept::default();
@@ -85,7 +77,6 @@ pub(crate) fn keep(nodes: &[Node<'_>], named: Named) -> Kept {
             nodes: kept,
             state,
             budget: side.budget,
-            named,
         }
     })
 }
@@ -123,7 +114,7 @@ pub(crate) fn restore_some(nodes: &[Node<'_>], kept: &mut Kept) -> Option<Guard>
 
 /// The side tables of the rendered view of `node`, for the copies of its nodes a renderer returns.
 pub(crate) fn keep_rendered(node: &Node<'_>) -> Kept {
-    keep(std::slice::from_ref(node), Named::default())
+    keep(std::slice::from_ref(node))
 }
 
 /// Runs the document transforms of a view with its side tables in reach of [`copy_places`].
@@ -132,11 +123,6 @@ pub(crate) fn transforming<T>(kept: &mut Kept, run: impl FnOnce() -> T) -> T {
     let out = run();
     *kept = TRANSFORMING.replace(outer);
     out
-}
-
-/// Keeps the files with the numbers `named`, which a running document transform wrote into `view`.
-pub(crate) fn keep_files(view: &owned::Document, named: BTreeSet<usize>) {
-    TRANSFORMING.with_borrow_mut(|kept| kept.named.keep(view, named));
 }
 
 /// Whether the view the running document transforms read holds a snippet copy.

@@ -7,7 +7,6 @@ use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Node};
 use crate::ast::preorder::{Lists, View, Walk, reverse_from, visit, visit_mut};
 use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, copy_number, name_file};
-use crate::snippet::expand::keep_files;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -43,12 +42,7 @@ pub(super) fn headings(doc: &mut owned::Document, only_top: bool) -> Vec<Heading
     if scoped {
         tree::declare(doc, COPY_FILE, &[]);
     }
-    let found = read(&doc.children, only_top, scoped);
-    if scoped {
-        let files = found.iter().filter_map(|heading| heading.title.file);
-        keep_files(doc, files.collect());
-    }
-    found
+    read(&doc.children, only_top, scoped)
 }
 
 /// Numbers the includes that have no number yet. False for a view without one.
@@ -105,7 +99,9 @@ fn number<'r>(node: &'r mut Node, last: &mut usize, open: &mut Vec<Step<'r>>) {
                 *last += 1;
                 name_file(&mut include.data, INCLUDE, *last);
             }
-            node.lists_mut(View::All, &mut |_, list| open.push(Step::Nodes(list.iter_mut())));
+            node.lists_mut(View::All, &mut |_, list| {
+                open.push(Step::Nodes(list.iter_mut()))
+            });
             reverse_from(open, first);
             return;
         }

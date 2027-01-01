@@ -231,9 +231,9 @@ pub(crate) fn resolved_owned_expanded(
     let snippets = snippets::expand_for(&mut doc, opts, &arena, diags, snippet::expand::TreeKind::OwnedView);
     let marks = snippet::expand::definition_marks(doc.children);
     let _ = resolve_tree_unflattened(&mut doc, opts, &arena);
-    let named = crate::api::extensions::name_snippets(&mut doc, &arena);
+    crate::api::extensions::name_snippets(&mut doc, &arena);
     let kept = if snippets.is_some() {
-        snippet::expand::keep(doc.children, named)
+        snippet::expand::keep(doc.children)
     } else {
         snippet::expand::Kept::default()
     };
@@ -294,6 +294,9 @@ fn resolve_kept_of<'a>(
     {
         // The includes of a fragment that has the form of its profile hold only definitions.
         files.flat = include::flatten(doc, arena);
+    } else if doc.extensions.is_some() {
+        // The profile writes the source text of every include that is left.
+        include::drop_restored(doc);
     }
     Some(files)
 }

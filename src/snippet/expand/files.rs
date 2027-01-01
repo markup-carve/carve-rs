@@ -1,44 +1,57 @@
 //! What the file names in the nodes of a view mean, to give a view that a document transform returns what it lost of them
 //! (C2-N-092). A transform can remove an include, its number or the name in a node.
 
-use super::{Arena, ast};
-use crate::ast::owned::{Document, Include, Node, to_value};
+use crate::api::extension::ExtensionDeclaration;
+use crate::ast::owned::{Document, Include, Node, node_to_value};
 use crate::ast::preorder::{View, Walk, visit, visit_mut};
-use crate::resolve::files::{INCLUDE, OWN, copy_number, name_file};
-use std::collections::btree_map::{BTreeMap, Entry};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, OWN, RESTORED, copy_number, name_file};
+use serde_json::Value;
+use std::collections::hash_map::{Entry, HashMap};
+use std::collections::{BTreeSet, HashSet};
+use std::hash::{BuildHasher, RandomState};
 
-/// The kind of a node that looks a key up, with the key.
+/// What a node with a name looks up.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct Key(u8, String);
+enum Key {
+    Link(String),
+    Image(String),
+    Abbreviation(String),
+    Note(String),
+    /// The target of the link around a copied title.
+    Title(String),
+}
 
 impl Key {
-    pub(super) fn of_arena(n: &ast::Node<'_>) -> Option<Self> {
-        let (kind, key) = match n {
-            ast::Node::Link(x) => (0, x.key?),
-            ast::Node::Image(x) => (1, x.key?),
-            ast::Node::Abbreviation(x) => (2, x.key),
-            ast::Node::FootnoteRef(x) => (3, x.key),
+    fn of(n: &Node) -> Option<Self> {
+        Some(match n {
+            Node::Link(x) => match &x.key {
+                Some(key) => Self::Link(key.to_string()),
+                None => Self::Title(x.href.as_deref().filter(|href| href.starts_with('#'))?.to_string()),
+            },
+            Node::Image(x) => Self::Image(x.key.as_deref()?.to_string()),
+            Node::Abbreviation(x) => Self::Abbreviation(x.key.to_string()),
+            Node::FootnoteRef(x) => Self::Note(x.key.to_string()),
             _ => return None,
-        };
-        Some(Self(kind, key.to_string()))
+        })
     }
 
-    fn of(n: &Node) -> Option<Self> {
-        let (kind, key) = match n {
-            Node::Link(x) => (0, x.key.as_deref()?),
-            Node::Image(x) => (1, x.key.as_deref()?),
-            Node::Abbreviation(x) => (2, &*x.key),
-            Node::FootnoteRef(x) => (3, &*x.key),
-            _ => return None,
-        };
-        Some(Self(kind, key.to_string()))
+    /// The field that holds the name.
+    const fn field(&self) -> &'static str {
+        if matches!(self, Self::Title(_)) { CONTENT } else { OWN }
     }
 }
 
-/// An included file that a copy names, or that holds the include of one.
+/// A node with a [`Key`].
+#[derive(Debug, Clone, Copy)]
+struct Spot {
+    name: Option<usize>,
+    /// The hash of what the node holds without `data` and positions, and whether it has a position.
+    print: u64,
+}
+
+/// An included file that a node names, or that holds the include of one.
 #[derive(Debug, Clone)]
-pub(super) struct NamedFile {
+struct NamedFile {
     /// The number of the file around it, 0 for the document.
     parent: usize,
     /// The include, with only the definitions of its file.
@@ -46,31 +59,7 @@ pub(super) struct NamedFile {
 }
 
 impl NamedFile {
-    pub(super) fn of(include: &ast::Include<'_>, parent: usize, arena: &Arena) -> Option<Self> {
-        let children = include.children.as_deref().unwrap_or_default().iter();
-        let definitions = children.filter(|n| {
-            matches!(
-                n,
-                ast::Node::LinkReferenceDefinition(_) | ast::Node::AbbreviationDef(_) | ast::Node::Footnote(_)
-            )
-        });
-        let bare = arena.alloc(ast::Include {
-            children: Some(&mut []),
-            data: include.data,
-            file: include.file,
-            options: include.options,
-            path: include.path,
-            pos: include.pos,
-            ..ast::Include::default()
-        });
-        let Node::Include(mut include) = ast::Node::Include(bare).owned_in(arena) else {
-            return None;
-        };
-        include.children = Some(definitions.map(|n| n.owned_in(arena)).collect());
-        Some(Self { parent, include: *include })
-    }
-
-    fn of_owned(include: &Include, parent: usize) -> Self {
+    fn of(include: &Include, parent: usize) -> Self {
         let children = include.children.iter().flatten();
         let definitions = children.filter(|n| {
             matches!(
@@ -91,267 +80,399 @@ impl NamedFile {
     }
 }
 
-/// The files that the names in a view mean, and the nodes that have one.
-#[derive(Debug, Default, Clone)]
+/// What tells an expanded include from others, the closest first: its file, path, options and position with those of the
+/// includes around it, then its own, then its own without the position.
+type Identity = [u64; 3];
+
+/// An include with a number.
+#[derive(Debug)]
+struct Numbered {
+    number: usize,
+    identity: Identity,
+    restored: bool,
+}
+
+/// The names in a view that a document transform is to read, and the files that they mean.
+#[derive(Debug)]
 pub(crate) struct Named {
-    files: BTreeMap<usize, NamedFile>,
-    /// The name of each node that looks up a key some copy looks up, in the order of the walk.
-    keys: HashMap<Key, Vec<Option<usize>>>,
+    declaration: ExtensionDeclaration,
+    files: HashMap<usize, NamedFile>,
+    /// Every include with a number, an outer one before those in it.
+    includes: Vec<Numbered>,
+    /// The nodes of each key that some node with a name has, in the order of the walk.
+    spots: HashMap<Key, Vec<Spot>>,
+    state: RandomState,
 }
 
 impl Named {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.keys.is_empty() && self.files.is_empty()
-    }
-
-    /// Keeps the files with the numbers `named`, which a transform wrote into `view`, and those around them.
-    pub(super) fn keep(&mut self, view: &Document, mut named: BTreeSet<usize>) {
-        named.retain(|number| *number != 0 && !self.files.contains_key(number));
-        if named.is_empty() {
-            return;
-        }
-        let mut includes = numbered_includes(&view.children);
-        let mut open: Vec<_> = named.into_iter().collect();
-        while let Some(number) = open.pop() {
-            let Some((include, parent)) = includes.remove(&number) else {
-                continue;
-            };
-            self.add(number, || Some(NamedFile::of_owned(include, parent)));
-            open.push(parent);
-        }
-    }
-
-    pub(super) fn add(&mut self, number: usize, file: impl FnOnce() -> Option<NamedFile>) {
-        if let Entry::Vacant(entry) = self.files.entry(number)
-            && let Some(file) = file()
-        {
-            entry.insert(file);
-        }
-    }
-
-    pub(super) fn look_up(&mut self, key: Key, name: Option<usize>) {
-        self.keys.entry(key).or_default().push(name);
-    }
-
-    /// Gives the names back that a transform took from `doc`. Changes nothing where none is gone.
-    pub(crate) fn mend(&self, doc: &mut Document) {
-        if self.is_empty() {
-            return;
-        }
-        let mut found = Found::default();
-        visit(&doc.children, View::All, |n| {
-            found.read(n, self);
+    /// `None` for a view without names.
+    pub(crate) fn of(view: &Document) -> Option<Self> {
+        let mut declared = view.extensions.iter().flatten();
+        let declaration = declared.find(|extension| extension.name == COPY_FILE)?.clone();
+        let mut named = Self {
+            declaration,
+            files: HashMap::new(),
+            includes: Vec::new(),
+            spots: HashMap::new(),
+            state: RandomState::new(),
+        };
+        let (mut keys, mut files) = (HashSet::new(), BTreeSet::new());
+        visit(&view.children, View::All, |n| {
+            let names = [OWN, CONTENT].map(|field| copy_number(n.data(), field));
+            files.extend(names.into_iter().flatten());
+            if let Some(key) = Key::of(n).filter(|key| copy_number(n.data(), key.field()).is_some()) {
+                keys.insert(key);
+            }
             true
         });
-        let renamed = self.renamed(&found);
-        let mut missing: Vec<_> = self.files.keys().filter(|number| !found.numbers.contains(number)).collect();
-        if missing.is_empty() && renamed.is_empty() {
-            return;
+        if files.is_empty() {
+            return None;
         }
-        let free = self.numbered(&missing, &found);
-        missing.retain(|number| !free.values().flatten().any(|taken| taken == *number));
+        named.spots = named.spots_of(view, |key| keys.contains(key));
+        named.keep(view, files);
+        Some(named)
+    }
+
+    /// The nodes of each key that `wanted` takes.
+    fn spots_of(&self, view: &Document, wanted: impl Fn(&Key) -> bool) -> HashMap<Key, Vec<Spot>> {
+        let mut spots: HashMap<Key, Vec<Spot>> = HashMap::new();
+        visit(&view.children, View::All, |n| {
+            if let Some(key) = Key::of(n).filter(|key| wanted(key)) {
+                let name = copy_number(n.data(), key.field());
+                let print = self.print(n);
+                spots.entry(key).or_default().push(Spot { name, print });
+            }
+            true
+        });
+        spots
+    }
+
+    fn print(&self, n: &Node) -> u64 {
+        self.state.hash_one((n.pos().is_some(), self.content(n)))
+    }
+
+    /// The hash of `n` without `data` and positions.
+    fn content(&self, n: &Node) -> u64 {
+        let mut json = node_to_value(n).unwrap_or_default();
+        let mut open = vec![&mut json];
+        while let Some(value) = open.pop() {
+            if let Value::Object(fields) = value {
+                fields.remove("data");
+                fields.remove("pos");
+                open.extend(fields.values_mut());
+            } else {
+                open.extend(value.as_array_mut().into_iter().flatten());
+            }
+        }
+        self.state.hash_one(json.to_string())
+    }
+
+    /// Keeps the includes, and of the files with the numbers `named` and those around them what they define.
+    fn keep(&mut self, view: &Document, named: BTreeSet<usize>) {
+        let mut found = HashMap::new();
+        for (include, identity, parent) in self.expanded(&view.children) {
+            let data = include.data.as_deref();
+            if let Some(number) = copy_number(data, INCLUDE)
+                && let Entry::Vacant(entry) = found.entry(number)
+            {
+                entry.insert((include, parent));
+                let restored = copy_number(data, RESTORED).is_some();
+                self.includes.push(Numbered { number, identity, restored });
+            }
+        }
+        let mut open: Vec<_> = named.into_iter().collect();
+        while let Some(number) = open.pop() {
+            if let Some((include, parent)) = found.remove(&number) {
+                self.files.insert(number, NamedFile::of(include, parent));
+                open.push(parent);
+            }
+        }
+    }
+
+    /// The expanded includes in the order of the walk, each with the number of the file around it.
+    fn expanded<'n>(&self, nodes: &'n [Node]) -> Vec<(&'n Include, Identity, usize)> {
+        let mut found = Vec::new();
+        let mut walk = Walk::new(nodes, (0, 0));
+        while let Some((n, (mut around, mut outer))) = walk.next() {
+            if let Node::Include(include) = n
+                && include.children.is_some()
+            {
+                let options = include.options.as_ref().map(serde_json::to_string);
+                let own = self.state.hash_one((&*include.path, include.file.as_deref(), options.and_then(Result::ok)));
+                let pos = include.pos.as_ref().map(|pos| (pos.start_offset, pos.end_offset));
+                let placed = self.state.hash_one((own, pos));
+                let chain = self.state.hash_one((placed, around));
+                found.push((&**include, [chain, placed, own], outer));
+                around = chain;
+                outer = copy_number(include.data.as_deref(), INCLUDE).unwrap_or(outer);
+            }
+            walk.enter(n, View::All, &(around, outer));
+        }
+        found
+    }
+
+    /// Gives the names back that a transform took from `view`. False where none is gone.
+    pub(crate) fn mend(&self, view: &mut Document) -> bool {
+        let names = self.lost_names(view);
+        let (numbers, missing) = self.lost_includes(view);
+        let missing: Vec<_> = missing.into_iter().filter(|number| self.files.contains_key(number)).collect();
+        let declared = view.extensions.iter().flatten().any(|own| own.name == COPY_FILE);
+        let complete = missing.is_empty() && numbers.iter().all(Option::is_none);
+        if complete && names.is_empty() && declared {
+            return false;
+        }
+        if !declared {
+            let list = view.extensions.get_or_insert_default();
+            list.push(self.declaration.clone());
+            list.sort_by(|a, b| a.name.cmp(&b.name));
+        }
         let mut mend = Mend {
-            renamed,
-            free,
+            names,
             places: HashMap::new(),
+            numbers: numbers.into_iter(),
         };
-        visit_mut(&mut doc.children, View::All, |n| {
+        visit_mut(&mut view.children, View::All, |n| {
             mend.node(n);
             true
         });
         if !missing.is_empty() {
-            self.add_files(doc, &missing);
+            self.add_files(view, &missing);
         }
+        true
     }
 
-    /// The names for the nodes of each key that lost them all: in the same order where as many nodes are left, else the
-    /// one that all had.
-    fn renamed(&self, found: &Found) -> HashMap<Key, Vec<Option<usize>>> {
-        let lost = self.keys.iter().filter_map(|(key, names)| {
-            let left = *found.unnamed.get(key)?;
-            if found.named.contains(key) || names.iter().all(Option::is_none) {
-                return None;
+    /// For each expanded include of `view` the one that it was, where it has no number now, and the numbers that no
+    /// include has, those of an outer file first.
+    fn lost_includes(&self, view: &Document) -> (Vec<Option<&Numbered>>, Vec<usize>) {
+        let found = self.expanded(&view.children);
+        let number = |include: &Include| copy_number(include.data.as_deref(), INCLUDE);
+        let held: HashSet<_> = found.iter().filter_map(|(include, ..)| number(include)).collect();
+        let mut left: Vec<_> = self.includes.iter().filter(|own| !held.contains(&own.number)).collect();
+        let mut given = vec![None; found.len()];
+        let mut open: Vec<_> = found.iter().enumerate().filter(|(_, (include, ..))| number(include).is_none()).collect();
+        for level in 0..3 {
+            if left.is_empty() || open.is_empty() {
+                break;
             }
-            let equal = names.iter().all(|name| Some(name) == names.first());
-            (equal || names.len() == left).then(|| (key.clone(), names.clone()))
+            let at = |identity: &Identity| identity.get(level).copied();
+            let mut old: HashMap<_, Vec<&Numbered>> = HashMap::new();
+            for own in &left {
+                old.entry(at(&own.identity)).or_default().push(own);
+            }
+            let mut met: HashMap<_, usize> = HashMap::new();
+            let mut taken = HashSet::new();
+            open.retain(|(place, (_, identity, _))| {
+                let Some(equal) = old.get(&at(identity)) else {
+                    return true;
+                };
+                // A claimed body holds an include in the slot and in the fallback, so the numbers start again.
+                let index = met.entry(at(identity)).or_default();
+                let own = equal.get(*index % equal.len()).copied();
+                *index += 1;
+                taken.extend(own.map(|own| own.number));
+                if let Some(slot) = given.get_mut(*place) {
+                    *slot = own;
+                }
+                false
+            });
+            left.retain(|own| !taken.contains(&own.number));
+        }
+        (given, left.into_iter().map(|own| own.number).collect())
+    }
+
+    /// The names to write, for each key that lost one: `None` for a node that stays as it is.
+    fn lost_names(&self, view: &Document) -> HashMap<Key, Vec<Option<usize>>> {
+        let left = self.spots_of(view, |key| self.spots.contains_key(key));
+        let names = left.into_iter().filter_map(|(key, left)| {
+            let names = restored(self.spots.get(&key)?, &left);
+            names.iter().any(Option::is_some).then_some((key, names))
         });
-        lost.collect()
+        names.collect()
     }
 
-    /// The `missing` numbers for the includes without one, by what both are. Equal includes read the same definitions.
-    fn numbered(&self, missing: &[&usize], found: &Found) -> HashMap<String, Vec<usize>> {
-        let mut free: HashMap<String, Vec<usize>> = HashMap::new();
-        for number in missing {
-            let Some(file) = self.files.get(number) else {
-                continue;
-            };
-            let exact = identity(&file.include, true);
-            let any = identity(&file.include, false);
-            let own = [exact, any].into_iter().find(|own| found.free.contains(own));
-            if let Some(own) = own {
-                free.entry(own).or_default().push(**number);
-            }
-        }
-        free
-    }
-
-    /// Adds each of the `missing` files where its include stood, with only its definitions, which write nothing.
-    fn add_files(&self, doc: &mut Document, missing: &[&usize]) {
+    /// Adds each of the `missing` files where its include stood, with only its definitions. It is not written.
+    fn add_files(&self, view: &mut Document, missing: &[usize]) {
         let mut notes = Notes::default();
-        notes.list(0, &doc.children);
-        visit(&doc.children, View::All, |n| {
-            notes.node(n);
+        self.read_notes(&mut notes, 0, &view.children);
+        visit(&view.children, View::All, |n| {
+            if let Node::Include(include) = n
+                && let Some(number) = copy_number(include.data.as_deref(), INCLUDE)
+            {
+                self.read_notes(&mut notes, number, include.children.iter().flatten());
+            }
             true
         });
         let mut inside: HashMap<usize, Vec<Node>> = HashMap::new();
+        // A file goes into the one around it, so that one comes later.
         for number in missing.iter().rev() {
             let Some(file) = self.files.get(number) else {
                 continue;
             };
             let mut include = file.include.clone();
+            name_file(&mut include.data, RESTORED, 1);
             let mut children: Vec<_> = include.children.take().into_iter().flatten().collect();
             children.retain(|n| !matches!(n, Node::Footnote(_)) || !self.moved_out(n, file, &notes));
-            children.extend(inside.remove(*number).unwrap_or_default());
+            children.extend(inside.remove(number).unwrap_or_default());
             include.children = Some(children.into());
             inside.entry(file.parent).or_default().push(Node::Include(Box::new(include)));
         }
         let top = inside.remove(&0);
-        visit_mut(&mut doc.children, View::All, |n| {
+        visit_mut(&mut view.children, View::All, |n| {
             add_inside(n, &inside);
             true
         });
-        doc.children.extend(top.into_iter().flatten());
+        view.children.extend(top.into_iter().flatten());
     }
 
-    /// Whether a file around `file` holds the note, as where a transform put the blocks of an include in its place.
+    /// Whether a lookup from the file around `file` finds the note, as where a transform put the blocks of an include in
+    /// its place.
     fn moved_out(&self, note: &Node, file: &NamedFile, notes: &Notes) -> bool {
-        let Ok(note) = to_value(note).map(|note| note.to_string()) else {
+        let Node::Footnote(own) = note else {
             return false;
         };
-        let parents = std::iter::successors(Some(file.parent), |parent| {
-            self.files.get(parent).map(|file| file.parent)
-        });
-        parents.into_iter().any(|file| notes.0.contains(&(file, note.clone())))
+        let mut parent = Some(file.parent);
+        while let Some(number) = parent {
+            if let Some(first) = notes.get(&(number, own.key.to_string())) {
+                return *first == self.content(note);
+            }
+            parent = self.files.get(&number).map(|file| file.parent);
+        }
+        false
+    }
+
+    /// Keeps the first note of each key in a file.
+    fn read_notes<'n>(&self, notes: &mut Notes, file: usize, nodes: impl IntoIterator<Item = &'n Node>) {
+        for n in nodes {
+            if let Node::Footnote(note) = n {
+                notes.entry((file, note.key.to_string())).or_insert_with(|| self.content(n));
+            }
+        }
     }
 }
 
-/// What a view still has of the names.
-#[derive(Default)]
-struct Found {
-    numbers: HashSet<usize>,
-    /// The [`identity`] of each expanded include without a number, with its position and without.
-    free: HashSet<String>,
-    named: HashSet<Key>,
-    unnamed: HashMap<Key, usize>,
-}
+/// The content of each note that stands directly in a file, by the number of the file and the key.
+type Notes = HashMap<(usize, String), u64>;
 
-impl Found {
-    fn read(&mut self, n: &Node, all: &Named) {
-        if let Node::Include(include) = n
-            && include.children.is_some()
-        {
-            match copy_number(include.data.as_deref(), INCLUDE) {
-                Some(number) => {
-                    self.numbers.insert(number);
+/// The names for the nodes `after` a transform that have none, by those `before` it. Each is that of an equal node where
+/// one is left over, else of any node of the key.
+fn restored(before: &[Spot], after: &[Spot]) -> Vec<Option<usize>> {
+    let mut names = vec![None; after.len()];
+    if after.iter().all(|own| own.name.is_some()) {
+        return names;
+    }
+    let mut pairs = before.iter().zip(after);
+    let in_place = pairs.all(|(old, own)| old.print == own.print && (own.name.is_none() || own.name == old.name));
+    if before.len() == after.len() && in_place {
+        for (name, (old, own)) in names.iter_mut().zip(before.iter().zip(after)) {
+            *name = old.name.filter(|_| own.name.is_none());
+        }
+        return names;
+    }
+    let mut left = without_kept(before, after);
+    let mut open: Vec<usize> = (0..after.len())
+        .filter(|at| after.get(*at).is_some_and(|own| own.name.is_none()))
+        .collect();
+    let groups: [fn(&Spot) -> Option<u64>; 2] = [|own| Some(own.print), |_| None];
+    for group in groups {
+        let mut old: HashMap<Option<u64>, Vec<Option<usize>>> = HashMap::new();
+        for own in &left {
+            old.entry(group(own)).or_default().push(own.name);
+        }
+        let mut places: HashMap<Option<u64>, Vec<usize>> = HashMap::new();
+        for at in &open {
+            let own = after.get(*at).and_then(group);
+            places.entry(own).or_default().push(*at);
+        }
+        for (own, places) in &places {
+            let Some(old) = old.get(own) else {
+                continue;
+            };
+            for (at, own) in places.iter().zip(assigned(old, places.len())) {
+                if let Some(name) = names.get_mut(*at) {
+                    *name = own;
                 }
-                None => self.free.extend([true, false].map(|place| identity(include, place))),
-            }
-        } else if let Some(key) = Key::of(n).filter(|key| all.keys.contains_key(key)) {
-            if copy_number(n.data(), OWN).is_some() {
-                self.named.insert(key);
-            } else {
-                *self.unnamed.entry(key).or_default() += 1;
             }
         }
+        // Only nodes that equal none of before are compared by their key alone.
+        open.retain(|at| !old.contains_key(&after.get(*at).and_then(group)));
+        left.retain(|own| !places.contains_key(&group(own)));
     }
+    names
 }
 
-/// What tells an include from others: its file, path and options, with its position where `place` is set.
-fn identity(include: &Include, place: bool) -> String {
-    let options = include.options.as_ref().map(serde_json::to_string);
-    let pos = include.pos.as_ref().filter(|_| place).map(|pos| (pos.start_offset, pos.end_offset));
-    format!("{:?}", (&include.file, &include.path, options.and_then(Result::ok), pos))
+/// The names of `count` equal nodes, which had the names `old`. Where that is open, a node that may have had no name stays
+/// without one.
+fn assigned(old: &[Option<usize>], count: usize) -> Vec<Option<usize>> {
+    let equal = old.iter().all(|name| Some(name) == old.first());
+    if old.len() != count && !equal && !old.iter().all(Option::is_some) {
+        return vec![None; count];
+    }
+    let last = old.last().copied().flatten();
+    let names = old.iter().copied().chain(std::iter::repeat(last));
+    names.take(count).collect()
 }
 
-/// The expanded includes of a view by number, each with the number of the file around it.
-fn numbered_includes(nodes: &[Node]) -> HashMap<usize, (&Include, usize)> {
-    let mut found = HashMap::new();
-    let mut walk = Walk::new(nodes, 0);
-    while let Some((n, mut around)) = walk.next() {
-        if let Node::Include(include) = n
-            && let Some(number) = copy_number(include.data.as_deref(), INCLUDE)
-        {
-            found.entry(number).or_insert((&**include, around));
-            around = number;
+/// The nodes of `before` without one for each node of `after` that kept its name.
+fn without_kept(before: &[Spot], after: &[Spot]) -> Vec<Spot> {
+    let mut left = before.to_vec();
+    let mut kept: Vec<Spot> = after.iter().filter(|own| own.name.is_some()).copied().collect();
+    let parts: [fn(&Spot) -> (Option<usize>, Option<u64>); 2] =
+        [|own| (own.name, Some(own.print)), |own| (own.name, None)];
+    for part in parts {
+        let mut counts: HashMap<_, usize> = HashMap::new();
+        for own in &kept {
+            *counts.entry(part(own)).or_default() += 1;
         }
-        walk.enter(n, View::All, &around);
+        let mut met: HashMap<_, usize> = HashMap::new();
+        left.retain(|own| {
+            let count = counts.get_mut(&part(own)).filter(|count| **count > 0);
+            count.is_none_or(|count| {
+                *count -= 1;
+                *met.entry(part(own)).or_default() += 1;
+                false
+            })
+        });
+        kept.retain(|own| {
+            let count = met.get_mut(&part(own)).filter(|count| **count > 0);
+            count.is_none_or(|count| {
+                *count -= 1;
+                false
+            })
+        });
     }
-    found
+    left
 }
 
-struct Mend {
-    renamed: HashMap<Key, Vec<Option<usize>>>,
-    free: HashMap<String, Vec<usize>>,
-    /// How many nodes of each key and includes of each identity the walk has seen.
-    places: HashMap<Place, usize>,
+struct Mend<'n> {
+    names: HashMap<Key, Vec<Option<usize>>>,
+    /// How many nodes of each key the walk has seen.
+    places: HashMap<Key, usize>,
+    /// What to write into each expanded include.
+    numbers: std::vec::IntoIter<Option<&'n Numbered>>,
 }
 
-#[derive(PartialEq, Eq, Hash)]
-enum Place {
-    Key(Key),
-    Include(String),
-}
-
-impl Mend {
+impl Mend<'_> {
     fn node(&mut self, n: &mut Node) {
         if let Node::Include(include) = n {
-            if let Some(number) = self.number(include) {
-                name_file(&mut include.data, INCLUDE, number);
+            if include.children.is_some()
+                && let Some(own) = self.numbers.next().flatten()
+            {
+                name_file(&mut include.data, INCLUDE, own.number);
+                if own.restored {
+                    name_file(&mut include.data, RESTORED, 1);
+                }
             }
         } else if let Some(key) = Key::of(n)
-            && let Some(names) = self.renamed.get(&key)
+            && let Some(names) = self.names.get(&key)
         {
-            let at = self.places.entry(Place::Key(key)).or_default();
-            let name = names.get(*at % names.len()).copied().flatten();
+            let field = key.field();
+            let at = self.places.entry(key).or_default();
+            let name = names.get(*at).copied().flatten();
             *at += 1;
             if let (Some(name), Some(data)) = (name, data_mut(n)) {
-                name_file(data, OWN, name);
+                name_file(data, field, name);
             }
         }
-    }
-
-    /// An include can stand in the slot and in the fallback of a claimed body, so the numbers start again at the end.
-    fn number(&mut self, include: &Include) -> Option<usize> {
-        if self.free.is_empty() || include.children.is_none() || copy_number(include.data.as_deref(), INCLUDE).is_some()
-        {
-            return None;
-        }
-        let own = [true, false].map(|place| identity(include, place));
-        let own = own.into_iter().find(|own| self.free.contains_key(own))?;
-        let numbers = self.free.get(&own)?;
-        let at = self.places.entry(Place::Include(own)).or_default();
-        *at += 1;
-        numbers.get((*at - 1) % numbers.len()).copied()
-    }
-}
-
-/// The notes that stand directly in each file that has a number, as JSON.
-#[derive(Default)]
-struct Notes(HashSet<(usize, String)>);
-
-impl Notes {
-    fn node(&mut self, n: &Node) {
-        if let Node::Include(include) = n
-            && let Some(number) = copy_number(include.data.as_deref(), INCLUDE)
-        {
-            self.list(number, include.children.iter().flatten());
-        }
-    }
-
-    fn list<'n>(&mut self, file: usize, nodes: impl IntoIterator<Item = &'n Node>) {
-        let notes = nodes.into_iter().filter(|n| matches!(n, Node::Footnote(_)));
-        let notes = notes.filter_map(|n| to_value(n).ok());
-        self.0.extend(notes.map(|note| (file, note.to_string())));
     }
 }
 
@@ -365,7 +486,7 @@ fn add_inside(n: &mut Node, inside: &HashMap<usize, Vec<Node>>) {
     }
 }
 
-fn data_mut(n: &mut Node) -> Option<&mut Option<Box<serde_json::Value>>> {
+fn data_mut(n: &mut Node) -> Option<&mut Option<Box<Value>>> {
     match n {
         Node::Link(x) => Some(&mut x.data),
         Node::Image(x) => Some(&mut x.data),

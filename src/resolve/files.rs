@@ -62,6 +62,8 @@ impl<'a> LinkDefinition<'a> {
 pub(crate) const COPY_FILE: &str = "carve.copyFile";
 /// The number of an include.
 pub(crate) const INCLUDE: &str = "include";
+/// Marks an include that a transform removed and that only resolves the copies of its file. It is not written.
+pub(crate) const RESTORED: &str = "restored";
 /// The file of the node and of what it holds.
 pub(crate) const OWN: &str = "own";
 /// The file of only what the node holds.

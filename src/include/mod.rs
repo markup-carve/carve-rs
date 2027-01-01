@@ -578,6 +578,35 @@ pub(crate) fn in_slots(nodes: &[Node<'_>], out: &mut crate::hash::AddrSet<usize>
     found
 }
 
+fn is_restored(n: &Node<'_>) -> bool {
+    use crate::resolve::files::{RESTORED, copy_number};
+    matches!(n, Node::Include(_)) && copy_number(n.data(), RESTORED).is_some()
+}
+
+/// Takes the includes out that were only there to resolve snippet copies (C2-N-092).
+pub(crate) fn drop_restored(doc: &mut Document<'_>) {
+    fn take<'a>(list: &mut &'a mut [Node<'a>]) {
+        let mut kept = list.len();
+        for at in (0..list.len()).rev() {
+            if list.get(at).is_some_and(is_restored)
+                && let Some(rest) = list.get_mut(at..kept)
+            {
+                rest.rotate_left(1);
+                kept -= 1;
+            }
+        }
+        let (rest, _) = std::mem::take(list).split_at_mut(kept);
+        *list = rest;
+    }
+    take(&mut doc.children);
+    preorder::visit_mut(doc.children, View::All, |n| {
+        if let Node::Include(crate::ast::Include { children: Some(children), .. }) = n {
+            take(children);
+        }
+        true
+    });
+}
+
 /// C2-N-079: the place of each expanded include that no expanded include
 /// holds, for the `include-expanded-roundtrip` the render reports.
 pub(crate) fn expanded(nodes: &[Node<'_>]) -> Vec<Place> {
@@ -586,7 +615,7 @@ pub(crate) fn expanded(nodes: &[Node<'_>]) -> Vec<Place> {
         let Node::Include(i) = n else {
             return holds_lists(n);
         };
-        if i.children.is_some() {
+        if i.children.is_some() && !is_restored(n) {
             out.push(Place {
                 file: None,
                 path: i.path.to_string(),

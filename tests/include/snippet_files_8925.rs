@@ -7,6 +7,7 @@ use carve::api::{
     Carve, DocumentTransform, Error, Extension, ExtensionDeclaration, RenderOptions, Tree,
     TreeReadOptions, decode_tree, encode_tree,
 };
+use carve::options::Profile;
 use serde_json::{Value, json};
 
 const Q: (&str, &str) = ("q", "{$s}: ![A][r]\n\n[r]: /q\n");
@@ -207,11 +208,13 @@ fn a_copied_title_keeps_its_file_when_a_later_transform_changes_the_include() {
         ("q", "= Hi ![A][r] ![B][t]\n\n[r]: /q\n"),
     ];
     let source = "[r]: /outer\n[t]: /outer\n\nSee </#Hi-A-B>.\n\n{{ p }}\n";
-    for (name, edit) in &EDITS[..3] {
+    for (name, edit) in EDITS.iter().filter(|(name, _)| *name != "unwrap") {
         for bundle in [toc(), numbers()] {
             let html = rendered(&edited(host(vec![bundle]), *edit), source, files);
             let links = html.split("<a href=\"#Hi-A-B\"").skip(1);
-            for link in links.filter(|link| link.contains("<img")) {
+            let links: Vec<_> = links.filter(|link| link.contains("<img")).collect();
+            assert!(!links.is_empty(), "{name}{html}");
+            for link in links {
                 assert_eq!(images(link).get(..2).unwrap(), ["/q", "/p"], "{name}{html}");
             }
         }
@@ -295,4 +298,186 @@ fn an_include_that_stands_only_in_a_slot_has_its_own_file() {
         let html = rendered(&edited(host(bundles), strip_fallbacks), source, files);
         assert_eq!(images(&html), ["/q", "/q", "/outer"], "{html}");
     }
+}
+
+/// Moves the last block of the document into the first include.
+fn move_into_include(view: &mut Value) {
+    let blocks = view["children"].as_array_mut().unwrap();
+    let last = blocks.pop().unwrap();
+    let include = blocks.iter_mut().find(|node| is_include(node)).unwrap();
+    include["children"].as_array_mut().unwrap().push(last);
+}
+
+#[test]
+fn a_copy_of_the_document_keeps_its_file_in_an_include() {
+    let files: Files = &[("q", "Text\n\n[r]: /q\n")];
+    let source = "{$s}: ![A][r]\n\n[r]: /outer\n\n{{ q }}\n\nHi {{ $s }}\n";
+    let html = rendered(&edited(host(vec![]), move_into_include), source, files);
+    assert_eq!(images(&html), ["/outer"], "{html}");
+}
+
+/// Removes the `data` of every node in the first paragraph that holds an image.
+fn strip_first_paragraph(view: &mut Value) {
+    let blocks = view["children"].as_array_mut().unwrap();
+    let mut blocks = blocks.iter_mut();
+    let first =
+        blocks.find(|node| node["type"] == "paragraph" && node.to_string().contains("\"image\""));
+    strip_data(first.unwrap());
+}
+
+fn drop_first_paragraph_and_strip(view: &mut Value) {
+    let blocks = view["children"].as_array_mut().unwrap();
+    let first = blocks
+        .iter()
+        .position(|node| node["type"] == "paragraph")
+        .unwrap();
+    blocks.remove(first);
+    strip_data(view);
+}
+
+#[test]
+fn a_copy_that_loses_its_name_alone_gets_it_back() {
+    let files: Files = &[
+        ("a", "{$a}: ![A][r]\n\n[r]: /a\n"),
+        ("b", "{$b}: ![A][r]\n\n[r]: /b\n"),
+    ];
+    let source =
+        "[r]: /outer\n\n{{ a }}\n\n{{ b }}\n\n{{ $a }}\n\n{{ $b }}\n\n{{ $a }}\n\n![A][r]\n";
+    let html = rendered(&edited(host(vec![]), strip_first_paragraph), source, files);
+    assert_eq!(images(&html), ["/a", "/b", "/a", "/outer"], "{html}");
+    // What is authored in the document stays apart from the copies, also where a copy is gone.
+    let source = "[r]: /outer\n\n{{ a }}\n\n{{ $a }}\n\n![A][r]\n\n{{ $a }}\n";
+    let host = edited(host(vec![]), drop_first_paragraph_and_strip);
+    let html = rendered(&host, source, files);
+    assert_eq!(images(&html), ["/outer", "/a"], "{html}");
+}
+
+#[test]
+fn two_transforms_in_a_row_keep_the_files() {
+    let source = "[r]: /outer\n\n{{ q }}\n\n= Hi {{ $s }}\n\nSee </#Hi-A>\n";
+    for (first, edit) in EDITS {
+        for (second, next) in EDITS {
+            let mut host = edited(host(vec![toc(), numbers()]), *edit);
+            let declaration = ExtensionDeclaration::new("x.next", "1");
+            let next = Extension::new(declaration).with_transform(Edit(*next));
+            host.register_extension(next).unwrap();
+            let html = rendered(&host, source, &[Q]);
+            assert_eq!(images(&html), ["/q"; 3], "{first}, {second}{html}");
+        }
+    }
+}
+
+#[test]
+fn an_include_that_a_transform_removed_is_not_written() {
+    let source = "{{ q }}\n\n= Hi {{ $s }}\n";
+    for bundles in [vec![], vec![numbers()]] {
+        let host = edited(host(bundles), drop_includes);
+        let tree = parsed(&host, source, &[Q]);
+        for profile in [
+            Profile::Full,
+            Profile::Article,
+            Profile::Comment,
+            Profile::Minimal,
+        ] {
+            for roundtrip in [false, true] {
+                let mut options = RenderOptions::default();
+                (options.profile, options.roundtrip) = (profile, roundtrip);
+                let rendered = host.render_tree_with_diagnostics(&tree, &options).unwrap();
+                assert!(!rendered.html.contains("{{"), "{}", rendered.html);
+                let lost = rendered.diagnostics.iter().any(|entry| {
+                    format!("{:?}", entry.code)
+                        .to_lowercase()
+                        .contains("include")
+                });
+                assert!(!lost, "{:?}", rendered.diagnostics);
+            }
+        }
+    }
+}
+
+fn swap_last_and_strip(view: &mut Value) {
+    strip_data(view);
+    let blocks = view["children"].as_array_mut().unwrap();
+    let last = blocks.len() - 1;
+    blocks.swap(last - 1, last);
+}
+
+#[test]
+fn copies_that_change_places_keep_their_files() {
+    let files: Files = &[
+        ("a", "{$a}: ![A][r]\n\n[r]: /a\n"),
+        ("b", "{$b}: ![B][r]\n\n[r]: /b\n"),
+    ];
+    let source = "[r]: /outer\n\n{{ a }}\n\n{{ b }}\n\n{{ $a }}\n\n{{ $b }}\n";
+    let html = rendered(&edited(host(vec![]), swap_last_and_strip), source, files);
+    assert_eq!(images(&html), ["/b", "/a"], "{html}");
+}
+
+fn drop_first_include_and_strip(view: &mut Value) {
+    strip_data(view);
+    let blocks = view["children"].as_array_mut().unwrap();
+    let first = blocks.iter().position(is_include).unwrap();
+    blocks.remove(first);
+}
+
+#[test]
+fn an_include_that_is_left_does_not_stand_for_an_equal_one() {
+    let host = edited(host(vec![toc()]), drop_first_include_and_strip);
+    let files: Files = &[
+        ("p1", "{{ q }}\n\n[t]: /p1\n"),
+        ("p2", "{{ q }}\n\n[t]: /p2\n"),
+        ("q", "{$s}: ![B][t]\n"),
+    ];
+    let html = rendered(&host, "{{ p1 }}\n\n{{ p2 }}\n\n{{ $s }}\n", files);
+    assert_eq!(images(&html), ["/p1"], "{html}");
+    let files: Files = &[("q", "= Hi ![A][r]\n\n[r]: /q\n")];
+    let source = "[r]: /outer\n\n{{ q }}\n\n{{ q }}\n";
+    let tree = parsed(&host, source, files);
+    for tree in [without_positions(&tree), tree] {
+        let html = host.render_tree(&tree, &RenderOptions::default()).unwrap();
+        assert_eq!(images(&html), ["/q"; 3], "{html}");
+    }
+}
+
+fn unwrap_includes_without_positions(view: &mut Value) {
+    unwrap_includes(view);
+    each(view, &mut |fields| {
+        fields.remove("pos");
+    });
+}
+
+#[test]
+fn a_note_of_an_unwrapped_include_stays_the_note_of_its_copies() {
+    let source = "[^n]: outer\n\n{{ q }}\n\n{{ $s }}\n";
+    let files: Files = &[("q", "{$s}: Hi[^n]\n\n[^n]: inner\n")];
+    let html = rendered(&edited(host(vec![]), unwrap_includes), source, files);
+    assert!(html.contains("inner") && !html.contains("outer"), "{html}");
+    let files: Files = &[("q", "{$s}: x[^n]\n\ny[^n]\n\n[^n]: Note\n")];
+    let host = edited(host(vec![]), unwrap_includes_without_positions);
+    let html = rendered(&host, "{{ q }}\n\n{{ $s }}\n", files);
+    assert_eq!(html.matches("<li id=\"fn").count(), 1, "{html}");
+}
+
+/// Moves the first include into the second.
+fn nest_first_include(view: &mut Value) {
+    let blocks = view["children"].as_array_mut().unwrap();
+    let first = blocks.iter().position(is_include).unwrap();
+    let moved = blocks.remove(first);
+    let second = blocks.iter_mut().find(|node| is_include(node)).unwrap();
+    second["children"].as_array_mut().unwrap().push(moved);
+}
+
+#[test]
+fn an_include_that_moved_into_a_removed_one_comes_back() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n[r]: /q\n"), ("p", "Text\n")];
+    let mut host = edited(host(vec![]), nest_first_include);
+    let declaration = ExtensionDeclaration::new("x.next", "1");
+    let next = Extension::new(declaration).with_transform(Edit(drop_includes));
+    host.register_extension(next).unwrap();
+    let html = rendered(
+        &host,
+        "[r]: /outer\n\n{{ q }}\n\n{{ p }}\n\n{{ $s }}\n",
+        files,
+    );
+    assert_eq!(images(&html), ["/q"], "{html}");
 }

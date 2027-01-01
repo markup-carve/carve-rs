@@ -1,44 +1,34 @@
 //! The file of each snippet copy, written into its nodes before the view leaves its arena (C2-N-092). The side tables go
 //! by address, so a document transform, a fragment or a renderer that gets the nodes finds the file in them alone.
 
-use super::files::{Key, Named, NamedFile};
 use super::{AddrMap, Arena, Node, ast, copy_scope, first_twin, with_side};
 use crate::ast::preorder::{View, WalkMut, visit, visit_mut};
 use crate::resolve::files::{INCLUDE, OWN, copy_number, name_file};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-/// Names the file on each node of a copy that looks a key up, where an include is involved, and numbers
-/// the includes. An empty result leaves `doc` as it was.
-pub(crate) fn name_copies<'a>(doc: &mut ast::Document<'a>, arena: &'a Arena) -> Named {
+/// Names the file on each node of a copy that looks a key up, and numbers the includes. False for a view without an include
+/// or such a node, which stays as it was.
+pub(crate) fn name_copies<'a>(doc: &mut ast::Document<'a>, arena: &'a Arena) -> bool {
     if with_side(|side| side.is_none_or(|side| side.scope.is_empty())) {
-        return Named::default();
+        return false;
     }
     let mut names = Names {
         arena,
         includes: numbers(doc.children),
-        parents: BTreeMap::new(),
-        named: BTreeSet::new(),
-        keys: HashSet::new(),
+        any: false,
     };
     if names.includes.is_empty() {
-        return Named::default();
+        return false;
     }
     names.walk(doc.children);
-    if names.named.is_empty() {
-        return Named::default();
+    if names.any {
+        visit_mut(doc.children, View::All, |n| {
+            if let Some(number) = names.number(n).filter(|_| copy_number(n.data(), INCLUDE).is_none()) {
+                names.write(n, INCLUDE, number);
+            }
+            true
+        });
     }
-    for file in names.named.clone() {
-        let mut next = names.parents.get(&file).copied();
-        while let Some(parent) = next.filter(|parent| *parent != 0 && names.named.insert(*parent)) {
-            next = names.parents.get(&parent).copied();
-        }
-    }
-    let mut named = Named::default();
-    visit_mut(doc.children, View::All, |n| {
-        names.record(n, &mut named);
-        true
-    });
-    named
+    names.any
 }
 
 /// The number of each include, new where it has none, by the address of its [`first_twin`].
@@ -67,29 +57,21 @@ fn numbers(nodes: &[Node<'_>]) -> AddrMap<usize, usize> {
 struct Names<'a> {
     arena: &'a Arena,
     includes: AddrMap<usize, usize>,
-    /// The file around each include, by number.
-    parents: BTreeMap<usize, usize>,
-    /// The files that a copy names.
-    named: BTreeSet<usize>,
-    /// The keys that a copy looks up.
-    keys: HashSet<Key>,
+    /// Whether a node has a name.
+    any: bool,
 }
 
 impl<'a> Names<'a> {
     fn walk(&mut self, nodes: &mut [Node<'a>]) {
-        // The file that holds the node, and that of the copy around it.
-        let mut walk = WalkMut::new(nodes, (0, None));
-        while let Some((n, (around, named))) = walk.next() {
+        // The file of the copy around the nodes.
+        let mut walk = WalkMut::new(nodes, None);
+        while let Some((n, around)) = walk.next() {
             let own = copy_scope(n).map(|at| self.includes.get(&at).copied().unwrap_or(0));
-            // In the document alone a copy and the nodes beside it read the same file.
-            let named = own.filter(|own| named.is_some() || (*own, around) != (0, 0)).or(named);
-            if let Some(file) = named {
+            let file = own.or(around);
+            if let Some(file) = file {
                 self.name(n, file);
             }
-            let inside = self.number(n).map_or((around, named), |number| {
-                self.parents.entry(number).or_insert(around);
-                (number, None)
-            });
+            let inside = file.filter(|_| self.number(n).is_none());
             walk.enter(n, View::All, &inside);
         }
     }
@@ -100,14 +82,18 @@ impl<'a> Names<'a> {
     }
 
     fn name(&mut self, n: &mut Node<'a>, file: usize) {
-        let Some(key) = Key::of_arena(n) else {
-            return;
+        let looks_up = match n {
+            Node::Link(x) => x.key.is_some(),
+            Node::Image(x) => x.key.is_some(),
+            Node::Abbreviation(_) | Node::FootnoteRef(_) => true,
+            _ => false,
         };
-        if copy_number(n.data(), OWN).is_none() {
-            self.write(n, OWN, file);
+        if looks_up {
+            if copy_number(n.data(), OWN).is_none() {
+                self.write(n, OWN, file);
+            }
+            self.any = true;
         }
-        self.named.insert(file);
-        self.keys.insert(key);
     }
 
     fn write(&self, n: &mut Node<'a>, field: &str, file: usize) {
@@ -122,24 +108,5 @@ impl<'a> Names<'a> {
         let mut named = data.map(|data| Box::new(data.clone()));
         name_file(&mut named, field, file);
         *data = named.map(|named| self.arena.json(*named));
-    }
-
-    /// Numbers the includes and keeps what [`Named`] needs to find the files again.
-    fn record(&self, n: &mut Node<'a>, out: &mut Named) {
-        if let Some(number) = self.number(n) {
-            if copy_number(n.data(), INCLUDE).is_none() {
-                self.write(n, INCLUDE, number);
-            }
-            if self.named.contains(&number)
-                && let Node::Include(include) = n
-            {
-                let parent = self.parents.get(&number).copied().unwrap_or(0);
-                out.add(number, || NamedFile::of(include, parent, self.arena));
-            }
-        } else if let Some(key) = Key::of_arena(n)
-            && self.keys.contains(&key)
-        {
-            out.look_up(key, copy_number(n.data(), OWN));
-        }
     }
 }

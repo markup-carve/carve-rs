@@ -201,3 +201,36 @@ fn a_profile_without_footnotes_writes_the_authored_key() {
         assert!(!written.output.contains("1-2"), "{}", written.output);
     }
 }
+
+/// C2-N-092: a claimed body holds the include in its slot and in its fallback, and the export writes one of them.
+#[test]
+fn a_snippet_of_an_include_in_a_claimed_body_reaches_the_note_of_its_file() {
+    let resolver = |request: &Request<'_>| {
+        let text = b"{$s}: Hello[^n]\n\n[^n]: inner\n".to_vec();
+        Ok(api::IncludeAnswer::new(text, request.path.to_string()))
+    };
+    let mut options = RenderOptions::default();
+    options.includes = Some(Includes::new(Arc::new(resolver)));
+    let mut carve = Carve::new();
+    carve
+        .register(extensions::details(extensions::DetailsOptions::default()))
+        .unwrap();
+    for outer in ["", "[^n]: outer\n\n"] {
+        let source = format!("{outer}::: details\n{{{{ q }}}}\n:::\n\n{{{{ $s }}}}\n");
+        let tree = carve
+            .parse(source.as_str(), &options.parse_options())
+            .unwrap();
+        for target in [Target::Markdown, Target::Plain] {
+            let written = export::export_to(target, &tree, &ExportOptions::default()).unwrap();
+            let output = written.output;
+            assert!(
+                output.contains("inner") && !output.contains("\\["),
+                "{output}"
+            );
+            if matches!(target, Target::Markdown) {
+                let lines = ["Hello[^n]\n", "[^n]: inner\n"];
+                assert!(lines.iter().all(|line| output.contains(line)), "{output}");
+            }
+        }
+    }
+}
