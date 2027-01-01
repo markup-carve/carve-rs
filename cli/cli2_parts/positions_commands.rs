@@ -319,6 +319,8 @@ struct RunReports {
     includes: Vec<Value>,
     diagnostics: Vec<Value>,
     llms: Vec<lint_llms::Finding>,
+    /// C2-H-052: whether an HTML result of the run holds escaped raw HTML.
+    escaped_raw_html: bool,
 }
 
 fn one(
@@ -352,8 +354,7 @@ fn one(
             bytes,
             standard,
             &opts,
-            &mut reports.losses,
-            &mut reports.includes,
+            reports,
         ),
     }
 }

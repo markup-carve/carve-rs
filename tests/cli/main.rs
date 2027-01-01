@@ -39,6 +39,7 @@ mod label_fix_8810;
 mod lint_included_from_7929;
 mod output_alias_5839;
 mod output_kept;
+mod raw_html_note_8872;
 mod render_view_7414;
 mod semantic_name_fixes_7781;
 mod semantic_name_includes_7781;

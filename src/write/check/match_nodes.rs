@@ -565,7 +565,11 @@ pub(super) fn pass_unformed<'t>(
     // Joined code spans take a suffix from the text behind the last one (C2-W-112).
     let asked = at.i + code.saturating_sub(1);
     // A confirmed loss may still be followed by another node in the same parsed text.
-    (respell(w, c, es, asked) || c.losses.len() > losses) && step_over(w, c, es, as_, at)
+    let missing = es.get(asked).map(|n| kind(*n));
+    let beside = missing
+        .filter(|kind| matches!(kind, NodeKind::Emphasis | NodeKind::Strong))
+        .is_some_and(|pair| at.is_beside_construct(as_, pair));
+    (respell(w, c, es, asked, beside) || c.losses.len() > losses) && step_over(w, c, es, as_, at)
 }
 
 /// The end of the run of the sign `es[i]` where the bare text before it joins that run.

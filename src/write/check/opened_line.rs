@@ -2,16 +2,16 @@
 //! "No placement waits for a later round": the line is written with its proposed line escape and parsed alone.
 
 use super::super::inline::write_inlines;
-use super::super::node::{N, children, id, is_break};
+use super::super::node::{N, children, id, is_break, is_inline_parent, line_inlines, text};
 use super::super::state::Writer;
 use super::probe::probe_spelling;
 use super::probe_chain::add_probe_escape;
 use super::{
     Check, Chunk, RepairProcedure, RoundKind, compare::is_leaf_block, compare_inlines, escape_at,
-    escape_line_start, pos_field,
+    escape_line_start, pos_field, refs,
 };
 use crate::ast::NodeKind;
-use crate::view::V;
+use crate::view::{Arr, V};
 use crate::write::node::kind;
 
 /// The escape a line that opened a block asks for, and whether it reports its kind.
@@ -154,4 +154,50 @@ fn line_leaf(opened: V<'_>) -> Option<V<'_>> {
         node = children(n).first();
     }
     None
+}
+
+/// C2-B-123, C2-W-092: the first of `lines` ends its line block, and so would every later line that is a bare colon
+/// run. One round escapes all of them.
+pub(super) fn escape_closers<'t>(w: &Writer<'t>, c: &mut Check<'t>, lines: Arr<'t>) {
+    for (at, line) in lines.iter().enumerate() {
+        if at == 0 {
+            escape_line_start(w, c, &refs(children(line)), 0, line);
+        } else {
+            escape_closer(w, c, line);
+        }
+    }
+}
+
+/// The same for every line block in `blocks`, which stand behind one that a line closed, at any depth.
+pub(super) fn escape_later_closers<'t>(w: &Writer<'t>, c: &mut Check<'t>, blocks: Arr<'t>) {
+    let mut pending: Vec<_> = blocks.iter().collect();
+    while let Some(block) = pending.pop() {
+        if kind(block) == NodeKind::Line {
+            escape_closer(w, c, block);
+        } else if !is_inline_parent(block) || kind(block) == NodeKind::LineBlock {
+            pending.extend(children(block));
+        }
+    }
+}
+
+/// C2-B-024: a lazy comment stands on a line of its own, so the colons in front of it still close the block.
+fn escape_closer<'t>(w: &Writer<'t>, c: &mut Check<'t>, line: V<'t>) {
+    let nodes = refs(line_inlines(children(line)));
+    if let [node] = nodes[..]
+        && is_bare_div_line(node)
+        && !w.has_escapes(node)
+    {
+        escape_line_start(w, c, &nodes, 0, line);
+    }
+}
+
+/// Whether `node` is a text of three or more colons, with blanks around them at most.
+fn is_bare_div_line(node: V<'_>) -> bool {
+    let value = if kind(node) == NodeKind::Text {
+        text(node)
+    } else {
+        ""
+    };
+    let run = value.trim_matches([' ', '\t']);
+    run.len() >= 3 && run.bytes().all(|b| b == b':')
 }

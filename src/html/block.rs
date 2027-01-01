@@ -717,6 +717,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             self.line(0, v);
             return;
         }
+        self.opts.note_escaped_raw_html();
         let s = format!(
             "<pre{}><code class=\"language-html\">{}</code></pre>",
             self.el(r.attrs, r.lang, n).write(self.filter()),
