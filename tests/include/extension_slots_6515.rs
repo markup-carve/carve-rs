@@ -9,6 +9,23 @@ use std::sync::Arc;
 
 /// The HTML of `source` with the included `files`.
 fn render(extensions: &[&str], source: &str, files: HashMap<String, String>) -> String {
+    render_as(extensions, false, source, files)
+}
+
+/// The roundtrip HTML of `source`, which includes the file `f` with `text`.
+fn roundtrip(source: &str, text: &str) -> String {
+    let files = [("f", text), ("empty", "")];
+    let files = files.map(|(name, text)| (name.to_string(), text.to_string()));
+    let extensions = ["carve.details", "carve.tabs", "carve.listTable"];
+    render_as(&extensions, true, source, files.into())
+}
+
+fn render_as(
+    extensions: &[&str],
+    roundtrip: bool,
+    source: &str,
+    files: HashMap<String, String>,
+) -> String {
     let resolver = move |request: &Request<'_>| {
         let text = files.get(request.path).ok_or(Cause::NotFound)?;
         Ok(IncludeAnswer::new(text.clone(), request.path.to_string()))
@@ -16,7 +33,7 @@ fn render(extensions: &[&str], source: &str, files: HashMap<String, String>) -> 
     let mut extensions = extensions.to_vec();
     extensions.dedup();
     let renderers: HashMap<_, _> = extensions.iter().map(|name| (*name, "standard")).collect();
-    let options = json!({"extensions": extensions, "renderers": renderers});
+    let options = json!({"extensions": extensions, "renderers": renderers, "roundtrip": roundtrip});
     let request = json!({"call": "render", "source": source, "options": options}).to_string();
     let includes = Includes::new(Arc::new(resolver));
     let reply = json::call_with_includes(&request, includes);
@@ -121,4 +138,34 @@ fn a_duplicate_id_in_a_slot_names_its_first_node() {
         let links = included.matches("<a href=\"#f\">Figure 1</a>").count();
         assert_eq!(links, 2, "{extension}: {included}");
     }
+}
+
+#[test]
+fn a_definition_of_an_included_file_in_a_slot_gets_no_document_template() {
+    // C2-N-079, with and without an include below that flattens the list again.
+    for (file, text) in [
+        (
+            "ABC\n\n*[ABC]: A\n\n{{ empty }}",
+            "<p><abbr title=\"A\">ABC</abbr></p>",
+        ),
+        ("ABC\n\n*[ABC]: A", "<p><abbr title=\"A\">ABC</abbr></p>"),
+    ] {
+        for (open, close) in [
+            ("::: details\n", "\n:::"),
+            (":::: tabs\n::: tab \"T\"\n", "\n:::\n::::"),
+            ("::: list-table\n- - h\n  - ", "\n:::"),
+        ] {
+            let html = roundtrip(&format!("{open}{{{{ f }}}}{close}"), file);
+            assert!(html.contains(text), "{html}");
+            assert!(!html.contains("<template"), "{html}");
+        }
+    }
+}
+
+#[test]
+fn a_snippet_definition_of_an_included_file_in_a_slot_keeps_its_scope() {
+    let html = roundtrip("::: details\n{{ f }}\n:::", "{$s}: S\n\n{{ empty }}");
+    let template =
+        "<template data-carve-snippets data-carve-snippet-scope=\"include\">{$s}: S</template>";
+    assert!(html.contains(template), "{html}");
 }

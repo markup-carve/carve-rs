@@ -361,10 +361,10 @@ for (const [kind, extension, tag, count, source] of [
     16 * 199,
     (inner, i) => (i === 5 ? `::: toc\n${inner}\n:::\n` : `${"> ".repeat(199)}${inner}\n`),
   ],
-  // Every level belongs to a renderer (carve-rs#6515). The details stop at the indent limit of an output.
+  // Every level belongs to a renderer (carve-rs#6515). The details stop at the indent limit of an output, and the section takes a level.
   ...[
     ["nested-toc", "toc", "carve.tocPlacement", "<nav", 17 * 20],
-    ["nested-details", "details", "carve.details", "<details>", 256],
+    ["nested-details", "details", "carve.details", "<details>", 255],
   ].map(([kind, name, extension, tag, count]) => [
     kind,
     extension,

@@ -16,6 +16,16 @@ enum Part {
     Close(String),
 }
 
+/// The blocks of a slot from `at` on.
+#[derive(Clone, Copy)]
+pub(in crate::html) struct Body<'r, 'a> {
+    nodes: &'r [Node<'a>],
+    at: usize,
+    depth: usize,
+    /// An expanded include holds them.
+    included: bool,
+}
+
 /// An extension node whose output is not written to its end.
 pub(in crate::html) struct OpenOutput<'r, 'a> {
     node: &'r Node<'a>,
@@ -140,7 +150,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         }
         let segments = segments(place.nodes);
-        for nodes in &segments {
+        for (nodes, _) in &segments {
             self.reserved_attributes(nodes);
         }
         // No block of a slot is a top-level block, so no heading of it opens a section (C2-H-026).
@@ -151,8 +161,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
             around.long_desc = std::mem::take(&mut self.long_desc);
         }
         self.steps.push(Step::PlaceEnd);
-        let bodies = segments.into_iter().rev();
-        self.steps.extend(bodies.map(|nodes| Step::Body { nodes, at: 0, depth }));
+        let bodies = segments.into_iter().rev().map(|(nodes, included)| Body {
+            nodes,
+            at: 0,
+            depth,
+            included,
+        });
+        self.steps.extend(bodies.map(Step::Body));
     }
 
     /// Puts the state around a slot back; only a block list has a body and descriptions of its own.
@@ -168,44 +183,47 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    /// The blocks of a slot from `at` on.
-    pub(super) fn slot_body(&mut self, nodes: &'r [Node<'a>], mut at: usize, depth: usize) {
+    /// Writes the blocks of a slot up to the first that leaves steps.
+    pub(super) fn slot_body(&mut self, mut body: Body<'r, 'a>) {
         let base = self.steps.len();
-        while let Some(n) = nodes.get(at) {
+        let Body { nodes, depth, .. } = body;
+        while let Some(n) = nodes.get(body.at) {
             if self.opts.roundtrip && matches!(n, Node::SnippetDefinition(_)) {
-                self.slot_snippets(nodes.get(at..).unwrap_or_default(), depth);
+                self.slot_snippets(body);
                 return;
             }
-            if let Some(run) = self.template_run(nodes, at, depth) {
-                at += run;
+            // C2-N-079: a definition of an included file gets no template.
+            let template = !(body.included && matches!(n, Node::AbbreviationDef(_)));
+            if template && let Some(run) = self.template_run(nodes, body.at, depth) {
+                body.at += run;
                 continue;
             }
-            at += 1;
+            body.at += 1;
             self.open_block(n, depth);
             if self.steps.len() > base {
-                self.steps.insert(base, Step::Body { nodes, at, depth });
+                self.steps.insert(base, Step::Body(body));
                 return;
             }
         }
     }
 
     /// One template for a run of snippet definitions, which can go on in the file of an include.
-    fn slot_snippets(&mut self, nodes: &'r [Node<'a>], depth: usize) {
+    fn slot_snippets(&mut self, body: Body<'r, 'a>) {
         let mut run = Vec::new();
-        let mut rest = Some((nodes, 0));
-        while let Some((nodes, at)) = rest.take() {
-            let behind = nodes.get(at..).unwrap_or_default();
-            let held = behind.iter().take_while(|n| matches!(n, Node::SnippetDefinition(_)));
-            run.extend(held);
-            let at = nodes.len().min(at + run_length(behind));
-            if at < nodes.len() {
-                self.steps.push(Step::Body { nodes, at, depth });
-            } else if let Some(&Step::Body { nodes, at, .. }) = self.steps.last() {
+        let mut rest = Some(body);
+        while let Some(mut body) = rest.take() {
+            let behind = body.nodes.get(body.at..).unwrap_or_default();
+            let length = run_length(behind);
+            run.extend(behind.iter().take(length));
+            body.at += length;
+            if body.at < body.nodes.len() {
+                self.steps.push(Step::Body(body));
+            } else if let Some(&Step::Body(next)) = self.steps.last() {
                 self.steps.pop();
-                rest = Some((nodes, at));
+                rest = Some(next);
             }
         }
-        self.snippet_template(&run, depth);
+        self.snippet_template(&run, body.depth);
     }
 }
 
@@ -213,17 +231,18 @@ fn run_length(nodes: &[Node<'_>]) -> usize {
     nodes.iter().take_while(|n| matches!(n, Node::SnippetDefinition(_))).count()
 }
 
-/// The nodes of a slot with the children of its expanded includes in their place (C2-N-075).
-fn segments<'r, 'a>(nodes: &'r [Node<'a>]) -> Vec<&'r [Node<'a>]> {
+/// The nodes of a slot with the children of its expanded includes in their place (C2-N-075), and
+/// whether an include holds them.
+fn segments<'r, 'a>(nodes: &'r [Node<'a>]) -> Vec<(&'r [Node<'a>], bool)> {
     let mut out = Vec::new();
     let mut rest = nodes;
     while let Some(at) = rest.iter().position(|n| expanded_children(n).is_some()) {
         let (head, tail) = rest.split_at(at);
-        out.push(head);
-        out.extend(tail.first().and_then(expanded_children));
+        out.push((head, false));
+        out.extend(tail.first().and_then(expanded_children).map(|nodes| (nodes, true)));
         rest = tail.get(1..).unwrap_or_default();
     }
-    out.push(rest);
-    out.retain(|nodes| !nodes.is_empty());
+    out.push((rest, false));
+    out.retain(|(nodes, _)| !nodes.is_empty());
     out
 }

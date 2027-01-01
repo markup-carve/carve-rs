@@ -21,12 +21,7 @@ pub(in crate::html) enum Step<'r, 'a> {
     Leave { levels: usize, depth: usize },
     /// The rest of the innermost open output.
     Output,
-    /// The blocks of a slot from `at` on.
-    Body {
-        nodes: &'r [Node<'a>],
-        at: usize,
-        depth: usize,
-    },
+    Body(super::output::Body<'r, 'a>),
     PlaceEnd,
     Items(Items<'r, 'a>),
     /// The blocks of a list item behind the one on its marker line.
@@ -139,7 +134,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Step::Degraded => self.degrading -= 1,
             Step::Definitions(nodes, depth) => self.definitions(nodes, depth),
             Step::Output => self.output_step(),
-            Step::Body { nodes, at, depth } => self.slot_body(nodes, at, depth),
+            Step::Body(body) => self.slot_body(body),
             Step::PlaceEnd => self.leave_place(true),
             Step::Fallback(file) => self.fallback_file = file,
             Step::Endnotes(n, depth) => self.placed_endnotes(n, depth),
