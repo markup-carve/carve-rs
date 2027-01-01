@@ -313,3 +313,24 @@ fn a_note_that_closes_far_below_is_read_to_its_end() {
         }
     }
 }
+
+#[test]
+fn a_note_that_the_first_read_took_as_text_is_open_in_a_short_read_too() {
+    let many = "[^a\n%% b]\n".repeat(16);
+    let long = "x\n".repeat(150);
+    for copy in [
+        // The comment hides its bracket, so the next one closes the label instead of the note.
+        format!("^[ {long}[^a %% b]\n]\n"),
+        format!("^[ {long}[^a %% b]\n](u)\n"),
+        // An earlier label that its comment cut is a bracket only once the note stays.
+        format!("^[ [^a %% b]\n{long}[^c %% d]\n](u)\n"),
+        // Read for the first time, the note closes in front of the second label.
+        format!("^[ {long}[^{{#]#}}]{long}[^a %% b]\n]\n"),
+    ] {
+        assert_eq!(starts(&copy), [0; 0], "{copy:?}");
+        for copies in [1, 3] {
+            let found = starts(&format!("{many}{}", copy.repeat(copies))).len();
+            assert_eq!(found, 16, "{copies} of {copy:?}");
+        }
+    }
+}

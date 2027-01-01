@@ -93,11 +93,18 @@ pub struct ScanLog {
     /// The first note or image that stood open at the end of one of the passes.
     pub open: Option<usize>,
     has_open_label: bool,
+    /// The last line comment so far.
+    last_comment: Option<usize>,
 }
 
 /// The least distance of two logged stacks. A stack holds at most as many entries as the cap, so
 /// the log stays linear.
 const STACK_GAP: usize = 256;
+
+/// At most this many notes that are text are opened again in a logged stack.
+const MOST_TEXT_NOTES: usize = 8;
+/// Opens a note again whose caret pairs are still ordinary.
+const TEXT_NOTE_AROUND: &str = "^[a ";
 
 /// The buffers of one scan, kept for the next content.
 #[derive(Default)]
@@ -222,6 +229,7 @@ pub(super) fn scan_pass<'a>(
     if let Some(log) = &mut log {
         log.stacks.clear();
         log.cuts.clear();
+        log.last_comment = None;
     }
     let mut comments = std::mem::take(&mut bufs.comments);
     comments.clear();
@@ -769,6 +777,9 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             value: self.c.keep(raw),
             ..Default::default()
         }));
+        if let Some(log) = &mut self.log {
+            log.last_comment = Some(i);
+        }
         self.i = start;
         self.leaf(start, end, node, false);
         true
@@ -1551,22 +1562,53 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         }
     }
 
+    /// The opener of a caret pair that is an ordinary bracket. A pass in which such pairs open reads a
+    /// label there, which a comment behind it cuts. Behind the span of its note it stays a bracket.
+    fn caret_opener(&self, start: usize, in_note: bool) -> &'static str {
+        if !in_note {
+            return "[a ";
+        }
+        let comment = self.log.as_ref().and_then(|log| log.last_comment);
+        if comment > Some(start) { "[^a %%\na " } else { "[^a " }
+    }
+
+    /// The notes in front that are text because of a caret pair in them, which take no entry here. In a
+    /// second read one may close, so each is opened again where there is room for it. Where it closed in
+    /// front of this place while its caret pairs opened, the text does so too, and leaves it open as soon
+    /// as they are brackets.
+    fn text_note_openers(&self) -> Vec<(usize, &'static str)> {
+        let room = self.env.depth_cap.saturating_sub(self.depth() + 3).min(MOST_TEXT_NOTES);
+        let notes = self.notes.closed_texts(self.i, room).into_iter();
+        notes.map(|(start, end)| (start, if end > self.i { TEXT_NOTE_AROUND } else { "^[[^a[b]]a " })).collect()
+    }
+
     /// Text that opens the open entries again, in their order. No closer takes the braced mark that
     /// stands for a text note which is gone.
     fn openers(&self) -> String {
         let mut out = "{=a ".repeat(self.text_notes_gone);
         let mut from = 0;
+        let texts = self.text_note_openers();
+        let texts_around = texts.iter().find(|note| note.1 == TEXT_NOTE_AROUND).map(|note| note.0);
+        let mut texts = texts.into_iter().peekable();
         for bracket in &self.brackets {
+            while let Some((_, opener)) = texts.next_if(|note| note.0 < bracket.start) {
+                out.push_str(opener);
+            }
             let words = [("x*y ", bracket.last_star), ("x/y ", bracket.last_slash)];
             self.reopen_marks(from..bracket.delim_base, words, &mut out);
             from = bracket.delim_base;
             out.push_str(match bracket.kind {
+                BKind::Plain if self.at(bracket.inner) == Some(b'^') => {
+                    let in_note = texts_around.is_some_and(|start| start < bracket.start);
+                    self.caret_opener(bracket.start, in_note)
+                }
                 BKind::Plain => "[a ",
                 BKind::Image { .. } => "![a ",
                 BKind::Footnote { .. } | BKind::TextNote => "^[a ",
                 BKind::Ext => ":x[a ",
             });
         }
+        out.extend(texts.map(|(_, opener)| opener));
         let words = [("x*y ", self.last_star), ("x/y ", self.last_slash)];
         self.reopen_marks(from..self.open_delims.len(), words, &mut out);
         out
