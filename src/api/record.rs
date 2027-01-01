@@ -268,9 +268,20 @@ pub struct Entry {
     /// The fields of a GFM import assessment (carve#7059).
     #[serde(flatten)]
     pub assessment: Option<Assessment>,
-    /// Whether the writer wrote the fallback of the extension that it lost here.
+    /// What only the writer reads.
     #[serde(skip)]
-    pub(crate) holds_fallback: bool,
+    pub(crate) mark: WriterMark,
+}
+
+/// What the writer knows of a loss that it reports. No result holds a mark.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum WriterMark {
+    #[default]
+    None,
+    /// The writer wrote the fallback of the extension that it lost here.
+    Fallback,
+    /// The write lost nothing but the blocks of table cells, whose text reads back.
+    Flattened,
 }
 
 impl Entry {
@@ -292,7 +303,7 @@ impl Entry {
             file: None,
             foreign_type: None,
             included_by: Vec::new(),
-            holds_fallback: false,
+            mark: crate::api::WriterMark::None,
             assessment: None,
         }
     }
@@ -361,7 +372,7 @@ impl From<&Diagnostic> for Entry {
             file: d.file.clone(),
             foreign_type: None,
             assessment: None,
-            holds_fallback: false,
+            mark: crate::api::WriterMark::None,
             included_by: d
                 .included_by
                 .iter()

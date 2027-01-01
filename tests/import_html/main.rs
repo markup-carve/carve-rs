@@ -13,6 +13,7 @@ mod holds;
 mod html_cdata_span_5865;
 mod html_import_5353;
 mod html_import_alt_list_marker_7523;
+mod html_import_cell_blocks_6514;
 mod html_import_cell_text_join_7723;
 mod html_import_checkbox_case_7099;
 mod html_import_close_ranges_5523;

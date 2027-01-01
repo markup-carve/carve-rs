@@ -127,7 +127,7 @@ pub(super) fn loss(image: bool) -> crate::api::Entry {
         file: None,
         foreign_type: Some("djot".into()),
         included_by: Vec::new(),
-        holds_fallback: false,
+        mark: crate::api::WriterMark::None,
         assessment: None,
     }
 }

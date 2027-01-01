@@ -342,6 +342,7 @@ thread_local! {
     static FOLDED_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static READ_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LOSSES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LOSS_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -406,6 +407,10 @@ mod capped_run_test;
 #[cfg(test)]
 #[path = "tests/chain_batch_test.rs"]
 mod chain_batch_test;
+
+#[cfg(test)]
+#[path = "tests/cell_blocks_cost_test.rs"]
+mod cell_blocks_cost_test;
 
 #[cfg(test)]
 #[path = "tests/rescue_rounds_test.rs"]

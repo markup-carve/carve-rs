@@ -39,6 +39,13 @@ pub(super) struct PathMap {
     pub(super) cuts: HashMap<String, Vec<Cut>>,
 }
 
+impl PathMap {
+    /// Whether nothing was removed.
+    pub(super) fn is_empty(&self) -> bool {
+        self.kept.is_empty() && self.cuts.is_empty()
+    }
+}
+
 /// Bytes removed inside a text: `len` of them before the byte `at` of the trimmed value.
 #[derive(Clone, Copy)]
 pub(super) struct Cut {

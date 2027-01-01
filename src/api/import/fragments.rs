@@ -538,7 +538,7 @@ fn rewrite_link(value: &mut Value, link: &LinkSite, targets: &Targets<'_>) -> Op
         foreign_type: None,
         assessment: None,
         included_by: Vec::new(),
-        holds_fallback: false,
+        mark: crate::api::WriterMark::None,
     })
 }
 

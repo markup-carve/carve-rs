@@ -150,6 +150,25 @@ fn is_spelled(slot: V<'_>) -> bool {
     }
 }
 
+/// Whether a block below `node` starts or ends with a blank, which its place in a line of text can take.
+fn has_outer_blank(node: V<'_>) -> bool {
+    let is_blank = |c| matches!(c, ' ' | '\t');
+    let is_text = |node: &V<'_>| kind(*node) == NodeKind::Text;
+    let mut found = false;
+    for_each_slot(node, false, &mut |nodes, _, _| {
+        let content = || nodes.iter().filter(|node| !is_break(Some(*node)));
+        let starts = content().next().filter(is_text);
+        let stops = content().last().filter(is_text);
+        found = found
+            || starts.is_some_and(|node| text(node).starts_with(is_blank))
+            || stops.is_some_and(|node| text(node).ends_with(is_blank))
+            || nodes
+                .iter()
+                .any(|node| !is_inline_node(kind(node)) && has_outer_blank(node));
+    });
+    found
+}
+
 /// Whether the pass changes the content of `slot`.
 fn is_rewritten(slot: V<'_>) -> bool {
     !is_spelled(slot) || has_split_mark(slot)
@@ -688,6 +707,21 @@ impl<'t> Flat<'t> {
         let unread = w.read_forms.unread.iter().copied();
         w.read_forms.unread = unread.filter_map(to).collect();
         self.report(w, doc);
+    }
+
+    /// Whether the copy differs from the tree only in the blocks of table cells, each of them reported as a whole, with
+    /// all of their text. What a write of the copy reads back as is then known for the tree too.
+    pub fn loses_only_cell_blocks(&self) -> bool {
+        self.past.is_empty()
+            && self.line_feeds.is_empty()
+            && self
+                .slots
+                .iter()
+                .all(|slot| is_table_cell(slot.node) && !slot.split && !has_outer_blank(slot.node))
+            && self
+                .lost
+                .iter()
+                .all(|(node, field)| field.is_none() && !is_inline_node(kind(*node)))
     }
 
     /// Reports the blocks of the slots and the line feeds that their tables do not hold.

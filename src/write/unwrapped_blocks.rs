@@ -6,7 +6,7 @@ use super::independent_losses::{ancestors, lost_node};
 use super::lost_attribute_lines::STRUCTURE;
 use super::node::{is_inline_parent, kind, list, pointer};
 use super::{extension, for_each_owned_list_mut, in_document_order};
-use crate::api::{Entry, LayoutRecord};
+use crate::api::{Entry, LayoutRecord, WriterMark};
 use crate::ast::NodeKind;
 use crate::ast::owned::{Children, Document, Node};
 use crate::view::V;
@@ -244,14 +244,14 @@ struct Blocks<'t> {
 pub(crate) fn refused_paths(entries: &[Entry]) -> impl Iterator<Item = String> + '_ {
     let refused = entries
         .iter()
-        .filter(|entry| entry.holds_fallback && entry.code == STRUCTURE);
+        .filter(|entry| entry.mark == WriterMark::Fallback && entry.code == STRUCTURE);
     refused.filter_map(|entry| entry.path.clone())
 }
 
 /// `entries` without the marks that only the writer reads.
 pub(crate) fn without_marks(mut entries: Vec<Entry>) -> Vec<Entry> {
     for entry in &mut entries {
-        entry.holds_fallback = false;
+        entry.mark = WriterMark::None;
     }
     entries
 }
