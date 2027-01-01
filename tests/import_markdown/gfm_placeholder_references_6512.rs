@@ -34,3 +34,26 @@ fn references_in_code_do_not_use_up_the_stand_ins() {
     let source = import(&format!("www.a.b/\u{2069}x\n\n{isolates}\n"));
     assert_eq!(source, format!("{plain}\n{isolates}\n"));
 }
+
+#[test]
+fn a_backslash_in_an_autolink_stays() {
+    for held in ["", "\n§¶¤¿\n"] {
+        let source = import(&format!("<https://a.b/[^a\\]b]>\n{held}"));
+        let html = carve::api::render(&source, &carve::api::RenderOptions::default()).unwrap();
+        let link = r#"<p><a href="https://a.b/[^a\]b]">https://a.b/[^a\]b]</a></p>"#;
+        assert!(html.starts_with(link), "{source:?}: {html}");
+    }
+}
+
+#[test]
+fn a_pipe_keeps_a_stand_in_where_the_first_ones_are_taken() {
+    let held: String = ['\u{2016}', '\u{2051}', '\u{2e17}', '\u{203b}']
+        .into_iter()
+        .chain('\u{2020}'..='\u{2027}')
+        .chain('\u{2030}'..='\u{203c}')
+        .chain('\u{203e}'..='\u{2043}')
+        .chain('\u{2e00}'..='\u{2e2e}')
+        .collect();
+    let source = import(&format!("| t |\n|---|\n| a\\\\|b |\n\n{held}\n"));
+    assert!(source.contains("| a\\|b |"), "{source:?}");
+}
