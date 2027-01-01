@@ -8,6 +8,7 @@ mod caption;
 mod copying;
 pub(crate) mod core_form;
 mod extension;
+mod files;
 mod fingerprint;
 mod matching;
 mod naming;
@@ -19,6 +20,7 @@ mod work;
 pub(crate) use copying::copy_cost;
 use copying::{Copy, is_node};
 use extension::Copied;
+pub(crate) use files::Named;
 pub(crate) use naming::name_copies;
 pub(crate) use transform::*;
 pub(crate) use twins::first_twin;
@@ -56,8 +58,12 @@ pub(crate) struct Side {
     pub marks: AddrMap<usize, usize>,
     /// The root nodes of each copy: the include whose file holds the definition, 0 for the top.
     pub scope: AddrMap<usize, usize>,
+    /// The root nodes of the copies in a view that left its arena, where the nodes name their files themselves.
+    pub copies: crate::hash::AddrSet<usize>,
     /// The first include for each further one that a claim made of it.
     pub twins: AddrMap<usize, usize>,
+    /// Whether the view holds an extension node, whose renderer gets its nodes as JSON.
+    pub extensions: bool,
     /// The definitions of included files, which a roundtrip template marks.
     pub included_defs: crate::hash::AddrSet<usize>,
     pub budget: Option<Budget>,
@@ -116,6 +122,11 @@ pub(crate) fn copy_scope(n: &Node<'_>) -> Option<usize> {
             })
             .copied()
     })
+}
+
+/// Whether `n` is the root of a snippet copy in a view that left its arena.
+pub(crate) fn is_copy(n: &Node<'_>) -> bool {
+    with_side(|side| side.is_some_and(|side| side.copies.contains(&n.payload_addr())))
 }
 
 /// Holds the side tables for one render; they go when it drops.
@@ -671,7 +682,7 @@ pub(crate) fn expand<'a>(
     let mut side = pass.side;
     side.budget = Some(pass.budget);
     side.included_defs = included_defs;
-    if pass.fallbacks && side.scope.values().any(|include| *include != 0) {
+    if pass.fallbacks && !side.scope.is_empty() {
         side.twins = twins::twins(doc.children);
     }
     install(Some(side))

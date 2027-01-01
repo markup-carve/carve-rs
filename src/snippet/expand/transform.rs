@@ -1,12 +1,12 @@
 //! Side tables carried across document transforms.
 
+use super::files::Named;
 use super::matching::{Seen, each_seen, match_nodes};
-use super::twins::{Includes, Key, first_twin};
 use super::{
-    AddrMap, Arena, Budget, Carrier, Finding, Guard, Node, SIDE, SlotMut, TRANSFORMING, ast, copy_scope,
-    included_side, install, owned, registry_walk, spelled, with_side,
+    Arena, Budget, Carrier, Finding, Guard, Node, SIDE, SlotMut, TRANSFORMING, ast, included_side, is_copy,
+    install, owned, registry_walk, spelled, with_side,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashSet};
 use std::hash::RandomState;
 
 /// What one node carries in the side tables, kept across a document transform.
@@ -14,26 +14,25 @@ use std::hash::RandomState;
 struct Carried {
     carrier: Option<Carrier>,
     mark: Option<usize>,
-    /// The include of the copy's definition by its place in [`Kept::includes`] from 1, 0 for the top.
-    scope: Option<usize>,
+    /// Whether it is the root of a snippet copy. Its nodes name their file themselves ([`super::name_copies`]).
+    copy: bool,
 }
 
 impl Carried {
     const fn any(&self) -> bool {
-        self.carrier.is_some() || self.mark.is_some() || self.scope.is_some()
+        self.carrier.is_some() || self.mark.is_some() || self.copy
     }
 
-    /// Enters what the node at `addr` carries; `includes` holds the addresses of [`Kept::includes`] in its view.
-    fn give(&self, side: &mut super::Side, addr: usize, includes: &[usize]) {
+    /// Enters what the node at `addr` carries.
+    fn give(&self, side: &mut super::Side, addr: usize) {
         if let Some(c) = &self.carrier {
             side.carriers.insert(addr, c.clone());
         }
         if let Some(m) = self.mark {
             side.marks.insert(addr, m);
         }
-        if let Some(i) = self.scope {
-            let include = i.checked_sub(1).and_then(|at| includes.get(at));
-            side.scope.insert(addr, include.copied().unwrap_or(0));
+        if self.copy {
+            side.copies.insert(addr);
         }
     }
 }
@@ -44,52 +43,48 @@ impl Carried {
 pub(crate) struct Kept {
     /// Each carrying node with what it carries and each node equal to one, in document order.
     nodes: Vec<(Seen, Carried)>,
-    /// The includes of the view.
-    includes: Vec<Key>,
     /// What the fingerprints and places are hashed with.
     state: RandomState,
     budget: Option<Budget>,
+    /// The files that the nodes of the copies name.
+    named: Named,
 }
 
 impl Kept {
+    /// Gives `view`, which a transform returned, the names of files back that the transform took from it.
+    pub(crate) fn mend(&self, view: &mut owned::Document) {
+        self.named.mend(view);
+    }
+
     /// Whether the view holds a snippet copy.
     pub(super) fn holds_copies(&self) -> bool {
-        self.nodes.iter().any(|(_, c)| c.scope.is_some())
+        self.nodes.iter().any(|(_, c)| c.copy)
     }
 }
 
 /// The side tables of the running render, keyed by the content of each node.
-pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
+pub(crate) fn keep(nodes: &[Node<'_>], named: Named) -> Kept {
     with_side(|side| {
         let Some(side) = side else {
             return Kept::default();
         };
         let state = RandomState::new();
-        let found = Includes::of(nodes, &state).found;
-        let places = found.iter().zip(1..).map(|((_, addr), at)| (*addr, at));
-        let includes: AddrMap<usize, usize> = places.collect();
         let mut kept = Vec::new();
         each_seen(nodes, &state, &mut |n, seen| {
             let at = n.payload_addr();
             let carried = Carried {
                 carrier: side.carriers.get(&at).cloned(),
                 mark: side.marks.get(&at).copied(),
-                scope: side.scope.get(&at).map(|i| {
-                    if *i == 0 {
-                        0
-                    } else {
-                        includes.get(i).copied().unwrap_or(0)
-                    }
-                }),
+                copy: side.scope.contains_key(&at) || side.copies.contains(&at),
             };
             kept.push((seen, carried));
         });
         Seen::with_equal(&mut kept, Carried::any);
         Kept {
             nodes: kept,
-            includes: found.into_iter().map(|(key, _)| key).collect(),
             state,
             budget: side.budget,
+            named,
         }
     })
 }
@@ -107,10 +102,6 @@ pub(crate) fn restore_some(nodes: &[Node<'_>], kept: &mut Kept) -> Option<Guard>
     if kept.nodes.is_empty() {
         return install(Some(side));
     }
-    let (first, twins) = Includes::of(nodes, &kept.state).twins();
-    side.twins = twins;
-    let includes = kept.includes.iter().map(|key| first.get(key).copied().unwrap_or(0));
-    let includes: Vec<_> = includes.collect();
     let mut addrs = Vec::new();
     let mut found = Vec::new();
     each_seen(nodes, &kept.state, &mut |n, seen| {
@@ -120,7 +111,7 @@ pub(crate) fn restore_some(nodes: &[Node<'_>], kept: &mut Kept) -> Option<Guard>
     let targets = match_nodes(&kept.nodes, &found);
     for (entry, targets) in std::mem::take(&mut kept.nodes).into_iter().zip(targets) {
         for addr in targets.iter().filter_map(|at| addrs.get(*at)) {
-            entry.1.give(&mut side, *addr, &includes);
+            entry.1.give(&mut side, *addr);
         }
         if targets.is_empty() {
             kept.nodes.push(entry);
@@ -131,10 +122,10 @@ pub(crate) fn restore_some(nodes: &[Node<'_>], kept: &mut Kept) -> Option<Guard>
 
 /// The side tables of the rendered view of `node`, for the copies of its nodes a renderer returns.
 pub(crate) fn keep_rendered(node: &Node<'_>) -> Kept {
-    keep(std::slice::from_ref(node))
+    keep(std::slice::from_ref(node), Named::default())
 }
 
-/// Runs the document transforms of a view with its side tables in reach of [`copy_files`].
+/// Runs the document transforms of a view with its side tables in reach of [`copy_places`].
 pub(crate) fn transforming<T>(kept: &mut Kept, run: impl FnOnce() -> T) -> T {
     let outer = TRANSFORMING.replace(std::mem::take(kept));
     let out = run();
@@ -142,14 +133,18 @@ pub(crate) fn transforming<T>(kept: &mut Kept, run: impl FnOnce() -> T) -> T {
     out
 }
 
+/// Keeps the files with the numbers `named`, which a running document transform wrote into `view`.
+pub(crate) fn keep_files(view: &owned::Document, named: BTreeSet<usize>) {
+    TRANSFORMING.with_borrow_mut(|kept| kept.named.keep(view, named));
+}
+
 /// Whether the view the running document transforms read holds a snippet copy.
 pub(crate) fn has_copies() -> bool {
     TRANSFORMING.with_borrow(Kept::holds_copies)
 }
 
-/// C2-N-092: the file of each snippet copy in a view the document transforms
-/// read, by the place of the copy in a pre-order walk. The includes count from 1.
-pub(crate) fn copy_files(view: &owned::Document) -> HashMap<usize, usize> {
+/// The places of the snippet copies in a pre-order walk without fallbacks over a view the document transforms read.
+pub(crate) fn copy_places(view: &owned::Document) -> HashSet<usize> {
     let kept = TRANSFORMING.with_borrow(Clone::clone);
     let arena = Arena::new();
     let doc = view.in_arena(&arena);
@@ -158,37 +153,22 @@ pub(crate) fn copy_files(view: &owned::Document) -> HashMap<usize, usize> {
     for n in &*doc.children {
         places.walk(n);
     }
-    let Places {
-        copies, includes, ..
-    } = places;
-    copies
-        .into_iter()
-        .map(|(place, include)| (place, includes.get(&include).copied().unwrap_or(0)))
-        .collect()
+    places.copies
 }
 
-/// The places of the copies and the numbers of the includes in a pre-order walk without fallbacks.
 #[derive(Default)]
 struct Places {
     next: usize,
-    numbers: usize,
-    copies: Vec<(usize, usize)>,
-    includes: AddrMap<usize, usize>,
+    copies: HashSet<usize>,
 }
 
 impl Places {
     fn walk(&mut self, n: &Node<'_>) {
-        if let Some(include) = copy_scope(n) {
-            self.copies.push((self.next, include));
+        if is_copy(n) {
+            self.copies.insert(self.next);
         }
         self.next += 1;
         match n {
-            Node::Include(_) => {
-                self.numbers += 1;
-                let number = self.numbers;
-                self.includes.entry(first_twin(n.payload_addr())).or_insert(number);
-                n.for_each_child(&mut |c| self.walk(c));
-            }
             Node::BlockExtension(e) => self.extension(&*e.children, e.slots.as_deref()),
             Node::InlineExtension(e) => self.extension(&*e.children, e.slots.as_deref()),
             _ => n.for_each_child(&mut |c| self.walk(c)),
@@ -222,8 +202,8 @@ pub(crate) fn keep_mark(from: usize, claimed: &Node<'_>) {
 }
 
 /// The keys of the definitions a document transform receives.
-pub(crate) fn definition_marks(nodes: &[Node<'_>]) -> std::collections::HashSet<String> {
-    let mut out = std::collections::HashSet::new();
+pub(crate) fn definition_marks(nodes: &[Node<'_>]) -> HashSet<String> {
+    let mut out = HashSet::new();
     registry_walk(nodes, 0, None, &mut |d, _, _| {
         out.insert(definition_key(d));
     });
@@ -236,7 +216,7 @@ pub(crate) fn definition_marks(nodes: &[Node<'_>]) -> std::collections::HashSet<
 pub(crate) fn refuse_transformed<'a>(
     doc: &mut ast::Document<'a>,
     arena: &'a Arena,
-    authored: &std::collections::HashSet<String>,
+    authored: &HashSet<String>,
 ) -> Vec<Finding> {
     let mut found = Vec::new();
     refuse_list(doc.children, arena, authored, true, &mut found);
@@ -246,7 +226,7 @@ pub(crate) fn refuse_transformed<'a>(
 fn refuse_list<'a>(
     list: &mut [Node<'a>],
     arena: &'a Arena,
-    authored: &std::collections::HashSet<String>,
+    authored: &HashSet<String>,
     top: bool,
     found: &mut Vec<Finding>,
 ) {
@@ -258,7 +238,7 @@ fn refuse_list<'a>(
 fn refuse_node<'a>(
     n: &mut Node<'a>,
     arena: &'a Arena,
-    authored: &std::collections::HashSet<String>,
+    authored: &HashSet<String>,
     top: bool,
     found: &mut Vec<Finding>,
 ) {

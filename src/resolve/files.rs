@@ -220,9 +220,9 @@ impl<'a> Files<'a> {
         while let Some((n, mut file)) = walk.next() {
             // C2-N-092: each copy resolves against its definition's file.
             if !deferred_root
-                && let Some(include) = crate::snippet::expand::copy_scope(n)
-                    .map(Source::Address)
-                    .or_else(|| copy_number(n.data(), OWN).map(Source::Number))
+                && let Some(include) = copy_number(n.data(), OWN)
+                    .map(Source::Number)
+                    .or_else(|| crate::snippet::expand::copy_scope(n).map(Source::Address))
             {
                 let Some(at) = self.reached(include) else {
                     copies.push(Later {

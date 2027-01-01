@@ -454,7 +454,7 @@ impl Carve {
                     self.extensions.transform_owned(&mut resolved);
                 });
                 crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
-                super::extensions::name_snippets(&mut resolved, kept);
+                kept.mend(&mut resolved);
                 return Ok(Tree::lazy_view(resolved, tree.top.clone()));
             }
             let view = Tree::lazy_view(resolved, tree.top.clone());
@@ -462,7 +462,7 @@ impl Carve {
             let mut view = crate::snippet::expand::transforming(&mut kept, apply).0;
             view.document.with_mut(|doc| {
                 crate::resolve::fragment::restore_internal_positions(doc, &positions);
-                super::extensions::name_snippets(doc, kept);
+                kept.mend(doc);
             });
             view.json = std::sync::OnceLock::new();
             Ok(view)
@@ -524,6 +524,7 @@ impl Carve {
                     self.extensions.transform_owned(&mut resolved);
                 });
                 crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
+                kept.mend(&mut resolved);
                 (Tree::render_view(resolved, tree.top), Vec::new())
             } else if self.has_document_transforms() {
                 let (mut resolved, marks, carried) =
@@ -536,6 +537,7 @@ impl Carve {
                 let (mut view, entries) = crate::snippet::expand::transforming(&mut kept, apply);
                 view.document.with_mut(|doc| {
                     crate::resolve::fragment::restore_internal_positions(doc, &positions);
+                    kept.mend(doc);
                 });
                 view.json = std::sync::OnceLock::new();
                 (view, entries)
@@ -552,7 +554,16 @@ impl Carve {
                 // C2-H-215: the nodes a transform kept still carry their snippet carriers.
                 crate::snippet::expand::restore(doc.children, kept)
             }
-            None => crate::expand_tree(&mut doc, opts, &arena, &mut snippets),
+            None => {
+                let guard = crate::expand_tree(&mut doc, opts, &arena, &mut snippets);
+                // A renderer gets the nodes of an extension without their addresses.
+                if crate::snippet::expand::with_side(|side| {
+                    side.is_some_and(|side| side.extensions)
+                }) {
+                    super::extensions::name_snippets(&mut doc, &arena);
+                }
+                guard
+            }
         };
         if !snippets.is_empty() {
             let (mut entries, _) = record::cap_includes(&snippets);

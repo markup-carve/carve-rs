@@ -1,5 +1,4 @@
-//! Finds the includes of a view again in the view a claim or a document transform made of it. A claim leaves the include
-//! in the fallback and puts a copy of it in a slot, so one include can stand there twice.
+//! Finds the include that a claim left in the fallback of an extension and put in a slot as well.
 
 use super::{AddrMap, Node, SIDE};
 use crate::ast::Include;
@@ -8,17 +7,17 @@ use std::hash::{BuildHasher, RandomState};
 
 /// The file, path and position of an include with those of the includes around it, hashed, and its number among the
 /// equal ones without a position.
-pub(super) type Key = (u64, usize);
+type Key = (u64, usize);
 
 /// The includes of a view with their keys: the children and slots of an extension, then its fallback.
-pub(super) struct Includes<'s> {
+struct Includes<'s> {
     state: &'s RandomState,
-    pub(super) found: Vec<(Key, usize)>,
+    found: Vec<(Key, usize)>,
     numbers: Numbers,
 }
 
 impl<'s> Includes<'s> {
-    pub(super) fn of(nodes: &[Node<'_>], state: &'s RandomState) -> Self {
+    fn of(nodes: &[Node<'_>], state: &'s RandomState) -> Self {
         let mut includes = Self {
             state,
             found: Vec::new(),
@@ -28,8 +27,8 @@ impl<'s> Includes<'s> {
         includes
     }
 
-    /// The include of each key, and the first one for each further one with the same key.
-    pub(super) fn twins(&self) -> (HashMap<Key, usize>, AddrMap<usize, usize>) {
+    /// The first include for each further one with the same key.
+    fn twins(&self) -> AddrMap<usize, usize> {
         let mut first = HashMap::new();
         let mut twins = AddrMap::default();
         for (key, addr) in &self.found {
@@ -38,7 +37,7 @@ impl<'s> Includes<'s> {
                 twins.insert(*addr, own);
             }
         }
-        (first, twins)
+        twins
     }
 
     fn walk(&mut self, nodes: &[Node<'_>], around: u64) {
@@ -145,7 +144,7 @@ impl Numbers {
 
 /// The first include for each further one that a claim made of it.
 pub(super) fn twins(nodes: &[Node<'_>]) -> AddrMap<usize, usize> {
-    Includes::of(nodes, &RandomState::new()).twins().1
+    Includes::of(nodes, &RandomState::new()).twins()
 }
 
 /// The include that stands for the one at `addr` in the side tables.

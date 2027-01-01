@@ -8,7 +8,6 @@ pub(super) use references::unplace_copied_marks;
 use references::{Reference, frozen_xref, marked_data};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-pub(in crate::api) use titles::name_snippets;
 
 mod references;
 mod titles;

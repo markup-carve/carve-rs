@@ -211,9 +211,8 @@ impl Carve {
             Some(view) => Ok(view),
             // The profile reads what the resolution found, which a supplied tree can lack.
             None if opts.profile != crate::options::Profile::Full => {
-                let (mut view, _, kept) =
+                let (view, ..) =
                     crate::resolved_owned_expanded(tree.document(), opts, &mut Vec::new());
-                super::extensions::name_snippets(&mut view, kept);
                 Tree::from_owned(view, tree.top.clone())
             }
             None => expanded(tree, opts),
@@ -223,9 +222,10 @@ impl Carve {
 
 /// The tree a render shows: its snippet uses expanded, as in carve-js `resolveDiffView`.
 fn expanded(tree: &Tree, opts: &RenderOptions) -> Result<Tree, Error> {
-    let (mut view, kept) = crate::expanded_owned(tree.document(), opts);
-    super::extensions::name_snippets(&mut view, kept);
-    Tree::from_owned(view, tree.top.clone())
+    Tree::from_owned(
+        crate::expanded_owned(tree.document(), opts),
+        tree.top.clone(),
+    )
 }
 
 fn children(node: &Value) -> &[Value] {

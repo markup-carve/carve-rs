@@ -206,15 +206,12 @@ pub fn render_tree_with_diagnostics(
 
 /// A supplied tree with its snippet uses expanded (C2-N-091): the view a
 /// two-tree comparison reads, as a render would show it (C2-H-219).
-pub(crate) fn expanded_owned(
-    tree: &ast::owned::Document,
-    opts: &RenderOptions,
-) -> (ast::owned::Document, snippet::expand::Kept) {
+pub(crate) fn expanded_owned(tree: &ast::owned::Document, opts: &RenderOptions) -> ast::owned::Document {
     let arena = Arena::new();
     let mut doc = tree.in_arena_deep(&arena);
-    let snippets = snippets::expand_for(&mut doc, opts, &arena, &mut Vec::new(), snippet::expand::TreeKind::OwnedView);
-    let kept = snippets.as_ref().map(|_| snippet::expand::keep(doc.children));
-    (doc.owned_deep(&arena), kept.unwrap_or_default())
+    let _snippets = snippets::expand_for(&mut doc, opts, &arena, &mut Vec::new(), snippet::expand::TreeKind::OwnedView);
+    crate::api::extensions::name_snippets(&mut doc, &arena);
+    doc.owned_deep(&arena)
 }
 
 /// The resolved view as an owned tree, for the document transforms: its
@@ -234,8 +231,9 @@ pub(crate) fn resolved_owned_expanded(
     let snippets = snippets::expand_for(&mut doc, opts, &arena, diags, snippet::expand::TreeKind::OwnedView);
     let marks = snippet::expand::definition_marks(doc.children);
     let _ = resolve_tree_unflattened(&mut doc, opts, &arena);
+    let named = crate::api::extensions::name_snippets(&mut doc, &arena);
     let kept = if snippets.is_some() {
-        snippet::expand::keep(doc.children)
+        snippet::expand::keep(doc.children, named)
     } else {
         snippet::expand::Kept::default()
     };

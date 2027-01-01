@@ -37,7 +37,7 @@ pub fn host(bundles: Vec<Bundle>) -> Carve {
     host
 }
 
-fn toc() -> Bundle {
+pub fn toc() -> Bundle {
     ext::table_of_contents(ext::TableOfContentsOptions::default())
 }
 
@@ -45,11 +45,11 @@ fn placement() -> Bundle {
     ext::toc_placement(ext::TocPlacementOptions::default())
 }
 
-fn numbers() -> Bundle {
+pub fn numbers() -> Bundle {
     ext::heading_numbers(ext::HeadingNumbersOptions::default())
 }
 
-fn details() -> Bundle {
+pub fn details() -> Bundle {
     ext::details(ext::DetailsOptions::default())
 }
 
@@ -90,7 +90,7 @@ fn https(files: Files) -> RenderOptions {
     options
 }
 
-fn images(html: &str) -> Vec<String> {
+pub fn images(html: &str) -> Vec<String> {
     html.split("<img src=\"")
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
@@ -102,7 +102,7 @@ fn entries(html: &str) -> &str {
     html.split("</nav>").next().unwrap_or_default()
 }
 
-fn rendered(host: &Carve, source: &str, files: Files) -> String {
+pub fn rendered(host: &Carve, source: &str, files: Files) -> String {
     let result = host.render_with_diagnostics(source, &options(files));
     let result = result.unwrap();
     let failed = |entry: &&Entry| entry.code == "extension-transform-failed";
@@ -545,13 +545,13 @@ fn a_copied_snippet_gets_no_second_roundtrip_carrier() {
     assert_eq!(entries(&html), entries(&alone));
 }
 
-fn parsed(host: &Carve, source: &str, files: Files) -> Tree {
+pub fn parsed(host: &Carve, source: &str, files: Files) -> Tree {
     let mut parse = ParseOptions::default();
     parse.includes = Some(includes(files));
     host.parse(source, &parse).unwrap()
 }
 
-fn diffed(host: &Carve, old: (&str, Files), next: (&str, Files)) -> String {
+pub fn diffed(host: &Carve, old: (&str, Files), next: (&str, Files)) -> String {
     let (old, next) = (parsed(host, old.0, old.1), parsed(host, next.0, next.1));
     host.render_diff(&old, &next, &RenderOptions::default())
         .unwrap()
@@ -714,7 +714,7 @@ fn a_snippet_beside_or_in_a_claimed_body_resolves_in_the_file_that_defines_it() 
     }
 }
 
-fn without_positions(tree: &Tree) -> Tree {
+pub fn without_positions(tree: &Tree) -> Tree {
     fn strip(value: &mut Value) {
         match value {
             Value::Array(items) => items.iter_mut().for_each(strip),

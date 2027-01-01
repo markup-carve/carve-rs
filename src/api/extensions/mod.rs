@@ -62,7 +62,6 @@ pub(crate) use inline_claims::InlineClaims;
 pub(crate) use list_table::list_table_count;
 pub use list_table::{ListTableOptions, list_table};
 pub use math::{MathBlockOptions, MathBuilder, MathFn, MathRequest, math_block};
-pub(in crate::api) use navigation::name_snippets;
 pub use navigation::{
     AutolinkOptions, CrossrefStyle, ExternalLinksOptions, HeadingNumbersOptions,
     HeadingPermalinksOptions, HeadingReferenceOptions, LinkPolicyOptions, ListType, Position,
@@ -662,6 +661,22 @@ fn declare_used(used: &[ExtensionDeclaration], extensions: Option<&Value>) -> Op
     let mut declaration = json!({"extensions": extensions});
     super::standard::declare_names(&mut declaration, &names);
     declaration.get("extensions").cloned()
+}
+
+/// Names the file on the nodes of each snippet copy and declares the names (C2-N-092, C2-X-054).
+pub(crate) fn name_snippets<'a>(
+    doc: &mut crate::ast::Document<'a>,
+    arena: &'a crate::Arena,
+) -> crate::snippet::expand::Named {
+    let named = crate::snippet::expand::name_copies(doc, arena);
+    if !named.is_empty() {
+        let declared = declare_used(
+            &[declaration(crate::resolve::files::COPY_FILE, &[])],
+            doc.extensions,
+        );
+        doc.extensions = declared.map(|declared| arena.json(declared));
+    }
+    named
 }
 
 fn is_extension(map: &Map<String, Value>) -> bool {

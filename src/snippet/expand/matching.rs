@@ -30,8 +30,6 @@ struct At {
     place: u64,
     /// The fingerprint of its parent with its index there.
     within: u64,
-    /// The place of its parent.
-    around: u64,
     /// The numbers of the node and its parent in document order.
     number: usize,
     parent: Option<usize>,
@@ -143,7 +141,6 @@ pub(super) fn each_seen<'a>(
         At {
             place: state.hash_one((at.place, index)),
             within: state.hash_one((parent.and_then(|n| prints.get(n)), index)),
-            around: at.place,
             number,
             parent: parent.is_some().then_some(at.number),
             group: at.group,
@@ -222,11 +219,10 @@ fn next_free(equal: Option<&mut VecDeque<usize>>, taken: &[bool]) -> Option<usiz
     std::iter::from_fn(|| equal.pop_front()).find(|at| taken.get(*at) == Some(&false))
 }
 
-/// Each `open` kept node takes, in six passes over the nodes no earlier pass took: an equal
+/// Each `open` kept node takes, in five passes over the nodes no earlier pass took: an equal
 /// node at its place in an equal parent; an equal node in an equal parent (a transform moved the
-/// parent); the next equal node of its parent where none came or went (a transform moved it there);
-/// an equal node at its place; an equal node anywhere (a transform moved it); a node of its type at
-/// its place (a transform changed it). `to` picks the found nodes: those of a [`Group::Spare`] or of [`Group::Main`].
+/// parent); an equal node at its place; an equal node anywhere (a transform moved it); a node of
+/// its type at its place (a transform changed it). `to` picks the found nodes: those of a [`Group::Spare`] or of [`Group::Main`].
 fn match_group<C>(
     kept: &[(Seen, C)],
     found: &[Seen],
@@ -238,7 +234,6 @@ fn match_group<C>(
     let mut places = AddrMap::default();
     let mut prints: AddrMap<u64, VecDeque<usize>> = AddrMap::default();
     let mut moved: HashMap<(u64, u64), VecDeque<usize>> = HashMap::new();
-    let mut beside: HashMap<(u64, u64), VecDeque<usize>> = HashMap::new();
     let free = found.iter().enumerate().zip(&*taken).filter(|(_, taken)| !**taken);
     for ((at, seen), _) in free {
         if seen.at.group == Group::Apart || spare(seen) != to {
@@ -248,13 +243,7 @@ fn match_group<C>(
         prints.entry(seen.print).or_default().push_back(at);
         let parent = moved.entry((seen.at.within, seen.print)).or_default();
         parent.push_back(at);
-        beside.entry((seen.at.around, seen.print)).or_default().push_back(at);
     }
-    let mut counts: HashMap<_, usize> = HashMap::new();
-    for ((k, _), _) in kept.iter().zip(open).filter(|(_, open)| **open) {
-        *counts.entry((k.at.around, k.print)).or_default() += 1;
-    }
-    beside.retain(|key, equal| counts.get(key) == Some(&equal.len()));
     let at_place = |k: &Seen, same: fn(&Seen, &Seen) -> bool| {
         let at = *places.get(&k.at.place)?;
         found.get(at).is_some_and(|f| same(k, f)).then_some(at)
@@ -273,7 +262,6 @@ fn match_group<C>(
     };
     pass(&mut |k, _| at_place(k, |k, f| k.print == f.print && k.at.within == f.at.within));
     pass(&mut |k, taken| next_free(moved.get_mut(&(k.at.within, k.print)), taken));
-    pass(&mut |k, taken| next_free(beside.get_mut(&(k.at.around, k.print)), taken));
     pass(&mut |k, _| at_place(k, |k, f| k.print == f.print));
     pass(&mut |k, taken| next_free(prints.get_mut(&k.print), taken));
     pass(&mut |k, _| at_place(k, |k, f| k.kind == f.kind));

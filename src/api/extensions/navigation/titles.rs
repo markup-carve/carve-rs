@@ -1,12 +1,12 @@
 //! The headings of a view and the titles that a transform writes again elsewhere. Such a copy resolves as in the file
-//! of its heading (C2-N-054, C2-N-055), and a snippet copy in it as in the file of its definition (C2-N-092).
+//! of its heading (C2-N-054, C2-N-055), and a snippet copy in it as in the file that its nodes name (C2-N-092).
 
 use super::references::{frozen_xref, marked_data};
 use super::tree;
 use crate::api::standard::owned_plain_text as plain_text;
-use crate::ast::owned::{self, Node, from_value, to_value};
-use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, OWN, copy_number, name_file};
-use crate::snippet::expand::{Kept, copy_files, has_copies, name_copies};
+use crate::ast::owned::{self, Node};
+use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, copy_number, name_file};
+use crate::snippet::expand::keep_files;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -38,37 +38,27 @@ pub(super) struct Heading {
 /// The headings outside of fallbacks in document order, or only the top-level ones. Numbers the includes that their
 /// titles name, so that a later transform can move them.
 pub(super) fn headings(doc: &mut owned::Document, only_top: bool) -> Vec<Heading> {
-    let includes = number_includes(&mut doc.children);
-    if includes.is_some() {
+    let scoped = number_includes(&mut doc.children);
+    if scoped {
         tree::declare(doc, COPY_FILE, &[]);
-    }
-    let mut copies = if includes.is_some() && has_copies() {
-        copy_files(doc)
-    } else {
-        HashMap::new()
-    };
-    for file in copies.values_mut() {
-        let number = file
-            .checked_sub(1)
-            .and_then(|at| includes.as_ref()?.get(at));
-        *file = number.copied().unwrap_or(0);
     }
     let mut reader = Reader {
         only_top,
-        scoped: includes.is_some(),
-        copies,
-        place: 0,
+        scoped,
         found: Vec::new(),
     };
     for node in &doc.children {
         reader.node(node, 0, true);
     }
+    if scoped {
+        let files = reader.found.iter().filter_map(|heading| heading.title.file);
+        keep_files(doc, files.collect());
+    }
     reader.found
 }
 
-/// Numbers the includes that have no number yet. Returns the numbers in the order in which [`copy_files`] counts the
-/// includes, `None` for a view without one.
-fn number_includes(nodes: &mut owned::Children) -> Option<Vec<usize>> {
+/// Numbers the includes that have no number yet. False for a view without one.
+fn number_includes(nodes: &mut owned::Children) -> bool {
     let mut last = None;
     let mut find = |node: &mut Node| {
         if let Node::Include(include) = node {
@@ -79,36 +69,31 @@ fn number_includes(nodes: &mut owned::Children) -> Option<Vec<usize>> {
         true
     };
     tree::walk(nodes, true, &mut find);
-    let mut numbering = Numbering {
-        last: last?,
-        counted: Vec::new(),
+    let Some(last) = last else {
+        return false;
     };
+    let mut numbering = Numbering { last };
     for node in nodes {
-        numbering.node(node, true);
+        numbering.node(node);
     }
-    Some(numbering.counted)
+    true
 }
 
 struct Numbering {
     last: usize,
-    counted: Vec<usize>,
 }
 
 impl Numbering {
-    fn node(&mut self, node: &mut Node, counted: bool) {
-        if let Node::Include(include) = node {
-            let number = copy_number(include.data.as_deref(), INCLUDE).unwrap_or_else(|| {
-                self.last += 1;
-                name_file(&mut include.data, INCLUDE, self.last);
-                self.last
-            });
-            if counted {
-                self.counted.push(number);
-            }
+    fn node(&mut self, node: &mut Node) {
+        if let Node::Include(include) = node
+            && copy_number(include.data.as_deref(), INCLUDE).is_none()
+        {
+            self.last += 1;
+            name_file(&mut include.data, INCLUDE, self.last);
         }
         let before = self.last;
-        tree::each_child(node, false, &mut |child| self.node(child, counted));
-        tree::each_slot_node(node, &mut |child| self.node(child, counted));
+        tree::each_child(node, false, &mut |child| self.node(child));
+        tree::each_slot_node(node, &mut |child| self.node(child));
         let fallback = match node {
             Node::BlockExtension(e) => Some(&mut e.fallback),
             Node::InlineExtension(e) => e.fallback.as_mut(),
@@ -117,9 +102,7 @@ impl Numbering {
         // A fallback holds the same includes as the slots, in the same order.
         if let Some(fallback) = fallback {
             let after = std::mem::replace(&mut self.last, before);
-            fallback
-                .iter_mut()
-                .for_each(|child| self.node(child, false));
+            fallback.iter_mut().for_each(|child| self.node(child));
             self.last = self.last.max(after);
         }
     }
@@ -148,23 +131,17 @@ pub(super) fn each_top(nodes: &mut owned::Children, f: &mut dyn FnMut(&mut owned
     }
 }
 
-/// A pre-order walk that counts the nodes as [`copy_files`] does: without fallbacks.
+/// A pre-order walk without fallbacks.
 struct Reader {
     only_top: bool,
     scoped: bool,
-    copies: HashMap<usize, usize>,
-    place: usize,
     found: Vec<Heading>,
 }
 
 impl Reader {
     fn node(&mut self, node: &Node, file: usize, top: bool) {
-        let file = self.copies.get(&self.place).copied().unwrap_or(file);
-        self.place += 1;
         if let Node::Heading(heading) = node {
-            let title = (!self.copies.is_empty())
-                .then(|| marked_copies(&heading.children, self.place, &self.copies));
-            self.heading(heading, title.as_deref(), file, top);
+            self.heading(heading, file, top);
         }
         let inside = file_inside(node, file);
         let top = top && matches!(node, Node::Include(include) if include.children.is_some());
@@ -183,13 +160,7 @@ impl Reader {
         }
     }
 
-    fn heading(
-        &mut self,
-        heading: &owned::Heading,
-        title: Option<&[Node]>,
-        file: usize,
-        top: bool,
-    ) {
+    fn heading(&mut self, heading: &owned::Heading, file: usize, top: bool) {
         if self.only_top && !top {
             return;
         }
@@ -198,55 +169,10 @@ impl Reader {
             id: tree::heading_id(heading),
             top,
             title: Title {
-                nodes: tree::derived(title.unwrap_or(&heading.children)),
+                nodes: tree::derived(&heading.children),
                 file: self.scoped.then_some(file),
             },
         });
-    }
-}
-
-/// A copy of the title at `place` in which each snippet copy names its file.
-fn marked_copies(title: &[Node], mut place: usize, copies: &HashMap<usize, usize>) -> Vec<Node> {
-    fn walk(node: &mut Node, place: &mut usize, copies: &HashMap<usize, usize>) {
-        let file = copies.get(place);
-        *place += 1;
-        tree::each_child(node, false, &mut |child| walk(child, place, copies));
-        tree::each_slot_node(node, &mut |child| walk(child, place, copies));
-        if let Some(file) = file {
-            // A fallback stands in place of its extension, whose mark is lost then.
-            if let Node::InlineExtension(_) = node {
-                node.for_each_child_mut(&mut |child| mark_own(child, *file));
-            }
-            mark_own(node, *file);
-        }
-    }
-    let mut title = title.to_vec();
-    for node in &mut title {
-        walk(node, &mut place, copies);
-    }
-    title
-}
-
-fn mark_own(node: &mut Node, file: usize) {
-    let named = |data: &Value| data.get(COPY_FILE).is_some_and(|f| f.get(OWN).is_some());
-    if node.data().is_some_and(named) {
-        return;
-    }
-    let Ok(Value::Object(mut value)) = to_value(node) else {
-        return;
-    };
-    let mut data = value.remove("data").map(Box::new);
-    name_file(&mut data, OWN, file);
-    value.extend(data.map(|data| ("data".to_string(), *data)));
-    if let Ok(marked) = from_value(Value::Object(value)) {
-        *node = marked;
-    }
-}
-
-/// Names the files of the snippet copies in a view whose nodes are rendered apart.
-pub(in crate::api) fn name_snippets(doc: &mut owned::Document, kept: Kept) {
-    if name_copies(doc, kept) {
-        tree::declare(doc, COPY_FILE, &[]);
     }
 }
 
