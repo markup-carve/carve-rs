@@ -359,3 +359,22 @@ fn a_cr_in_front_of_content_is_not_the_lost_one() -> Result<(), Error> {
         &[(FIELD, "/0/0/0/value")],
     )
 }
+
+/// A paragraph of two CRs reads back as one CR, which is not the lost one in front of it.
+#[test]
+fn a_line_block_behind_two_crs_keeps_its_escape() -> Result<(), Error> {
+    let cr = paragraph(&json!([text("\r")]));
+    let two = paragraph(&json!([text("\r\r")]));
+    let poem = lines(&[":::", "b"]);
+    check(
+        &[block("block_quote", &json!([cr, two, poem]))],
+        "> \r\n>\n> \r\r\n>\n> ::: |\n> \\:::\n> b\n> :::\n",
+        &[(FIELD, "/0/0/0/value"), (FIELD, "/0/1/0/value")],
+    )?;
+    let first = lines(&[":::", " :::", "b"]);
+    check(
+        &[block("block_quote", &json!([first, cr, two, poem]))],
+        "> ::: |\n> \\:::\n>  \\:::\n> b\n> :::\n>\n> \r\n>\n> \r\r\n>\n> ::: |\n> \\:::\n> b\n> :::\n",
+        &[(FIELD, "/0/1/0/value"), (FIELD, "/0/2/0/value")],
+    )
+}

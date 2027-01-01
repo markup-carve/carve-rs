@@ -54,20 +54,10 @@ pub(super) fn holds_cr_lines(node: V<'_>) -> bool {
     found
 }
 
-/// Whether `read` can be the block of a paragraph of CRs: it starts with a CR and holds no other content, which would be
-/// that of the next paragraph.
-fn is_kept_cr(read: V<'_>) -> bool {
-    holds_cr_lines(read)
-        && children(read)
-            .first()
-            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
-}
-
-/// Whether `node` takes no block of the parse, which holds `read` in its place. `is_short`: the parse holds fewer blocks
-/// than the tree. It can hold more where a line block ends early, so the count alone does not decide.
-pub(super) fn takes_no_block(node: V<'_>, read: Option<V<'_>>, is_short: bool) -> bool {
-    let is_other = is_short || !read.is_some_and(is_kept_cr);
-    holds_only_breaks(node) || is_other && holds_cr_lines(node)
+/// Whether `node` takes no block of the parse: each CR of it joins the line ending behind it. A paragraph of one CR that the
+/// parse holds in its place is that of a later block, which wrote more than the CR.
+pub(super) fn takes_no_block(node: V<'_>) -> bool {
+    holds_only_breaks(node) || holds_cr_lines(node)
 }
 
 /// Reports such a paragraph line by line: its CR, or each empty text of a line without one, and the break behind it.

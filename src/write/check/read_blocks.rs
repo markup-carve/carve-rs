@@ -186,13 +186,8 @@ fn is_blank_paragraph(node: V<'_>) -> bool {
 }
 
 /// Reports `node` where it takes no block of the parse, see [`takes_no_block`]. False where it takes one.
-fn lose_unread_block<'t>(
-    w: &Writer<'t>,
-    c: &mut Check<'t>,
-    node: N<'t>,
-    (read, is_short): (Option<V<'_>>, bool),
-) -> bool {
-    if takes_no_block(node, read, is_short) {
+fn lose_unread_block<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>, is_short: bool) -> bool {
+    if takes_no_block(node) {
         lose_blank_paragraph(w, c, node);
         return true;
     }
@@ -204,12 +199,12 @@ fn lose_unread_block<'t>(
 }
 
 fn compare_read<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, blocks: &[ReadBlock<'t>], as_: Arr<'_>) {
-    let mut read = as_.iter().peekable();
+    let mut read = as_.iter();
     let (mut skipped, mut split) = (0, 0);
     for block in blocks {
         if let ReadBlock::Whole(e) = block {
             let is_short = blocks.len() > as_.len() + skipped;
-            if lose_unread_block(w, c, *e, (read.peek().copied(), is_short)) {
+            if lose_unread_block(w, c, *e, is_short) {
                 skipped += 1;
                 continue;
             }

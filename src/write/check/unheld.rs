@@ -725,7 +725,7 @@ fn compare_aligned<'t>(
             skipped += 1;
             continue;
         }
-        if takes_no_block(e, as_.get(at), es.len() > as_.len() + skipped) {
+        if takes_no_block(e) {
             lose_blank_paragraph(w, c, e);
             skipped += 1;
             continue;
@@ -769,7 +769,7 @@ fn loss_explains(w: &Writer<'_>, es: Arr<'_>, unread: Option<usize>) -> bool {
     let Some(unread) = unread else {
         return es.iter().any(|e| lost_or_split(w, e));
     };
-    (es.iter().take(unread + 1)).any(|e| lost_or_split(w, e) && !takes_no_block(e, None, true))
+    (es.iter().take(unread + 1)).any(|e| lost_or_split(w, e) && !takes_no_block(e))
 }
 
 /// Reports what the blocks `es` of `owner` and their parse `as_` do not both hold, `skipped` blocks aside.
