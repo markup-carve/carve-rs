@@ -52,7 +52,7 @@ enum Piece {
 /// A delimiter in the text of any nested span, as a deletion, can pair with this pair's bare closer.
 pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bool {
     let bare = visit_below(w, node, mark);
-    bare.checked_pairs || (bare.pairs && !bare.closes_braces)
+    bare.checked_pairs || (bare.pairs && bare.closer == EarlyCloser::None)
 }
 
 /// Visits the texts below `node` from its end.
@@ -102,10 +102,11 @@ fn visit_below<'t>(w: &mut super::Writer<'_>, node: V<'t>, mark: char) -> BareTe
             other => {
                 bare.end(mark);
                 // C2-W-059: a comment whose value holds its own closer leaves the rest of it as text.
-                let leaves_closer = super::edges::behind_comment(child)
-                    .is_some_and(|rest| rest.contains(&format!("{mark}}}")));
-                bare.closes_braces |= leaves_closer;
-                bare.raw_closes_braces |= leaves_closer;
+                if super::edges::behind_comment(child)
+                    .is_some_and(|rest| rest.contains(&format!("{mark}}}")))
+                {
+                    bare.closer = EarlyCloser::Raw;
+                }
                 if !grammar::bracket_barrier(other) {
                     pending.extend(first_shielded(children(child), marks.below(), true));
                 }
@@ -143,16 +144,24 @@ impl Marks {
     }
 }
 
+/// C2-I-047: a mark before a brace below a pair would close the braced form of the pair early.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum EarlyCloser {
+    #[default]
+    None,
+    /// The mark can take a backslash.
+    Escapable,
+    /// The mark takes no backslash.
+    Raw,
+}
+
 /// The text below a pair that the writer leaves as it is, visited from its end.
 #[derive(Default)]
 struct BareText<'t> {
     pairs: bool,
     /// A text that the read-back check can escape pairs with the mark.
     checked_pairs: bool,
-    /// C2-I-047: a mark before a brace would close the braced form of the outer pair early.
-    closes_braces: bool,
-    /// The same for a mark that takes no backslash.
-    raw_closes_braces: bool,
+    closer: EarlyCloser,
     /// The pieces that are written directly behind the next one, the last piece first.
     behind: Vec<(&'t str, Piece)>,
 }
@@ -173,9 +182,13 @@ impl<'t> BareText<'t> {
     /// A character that belongs to no piece stands before the pieces read so far.
     fn end(&mut self, mark: char) {
         if closes_before_brace(&self.behind, mark, |piece| piece != Piece::Checked) {
-            self.closes_braces = true;
-            self.raw_closes_braces |=
-                closes_before_brace(&self.behind, mark, |piece| piece == Piece::Raw);
+            let raw = closes_before_brace(&self.behind, mark, |piece| piece == Piece::Raw);
+            let closer = if raw {
+                EarlyCloser::Raw
+            } else {
+                EarlyCloser::Escapable
+            };
+            self.closer = self.closer.max(closer);
         }
         self.behind.clear();
     }
@@ -312,7 +325,7 @@ fn pairs_behind_inline(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bo
         .enumerate()
         .filter(|(_, node)| kind(*node) == NodeKind::Text);
     texts.any(|(index, _)| starts_pair_after_inline(w, nodes, index, mark))
-        && !visit_below(w, node, mark).raw_closes_braces
+        && visit_below(w, node, mark).closer != EarlyCloser::Raw
 }
 
 /// C2-A-040, C2-W-069: a text that ends in the mark pairs with what a wrapper writes directly behind it, as it does

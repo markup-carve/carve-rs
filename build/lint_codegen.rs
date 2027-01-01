@@ -640,9 +640,10 @@ fn candidate_free(value: &Value) -> bool {
     match value {
         Value::Array(values) => values.iter().all(candidate_free),
         Value::Object(object) => object.iter().all(|(name, value)| {
-            !matches!(name.as_str(), "lookup" | "run" | "some" | "count" | "find")
-                && !(name == "f" && value.as_str().is_some_and(is_item))
-                && candidate_free(value)
+            let reads_candidate =
+                matches!(name.as_str(), "lookup" | "run" | "some" | "count" | "find")
+                    || (name == "f" && value.as_str().is_some_and(is_item));
+            !reads_candidate && candidate_free(value)
         }),
         _ => true,
     }
