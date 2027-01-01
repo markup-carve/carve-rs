@@ -34,6 +34,7 @@ mod export_markdown_social_6244;
 mod export_markdown_symbol_flanking_7180;
 mod export_markdown_taken_anchor_8794;
 mod export_markdown_terminal_break_5180_5183;
+mod export_markdown_title_without_destination_8927;
 mod export_markdown_underscore_7179;
 mod export_markdown_verse_spacing;
 mod export_max_losses_7165;
