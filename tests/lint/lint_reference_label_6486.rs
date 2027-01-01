@@ -127,6 +127,8 @@ fn comments_that_may_open_something_take_no_read_from_the_others() {
         (format!("[^k\n{long}\nfoo %% b!]\n x %% ]"), 41),
         (format!("[x {long}\ny][k %% b!]"), 41),
         (format!("[x y][k {long}\nfoo %% b!]"), 41),
+        // The image takes the label, but its closer stands too far below for a short read.
+        (format!("[^k {{c %% ![a[b]\nb %% [x]\n{long}\nc %% ](u)"), 40),
         // The second bracket closes the note.
         (format!("[^k {long}\nfoo %% b]]"), 40),
         ("[^k a\nfoo %% b]]".to_owned(), 40),
@@ -222,4 +224,35 @@ fn an_atom_far_below_hides_its_brackets_however_many_stand_in_front() {
 fn a_comment_is_reported_once_the_reads_of_its_atoms_run_out() {
     let atoms = format!("b %% {{% ](u)\n{}%}}\n", "x\n".repeat(160)).repeat(20);
     assert_eq!(starts(&format!("^[ [^a %% ![a[b]\n{atoms}").repeat(18)).len(), 18);
+}
+
+#[test]
+fn a_read_past_the_budget_finds_what_stands_far_from_the_comment() {
+    let long = "x".repeat(300);
+    let gap = " ".repeat(280);
+    for (copy, each) in [
+        // The comment stands on a line of its own, which ends no atom once it is text.
+        (format!("{{% z [^a\n%% b]\n{long}\n%}}\n"), 0),
+        (format!("{{# z [^a\n%% b]\n{long}\n#}}\n"), 0),
+        // The text to read starts inside a run of spaces.
+        (format!("q{gap}x [^a\n%% b]\n"), 1),
+        (format!("^[ q{gap}x [^a *b*\nc %% `b]\n"), 1),
+        // The label starts far above such a line.
+        (format!("[^q {long}\n%% b]\n"), 1),
+        (format!("^[ [x {long}\ny][k %% ![b]\n"), 1),
+        // The bracket that closes the image stands far below.
+        (format!("^[ [^a %% ![a[b]\n{long}\nb ](u)\n"), 0),
+        (format!("^[ [^a %% ![a[b] {{% c]\n{long}%}} d\n{long}\nb %% ](u)\n"), 0),
+        // The first pass needs the end of the editorial comment, which the code span hides in the last.
+        (
+            format!(
+                "^[[^a %% `b]\nx %% {{% ](u)\n{long}%}}{{# b ]\n{long}#}}\nc [x](`u)``c ](u)\n{long}\n``\n"
+            ),
+            1,
+        ),
+    ] {
+        for copies in [1, 20] {
+            assert_eq!(starts(&copy.repeat(copies)).len(), each * copies, "{copies} of {copy:?}");
+        }
+    }
 }

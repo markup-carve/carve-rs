@@ -1,6 +1,7 @@
 //! Where the atoms of one content that may run over lines end: code spans, braced comments and
 //! editorial comments. Built once, so a question costs no search over the rest of the content.
-use super::atoms::{Label, comment_start, label};
+use super::atoms::comment_start;
+use super::label_comments::closers;
 use super::text_memo::comment_only_starts;
 use crate::chars::is_joining;
 use std::ops::Range;
@@ -8,10 +9,12 @@ use std::ops::Range;
 pub(super) struct AtomEnds {
     percents: Vec<usize>,
     hashes: Vec<usize>,
+    /// The `]` that no backslash escapes.
+    brackets: Vec<usize>,
     /// The length and the start of each run of backticks, sorted.
     ticks: Vec<(usize, usize)>,
-    /// From the first `%%` of a line that may start a comment to the end of the line.
-    comments: Vec<Range<usize>>,
+    /// The first `%%` of each line that may start a comment.
+    comments: Vec<usize>,
     /// The comment-only lines, past which no atom runs (C2-B-138).
     barriers: Vec<usize>,
 }
@@ -24,26 +27,19 @@ impl AtomEnds {
         Self {
             percents: starts("%}"),
             hashes: starts("#}"),
+            brackets: closers(text).collect(),
             ticks: tick_runs(text),
             comments: line_comments(text),
             barriers,
         }
     }
 
-    /// Whether `at` stands in a line comment when no atom and no image holds the `%%`.
-    pub(super) fn in_comment(&self, at: usize) -> bool {
-        let next = self.comments.partition_point(|comment| comment.end <= at);
-        self.comments.get(next).is_some_and(|comment| comment.start <= at)
-    }
-
-    /// The closer of the atom or the label that starts at `at`.
-    pub(super) fn closer(&self, text: &str, at: usize) -> Option<Range<usize>> {
+    /// The closer of the atom or the label that starts at `at`. The line comment at `comment` is text,
+    /// so its line ends no atom.
+    pub(super) fn closer(&self, text: &str, at: usize, comment: usize) -> Option<Range<usize>> {
         let rest = text.get(at..)?;
         if rest.starts_with(['[', '^']) {
-            return match label(text, at + 1, true) {
-                Label::Ok(start, end) => Some(start..end),
-                Label::Unclosed(_) | Label::End => None,
-            };
+            return self.label_closer(at);
         }
         let closer = if rest.starts_with('`') {
             let len = ticks_at(text, at);
@@ -54,8 +50,18 @@ impl AtomEnds {
             self.braced_closer(rest, at)?
         };
         let barrier = self.barriers.partition_point(|&line| line <= at);
-        let is_cut = self.barriers.get(barrier).is_some_and(|&line| line < closer.end);
+        let mut below = self.barriers.iter().skip(barrier).filter(|&&line| line != comment);
+        let is_cut = below.next().is_some_and(|&line| line < closer.end);
         (!is_cut).then_some(closer)
+    }
+
+    /// The `]` of the label that opens at `at`, unless a line comment starts in front (C2-I-077).
+    fn label_closer(&self, at: usize) -> Option<Range<usize>> {
+        let next = self.brackets.partition_point(|&bracket| bracket <= at);
+        let &closer = self.brackets.get(next)?;
+        let comment = self.comments.partition_point(|&comment| comment <= at);
+        let is_cut = self.comments.get(comment).is_some_and(|&comment| comment < closer);
+        (!is_cut).then_some(closer..closer + 1)
     }
 
     /// The closer of the `{%` or `{#` that `rest` starts with, at `at`.
@@ -85,14 +91,13 @@ fn tick_runs(text: &str) -> Vec<(usize, usize)> {
     runs
 }
 
-fn line_comments(text: &str) -> Vec<Range<usize>> {
+fn line_comments(text: &str) -> Vec<usize> {
     let mut at = 0;
     let lines = text.split_inclusive('\n').filter_map(|line| {
         let start = at;
         at += line.len();
         let mut signs = line.match_indices("%%").map(|(sign, _)| start + sign);
-        let first = signs.find(|&sign| comment_start(text, sign))?;
-        Some(first..start + line.trim_end_matches('\n').len())
+        signs.find(|&sign| comment_start(text, sign))
     });
     lines.collect()
 }

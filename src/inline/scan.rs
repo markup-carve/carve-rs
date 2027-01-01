@@ -88,7 +88,7 @@ pub struct ScanLog {
     pub stacks: Vec<OpenStack>,
     /// In source order, by comment and by label.
     pub cuts: Vec<CutLabel>,
-    /// Each opener of an atom that found no closer and the first one of a label, in source order.
+    /// Each opener of an atom that found no closer in one of the passes, and one of a label.
     pub unclosed: Vec<usize>,
     has_open_label: bool,
 }
@@ -220,8 +220,6 @@ pub(super) fn scan_pass<'a>(
     if let Some(log) = &mut log {
         log.stacks.clear();
         log.cuts.clear();
-        log.unclosed.clear();
-        log.has_open_label = false;
     }
     let mut comments = std::mem::take(&mut bufs.comments);
     comments.clear();

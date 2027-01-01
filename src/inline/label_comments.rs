@@ -26,7 +26,7 @@ enum FirstRead {
     /// Its text closes a label.
     Closes,
     /// The same for the label that opens here, unless an opener in its text takes that one.
-    MayClose(usize),
+    MayClose,
     Unknown,
 }
 
@@ -98,24 +98,24 @@ impl LabelContent {
         } else {
             self.openers.window(start, end, self.text.len())
         };
+        let budget = match first {
+            FirstRead::MayClose => &mut self.opener_budget,
+            _ => &mut self.budget,
+        };
+        let Some(rest) = budget.checked_sub(window.len()) else {
+            return self.near_label_holds_comment(line, &(start..end), &window);
+        };
+        *budget = rest;
         let capped = self.openers.may_reach_cap(&window);
         let open = self.openers.reopen(&mut window, capped);
-        if let FirstRead::MayClose(label) = first {
-            let Some(rest) = self.opener_budget.checked_sub(window.len()) else {
-                return self.near_label_holds_comment(label.min(line), &(start..end));
-            };
-            self.opener_budget = rest;
-            return self.label_holds_comment(open, &window, &(start..end));
-        }
-        if let Some(rest) = self.budget.checked_sub(window.len()) {
-            self.budget = rest;
-            return self.label_holds_comment(open, &window, &(start..end));
-        }
-        let from = line.min(start.saturating_sub(NEAR));
-        window = self.openers.near(from, end, &window);
-        window.end = self.line_end(window.end.saturating_sub(1));
-        let excerpt = Excerpt::new(self.openers.reopen(&mut window, capped), window);
-        self.excerpt_label_holds_comment(excerpt, &(start..end))
+        let excerpt = Excerpt::new(&self.text, open, window);
+        self.read(&excerpt, &(start..end), Bufs::default()).holds
+    }
+
+    /// The first label that the comment cut.
+    fn cut(&self, comment: &Range<usize>) -> Option<&CutLabel> {
+        let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
+        self.cuts.get(first).filter(|cut| comment.contains(&cut.comment))
     }
 
     /// Whether the text of `comment` closes a label as far as the first read shows. It met the label, and
@@ -123,8 +123,7 @@ impl LabelContent {
     /// otherwise: it closes a note, in which the label is a bracket or one in front of it pairs
     /// otherwise (C2-I-089), or an image that takes the label as alt text (C2-I-074).
     fn first_read(&self, comment: &Range<usize>) -> FirstRead {
-        let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
-        let Some(cut) = self.cuts.get(first).filter(|cut| !cut.of_image && comment.contains(&cut.comment)) else {
+        let Some(cut) = self.cut(comment).filter(|cut| !cut.of_image) else {
             return FirstRead::Unknown;
         };
         let Label::Ok(close, behind) = label(&self.text, cut.inner, false) else {
@@ -149,50 +148,53 @@ impl LabelContent {
         let may_open = may_be_in_note && (text.contains(['`', '{']) || text.contains("!["));
         match (closes, may_open) {
             (false, _) => FirstRead::Unknown,
-            (true, true) => FirstRead::MayClose(cut.inner - 1),
+            (true, true) => FirstRead::MayClose,
             (true, false) => FirstRead::Closes,
         }
     }
 
-    /// The same read from `from` to a little behind the next `]`, which may close what the comment opens.
-    /// The entries that the first read had open in front are open here too. Each comment asked for holds
-    /// a `]`, so the stretches up to the next one do not overlap and the cost stays linear.
-    fn near_label_holds_comment(&mut self, from: usize, comment: &Range<usize>) -> bool {
-        let mut window = from..self.text.len();
+    /// The read past the budgets: from a little in front of the label to a little behind the comment, or
+    /// behind the next `]` where what stands below `window` decides too. The entries that the first read
+    /// had open in front are open here too. Each comment asked for holds a `]`, so the stretches up to
+    /// the next one do not overlap and the cost stays linear.
+    fn near_label_holds_comment(&mut self, line: usize, comment: &Range<usize>, window: &Range<usize>) -> bool {
+        let label = self.cut(comment).map_or(line, |cut| cut.inner - 1);
+        let from = line.min(comment.start.saturating_sub(NEAR)).min(label);
+        let mut window = self.openers.last_space(from).max(window.start)..window.end;
         let open = self.openers.reopen(&mut window, true);
-        let rest = self.text.get(comment.end..).unwrap_or("");
-        let closer = comment.end + closers(rest).next().unwrap_or(0);
-        window.end = self.line_end(closer + NEAR);
-        let excerpt = Excerpt::new(open, window);
-        self.excerpt_label_holds_comment(excerpt, comment)
-    }
-
-    /// Whether a label holds the comment as far as `excerpt` shows. An atom that ends further below hides
-    /// what stands in it, so the end of each is added and read too.
-    fn excerpt_label_holds_comment(&mut self, mut excerpt: Excerpt, comment: &Range<usize>) -> bool {
+        if window.end > comment.end {
+            let rest = self.text.get(comment.end..).unwrap_or("");
+            let closer = comment.end + closers(rest).next().unwrap_or(0);
+            window.end = self.line_end(closer + NEAR);
+        }
+        let mut excerpt = Excerpt::new(&self.text, open, window);
         loop {
-            let text = excerpt.text(&self.text, comment);
-            let at = excerpt.front.len() + comment.start - excerpt.window.start;
-            let (holds, unclosed) = self.read(&text, at, Bufs::with_atom_log());
-            if unclosed.is_empty() {
-                return holds;
-            }
-            let ends = self.atom_ends.get_or_init(|| AtomEnds::of(&self.text));
-            let mut openers = unclosed.iter().filter_map(|&opener| excerpt.content_offset(opener));
-            let below = openers.find_map(|opener| {
-                ends.closer(&self.text, opener).filter(|closer| closer.end > excerpt.end())
-            });
-            let Some(closer) = below else {
-                return holds;
+            let read = self.read(&excerpt, comment, Bufs::with_atom_log());
+            let Some(below) = self.end_below(&excerpt, &read.unclosed, comment) else {
+                return read.holds;
             };
-            let Some(rest) = self.atom_budget.checked_sub(text.len()) else {
+            excerpt.window.end = self.line_end(below + NEAR);
+            let Some(rest) = self.atom_budget.checked_sub(excerpt.window.len()) else {
                 // Rather a report too many than a comment that cuts a label without one.
                 return true;
             };
             self.atom_budget = rest;
-            let is_in_comment = ends.in_comment(closer.start);
-            excerpt.add(closer.start..self.line_end(closer.end + NEAR), is_in_comment);
         }
+    }
+
+    /// The next place below the excerpt where an atom ends that one of the `unclosed` openers starts.
+    /// It hides what stands in it.
+    fn end_below(&self, excerpt: &Excerpt, unclosed: &[usize], comment: &Range<usize>) -> Option<usize> {
+        let openers = unclosed.iter().filter_map(|opener| opener.checked_sub(excerpt.front.len()));
+        let ends = openers.filter_map(|opener| {
+            let closer = self.atom_ends().closer(&self.text, excerpt.window.start + opener, comment.start);
+            closer.map(|closer| closer.end)
+        });
+        ends.filter(|&end| end > excerpt.window.end).min()
+    }
+
+    fn atom_ends(&self) -> &AtomEnds {
+        self.atom_ends.get_or_init(|| AtomEnds::of(&self.text))
     }
 
     /// The end of the line that holds `at`. Only an atom that the scan logs as unclosed and a label run
@@ -202,87 +204,57 @@ impl LabelContent {
         self.starts.get(next).map_or(self.text.len(), |line| line.0 - 1)
     }
 
-    /// Reads `window` behind `open`, with the comment as text.
-    fn label_holds_comment(&self, open: &str, window: &Range<usize>, comment: &Range<usize>) -> bool {
-        let at = open.len() + comment.start - window.start;
-        let text = Excerpt::new(open, window.clone()).text(&self.text, comment);
-        self.read(&text, at, Bufs::default()).0
-    }
-
-    /// Whether a label in `text` holds the comment at `at`, and the openers that `bufs` log as unclosed.
-    fn read(&self, text: &str, at: usize, bufs: Bufs) -> (bool, Vec<usize>) {
-        scan(text, self.kind, bufs, |tokens, _, log| {
+    /// Reads the excerpt with the comment as text.
+    fn read(&self, excerpt: &Excerpt, comment: &Range<usize>, bufs: Bufs) -> ExcerptRead {
+        let text = excerpt.text(&self.text, comment);
+        let at = excerpt.front.len() + comment.start - excerpt.window.start;
+        scan(&text, self.kind, bufs, |tokens, _, log| {
             let holds = tokens
                 .iter()
                 .filter_map(|token| labeled(token, tokens))
                 .filter(|label| label.start < at && at < label.end)
                 // A label holds no `]`, so one behind the comment ends the alt text of an image.
                 .any(|label| closers(text.get(at..label.end - 1).unwrap_or("")).next().is_none());
-            (holds, log.unclosed)
+            ExcerptRead { holds, unclosed: log.unclosed }
         })
     }
 }
 
-/// Parts of a content that are read as one.
+/// What the read of an excerpt shows.
+struct ExcerptRead {
+    /// Whether a label holds the comment.
+    holds: bool,
+    /// The openers that found no closer, where the scan logs them.
+    unclosed: Vec<usize>,
+}
+
+/// A part of a content that is read on its own.
 struct Excerpt {
     /// Opens what stands open in front.
     front: String,
-    /// The first part, which holds the comment.
     window: Range<usize>,
-    /// The closers further below, each with what stands behind it.
-    tails: Vec<Tail>,
-}
-
-struct Tail {
-    joint: &'static str,
-    part: Range<usize>,
-    /// Where it starts in the joined text.
-    at: usize,
 }
 
 impl Excerpt {
-    fn new(front: &str, window: Range<usize>) -> Self {
-        Self { front: front.to_owned(), window, tails: Vec::new() }
+    fn new(content: &str, front: &str, mut window: Range<usize>) -> Self {
+        // A scan drops the spaces at the start of its text.
+        let text = content.get(window.clone()).unwrap_or("");
+        if front.is_empty() {
+            window.start += text.len() - text.trim_start_matches([' ', '\t']).len();
+        }
+        Self { front: front.to_owned(), window }
     }
 
-    /// Where the last part ends in the content.
-    fn end(&self) -> usize {
-        self.tails.last().map_or(self.window.end, |tail| tail.part.end)
-    }
-
-    /// Adds a part below. Where no atom is read, a comment that holds the closer goes on behind it. The
-    /// `x` keeps it from a line of its own, which would end the atom (C2-B-138).
-    fn add(&mut self, part: Range<usize>, is_in_comment: bool) {
-        let joint = if is_in_comment { " x %% " } else { " " };
-        let end = match self.tails.last() {
-            Some(tail) => tail.at + tail.part.len(),
-            None => self.front.len() + self.window.len(),
-        };
-        self.tails.push(Tail { joint, part, at: end + joint.len() });
-    }
-
-    /// The parts joined, with the comment as text.
+    /// The text to read, with the comment as text.
     fn text(&self, content: &str, comment: &Range<usize>) -> String {
         let part = |range: Range<usize>| content.get(range).unwrap_or("");
-        let mut text = [
+        [
             &self.front,
             part(self.window.start..comment.start),
             &as_text(part(comment.clone())),
             part(comment.end..self.window.end),
         ]
-        .concat();
-        for tail in &self.tails {
-            text.push_str(tail.joint);
-            text.push_str(part(tail.part.clone()));
-        }
-        text
-    }
-
-    /// The place in the content of the byte at `at` in the joined text.
-    fn content_offset(&self, at: usize) -> Option<usize> {
-        let tails = self.tails.iter().rev().map(|tail| (tail.at, tail.part.start));
-        let mut parts = tails.chain([(self.front.len(), self.window.start)]);
-        parts.find(|part| part.0 <= at).map(|(start, place)| place + (at - start))
+        .concat()
     }
 }
 
@@ -575,11 +547,9 @@ impl Openers {
         from..if runs_on { content_end } else { end }
     }
 
-    /// The part of `window` from `start` to a little behind `end`, cut at whitespace.
-    fn near(&self, start: usize, end: usize, window: &Range<usize>) -> Range<usize> {
-        let from = last_until(&self.spaces, start).max(window.start);
-        let to = last_until(&self.spaces, end + NEAR).max(end).min(window.end);
-        from..if end + NEAR < window.end { to } else { window.end }
+    /// The last place behind whitespace up to `at`.
+    fn last_space(&self, at: usize) -> usize {
+        last_until(&self.spaces, at)
     }
 }
 
