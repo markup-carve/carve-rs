@@ -342,10 +342,23 @@ pub(super) fn link<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     let text = inlines(m, children(node));
     m.x.link_depth -= 1;
     let text = link_text(text?);
-    Ok(match tooltip(m, node) {
-        None => format!("[{text}]({destination})"),
-        Some(title) => format!("[{text}]({destination} \"{}\")", escape_title(title)),
-    })
+    let target = target_text(&destination, tooltip(m, node));
+    Ok(format!("[{text}]{target}"))
+}
+
+/// The parentheses of a link or image. A title behind an empty destination would read as the destination.
+fn target_text(destination: &str, title: Option<&str>) -> String {
+    match title {
+        None => format!("({destination})"),
+        Some(title) => {
+            let destination = if destination.is_empty() {
+                "<>"
+            } else {
+                destination
+            };
+            format!("({destination} \"{}\")", escape_title(title))
+        }
+    }
 }
 
 pub(super) fn image<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
@@ -358,10 +371,7 @@ pub(super) fn image<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     }
     let src = strip_bidi(&clean(sv(node, "src").unwrap_or("")));
     let src = destination_text(&m.x.allowed_destination(&src, node));
-    match tooltip(m, node) {
-        None => format!("![{alt}]({src})"),
-        Some(title) => format!("![{alt}]({src} \"{}\")", escape_title(title)),
-    }
+    format!("![{alt}]{}", target_text(&src, tooltip(m, node)))
 }
 
 pub(super) fn autolink<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
@@ -378,10 +388,9 @@ pub(super) fn autolink<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     let href = m.x.allowed_destination(&strip_bidi(&clean(href_raw)), node);
     if let Some(title) = title_attribute(node) {
         return format!(
-            "[{}]({} \"{}\")",
+            "[{}]{}",
             link_text(escape_text(&label, false)),
-            destination_text(&href),
-            escape_title(title)
+            target_text(&destination_text(&href), Some(title))
         );
     }
     if href == label && hit(&URI, &label) {

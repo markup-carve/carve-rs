@@ -6,7 +6,9 @@ use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 
 pub(super) fn report_backtick_losses(w: &mut Writer<'_>, expected: Arr<'_>, parsed: Option<V<'_>>) {
-    let Some(parsed) = parsed else { return };
+    let Some(parsed) = parsed.filter(|_| holds_backtick_span(expected)) else {
+        return;
+    };
     let mut pending = paired(expected, children(parsed));
     while let Some((tree, read)) = pending.pop() {
         if kind(tree) != kind(read) {
@@ -25,6 +27,17 @@ pub(super) fn report_backtick_losses(w: &mut Writer<'_>, expected: Arr<'_>, pars
             pending.extend(paired(slot, read_slot));
         });
     }
+}
+
+fn holds_backtick_span(nodes: Arr<'_>) -> bool {
+    let mut pending: Vec<_> = nodes.iter().collect();
+    while let Some(node) = pending.pop() {
+        if backtick_span(node) {
+            return true;
+        }
+        for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+    }
+    false
 }
 
 fn paired<'a, 'b>(expected: Arr<'a>, parsed: Arr<'b>) -> Vec<(V<'a>, V<'b>)> {

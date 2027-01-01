@@ -623,29 +623,30 @@ fn set_structure_options(args: &Args, options: &mut RenderOptions) -> Result<(),
     }
     Ok(())
 }
+/// C2-H-128. A field that is not understood is refused: ignoring it could weaken the policy.
 fn url_policy(value: &Value) -> Result<api::UrlPolicy, i32> {
-    if value.as_object().is_some_and(serde_json::Map::is_empty) {
-        return Ok(api::UrlPolicy::default());
+    let Some(fields) = value.as_object() else {
+        return Err(usage("option urlPolicy: not an object with a deny list or an allow list"));
+    };
+    if let Some(name) = fields.keys().find(|name| *name != "deny" && *name != "allow") {
+        return Err(usage(format!("option urlPolicy: unknown field {name}")));
     }
-    if let Some(allowed) = value.get("allow").and_then(Value::as_array) {
-        return Ok(api::UrlPolicy::Allow(
-            allowed
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-        ));
+    let list = |name: &str| {
+        let Some(value) = fields.get(name) else {
+            return Ok(None);
+        };
+        value
+            .as_array()
+            .and_then(|items| items.iter().map(|item| item.as_str().map(str::to_owned)).collect())
+            .map(Some)
+            .ok_or_else(|| usage(format!("option urlPolicy: {name} is not a list of strings")))
+    };
+    match (list("deny")?, list("allow")?) {
+        (None, None) => Ok(api::UrlPolicy::default()),
+        (Some(denied), None) => Ok(api::UrlPolicy::Deny(denied)),
+        (None, Some(allowed)) => Ok(api::UrlPolicy::Allow(allowed)),
+        (Some(_), Some(_)) => Err(usage("option urlPolicy: both a deny list and an allow list")),
     }
-    if let Some(denied) = value.get("deny").and_then(Value::as_array) {
-        return Ok(api::UrlPolicy::Deny(
-            denied
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-        ));
-    }
-    Err(usage("bad url policy"))
 }
 fn set_loss_options(args: &Args, options: &mut RenderOptions) -> Result<(), i32> {
     if let Some(codes) = value(args, "allow-loss").and_then(Value::as_array) {

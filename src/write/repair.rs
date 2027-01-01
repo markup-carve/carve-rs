@@ -158,6 +158,32 @@ impl<'t> SavedGroup<'t> {
         }
     }
 
+    /// Whether the group in `w`, not written since, asks for the text of this state again: the same escapes, and nothing
+    /// else in either.
+    pub(super) fn is_asked_again(&self, w: &Writer<'_>) -> bool {
+        let Some(ids) = self.ids.as_deref() else {
+            return false;
+        };
+        let escapes = || {
+            let held = |n: &usize| w.sp.escapes.get(n).map(|offsets| (*n, offsets));
+            ids.iter().filter_map(held)
+        };
+        self.holds_only_escapes()
+            && self.blank_first == w.blank_first
+            && escapes().eq(self.escapes.iter().map(|(n, offsets)| (*n, offsets)))
+            && !asks_beside_escapes(w, ids)
+    }
+
+    fn holds_only_escapes(&self) -> bool {
+        self.attempts.is_empty()
+            && self.lost.is_empty()
+            && self.lost_keys.is_empty()
+            && self.forms.is_empty()
+            && self.round_forms.is_empty()
+            && self.glued.is_empty()
+            && self.braced_anyway.is_empty()
+    }
+
     pub(super) fn lines(&self) -> &[String] {
         &self.lines
     }
@@ -211,6 +237,21 @@ impl<'t> SavedGroup<'t> {
         w.sp.losses.truncate(losses);
         w.blank_first = self.blank_first;
     }
+}
+
+/// Whether the repair state holds anything but escapes for one of the nodes `ids`.
+fn asks_beside_escapes(w: &Writer<'_>, ids: &[usize]) -> bool {
+    // An empty map holds no entry of the group: skip its lookups.
+    let any = |is_empty: bool, holds: &dyn Fn(&usize) -> bool| !is_empty && ids.iter().any(holds);
+    any(w.sp.attempts.is_empty(), &|n| w.sp.attempts.contains_key(n))
+        || any(w.sp.lost.is_empty(), &|n| w.sp.lost.0.contains_key(n))
+        || any(w.sp.lost_keys.is_empty(), &|n| {
+            w.sp.lost_keys.contains_key(n)
+        })
+        || any(w.forms.is_empty(), &|n| w.forms.contains_key(n))
+        || any(w.round_forms.is_empty(), &|n| w.round_forms.contains(n))
+        || any(w.glued.is_empty(), &|n| w.glued.contains(n))
+        || any(w.braced_anyway.is_empty(), &|n| w.braced_anyway.contains(n))
 }
 
 /// C2-W-133: one repair budget for the whole document, `len` the characters of the document as written.

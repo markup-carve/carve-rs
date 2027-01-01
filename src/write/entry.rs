@@ -427,7 +427,7 @@ pub(super) struct Written {
     /// The sidecar recorded a verbatim text.
     verbatim: bool,
     /// The repair work spent.
-    spent: usize,
+    pub(super) spent: usize,
     /// See [`Spelled::settled`].
     settled: bool,
 }

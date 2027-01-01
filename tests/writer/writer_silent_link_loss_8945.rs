@@ -246,11 +246,11 @@ fn the_other_losses_beside_a_line_feed_keep_their_reports() -> Result<(), Error>
     )
 }
 
-/// Of three equal links the one that stays has no report.
+/// Three equal links all stay and get no report.
 #[test]
-fn the_lost_one_of_equal_links_has_the_report() -> Result<(), Error> {
+fn equal_links_stay_beside_a_lost_joined_span() -> Result<(), Error> {
     let ok = link("legit", &[text("OK")]);
-    // No escape is found beside a joined span with a blank line.
+    // The joined span with a blank line is lost, and the text behind it still takes its escapes.
     let nodes = [
         code("a"),
         code("x\n\ny"),
@@ -261,13 +261,8 @@ fn the_lost_one_of_equal_links_has_the_report() -> Result<(), Error> {
     let lost = paragraph(&nodes);
     check(
         &[lost.clone(), paragraph(&[ok]), lost],
-        "`ax  y`\\[z][a][OK](legit)c\n\n[OK](legit)\n\n`ax  y`\\[z][a][OK](legit)c\n",
-        &[
-            (NODE, "/0/1"),
-            (NODE, "/0/3"),
-            (NODE, "/2/1"),
-            (NODE, "/2/3"),
-        ],
+        "`ax  y`\\[z]\\[a][OK](legit)c\n\n[OK](legit)\n\n`ax  y`\\[z]\\[a][OK](legit)c\n",
+        &[(NODE, "/0/1"), (NODE, "/2/1")],
     )
 }
 

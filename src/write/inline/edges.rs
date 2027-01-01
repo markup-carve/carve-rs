@@ -205,6 +205,26 @@ impl InlineEdges<'_, '_> {
         }
     }
 
+    fn end_before(&mut self, nodes: Arr<'_>, index: usize) -> Option<char> {
+        for at in (0..index).rev() {
+            let node = nodes.get(at)?;
+            if invisible_at(node, nodes.get(at + 1)) || (self.past_comments && braced_comment(node))
+            {
+                continue;
+            }
+            let Some(items) = self.content(node) else {
+                return last_char(node);
+            };
+            if has_suffix(node) {
+                return Some(')');
+            }
+            if let Some(last) = self.end_before(items, items.len()) {
+                return Some(last);
+            }
+        }
+        None
+    }
+
     fn first_content<'a>(&mut self, nodes: Arr<'a>) -> Option<V<'a>> {
         self.edge(nodes, Side::Start)
     }
@@ -339,6 +359,33 @@ pub(super) fn ends_in_space(w: &mut Writer<'_>, node: V<'_>) -> bool {
         NodeKind::Text => text(last).ends_with('\r'),
         _ => false,
     })
+}
+
+/// The last character written before `nodes[index]`, also through transparent wrappers. C2-I-026: a braced comment counts
+/// as nothing. `None` at the start of `nodes`.
+pub(super) fn written_before(w: &mut Writer<'_>, nodes: Arr<'_>, index: usize) -> Option<char> {
+    let mut edges = InlineEdges {
+        writer: w,
+        past_comments: true,
+    };
+    edges.end_before(nodes, index)
+}
+
+/// The last character of a leaf or a pair. All markup ends in punctuation, which flanks alike.
+fn last_char(node: V<'_>) -> Option<char> {
+    match kind(node) {
+        NodeKind::SoftBreak | NodeKind::HardBreak => Some('\n'),
+        NodeKind::NonBreakingSpace => Some(' '),
+        NodeKind::SmartPunctuation => crate::write::smart::source(node).chars().next_back(),
+        NodeKind::Mention => s(node, "target")?.chars().next_back(),
+        NodeKind::Tag => s(node, "name")?.chars().next_back(),
+        NodeKind::Emphasis => Some(super::ch::EMPHASIS),
+        NodeKind::Strong => Some(super::ch::STRONG),
+        _ => match bare_text(node).filter(|_| !bare_suffix(node)) {
+            Some(value) => value.chars().next_back(),
+            None => Some(']'),
+        },
+    }
 }
 
 pub(super) fn braced_comment(node: V<'_>) -> bool {

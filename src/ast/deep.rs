@@ -230,7 +230,8 @@ pub(crate) fn left_out(addr: usize) -> bool {
         && LEFT_OUT.with_borrow(|lists| lists.contains(&addr))
 }
 
-/// `serialize_with` of the required `children` slot of the arena nodes.
+/// `serialize_with` of the required `children` slot of the arena nodes. Serde hides the field behind a
+/// temporary, so the list goes on as a newtype: a fingerprint knows it by its address. JSON writes the list alone.
 #[allow(clippy::trivially_copy_pass_by_ref)] // the signature serde calls
 pub(crate) fn serialize_children<S: serde::Serializer>(
     nodes: &&mut [Node<'_>],
@@ -240,7 +241,8 @@ pub(crate) fn serialize_children<S: serde::Serializer>(
         let none: [Node<'_>; 0] = [];
         return none.serialize(s);
     }
-    nodes.serialize(s)
+    let list: &[Node<'_>] = nodes;
+    s.serialize_newtype_struct("Children", list)
 }
 
 /// The parts are left out of the conversions around them until this is dropped.

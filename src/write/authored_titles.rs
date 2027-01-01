@@ -6,8 +6,8 @@ use super::node::{N, children, id, kind, span, text};
 use super::state::Writer;
 use super::{GroupReads, compare_group, node, reads_as};
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::{Arr, V};
-use std::collections::HashSet;
 
 /// How a source candidate reads. C2-W-161: an effective plus form counts only while another spelling remains.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,14 +17,22 @@ pub(super) enum Readback {
     Other,
 }
 
+/// C2-W-016: whether a comparison of the written lines can overlook lost line ends and blanks. A trial can bring back a
+/// CR that the lines before it did not hold.
+pub(super) fn may_miss_line_ends(w: &Writer<'_>) -> bool {
+    !w.sources.line_ends.is_empty()
+        || !w.sources.unread.is_empty()
+        || w.lines.iter().any(|line| line.contains('\r'))
+}
+
 /// C2-W-040 omits just the title. Track the ancestors once so that
 /// unrelated subtrees retain all the normal writer equivalences.
 pub(super) struct OmittedTitles<'t> {
     doc: N<'t>,
     /// Whether the group is written without a blank line above it.
     first: bool,
-    pub(super) owners: HashSet<usize>,
-    ancestors: HashSet<usize>,
+    pub(super) owners: AddrSet<usize>,
+    ancestors: AddrSet<usize>,
     quoted: Vec<std::ops::Range<usize>>,
     /// C2-W-016: the last text of the group where it ends in a CR, and the offset of that CR.
     pub(super) lost_cr: Option<(usize, usize)>,
@@ -41,12 +49,12 @@ fn last_cr(value: &str) -> Option<usize> {
 }
 
 impl<'t> OmittedTitles<'t> {
-    pub(super) fn new((doc, group, first): (N<'t>, Arr<'t>, bool), owners: HashSet<usize>) -> Self {
+    pub(super) fn new((doc, group, first): (N<'t>, Arr<'t>, bool), owners: AddrSet<usize>) -> Self {
         let mut titles = Self {
             doc,
             first,
             owners,
-            ancestors: HashSet::new(),
+            ancestors: AddrSet::default(),
             quoted: Vec::new(),
             lost_cr: line_end_text(group.last())
                 .and_then(|last| Some((id(last), last_cr(text(last))?))),
@@ -103,10 +111,7 @@ impl<'t> OmittedTitles<'t> {
 
     /// C2-W-016: whether the written lines miss nothing but a CR at a line end, which no spelling keeps.
     fn misses_line_ends(&self, w: &mut Writer<'t>, group: Arr<'t>, cache: GroupReads<'_>) -> bool {
-        let has_cr = |w: &Writer<'_>| w.lines.iter().any(|line| line.contains('\r'));
-        if !self.owners.is_empty()
-            || (w.sources.line_ends.is_empty() && w.sources.unread.is_empty() && !has_cr(w))
-        {
+        if !self.owners.is_empty() || !may_miss_line_ends(w) {
             return false;
         }
         let mut round = cache.round();
