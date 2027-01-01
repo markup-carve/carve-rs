@@ -123,3 +123,20 @@ fn an_emphasis_whose_text_pairs_with_its_mark_is_braced() {
     let (source, _) = import("<p><strong>b<br>*a<ruby>x<rt>*}</rt></ruby></strong></p>");
     assert_eq!(source, "{*b\\\n*ax(\\*})*}\n");
 }
+
+/// carve-rs#6505: a trial escape that the second `fmt` does not write goes again.
+#[test]
+fn the_text_behind_a_braced_emphasis_keeps_no_needless_escape() {
+    for (html, expected) in [
+        ("*<em>b<br>/}</em><sup>*</sup>}", "\\*{/b\\\n\\/}/}{^*^}}\n"),
+        (
+            "*<em>b<br>/}</em><del>*</del>/}",
+            "\\*{/b\\\n\\/}/}{-*-}/}\n",
+        ),
+    ] {
+        assert_eq!(
+            import(&format!("<p>{html}</p>")),
+            (expected.into(), Vec::new())
+        );
+    }
+}
