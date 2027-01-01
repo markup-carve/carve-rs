@@ -44,18 +44,18 @@ fn holds_only_crs(node: V<'_>) -> bool {
         })
 }
 
-/// Whether `read` can be the block of a paragraph of CRs: a paragraph whose text opens with one.
-fn opens_with_cr(read: V<'_>) -> bool {
+/// Whether `read` can be the block of a paragraph of CRs: a paragraph whose first text is one CR.
+fn starts_with_cr(read: V<'_>) -> bool {
     kind(read) == NodeKind::Paragraph
         && children(read)
             .first()
-            .is_some_and(|n| kind(n) == NodeKind::Text && text(n).starts_with('\r'))
+            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
 }
 
 /// Whether `node` takes no block of the parse, which holds `read` in its place. `is_short`: the parse holds fewer blocks
 /// than the tree. It can hold more where a line block ends early, so the count alone does not decide.
 pub(super) fn takes_no_block(node: V<'_>, read: Option<V<'_>>, is_short: bool) -> bool {
-    let is_other = is_short || !read.is_some_and(opens_with_cr);
+    let is_other = is_short || !read.is_some_and(starts_with_cr);
     holds_only_breaks(node) || is_other && holds_only_crs(node)
 }
 

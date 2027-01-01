@@ -142,5 +142,12 @@ fn a_colon_line_behind_lines_of_cr_and_a_text_keeps_its_escape() -> Result<(), E
             (FIELD, "/0/1/0/value"),
             (FIELD, "/0/1/2/value"),
         ],
+    )?;
+    // The text behind a CR of its own is no such line.
+    let glued = paragraph(&json!([text("\ra")]));
+    check(
+        &[block("block_quote", &json!([broken, one, glued, poem]))],
+        ">\n>\n> \r\n>\n> \ra\n>\n> ::: |\n> \\:::\n> b\n> :::\n",
+        &[(NODE, "/0/0/0"), (FIELD, "/0/1/0/value")],
     )
 }
