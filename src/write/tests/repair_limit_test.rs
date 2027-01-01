@@ -161,6 +161,19 @@ fn a_skipped_read_charges_what_the_read_would() {
     }
 }
 
+/// C2-W-016: a trial that brings back a CR compares once more, which costs the charge of a second read.
+#[test]
+fn a_trial_that_restores_a_cr_charges_its_second_comparison() {
+    for (cells, work) in [(1, 167), (2, 343), (33, 34543)] {
+        let table = format!(
+            "|{}\n^ {{k=\\\"{{\"}}\n",
+            " [a](x \"a\rb\") |".repeat(cells)
+        );
+        let written = format_within(&table, repair::WORK_FLOOR);
+        assert_eq!(written, (table, work));
+    }
+}
+
 #[test]
 fn a_table_with_a_misread_caption_leaves_the_budget_to_the_next_block() {
     let table = "| {k=\\\"{\"} 1 |\n^ {k=\\\"{\"}\n";

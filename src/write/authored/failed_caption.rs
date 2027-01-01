@@ -1,5 +1,6 @@
 //! A caption that no authored block above it can repair.
 
+use super::super::authored_titles::may_miss_line_ends;
 use super::super::compare::different_children;
 use super::super::node::{self, children, id};
 use super::super::state::Writer;
@@ -22,11 +23,7 @@ pub(super) fn misreads_caption(
     cache: GroupReads<'_>,
 ) -> bool {
     let is_opener = |line: &&String| line.as_bytes().first() == Some(&byte::CARET);
-    // A comparison can overlook lost line ends and blanks (C2-W-016).
-    let may_overlook = !w.sources.line_ends.is_empty()
-        || !w.sources.unread.is_empty()
-        || w.lines.iter().any(|line| line.contains('\r'));
-    if may_overlook || w.lines.iter().filter(is_opener).count() != 1 {
+    if may_miss_line_ends(w) || w.lines.iter().filter(is_opener).count() != 1 {
         return false;
     }
     let read = || {

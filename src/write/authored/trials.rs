@@ -1,6 +1,6 @@
 //! The trials that write the blocks of a group as authored, one more at a time.
 
-use super::super::authored_titles::{OmittedTitles, Readback};
+use super::super::authored_titles::{OmittedTitles, Readback, may_miss_line_ends};
 use super::super::node::{N, id};
 use super::super::state::Writer;
 use super::super::{GroupReads, blocks, group_source, reset_lines};
@@ -49,7 +49,7 @@ pub(super) fn authored_reads_back<'t>(
         trials += 1;
         let text = group_source(w, first);
         let restores = |caption| leaves.iter().take(kept).any(|(leaf, _)| *leaf == caption);
-        if caption.is_some_and(|caption| !restores(caption)) {
+        if caption.is_some_and(|caption| !restores(caption)) && !may_miss_line_ends(w) {
             cache.charge(w, text);
             continue;
         }

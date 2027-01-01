@@ -17,6 +17,14 @@ pub(super) enum Readback {
     Other,
 }
 
+/// C2-W-016: whether a comparison of the written lines can overlook lost line ends and blanks. A trial can bring back a
+/// CR that the lines before it did not hold.
+pub(super) fn may_miss_line_ends(w: &Writer<'_>) -> bool {
+    !w.sources.line_ends.is_empty()
+        || !w.sources.unread.is_empty()
+        || w.lines.iter().any(|line| line.contains('\r'))
+}
+
 /// C2-W-040 omits just the title. Track the ancestors once so that
 /// unrelated subtrees retain all the normal writer equivalences.
 pub(super) struct OmittedTitles<'t> {
@@ -103,10 +111,7 @@ impl<'t> OmittedTitles<'t> {
 
     /// C2-W-016: whether the written lines miss nothing but a CR at a line end, which no spelling keeps.
     fn misses_line_ends(&self, w: &mut Writer<'t>, group: Arr<'t>, cache: GroupReads<'_>) -> bool {
-        let has_cr = |w: &Writer<'_>| w.lines.iter().any(|line| line.contains('\r'));
-        if !self.owners.is_empty()
-            || (w.sources.line_ends.is_empty() && w.sources.unread.is_empty() && !has_cr(w))
-        {
+        if !self.owners.is_empty() || !may_miss_line_ends(w) {
             return false;
         }
         let mut round = cache.round();
