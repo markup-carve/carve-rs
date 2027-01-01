@@ -250,7 +250,8 @@ pub(super) fn match_characters<'t>(
             }
             return match_characters(w, c, e, a, at, es, owner);
         }
-        if !escape_at(w, c, e, at.vi + k) {
+        let target = row_one_brace(c, owner, e, at.vi + k);
+        if !escape_at(w, c, e, target) {
             lose_value(c, e, at.vi + k);
         } else if at.vi + k == 0
             && let Some(&prior) =
@@ -269,6 +270,14 @@ pub(super) fn match_characters<'t>(
         at.aj = 0;
     }
     true
+}
+
+/// C2-W-125 case one: the brace behind the character at `at` of `e` where the two differ first. It can read on past the
+/// closer of `owner`.
+fn row_one_brace(c: &Check<'_>, owner: N<'_>, e: N<'_>, at: usize) -> usize {
+    let is_brace = text(e).as_bytes().get(at + 1) == Some(&byte::LBRACE);
+    let is_asked = c.procedure == RepairProcedure::StageB && closing_mark(kind(owner)).is_some();
+    at + usize::from(is_brace && is_asked)
 }
 
 pub(super) fn is_blank(b: Option<&u8>) -> bool {
