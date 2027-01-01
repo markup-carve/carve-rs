@@ -137,3 +137,22 @@ fn comments_that_may_open_something_take_no_read_from_the_others() {
         );
     }
 }
+
+#[test]
+fn a_comment_is_judged_alike_however_many_stand_in_front() {
+    let long = "a ".repeat(170);
+    for (copy, each) in [
+        // The comment opens an image, which the next comment closes.
+        ("^[ [^a %% ![a[b]\nb %% ](u)\n".to_owned(), 0),
+        ("^[ [x][k %% ![a[b]\nb %% ]](u)\n".to_owned(), 1),
+        (format!("^[ [^a\n{long}\nc %% ![a[b]\nb %% ](u)\n"), 0),
+        // The image is complete in the comment.
+        ("^[ [^a %% ![b]\n %% ](u)\n".to_owned(), 1),
+        (format!("^[ [^a\n{long}\nc %% ![b]\n %% ](u)\n"), 1),
+    ] {
+        // The budget of the exact reads is used up after 16.
+        for copies in [1, 16, 17, 30] {
+            assert_eq!(starts(&copy.repeat(copies)).len(), each * copies, "{copies} of {copy:?}");
+        }
+    }
+}

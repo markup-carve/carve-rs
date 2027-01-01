@@ -23,8 +23,8 @@ const NEAR: usize = 256;
 enum FirstRead {
     /// Its text closes a label.
     Closes,
-    /// The same, unless an opener in its text takes the label.
-    MayClose,
+    /// The same for the label that opens here, unless an opener in its text takes that one.
+    MayClose(usize),
     Unknown,
 }
 
@@ -92,15 +92,15 @@ impl LabelContent {
         };
         let capped = self.openers.may_reach_cap(&window);
         let mut open = self.openers.reopen(&mut window, capped);
-        let budget = match first {
-            FirstRead::MayClose => &mut self.opener_budget,
-            _ => &mut self.budget,
-        };
-        if let Some(rest) = budget.checked_sub(window.len()) {
-            *budget = rest;
-        } else if first == FirstRead::MayClose {
-            // Few openers take a label, so the first read is the better guess than a part of the content.
-            return true;
+        if let FirstRead::MayClose(label) = first {
+            let Some(rest) = self.opener_budget.checked_sub(window.len()) else {
+                return self.near_label_holds_comment(label.min(line), &(start..end));
+            };
+            self.opener_budget = rest;
+            return self.label_holds_comment(open, &window, &(start..end));
+        }
+        if let Some(rest) = self.budget.checked_sub(window.len()) {
+            self.budget = rest;
         } else {
             let from = line.min(start.saturating_sub(NEAR));
             window = self.openers.near(from, end, &window);
@@ -134,14 +134,27 @@ impl LabelContent {
             && is_plain(part(behind..comment.end))
             && !may_close_note
             && !may_be_alt;
-        // In a note the label may be a bracket. Then an opener in the comment may reach over a comment
-        // below and take a `]` there.
-        let may_open = may_be_in_note && !part(cut.comment..close).split('%').all(is_plain);
+        // In a note the label may be a bracket. Then what opens in the comment may take a `%%` below as
+        // text and show a `]` behind it. Only an image and the atoms that run over lines do.
+        let text = part(cut.comment..close);
+        let may_open = may_be_in_note && (text.contains(['`', '{']) || text.contains("!["));
         match (closes, may_open) {
             (false, _) => FirstRead::Unknown,
-            (true, true) => FirstRead::MayClose,
+            (true, true) => FirstRead::MayClose(cut.inner - 1),
             (true, false) => FirstRead::Closes,
         }
+    }
+
+    /// The same read from `from` to a little behind the next `]`, which may close what the comment opens.
+    /// The entries that the first read had open in front are open here too. Each comment asked for holds
+    /// a `]`, so the stretches up to the next one do not overlap and the cost stays linear.
+    fn near_label_holds_comment(&self, from: usize, comment: &Range<usize>) -> bool {
+        let mut window = from..self.text.len();
+        let open = self.openers.reopen(&mut window, true);
+        let behind = self.text.get(comment.end..).unwrap_or("");
+        let closer = comment.end + closers(behind).next().unwrap_or(0);
+        window.end = self.openers.near(from, closer, &window).end;
+        self.label_holds_comment(open, &window, comment)
     }
 
     /// Reads `window` behind `open`, with the comment as text.
