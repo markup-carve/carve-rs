@@ -2,7 +2,7 @@
 //! "No placement waits for a later round": the line is written with its proposed line escape and parsed alone.
 
 use super::super::inline::write_inlines;
-use super::super::node::{N, children, id, is_break, text};
+use super::super::node::{N, children, id, is_break, is_inline_parent, line_inlines, text};
 use super::super::state::Writer;
 use super::probe::probe_spelling;
 use super::probe_chain::add_probe_escape;
@@ -167,15 +167,22 @@ pub(super) fn escape_closers<'t>(w: &Writer<'t>, c: &mut Check<'t>, lines: Arr<'
     }
 }
 
-/// The same for the line blocks among `blocks`, which stand behind one that a line closed.
+/// The same for every line block in `blocks`, which stand behind one that a line closed, at any depth.
 pub(super) fn escape_later_closers<'t>(w: &Writer<'t>, c: &mut Check<'t>, blocks: Arr<'t>) {
-    for block in blocks.iter().filter(|b| kind(*b) == NodeKind::LineBlock) {
-        for line in children(block) {
-            let closes =
-                |text_node: N<'t>| is_bare_div_line(text_node) && !w.has_escapes(text_node);
-            if children(line).single().is_some_and(closes) {
-                escape_line_start(w, c, &refs(children(line)), 0, line);
+    let mut pending: Vec<_> = blocks.iter().collect();
+    while let Some(block) = pending.pop() {
+        if kind(block) != NodeKind::Line {
+            if !is_inline_parent(block) || kind(block) == NodeKind::LineBlock {
+                pending.extend(children(block));
             }
+            continue;
+        }
+        let nodes = refs(line_inlines(children(block)));
+        if let [node] = nodes[..]
+            && is_bare_div_line(node)
+            && !w.has_escapes(node)
+        {
+            escape_line_start(w, c, &nodes, 0, block);
         }
     }
 }

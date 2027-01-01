@@ -1,7 +1,7 @@
 //! C2-W-088, C2-W-117: a line of a line block that is a bare colon run keeps its escape behind a paragraph that is lost as
 //! blank lines (carve#8982).
 
-use crate::tree_losses::{FIELD, NODE, block, check, soft, text};
+use crate::tree_losses::{FIELD, NODE, block, check, comment, soft, text};
 use carve::api::Error;
 use serde_json::{Value, json};
 
@@ -407,6 +407,39 @@ fn colon_lines_of_every_later_block_keep_their_escape() -> Result<(), Error> {
     check(
         &[block("block_quote", &json!(blocks))],
         "> ::: |\n> \\:::\n> :::\n>\n> ::: |\n>  \\:::\n> a\n>\n> b\n> :::\n>\n> ::: |\n> \\::::\n> :::\n",
+        &[(FIELD, "/0/1/1/0/value")],
+    )
+}
+
+/// The blocks behind the closed one may stand in containers of their own.
+#[test]
+fn colon_lines_in_later_containers_keep_their_escape() -> Result<(), Error> {
+    let blocks = [
+        lines(&[":::", ":::"]),
+        block("div", &json!([lines(&[":::", "a\nb"])])),
+        block("div", &json!([lines(&[":::"])])),
+    ];
+    check(
+        &[block("block_quote", &json!(blocks))],
+        "> ::: |\n> \\:::\n> \\:::\n> :::\n>\n> ::::\n> ::: |\n> \\:::\n> a\n> b\n> :::\n> ::::\n>\n> ::::\n> ::: |\n> \\:::\n> :::\n> ::::\n",
+        &[(FIELD, "/0/1/0/1/0/value")],
+    )
+}
+
+/// C2-B-024: a lazy comment behind the colons stands on a line of its own, so the colons still close the block.
+#[test]
+fn a_colon_line_before_a_lazy_comment_keeps_its_escape() -> Result<(), Error> {
+    let noted = |value: &str| {
+        let first = json!([text(":::"), comment("line", " c")]);
+        block(
+            "line_block",
+            &json!([block("line", &first), block("line", &json!([text(value)]))]),
+        )
+    };
+    let blocks = [lines(&[":::", "::: |", ":::"]), noted("a\nb"), noted("x")];
+    check(
+        &[block("block_quote", &json!(blocks))],
+        "> ::: |\n> \\:::\n> ::: |\n> \\:::\n> :::\n>\n> ::: |\n> \\:::\n%%  c\n> a\n> b\n> :::\n>\n> ::: |\n> \\:::\n%%  c\n> x\n> :::\n",
         &[(FIELD, "/0/1/1/0/value")],
     )
 }
