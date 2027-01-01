@@ -1,4 +1,4 @@
-use std::io::Write;
+use crate::cli_stdin::WriteStdin;
 use std::process::{Command, Stdio};
 
 fn run(source: &str, flags: &[&str]) -> (i32, String, String) {
@@ -18,7 +18,7 @@ fn run(source: &str, flags: &[&str]) -> (i32, String, String) {
         .stdin
         .take()
         .expect("stdin")
-        .write_all(source.as_bytes())
+        .write_all_or_broken_pipe(source.as_bytes())
         .expect("write source");
     let output = child.wait_with_output().expect("wait for carve");
     (
