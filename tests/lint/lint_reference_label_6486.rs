@@ -119,7 +119,8 @@ fn what_the_comment_opens_in_a_note_still_decides() {
 
 #[test]
 fn comments_that_may_open_something_take_no_read_from_the_others() {
-    let many = "[^a %% b!]\n".repeat(40);
+    // The brace may open something, so each of these asks for a read.
+    let many = "[^a %% {b]\n".repeat(40);
     let long = "a ".repeat(170);
     for (last, expected) in [
         (format!("[^k\n{long}\nfoo %% b!]"), 41),
@@ -191,4 +192,34 @@ fn a_comment_is_judged_alike_however_many_stand_in_front() {
             );
         }
     }
+}
+
+#[test]
+fn an_atom_far_below_hides_its_brackets_however_many_stand_in_front() {
+    let long = "x".repeat(300);
+    let lines = "xxx\n".repeat(100);
+    for copy in [
+        // The bracket in an address, a destination or a cross-reference closes no image.
+        format!("^[ [^a %% ![a[b]\nb %% <http://a/]>\nc %% {{% ](u)\n{long}%}}\n"),
+        format!("^[ [^a %% ![a[b]\nb %% [x](a]b)\nc %% {{% ](u)\n{long}%}}\n"),
+        format!("^[ [^a %% ![a[b]\nb %% </#a]>\nc %% {{% ](u)\n{long}%}}\n"),
+        // One atom ends far below the other.
+        format!("^[ [^a %% ![a[b]\nb %% {{% ](u)\n{long}%}}\nc %% {{% ](u)\n{long}%}}\n"),
+        format!("^[ [^a %% ![a[b]\nb %% {{% ](u)\n{lines}%}}\nc %% {{# ](u)\n{lines}#}}\n"),
+        // The signs in an address and a destination open nothing.
+        format!("^[ [^a %% ![a[b]\nb %% <http://a/{{%> {{# ](u)\n{lines}#}}\n"),
+    ] {
+        for copies in [1, 18] {
+            assert_eq!(starts(&copy.repeat(copies)).len(), copies, "{copies} of {copy:?}");
+        }
+    }
+    // The open brackets reach the depth cap in front of the last copies.
+    let copy = format!("^[ [^a %% ![a[b]\nb %% {{% ](u)\n{lines}%}}\nc %% {{# ](u)\n{lines}#}}\n");
+    assert_eq!(starts(&copy.repeat(52)).len(), 52);
+}
+
+#[test]
+fn a_comment_is_reported_once_the_reads_of_its_atoms_run_out() {
+    let atoms = format!("b %% {{% ](u)\n{}%}}\n", "x\n".repeat(160)).repeat(20);
+    assert_eq!(starts(&format!("^[ [^a %% ![a[b]\n{atoms}").repeat(18)).len(), 18);
 }

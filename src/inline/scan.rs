@@ -82,10 +82,15 @@ pub struct CutLabel {
 /// What a scan logs for the lint of comments in labels.
 #[derive(Default)]
 pub struct ScanLog {
+    /// Whether it keeps only `unclosed`.
+    pub atoms_only: bool,
     /// The open entries at line starts.
     pub stacks: Vec<OpenStack>,
     /// In source order, by comment and by label.
     pub cuts: Vec<CutLabel>,
+    /// Each opener of an atom that found no closer and the first one of a label, in source order.
+    pub unclosed: Vec<usize>,
+    has_open_label: bool,
 }
 
 /// The least distance of two logged stacks. A stack holds at most as many entries as the cap, so
@@ -108,6 +113,14 @@ impl Bufs {
     pub fn with_log() -> Self {
         Self {
             log: Some(ScanLog::default()),
+            ..Self::default()
+        }
+    }
+
+    /// Logs the openers that found no closer and nothing else.
+    pub fn with_atom_log() -> Self {
+        Self {
+            log: Some(ScanLog { atoms_only: true, ..ScanLog::default() }),
             ..Self::default()
         }
     }
@@ -207,6 +220,8 @@ pub(super) fn scan_pass<'a>(
     if let Some(log) = &mut log {
         log.stacks.clear();
         log.cuts.clear();
+        log.unclosed.clear();
+        log.has_open_label = false;
     }
     let mut comments = std::mem::take(&mut bufs.comments);
     comments.clear();
@@ -498,6 +513,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     fn code(&mut self, v0: usize, at: usize, kind: CodeKind) -> bool {
         let span = atoms::code_span(self.t.get(..self.memo.atom_limit(self.t, at)).unwrap_or(self.t), at);
         if !span.closed {
+            self.log_unclosed(at);
             // C2-I-017: an unclosed run is text in every content.
             let run = self
                 .b
@@ -671,6 +687,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     fn braced_comment(&mut self) -> bool {
         let i = self.i;
         let Some(k) = self.comment_closer(i) else {
+            self.log_unclosed(i);
             return false;
         };
         let raw = self.t.get(i + 2..k).unwrap_or("");
@@ -698,6 +715,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let i = self.i;
         let limit = self.memo.atom_limit(self.t, i);
         let Some(k) = self.memo.hash_closers.find(self.t, i + 2..limit) else {
+            self.log_unclosed(i);
             return false;
         };
         if k == i + 2 {
@@ -984,13 +1002,28 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         label
     }
 
+    fn log_unclosed(&mut self, opener: usize) {
+        if let Some(log) = &mut self.log {
+            log.unclosed.push(opener);
+        }
+    }
+
     fn log_cut(&mut self, label: &Label, inner: usize, of_image: bool) {
-        if let (Some(log), &Label::Unclosed(comment)) = (&mut self.log, label) {
-            log.cuts.push(CutLabel {
+        let Some(log) = &mut self.log else {
+            return;
+        };
+        match *label {
+            Label::Unclosed(comment) if !log.atoms_only => log.cuts.push(CutLabel {
                 comment,
                 inner,
                 of_image,
-            });
+            }),
+            // Where one finds no `]`, none behind it does.
+            Label::End if !log.has_open_label => {
+                log.has_open_label = true;
+                log.unclosed.push(inner - 1);
+            }
+            _ => {}
         }
     }
 
@@ -1491,7 +1524,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let Some(log) = &self.log else {
             return;
         };
-        if log.stacks.last().is_some_and(|last| self.i < last.at + STACK_GAP) {
+        if log.atoms_only || log.stacks.last().is_some_and(|last| self.i < last.at + STACK_GAP) {
             return;
         }
         let stack = OpenStack {
