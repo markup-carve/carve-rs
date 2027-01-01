@@ -2,6 +2,7 @@
 
 use super::{Carve, RenderOptions, Tree};
 use crate::ast::owned::Node;
+use crate::ast::preorder::{self, View};
 use crate::resolve::fragment::Facts;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -19,39 +20,20 @@ struct Reads {
 impl Reads {
     fn of(children: &[Node]) -> Self {
         let mut reads = Self::default();
-        for n in children {
-            reads.walk(n, 1);
-        }
+        preorder::visit(children, View::All, |n| {
+            match n {
+                Node::Xref(_) => reads.xrefs = true,
+                Node::Heading(_) => reads.headings = true,
+                Node::CaptionNumber(_) => reads.numbered = true,
+                Node::Math(m) if m.number_prefix.is_some() => reads.numbered = true,
+                Node::Link(l) => reads
+                    .link_keys
+                    .extend(l.key.as_ref().map(ToString::to_string)),
+                _ => {}
+            }
+            true
+        });
         reads
-    }
-
-    fn walk(&mut self, n: &Node, depth: usize) {
-        if depth > crate::resolve::WALK_CAP {
-            return;
-        }
-        match n {
-            Node::Xref(_) => self.xrefs = true,
-            Node::Heading(_) => self.headings = true,
-            Node::CaptionNumber(_) => self.numbered = true,
-            Node::Math(m) if m.number_prefix.is_some() => self.numbered = true,
-            Node::Link(l) => self
-                .link_keys
-                .extend(l.key.as_ref().map(ToString::to_string)),
-            _ => {}
-        }
-        n.for_each_child(&mut |c| self.walk(c, depth + 1));
-        let slots = match n {
-            Node::BlockExtension(x) => x.slots.as_ref(),
-            Node::InlineExtension(x) => x.slots.as_ref(),
-            _ => None,
-        };
-        for c in slots
-            .into_iter()
-            .flat_map(|slots| &slots.0)
-            .flat_map(|slot| &slot.nodes)
-        {
-            self.walk(c, depth + 1);
-        }
     }
 
     /// Whether a reference link names no definition, so it may fall back to a heading.

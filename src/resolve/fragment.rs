@@ -101,18 +101,16 @@ struct NumberedShapeSummary {
 impl NumberedShapeSummary {
     fn of(doc: &owned::Document) -> Self {
         let mut summary = Self::default();
-        for node in &doc.children {
-            summary.visit(node, 1);
-        }
+        preorder::visit(&doc.children, View::All, |node| {
+            summary.add(node);
+            true
+        });
         summary
     }
 
-    fn visit(&mut self, node: &owned::Node, depth: usize) {
-        if depth > super::WALK_CAP {
-            return;
-        }
+    fn add(&mut self, node: &owned::Node) {
         match node {
-            owned::Node::Caption(_) if has_caption_number(node, depth) => {
+            owned::Node::Caption(caption) if has_caption_number(&caption.children) => {
                 self.shapes.push(node.clone());
             }
             owned::Node::Math(math) if math.display && math.number_prefix.is_some() => {
@@ -124,34 +122,12 @@ impl NumberedShapeSummary {
             }
             _ => {}
         }
-        node.for_each_child(&mut |child| self.visit(child, depth + 1));
-        let slots = match node {
-            owned::Node::BlockExtension(ext) => ext.slots.as_ref(),
-            owned::Node::InlineExtension(ext) => ext.slots.as_ref(),
-            _ => None,
-        };
-        if let Some(slots) = slots {
-            for child in slots.0.iter().flat_map(|slot| slot.nodes.iter()) {
-                self.visit(child, depth + 1);
-            }
-        }
     }
 }
 
-fn has_caption_number(node: &owned::Node, depth: usize) -> bool {
-    if depth > super::WALK_CAP {
-        return false;
-    }
-    if matches!(node, owned::Node::CaptionNumber(_)) {
-        return true;
-    }
-    let mut found = false;
-    node.for_each_child(&mut |child| {
-        if !found {
-            found = has_caption_number(child, depth + 1);
-        }
-    });
-    found
+fn has_caption_number(nodes: &[owned::Node]) -> bool {
+    let is_number = |node: &owned::Node| matches!(node, owned::Node::CaptionNumber(_));
+    preorder::any(nodes, View::Fields, is_number)
 }
 
 fn take_position(
