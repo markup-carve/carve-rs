@@ -14,9 +14,12 @@ use serde_json::{Value, json};
 const HELD: &[(&str, &str)] = &[
     // carve#8906: a cell that spans rows and columns.
     ("CC-1456", "carve"),
+    ("CC-1456", "diagnosticsComplete"),
     // carve#8933: text beside the code of a pre.
     ("CC-9695", "diagnostic:import-structure-repaired"),
+    ("CC-9695", "diagnosticsComplete"),
     ("CC-9696", "diagnostic:import-structure-repaired"),
+    ("CC-9696", "diagnosticsComplete"),
     ("CC-9698", "carve"),
     ("CC-9698", "children"),
     ("CC-9699", "carve"),
@@ -24,6 +27,7 @@ const HELD: &[(&str, &str)] = &[
     ("CC-9703", "carve"),
     ("CC-9703", "children"),
     ("CC-9703", "diagnostic:import-structure-repaired"),
+    ("CC-9703", "diagnosticsComplete"),
     ("CC-9708", "carve"),
     ("CC-9708", "children"),
     ("CC-9709", "carve"),
@@ -31,11 +35,13 @@ const HELD: &[(&str, &str)] = &[
     ("CC-9710", "carve"),
     ("CC-9710", "children"),
     ("CC-9710", "diagnostic:import-structure-repaired"),
+    ("CC-9710", "diagnosticsComplete"),
     ("CC-9711", "carve"),
     ("CC-9711", "children"),
     ("CC-9712", "carve"),
     ("CC-9712", "children"),
     ("CC-9712", "diagnostic:import-attribute-dropped"),
+    ("CC-9712", "diagnosticsComplete"),
     // carve#8736: a generated import case.
     ("CC-9800", "carve"),
 ];
@@ -181,6 +187,19 @@ fn children(imported: &Imported) -> Value {
         .clone()
 }
 
+/// A case with a complete record allows no entry beyond the stated ones.
+fn check_complete(run: &mut Gate, id: &str, html: &str, got: &[Entry], expected: &Value) {
+    if expected["diagnosticsComplete"] != true {
+        return;
+    }
+    let stated = expected["diagnostics"].as_array();
+    let stated = stated.map_or(&[][..], Vec::as_slice);
+    let complete = reports_exactly(got, stated, |want, entry| agrees(want, entry, html));
+    run.check_field(id, "diagnosticsComplete", complete, || {
+        format!("{html}\nexpected exactly {stated:?}; got {got:?}")
+    });
+}
+
 fn check_entry(
     run: &mut Gate,
     id: &str,
@@ -261,6 +280,7 @@ fn check_entry(
             || format!("{html}\nexpected {d}; got {:?}", imported.diagnostics),
         );
     }
+    check_complete(run, id, html, &imported.diagnostics, expected);
     for code in expected["notReported"]
         .as_array()
         .into_iter()
