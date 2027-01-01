@@ -104,6 +104,7 @@ mod entry;
 mod escape;
 mod inline;
 mod pairing;
+mod table;
 
 use blank_lines::collapse_blank_lines;
 use blocks::{
@@ -111,8 +112,8 @@ use blocks::{
     write_block,
 };
 use blocks_more::{
-    code_block, converted_table, each_owned_node, footnote_section, frontmatter, heading_slugs,
-    holds_slug_heading, list_block, quote, table, visible_footnotes, with_marker,
+    code_block, each_owned_node, footnote_section, frontmatter, heading_slugs, holds_slug_heading,
+    list_block, quote, visible_footnotes, with_marker,
 };
 pub use entry::export_markdown;
 use escape::{
@@ -128,3 +129,4 @@ use inline::{
 use pairing::{
     autolinks_of, flattened_inlines, inline_literal, inlines, mark_delimiter, slot_inlines,
 };
+use table::{converted_table, table};
