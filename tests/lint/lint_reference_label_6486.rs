@@ -387,6 +387,10 @@ fn a_short_read_opens_again_what_a_second_read_may_see() {
         // As brackets the label stays open, since an atom hides its closer.
         (format!("^[[^a[b]] [^c{{# ]#}} {long}{long}[^a %% b]]\n"), 1),
         (format!("^[[^a[b]] [^c` ]` {long}{long}[^a %% b]]\n"), 1),
+        (
+            format!("^[q [^k `c]` d] [^n {{.a}} {{% ] %}}\n{long}{long}[^a %% x]\nx]\n"),
+            1,
+        ),
         // The brackets of the first comment pair in alt text.
         (
             format!("^[ ![ [^c %% [b]\n{long}{long}[x][k %% b]](u)]\n"),

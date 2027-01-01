@@ -136,19 +136,33 @@ const fn closed_opener(kind: BKind, is_note: bool) -> &'static str {
 /// The first atom that opens in `label` and runs over its `]`: what opens the label again, and where in
 /// the label the atom starts.
 fn atom_over(text: &str, label: Range<usize>) -> Option<(&'static str, usize)> {
-    let inner = text.get(label.clone())?;
-    let at = inner.find(['`', '{']).filter(|&at| !escaped(inner, at))?;
-    let reach = text.floor_char_boundary(label.end + ATOM_REACH);
-    let rest = text.get(label.start + at..reach)?;
-    let (end, opener) = if rest.starts_with('`') {
-        let span = code_span(rest, 0);
-        (span.closed.then_some(span.end)?, LABEL_OVER_CODE)
-    } else if let Some(comment) = rest.strip_prefix("{%") {
-        (comment.find("%}")? + 2, LABEL_OVER_COMMENT)
-    } else {
-        (rest.strip_prefix("{#")?.find("#}")? + 2, LABEL_OVER_EDITORIAL)
+    let reach = (label.end + ATOM_REACH).min(text.len());
+    let near = (0..4).find_map(|back| text.get(label.start..reach.checked_sub(back)?))?;
+    let len = label.len();
+    let mut at = 0;
+    for _ in 0..MOST_REPLAYED {
+        let opener = at + near.get(at..len)?.find(['`', '{'])?;
+        let atom = if escaped(near, opener) { None } else { near.get(opener..).and_then(atom_at) };
+        at = match atom {
+            Some((end, replayed)) if opener + end > len => return Some((replayed, opener)),
+            Some((end, _)) => opener + end,
+            None => opener + 1,
+        };
+    }
+    None
+}
+
+/// The length of the atom that `text` starts with, and what opens a label again that it runs over.
+fn atom_at(text: &str) -> Option<(usize, &'static str)> {
+    if text.starts_with('`') {
+        let span = code_span(text, 0);
+        return span.closed.then_some((span.end, LABEL_OVER_CODE));
+    }
+    let (content, closer, opener) = match text.strip_prefix("{%") {
+        Some(content) => (content, "%}", LABEL_OVER_COMMENT),
+        None => (text.strip_prefix("{#")?, "#}", LABEL_OVER_EDITORIAL),
     };
-    (label.start + at + end > label.end).then_some((opener, at))
+    Some((content.find(closer)? + 4, opener))
 }
 
 impl Scanner<'_, '_, '_> {
