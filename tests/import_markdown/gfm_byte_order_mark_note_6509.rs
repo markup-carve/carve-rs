@@ -2,7 +2,10 @@
 
 use carve::api::{Carve, ImportFormat, ImportOptions};
 
-fn import(input: &str, from: ImportFormat) -> (String, Vec<(String, Option<(usize, usize)>)>) {
+/// The message and range of a loss.
+type Loss = (String, Option<(usize, usize)>);
+
+fn import(input: &str, from: ImportFormat) -> (String, Vec<Loss>) {
     let imported = Carve::new()
         .import_document(input, &ImportOptions::new(from))
         .expect("import");
