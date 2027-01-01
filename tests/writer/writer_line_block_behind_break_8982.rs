@@ -443,3 +443,23 @@ fn a_colon_line_before_a_lazy_comment_keeps_its_escape() -> Result<(), Error> {
         &[(FIELD, "/0/1/1/0/value")],
     )
 }
+
+/// The line before the comment may stand in the block that closed early.
+#[test]
+fn a_lazy_comment_in_the_closed_block_hides_no_closer() -> Result<(), Error> {
+    let noted = json!([text(":::"), comment("line", " c")]);
+    let closed = block(
+        "line_block",
+        &json!([block("line", &json!([text(":::")])), block("line", &noted)]),
+    );
+    let inner = block("div", &json!([lines(&[":::"])]));
+    let blocks = [
+        block("div", &json!([closed, inner])),
+        lines(&[":::", "a\nb"]),
+    ];
+    check(
+        &[block("block_quote", &json!(blocks))],
+        "> :::::\n> ::: |\n> \\:::\n> \\:::\n%%  c\n> :::\n>\n> ::::\n> ::: |\n> \\:::\n> :::\n> ::::\n> :::::\n>\n> ::: |\n> \\:::\n> a\n> b\n> :::\n",
+        &[(FIELD, "/0/1/1/0/value")],
+    )
+}

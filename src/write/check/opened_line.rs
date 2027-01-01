@@ -160,9 +160,10 @@ fn line_leaf(opened: V<'_>) -> Option<V<'_>> {
 /// run. One round escapes all of them.
 pub(super) fn escape_closers<'t>(w: &Writer<'t>, c: &mut Check<'t>, lines: Arr<'t>) {
     for (at, line) in lines.iter().enumerate() {
-        let closes = |text_node: N<'t>| is_bare_div_line(text_node) && !w.has_escapes(text_node);
-        if at == 0 || children(line).single().is_some_and(closes) {
+        if at == 0 {
             escape_line_start(w, c, &refs(children(line)), 0, line);
+        } else {
+            escape_closer(w, c, line);
         }
     }
 }
@@ -171,19 +172,22 @@ pub(super) fn escape_closers<'t>(w: &Writer<'t>, c: &mut Check<'t>, lines: Arr<'
 pub(super) fn escape_later_closers<'t>(w: &Writer<'t>, c: &mut Check<'t>, blocks: Arr<'t>) {
     let mut pending: Vec<_> = blocks.iter().collect();
     while let Some(block) = pending.pop() {
-        if kind(block) != NodeKind::Line {
-            if !is_inline_parent(block) || kind(block) == NodeKind::LineBlock {
-                pending.extend(children(block));
-            }
-            continue;
+        if kind(block) == NodeKind::Line {
+            escape_closer(w, c, block);
+        } else if !is_inline_parent(block) || kind(block) == NodeKind::LineBlock {
+            pending.extend(children(block));
         }
-        let nodes = refs(line_inlines(children(block)));
-        if let [node] = nodes[..]
-            && is_bare_div_line(node)
-            && !w.has_escapes(node)
-        {
-            escape_line_start(w, c, &nodes, 0, block);
-        }
+    }
+}
+
+/// C2-B-024: a lazy comment stands on a line of its own, so the colons in front of it still close the block.
+fn escape_closer<'t>(w: &Writer<'t>, c: &mut Check<'t>, line: V<'t>) {
+    let nodes = refs(line_inlines(children(line)));
+    if let [node] = nodes[..]
+        && is_bare_div_line(node)
+        && !w.has_escapes(node)
+    {
+        escape_line_start(w, c, &nodes, 0, line);
     }
 }
 
