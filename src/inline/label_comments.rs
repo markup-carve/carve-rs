@@ -1,6 +1,7 @@
 //! C2-I-077 for lint: whether a line comment starts inside a label that its text would close. The
 //! reader answers it: the content is read again with the comment as text (the ruling on carve#8399).
 
+use super::atom_ends::AtomEnds;
 use super::scan::{Bufs, CutLabel, OpenStack, ScanLog, is_plain};
 use super::token::{K, Kind, Sort, Tok};
 use super::atoms::{Label, comment_start, label};
@@ -11,6 +12,7 @@ use crate::chars::{is_blank_line, is_flank_space};
 use crate::pair_marks::escaped;
 use crate::source::Source;
 use crate::tables::{BRACED_MARKS, INLINE_DEPTH};
+use std::cell::OnceCell;
 use std::ops::Range;
 
 /// The second reads of one content cover at most this many times its length, so the cost stays linear.
@@ -46,6 +48,8 @@ pub(crate) struct LabelContent {
     budget: usize,
     /// For the comments that `MayClose`, so they take no read from the others.
     opener_budget: usize,
+    /// Asked for only once `opener_budget` is used up.
+    atom_ends: OnceCell<AtomEnds>,
 }
 
 impl LabelContent {
@@ -59,6 +63,7 @@ impl LabelContent {
         scan(&raw.join("\n"), kind, Bufs::with_log(), |tokens, content, log| Self {
             budget: READS * content.text.len(),
             opener_budget: READS * content.text.len(),
+            atom_ends: OnceCell::new(),
             text: content.text.clone(),
             kind,
             starts: starts(lines, content),
@@ -97,7 +102,7 @@ impl LabelContent {
                 return self.near_label_holds_comment(label.min(line), &(start..end));
             };
             self.opener_budget = rest;
-            return self.label_holds_comment(open, &window, &(start..end));
+            return self.label_holds_comment(open, &window, &(start..end), "");
         }
         if let Some(rest) = self.budget.checked_sub(window.len()) {
             self.budget = rest;
@@ -106,7 +111,7 @@ impl LabelContent {
             window = self.openers.near(from, end, &window);
             open = self.openers.reopen(&mut window, capped);
         }
-        self.label_holds_comment(open, &window, &(start..end))
+        self.label_holds_comment(open, &window, &(start..end), "")
     }
 
     /// Whether the text of `comment` closes a label as far as the first read shows. It met the label, and
@@ -153,18 +158,26 @@ impl LabelContent {
         let open = self.openers.reopen(&mut window, true);
         let behind = self.text.get(comment.end..).unwrap_or("");
         let closer = comment.end + closers(behind).next().unwrap_or(0);
-        window.end = self.openers.near(from, closer, &window).end;
-        self.label_holds_comment(open, &window, comment)
+        let whole = window.clone();
+        window.end = self.openers.near(from, closer, &whole).end;
+        // An atom that ends further below hides what the window shows of it, so its end is read too.
+        let ends = self.atom_ends.get_or_init(|| AtomEnds::of(&self.text));
+        let behind = ends
+            .running_out(&self.text, comment.start..window.end, comment)
+            .and_then(|closer| self.text.get(closer.start..self.openers.near(from, closer.end, &whole).end));
+        self.label_holds_comment(open, &window, comment, behind.unwrap_or(""))
     }
 
-    /// Reads `window` behind `open`, with the comment as text.
-    fn label_holds_comment(&self, open: &str, window: &Range<usize>, comment: &Range<usize>) -> bool {
+    /// Reads `window` between `open` and `behind`, with the comment as text.
+    fn label_holds_comment(&self, open: &str, window: &Range<usize>, comment: &Range<usize>, behind: &str) -> bool {
         let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
         let text = [
             open,
             part(window.start..comment.start),
             &as_text(part(comment.clone())),
             part(comment.end..window.end),
+            if behind.is_empty() { "" } else { " " },
+            behind,
         ]
         .concat();
         let at = open.len() + comment.start - window.start;

@@ -149,6 +149,12 @@ fn a_comment_is_judged_alike_however_many_stand_in_front() {
         // The image is complete in the comment.
         ("^[ [^a %% ![b]\n %% ](u)\n".to_owned(), 1),
         (format!("^[ [^a\n{long}\nc %% ![b]\n %% ](u)\n"), 1),
+        // The closing bracket stands far below.
+        (format!("^[ [^a %% ![a[b]\n{long}\nb %% ](u)\n"), 0),
+        // An atom that ends far below holds the image opener, unless a comment-only line ends it.
+        (format!("^[ [^a %% {{% ![a[b]\nb %% ](u)\n{long}%}}\n"), 1),
+        (format!("^[ [^a %% {{# ![a[b]\nb %% ](u)\n{long}#}}\n"), 1),
+        (format!("^[ [^a %% {{% ![a[b]\nb %% ](u)\n%% c\n{long}%}}\n"), 0),
     ] {
         // The budget of the exact reads is used up after 16.
         for copies in [1, 16, 17, 30] {
