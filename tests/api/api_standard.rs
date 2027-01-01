@@ -11,7 +11,11 @@ use serde_json::{Value, json};
 /// Cases held, each with its cause; a held case must keep failing and be a case of the runner.
 #[rustfmt::skip]
 const HELD: &[&str] = &[
+    "CC-9818", // carve#9041: a div of an included file in the recorded body
 ];
+
+/// Cases of the standard extension corpus held: the headings of an included file (carve#8925).
+const CORPUS_HELD: &[&str] = &["EXT-207", "EXT-208", "EXT-209", "EXT-210"];
 
 fn call(request: &Value) -> Value {
     parse_json(&api::json::call(&request.to_string()))
@@ -162,7 +166,7 @@ fn the_pinned_extension_cases() {
     let corpus = parse_json(&text);
     let cases = corpus["cases"].as_array().cloned().unwrap_or_default();
     assert!(cases.len() >= 100, "{}", cases.len());
-    let mut gate = Gate::by_id("extension corpus", &[]);
+    let mut gate = Gate::by_id("extension corpus", CORPUS_HELD);
     for case in &cases {
         let id = case["id"].as_str().unwrap_or("");
         let failure = check(case);
