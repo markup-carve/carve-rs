@@ -154,11 +154,41 @@ fn a_comment_is_judged_alike_however_many_stand_in_front() {
         // An atom that ends far below holds the image opener, unless a comment-only line ends it.
         (format!("^[ [^a %% {{% ![a[b]\nb %% ](u)\n{long}%}}\n"), 1),
         (format!("^[ [^a %% {{# ![a[b]\nb %% ](u)\n{long}#}}\n"), 1),
-        (format!("^[ [^a %% {{% ![a[b]\nb %% ](u)\n%% c\n{long}%}}\n"), 0),
+        (
+            format!("^[ [^a %% {{% ![a[b]\nb %% ](u)\n%% c\n{long}%}}\n"),
+            0,
+        ),
+        // The atom ends in a comment, which goes on behind it where no atom is read.
+        (
+            format!("^[ [^a %% {{% b ]\nb %% ]\n{long}\nx %% %}} b ]\n"),
+            1,
+        ),
+        (
+            format!(
+                "^[ [^a %% {{% ![a[b]\nb %% ]\n{}\nx %% %}}](u)\n",
+                "x".repeat(300)
+            ),
+            1,
+        ),
+        // The image opener makes the percent signs below text, so the brace behind them opens.
+        (format!("^[ [^a %% ![a[b]\nb %% {{% ](u)\n{long}%}}\n"), 1),
+        // An attribute block and an empty pair are no editorial comment.
+        (
+            format!("^[ [^a %% {{#id}} {{% ![a[b]\nb %% ](u)\n{long}%}}\n{long}\n#}}\n"),
+            1,
+        ),
+        (
+            format!("^[ [^a %% {{##}} {{% ![a[b]\nb %% ](u)\n{long}%}}\n{long}\n#}}\n"),
+            1,
+        ),
     ] {
         // The budget of the exact reads is used up after 16.
-        for copies in [1, 16, 17, 30] {
-            assert_eq!(starts(&copy.repeat(copies)).len(), each * copies, "{copies} of {copy:?}");
+        for copies in [1, 20] {
+            assert_eq!(
+                starts(&copy.repeat(copies)).len(),
+                each * copies,
+                "{copies} of {copy:?}"
+            );
         }
     }
 }

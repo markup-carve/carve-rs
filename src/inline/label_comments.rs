@@ -156,16 +156,22 @@ impl LabelContent {
     fn near_label_holds_comment(&self, from: usize, comment: &Range<usize>) -> bool {
         let mut window = from..self.text.len();
         let open = self.openers.reopen(&mut window, true);
-        let behind = self.text.get(comment.end..).unwrap_or("");
-        let closer = comment.end + closers(behind).next().unwrap_or(0);
+        let rest = self.text.get(comment.end..).unwrap_or("");
+        let closer = comment.end + closers(rest).next().unwrap_or(0);
         let whole = window.clone();
         window.end = self.openers.near(from, closer, &whole).end;
         // An atom that ends further below hides what the window shows of it, so its end is read too.
         let ends = self.atom_ends.get_or_init(|| AtomEnds::of(&self.text));
         let behind = ends
             .running_out(&self.text, comment.start..window.end, comment)
-            .and_then(|closer| self.text.get(closer.start..self.openers.near(from, closer.end, &whole).end));
-        self.label_holds_comment(open, &window, comment, behind.unwrap_or(""))
+            .map(|closer| {
+                // Where no atom is read, a comment that holds the closer goes on behind it. The `x` keeps
+                // it from a line of its own, which would end the atom (C2-B-138).
+                let front = if ends.in_comment(closer.start) { " x %% " } else { " " };
+                let end = self.openers.near(from, closer.end, &whole).end;
+                [front, self.text.get(closer.start..end).unwrap_or("")].concat()
+            });
+        self.label_holds_comment(open, &window, comment, &behind.unwrap_or_default())
     }
 
     /// Reads `window` between `open` and `behind`, with the comment as text.
@@ -176,7 +182,6 @@ impl LabelContent {
             part(window.start..comment.start),
             &as_text(part(comment.clone())),
             part(comment.end..window.end),
-            if behind.is_empty() { "" } else { " " },
             behind,
         ]
         .concat();
