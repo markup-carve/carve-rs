@@ -27,7 +27,7 @@ fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
     if matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId") {
         return false;
     }
-    // Another number can mean another file, so the results then depend on the renders.
+    // Another number can mean another file, so the renders of the two decide then.
     if compared != Compared::Resolved
         && (key == COPY_FILE || key == "data" && node.field(key).is_some_and(only_files))
     {
