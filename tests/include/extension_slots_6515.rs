@@ -211,3 +211,16 @@ fn a_run_of_abbreviations_in_a_slot_goes_on_behind_an_empty_include() {
         assert_eq!(found, templates, "{html}");
     }
 }
+
+#[test]
+fn a_heading_reference_of_an_included_file_in_a_slot_reads_the_heading() {
+    // C2-N-075: as the same text does in the place of the directive.
+    let source = |body: &str| format!("{{#deep}}\n= Target\n\n::: details\n{body}\n:::");
+    let reference = "See </#deep>.";
+    let files = HashMap::from([("f".to_string(), reference.to_string())]);
+    let included = render(&["carve.details"], &source("{{ f }}"), files);
+    let written = render(&["carve.details"], &source(reference), HashMap::new());
+    assert_eq!(included, written);
+    let link = r##"See <a href="#deep">Target</a>."##;
+    assert!(included.contains(link), "{included}");
+}
