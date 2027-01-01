@@ -191,7 +191,7 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
     // The option reader is chosen before the settings are validated.
     let call = Call::named(name, req)?;
     let mut opts = call.options(name, req)?;
-    host_includes(&mut opts, req, includes)?;
+    host_includes(&mut opts, name, req, includes)?;
     let enabled;
     let host = if opts.extensions.is_empty() && opts.renderers.is_empty() {
         host
@@ -267,15 +267,17 @@ struct WriterReply<'a> {
     preservation: Option<&'a super::TablePreservationReport>,
 }
 
-/// The host resolver of [`call_with_includes`] as the `includes` option of every stage.
+/// The host resolver of [`call_with_includes`] as the `includes` option of the stages that read it.
 fn host_includes(
     opts: &mut CallOptions,
+    name: &str,
     req: &Value,
     includes: Option<Includes>,
 ) -> Result<(), Error> {
     let Some(includes) = includes else {
         return Ok(());
     };
+    super::options::refuse_format_includes(name)?;
     if req.pointer("/options/includes").is_some() {
         return Err(Error::option(
             "includes",
@@ -284,7 +286,6 @@ fn host_includes(
     }
     opts.options.includes = Some(includes);
     opts.lint.includes.clone_from(&opts.options.includes);
-    opts.format.includes.clone_from(&opts.options.includes);
     Ok(())
 }
 

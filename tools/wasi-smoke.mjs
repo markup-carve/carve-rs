@@ -187,18 +187,19 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
     r.html.split("<blockquote>").length === files * depth + 1 &&
     r.html.split("</blockquote>").length === files * depth + 1 &&
     r.html.split('<span class="x">').length === depth + 1;
-  for (const [name, ok] of [
+  for (const [name, ok, read = options] of [
     ["render", whole],
     ["renderWithDiagnostics", whole],
     ["renderView", (r) => quotes(r.tree)],
     ["parse", (r) => quotes(r.tree)],
     ["parseWithDiagnostics", (r) => quotes(r.tree)],
     ["lint", (r) => Array.isArray(r.diagnostics)],
-    ["format", (r) => r.source === source(0).replace(/ +$/gm, "")],
+    // A format call refuses `includes` (C2-N-005), so it reads the top file alone.
+    ["format", (r) => r.source === source(0).replace(/ +$/gm, ""), {}],
   ]) {
     let got;
     try {
-      got = (await call({ call: name, source: source(0), options }, { "/carve-root": root })).response;
+      got = (await call({ call: name, source: source(0), options: read }, { "/carve-root": root })).response;
     } catch (e) {
       got = { trap: String(e) };
     }
@@ -232,7 +233,7 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
     }
     return divs === files * depth && heading === level;
   };
-  // The formatter widens a fence past those of the included files.
+  // The formatter chooses the length of a fence.
   const fences = (text) => text.trimEnd().replace(/:+/g, ":");
   const closed = (r) =>
     r.html.split("<div").length === files * depth + 1 &&
@@ -244,11 +245,11 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
     ["renderView", { headingShift: 1 }, (r) => whole(r.tree, 2)],
     ["parse", {}, (r) => whole(r.tree, 1)],
     ["lint", {}, (r) => Array.isArray(r.diagnostics)],
-    ["format", {}, (r) => fences(r.source) === fences(source(0))],
+    ["format", { includes: undefined }, (r) => fences(r.source) === fences(source(0))],
   ]) {
     let got;
     try {
-      got = (await call({ call: name, source: source(0), options: { ...options, includes } }, { "/carve-root": root }))
+      got = (await call({ call: name, source: source(0), options: { includes, ...options } }, { "/carve-root": root }))
         .response;
     } catch (e) {
       got = { trap: String(e) };

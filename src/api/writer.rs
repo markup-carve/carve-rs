@@ -70,7 +70,8 @@ pub struct FormatOptions {
     pub extensions: Vec<super::WriterExtension>,
     /// Heading identifier policy used during resolution.
     pub heading_ids: HeadingIds,
-    /// Include resolver used while parsing the source.
+    /// Refused when set: a format call expands no include (C2-N-005). Pass a
+    /// resolver to `parse_with_diagnostics` or `lint` to find a missing file.
     pub includes: Option<crate::include::Includes>,
 }
 
@@ -96,7 +97,6 @@ impl FormatOptions {
     pub(crate) fn parse_options(&self) -> crate::options::ParseOptions {
         crate::options::ParseOptions {
             heading_ids: self.heading_ids,
-            includes: self.includes.clone(),
             ..crate::options::ParseOptions::default()
         }
     }
