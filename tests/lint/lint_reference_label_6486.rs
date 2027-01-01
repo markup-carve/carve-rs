@@ -128,7 +128,10 @@ fn comments_that_may_open_something_take_no_read_from_the_others() {
         (format!("[x {long}\ny][k %% b!]"), 41),
         (format!("[x y][k {long}\nfoo %% b!]"), 41),
         // The image takes the label, but its closer stands too far below for a short read.
-        (format!("[^k {{c %% ![a[b]\nb %% [x]\n{long}\nc %% ](u)"), 40),
+        (
+            format!("[^k {{c %% ![a[b]\nb %% [x]\n{long}\nc %% ](u)"),
+            40,
+        ),
         // The second bracket closes the note.
         (format!("[^k {long}\nfoo %% b]]"), 40),
         ("[^k a\nfoo %% b]]".to_owned(), 40),
@@ -199,7 +202,7 @@ fn a_comment_is_judged_alike_however_many_stand_in_front() {
 #[test]
 fn an_atom_far_below_hides_its_brackets_however_many_stand_in_front() {
     let long = "x".repeat(300);
-    let lines = "xxx\n".repeat(100);
+    let lines = "xxx yyy zzz aaa bbb\n".repeat(16);
     for copy in [
         // The bracket in an address, a destination or a cross-reference closes no image.
         format!("^[ [^a %% ![a[b]\nb %% <http://a/]>\nc %% {{% ](u)\n{long}%}}\n"),
@@ -212,7 +215,11 @@ fn an_atom_far_below_hides_its_brackets_however_many_stand_in_front() {
         format!("^[ [^a %% ![a[b]\nb %% <http://a/{{%> {{# ](u)\n{lines}#}}\n"),
     ] {
         for copies in [1, 18] {
-            assert_eq!(starts(&copy.repeat(copies)).len(), copies, "{copies} of {copy:?}");
+            assert_eq!(
+                starts(&copy.repeat(copies)).len(),
+                copies,
+                "{copies} of {copy:?}"
+            );
         }
     }
     // The open brackets reach the depth cap in front of the last copies.
@@ -222,8 +229,23 @@ fn an_atom_far_below_hides_its_brackets_however_many_stand_in_front() {
 
 #[test]
 fn a_comment_is_reported_once_the_reads_of_its_atoms_run_out() {
-    let atoms = format!("b %% {{% ](u)\n{}%}}\n", "x\n".repeat(160)).repeat(20);
-    assert_eq!(starts(&format!("^[ [^a %% ![a[b]\n{atoms}").repeat(18)).len(), 18);
+    // Each comment opens an atom that ends behind the last one.
+    let many = "[^a %% {% b]\n".repeat(60);
+    assert_eq!(
+        starts(&format!("^[ {many}{}\n%}}\n", "x".repeat(300))).len(),
+        60
+    );
+}
+
+#[test]
+fn atoms_that_follow_each_other_do_not_use_up_the_reads() {
+    // The backticks of each line close those of the line above.
+    for ticks in ["`", "``"] {
+        let copy = format!("^[ [^a %% ![a[b] {ticks} ](u)\n");
+        for copies in [20, 52, 80] {
+            assert_eq!(starts(&copy.repeat(copies)), [0; 0], "{copies} of {copy:?}");
+        }
+    }
 }
 
 #[test]
@@ -242,7 +264,10 @@ fn a_read_past_the_budget_finds_what_stands_far_from_the_comment() {
         (format!("^[ [x {long}\ny][k %% ![b]\n"), 1),
         // The bracket that closes the image stands far below.
         (format!("^[ [^a %% ![a[b]\n{long}\nb ](u)\n"), 0),
-        (format!("^[ [^a %% ![a[b] {{% c]\n{long}%}} d\n{long}\nb %% ](u)\n"), 0),
+        (
+            format!("^[ [^a %% ![a[b] {{% c]\n{long}%}} d\n{long}\nb %% ](u)\n"),
+            0,
+        ),
         // The first pass needs the end of the editorial comment, which the code span hides in the last.
         (
             format!(
@@ -252,7 +277,11 @@ fn a_read_past_the_budget_finds_what_stands_far_from_the_comment() {
         ),
     ] {
         for copies in [1, 20] {
-            assert_eq!(starts(&copy.repeat(copies)).len(), each * copies, "{copies} of {copy:?}");
+            assert_eq!(
+                starts(&copy.repeat(copies)).len(),
+                each * copies,
+                "{copies} of {copy:?}"
+            );
         }
     }
 }

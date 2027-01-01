@@ -55,10 +55,15 @@ impl AtomEnds {
         (!is_cut).then_some(closer)
     }
 
+    /// The next `]` from `at` on.
+    pub(super) fn bracket(&self, at: usize) -> Option<usize> {
+        let next = self.brackets.partition_point(|&bracket| bracket < at);
+        self.brackets.get(next).copied()
+    }
+
     /// The `]` of the label that opens at `at`, unless a line comment starts in front (C2-I-077).
     fn label_closer(&self, at: usize) -> Option<Range<usize>> {
-        let next = self.brackets.partition_point(|&bracket| bracket <= at);
-        let &closer = self.brackets.get(next)?;
+        let closer = self.bracket(at + 1)?;
         let comment = self.comments.partition_point(|&comment| comment <= at);
         let is_cut = self.comments.get(comment).is_some_and(|&comment| comment < closer);
         (!is_cut).then_some(closer..closer + 1)

@@ -162,35 +162,45 @@ impl LabelContent {
         let from = line.min(comment.start.saturating_sub(NEAR)).min(label);
         let mut window = self.openers.last_space(from).max(window.start)..window.end;
         let open = self.openers.reopen(&mut window, true);
+        // The bracket that may decide. What opens behind it seldom does.
+        let mut decider = comment.end;
         if window.end > comment.end {
-            let rest = self.text.get(comment.end..).unwrap_or("");
-            let closer = comment.end + closers(rest).next().unwrap_or(0);
-            window.end = self.line_end(closer + NEAR);
+            decider = self.next_closer(comment.end);
+            window.end = self.line_end(decider + NEAR);
         }
         let mut excerpt = Excerpt::new(&self.text, open, window);
         loop {
             let read = self.read(&excerpt, comment, Bufs::with_atom_log());
-            let Some(below) = self.end_below(&excerpt, &read.unclosed, comment) else {
+            let below = self.atoms_below(&excerpt, &read.unclosed, comment);
+            let Some(end) = below.iter().map(|atom| atom.end).min() else {
                 return read.holds;
             };
-            excerpt.window.end = self.line_end(below + NEAR);
+            let is_open = below.iter().any(|atom| atom.start < decider);
+            decider = decider.max(self.next_closer(end));
+            excerpt.window.end = self.line_end(end + NEAR);
             let Some(rest) = self.atom_budget.checked_sub(excerpt.window.len()) else {
                 // Rather a report too many than a comment that cuts a label without one.
-                return true;
+                return read.holds || is_open;
             };
             self.atom_budget = rest;
         }
     }
 
-    /// The next place below the excerpt where an atom ends that one of the `unclosed` openers starts.
-    /// It hides what stands in it.
-    fn end_below(&self, excerpt: &Excerpt, unclosed: &[usize], comment: &Range<usize>) -> Option<usize> {
+    /// The next `]` from `at` on, or `at` where none follows.
+    fn next_closer(&self, at: usize) -> usize {
+        self.atom_ends().bracket(at).unwrap_or(at)
+    }
+
+    /// The atoms that the `unclosed` openers start and that end below the excerpt. They hide what stands
+    /// in them.
+    fn atoms_below(&self, excerpt: &Excerpt, unclosed: &[usize], comment: &Range<usize>) -> Vec<Range<usize>> {
         let openers = unclosed.iter().filter_map(|opener| opener.checked_sub(excerpt.front.len()));
-        let ends = openers.filter_map(|opener| {
-            let closer = self.atom_ends().closer(&self.text, excerpt.window.start + opener, comment.start);
-            closer.map(|closer| closer.end)
+        let atoms = openers.filter_map(|opener| {
+            let start = excerpt.window.start + opener;
+            let closer = self.atom_ends().closer(&self.text, start, comment.start)?;
+            Some(start..closer.end)
         });
-        ends.filter(|&end| end > excerpt.window.end).min()
+        atoms.filter(|atom| atom.end > excerpt.window.end).collect()
     }
 
     fn atom_ends(&self) -> &AtomEnds {
