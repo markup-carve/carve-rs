@@ -778,7 +778,10 @@ fn a_node_equal_to_a_snippet_copy_keeps_its_own_file_without_positions() {
 
 #[test]
 fn an_include_in_nested_claims_without_positions_is_one_include() {
-    let host = host(vec![details(), ext::spoiler(Default::default())]);
+    let host = host(vec![
+        details(),
+        ext::spoiler(ext::SpoilerOptions::default()),
+    ]);
     let files: Files = &[("q", "{$s}: ![A][r]\n\n[r]: /q\n")];
     for inner in ["{{ q @code:js }}", "{{ q @lines:9 }}"] {
         let source = format!(
