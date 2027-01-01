@@ -83,3 +83,39 @@ fn a_lone_break_behind_a_line_block_is_reported_alone() -> Result<(), Error> {
         &[(NODE, "/0/1/0"), (NODE, "/0/1/1")],
     )
 }
+
+/// C2-W-117: an empty text does not read back, wherever it stands among the breaks.
+#[test]
+fn an_empty_text_between_two_breaks_is_reported() -> Result<(), Error> {
+    let broken = paragraph(&json!([soft(), text(""), soft()]));
+    let after = paragraph(&json!([text("a")]));
+    check(
+        &[block("block_quote", &json!([broken, after]))],
+        ">\n>\n> a\n",
+        &[(NODE, "/0/0/0"), (NODE, "/0/0/1"), (NODE, "/0/0/2")],
+    )
+}
+
+/// A paragraph of an empty text takes no block either, so the text behind it reads back and has no report.
+#[test]
+fn an_empty_paragraph_before_a_blank_one_leaves_the_next_text_unreported() -> Result<(), Error> {
+    let empty = paragraph(&json!([text("")]));
+    let broken = paragraph(&json!([soft()]));
+    let cr = paragraph(&json!([text("\r")]));
+    let after = paragraph(&json!([text("b")]));
+    check(
+        &[block("block_quote", &json!([empty, broken, after]))],
+        ">\n>\n>\n>\n> b\n",
+        &[(NODE, "/0/0/0"), (NODE, "/0/1/0")],
+    )?;
+    check(
+        &[block("block_quote", &json!([empty, cr, after]))],
+        ">\n>\n> \r\n>\n> b\n",
+        &[(NODE, "/0/0/0"), (FIELD, "/0/1/0/value")],
+    )?;
+    check(
+        &[block("block_quote", &json!([empty, after]))],
+        ">\n>\n> b\n",
+        &[(NODE, "/0/0/0")],
+    )
+}

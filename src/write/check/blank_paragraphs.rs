@@ -1,5 +1,5 @@
-//! C2-W-016, C2-W-124: a paragraph of soft breaks or of one CR is written as blank lines, which take no block of the
-//! parse. A difference behind it is found only where the blocks below meet their own parse (C2-W-088).
+//! C2-W-016, C2-W-124: a paragraph of soft breaks, of empty texts or of one CR is written as blank lines, which take no
+//! block of the parse. A difference behind it is found only where the blocks below meet their own parse (C2-W-088).
 
 use super::super::attrs::plain_block;
 use super::super::node::{N, children, text};
@@ -18,14 +18,17 @@ pub(super) fn disappears_at_lf(node: V<'_>) -> bool {
             .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
 }
 
-/// Whether `node` holds soft breaks and nothing else that is written.
+/// Whether `node` holds soft breaks and empty texts alone.
 fn holds_only_breaks(node: V<'_>) -> bool {
-    let is_break = |n| kind(n) == NodeKind::SoftBreak;
-    let is_empty = |n| kind(n) == NodeKind::Text && text(n).is_empty();
+    let is_blank = |n| match kind(n) {
+        NodeKind::SoftBreak => true,
+        NodeKind::Text => text(n).is_empty(),
+        _ => false,
+    };
     kind(node) == NodeKind::Paragraph
         && plain_block(node).is_empty()
-        && children(node).iter().any(is_break)
-        && children(node).iter().all(|n| is_break(n) || is_empty(n))
+        && !children(node).is_empty()
+        && children(node).iter().all(is_blank)
 }
 
 /// Whether every line of `node` holds one CR.
@@ -48,22 +51,20 @@ pub(super) fn takes_no_block(node: V<'_>, read: Option<V<'_>>, is_short: bool) -
     holds_only_breaks(node) || is_other && holds_only_crs(node)
 }
 
-/// Reports the breaks of such a paragraph, and its first child where no child has a report yet, or its CRs.
+/// Reports such a paragraph: each break, each empty text and each CR.
 pub(super) fn lose_blank_paragraph<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>) {
+    let nodes = children(node);
     if !holds_only_breaks(node) {
-        for cr in children(node).iter().filter(|n| kind(*n) == NodeKind::Text) {
+        for cr in nodes.iter().filter(|n| kind(*n) == NodeKind::Text) {
             lose_value(c, cr, past_blanks(text(cr), 0));
         }
         return;
     }
-    let is_reported = children(node).iter().any(|n| w.is_lost(n));
-    let lost = children(node).iter().enumerate().filter(|(at, n)| {
-        !w.is_lost(*n) && (kind(*n) == NodeKind::SoftBreak || *at == 0 && !is_reported)
-    });
+    let lost = nodes.iter().filter(|n| !w.is_lost(*n));
     if c.procedure == RepairProcedure::StageB {
         c.inline_context.lost_blanks = true;
-        c.unread.extend(lost.map(|(_, n)| (n, None)));
+        c.unread.extend(lost.map(|n| (n, None)));
     } else {
-        c.losses.extend(lost.map(|(_, n)| (n, None)));
+        c.losses.extend(lost.map(|n| (n, None)));
     }
 }
