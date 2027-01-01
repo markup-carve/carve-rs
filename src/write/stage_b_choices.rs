@@ -210,7 +210,6 @@ fn drop_stray_closers<'t>(bare: &mut Check<'t>, group: Arr<'_>) -> Vec<(N<'t>, u
     bare.drop_escapes_if(|node, at| stray.contains(&(id(node), at)))
 }
 
-/// The texts that a line comment before them on their line takes (C2-I-024), where a backslash only changes the comment.
 /// Whether a line comment stands in `group`, or an extension whose written fallback could hold one.
 fn may_hold_line_comment(group: Arr<'_>) -> bool {
     let mut pending: Vec<_> = group.iter().collect();
@@ -223,6 +222,7 @@ fn may_hold_line_comment(group: Arr<'_>) -> bool {
     false
 }
 
+/// The texts that a line comment before them on their line takes (C2-I-024), where a backslash only changes the comment.
 fn commented_texts(w: &mut Writer<'_>, group: Arr<'_>) -> AddrSet<usize> {
     let mut texts = AddrSet::default();
     if !may_hold_line_comment(group) {
