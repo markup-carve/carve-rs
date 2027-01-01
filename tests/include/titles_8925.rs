@@ -544,3 +544,142 @@ fn a_copied_snippet_gets_no_second_roundtrip_carrier() {
     let html = host.render("{{ p }}\n", &options).unwrap();
     assert_eq!(entries(&html), entries(&alone));
 }
+
+fn parsed(host: &Carve, source: &str, files: Files) -> Tree {
+    let mut parse = ParseOptions::default();
+    parse.includes = Some(includes(files));
+    host.parse(source, &parse).unwrap()
+}
+
+fn diffed(host: &Carve, old: (&str, Files), next: (&str, Files)) -> String {
+    let (old, next) = (parsed(host, old.0, old.1), parsed(host, next.0, next.1));
+    host.render_diff(&old, &next, &RenderOptions::default())
+        .unwrap()
+}
+
+#[test]
+fn a_snippet_in_a_title_of_a_claimed_body_resolves_in_the_file_that_defines_it() {
+    let heading = "= Hi {{ $s }} ![A][r]\n";
+    for (open, close) in [
+        ("", ""),
+        ("::: details [T]\n", ":::\n"),
+        ("::: spoiler [T]\n", ":::\n"),
+        ("::: details [T]\n{{ x }}\n\n", ":::\n"),
+        ("::: details [T]\n:::: spoiler [T]\n", "::::\n:::\n"),
+        ("> - ::: details [T]\n>   ", ">   :::\n"),
+    ] {
+        let page = format!("{{{{ q }}}}\n\n{open}{heading}{close}\n[r]: /p\n");
+        let page: &'static str = Box::leak(page.into_boxed_str());
+        let q = ("q", "{$s}: ![A][r]\n\n[r]: /q\n");
+        let files: Files = Box::leak(Box::new([("p", page), q, ("x", "x\n\n[r]: /x\n")]));
+        for bundles in [
+            vec![details(), spoiler(), numbers()],
+            vec![numbers(), details(), spoiler()],
+        ] {
+            let source = "[r]: /outer\n\nSee </#Hi-A-A>.\n\n{{ p }}\n";
+            let html = rendered(&host(bundles), source, files);
+            assert_eq!(images(&html), ["/q", "/p", "/q", "/p"], "{open}{html}");
+        }
+    }
+}
+
+#[test]
+fn a_changed_definition_of_an_included_file_is_marked_in_a_diff() {
+    const PLAIN: &str = "= Hi ![A][r]\n\n[r]: /u\n";
+    const BIG: &str = "= Hi ![A][r]\n\n{.big}\n[r]: /u\n";
+    let files: Files = &[
+        ("p", PLAIN),
+        ("q", BIG),
+        ("deep", "= Hi ![A][r]\n"),
+        ("mid", "{{ deep }}\n\n[r]: /u\n"),
+        ("big", "{{ deep }}\n\n{.big}\n[r]: /u\n"),
+    ];
+    for (lead, host) in copies() {
+        for (old, next) in [("p", "q"), ("q", "p"), ("mid", "big"), ("big", "mid")] {
+            let side = |file: &str| format!("{lead}{{{{ {file} }}}}\n");
+            let html = diffed(&host, (&side(old), files), (&side(next), files));
+            assert!(html.contains("class=\"big\""), "{html}");
+            assert!(!unmarked(&html).contains("class=\"big\""), "{html}");
+        }
+    }
+}
+
+/// The parts of a diff outside of every mark.
+fn unmarked(html: &str) -> String {
+    let (mut out, mut depth) = (String::new(), 0);
+    for part in html.split('<') {
+        match part {
+            _ if part.starts_with("ins") || part.starts_with("del") => depth += 1,
+            _ if part.starts_with("/ins") || part.starts_with("/del") => depth -= 1,
+            _ if depth == 0 => out.push_str(part),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn a_snippet_of_an_included_file_keeps_its_file_in_a_diff() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n[r]: /q\n")];
+    for lead in ["= ", "", "- ", "> ", "|= "] {
+        for bundles in [vec![], vec![numbers()], vec![toc(), details()]] {
+            let host = host(bundles);
+            let side = |word: &str| {
+                format!(
+                    "[r]: /outer\n\n{{{{ q }}}}\n\n{lead}{word} {{{{ $s }}}} *b {{{{ $s }}}}* ![B][r]\n"
+                )
+            };
+            let (old, next) = (side("Hi"), side("Hello"));
+            let html = diffed(&host, (&old, files), (&next, files));
+            let whole = host.render_tree(&parsed(&host, &next, files), &RenderOptions::default());
+            // A list of contents and a numbered heading are marked as a whole, once for each side.
+            let expected = images(&whole.unwrap());
+            let (expected, found) = (expected.get(..3).unwrap(), images(&html));
+            assert!(!found.is_empty(), "{lead}{html}");
+            assert!(found.chunks(3).all(|own| own == expected), "{lead}{html}");
+        }
+    }
+}
+
+#[test]
+fn every_reference_of_a_snippet_keeps_its_file_in_a_diff() {
+    let files: Files = &[(
+        "q",
+        "{$s}: HTML[^n] [l][r] [![A][r]](u)\n\n*[HTML]: Inner\n\n[^n]: Note\n\n[r]: /q\n",
+    )];
+    let outer = "*[HTML]: Outer\n\n[r]: /outer\n\n{{ q }}\n\n";
+    for host in [host(vec![]), host(vec![numbers()])] {
+        let side = |word: &str| format!("{outer}= {word} {{{{ $s }}}}\n");
+        let html = diffed(&host, (&side("Hi"), files), (&side("Hello"), files));
+        for part in [
+            "<abbr title=\"Inner\">",
+            "<a href=\"/q\">l</a>",
+            "<img src=\"/q\"",
+            "<sup>1</sup>",
+        ] {
+            assert!(html.contains(part), "{part} {html}");
+        }
+        assert!(!html.contains("uter"), "{html}");
+    }
+}
+
+/// An include in a claimed body stands in its slot and in its fallback, and still counts once.
+#[test]
+fn an_include_in_a_claimed_body_moves_no_other_file() {
+    let files: Files = &[
+        ("x", "x\n\n[r]: /x\n"),
+        ("q", "{$s}: ![A][r]\n\n[r]: /q\n"),
+        ("z", "z\n\n[r]: /z\n"),
+    ];
+    let body = "::: details [T]\n{{ x }}\n:::\n\n{{ q }}\n\n{{ z }}\n";
+    for bundles in [vec![details()], vec![details(), numbers()]] {
+        let host = host(bundles);
+        let side = |word: &str| {
+            format!("[r]: /outer\n\nSee </#h>.\n\n{body}\n{{#h}}\n= {word} {{{{ $s }}}}\n")
+        };
+        let html = rendered(&host, &side("Hi"), files);
+        assert!(images(&html).iter().all(|src| src == "/q"), "{html}");
+        let html = diffed(&host, (&side("Hi"), files), (&side("Hello"), files));
+        assert!(images(&html).iter().all(|src| src == "/q"), "{html}");
+    }
+}

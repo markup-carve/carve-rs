@@ -10,6 +10,7 @@ pub(crate) mod core_form;
 mod extension;
 mod fingerprint;
 mod matching;
+mod naming;
 mod scopes;
 mod transform;
 mod walk;
@@ -17,6 +18,7 @@ mod work;
 pub(crate) use copying::copy_cost;
 use copying::{Copy, is_node};
 use extension::Copied;
+pub(crate) use naming::name_copies;
 pub(crate) use transform::*;
 use work::json_holds_note;
 

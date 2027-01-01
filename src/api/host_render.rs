@@ -454,6 +454,7 @@ impl Carve {
                     self.extensions.transform_owned(&mut resolved);
                 });
                 crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
+                super::extensions::name_snippets(&mut resolved, kept);
                 return Ok(Tree::lazy_view(resolved, tree.top.clone()));
             }
             let view = Tree::lazy_view(resolved, tree.top.clone());
@@ -461,6 +462,7 @@ impl Carve {
             let mut view = crate::snippet::expand::transforming(&mut kept, apply).0;
             view.document.with_mut(|doc| {
                 crate::resolve::fragment::restore_internal_positions(doc, &positions);
+                super::extensions::name_snippets(doc, kept);
             });
             view.json = std::sync::OnceLock::new();
             Ok(view)

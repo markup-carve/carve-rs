@@ -44,6 +44,13 @@ pub(crate) struct Kept {
     budget: Option<Budget>,
 }
 
+impl Kept {
+    /// Whether the view holds a snippet copy.
+    pub(super) fn holds_copies(&self) -> bool {
+        self.nodes.iter().any(|(_, c)| c.scope.is_some())
+    }
+}
+
 /// The side tables of the running render, keyed by the content of each node.
 pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
     with_side(|side| {
@@ -134,7 +141,7 @@ pub(crate) fn transforming<T>(kept: &mut Kept, run: impl FnOnce() -> T) -> T {
 
 /// Whether the view the running document transforms read holds a snippet copy.
 pub(crate) fn has_copies() -> bool {
-    TRANSFORMING.with_borrow(|kept| kept.nodes.iter().any(|(_, c)| c.scope.is_some()))
+    TRANSFORMING.with_borrow(Kept::holds_copies)
 }
 
 /// C2-N-092: the file of each snippet copy in a view the document transforms
@@ -158,7 +165,7 @@ pub(crate) fn copy_files(view: &owned::Document) -> HashMap<usize, usize> {
         .collect()
 }
 
-/// The places of the copies and the numbers of the includes in a pre-order walk.
+/// The places of the copies and the numbers of the includes in a pre-order walk without fallbacks.
 #[derive(Default)]
 struct Places {
     next: usize,
@@ -178,10 +185,16 @@ impl Places {
                 self.includes.insert(n.payload_addr(), number);
                 n.for_each_child(&mut |c| self.walk(c));
             }
-            Node::BlockExtension(e) => e.children.iter().for_each(|c| self.walk(c)),
-            Node::InlineExtension(e) => e.children.iter().for_each(|c| self.walk(c)),
+            Node::BlockExtension(e) => self.extension(&*e.children, e.slots.as_deref()),
+            Node::InlineExtension(e) => self.extension(&*e.children, e.slots.as_deref()),
             _ => n.for_each_child(&mut |c| self.walk(c)),
         }
+    }
+
+    /// The slots after the children; a fallback holds the same content again.
+    fn extension<'a>(&mut self, children: &[Node<'a>], slots: Option<&[ast::ExtensionSlot<'a>]>) {
+        let slots = slots.into_iter().flatten().flat_map(|slot| &*slot.nodes);
+        children.iter().chain(slots).for_each(|c| self.walk(c));
     }
 }
 

@@ -6,7 +6,7 @@ use super::tree;
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Node, from_value, to_value};
 use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, OWN, copy_number, name_file};
-use crate::snippet::expand::{copy_files, has_copies};
+use crate::snippet::expand::{Kept, copy_files, has_copies, name_copies};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -108,7 +108,7 @@ impl Numbering {
         }
         let before = self.last;
         tree::each_child(node, false, &mut |child| self.node(child, counted));
-        tree::each_slot_node(node, &mut |child| self.node(child, false));
+        tree::each_slot_node(node, &mut |child| self.node(child, counted));
         let fallback = match node {
             Node::BlockExtension(e) => Some(&mut e.fallback),
             Node::InlineExtension(e) => e.fallback.as_mut(),
@@ -148,7 +148,7 @@ pub(super) fn each_top(nodes: &mut owned::Children, f: &mut dyn FnMut(&mut owned
     }
 }
 
-/// A pre-order walk that counts the nodes as [`copy_files`] does: without extension slots.
+/// A pre-order walk that counts the nodes as [`copy_files`] does: without fallbacks.
 struct Reader {
     only_top: bool,
     scoped: bool,
@@ -173,31 +173,14 @@ impl Reader {
             Node::InlineExtension(e) => e.children.iter().for_each(|c| self.node(c, inside, top)),
             _ => node.for_each_child(&mut |child| self.node(child, inside, top)),
         }
-        self.slots(node, file);
-    }
-
-    fn slots(&mut self, node: &Node, file: usize) {
         let slots = match node {
             Node::BlockExtension(e) => e.slots.as_ref(),
             Node::InlineExtension(e) => e.slots.as_ref(),
             _ => None,
         };
         for child in slots.into_iter().flatten().flat_map(|slot| &slot.nodes) {
-            self.slot_node(child, file);
+            self.node(child, inside, false);
         }
-    }
-
-    fn slot_node(&mut self, node: &Node, file: usize) {
-        if let Node::Heading(heading) = node {
-            self.heading(heading, None, file, false);
-        }
-        let file = file_inside(node, file);
-        match node {
-            Node::BlockExtension(e) => e.children.iter().for_each(|c| self.slot_node(c, file)),
-            Node::InlineExtension(e) => e.children.iter().for_each(|c| self.slot_node(c, file)),
-            _ => node.for_each_child(&mut |child| self.slot_node(child, file)),
-        }
-        self.slots(node, file);
     }
 
     fn heading(
@@ -228,6 +211,7 @@ fn marked_copies(title: &[Node], mut place: usize, copies: &HashMap<usize, usize
         let file = copies.get(place);
         *place += 1;
         tree::each_child(node, false, &mut |child| walk(child, place, copies));
+        tree::each_slot_node(node, &mut |child| walk(child, place, copies));
         if let Some(file) = file {
             // A fallback stands in place of its extension, whose mark is lost then.
             if let Node::InlineExtension(_) = node {
@@ -256,6 +240,13 @@ fn mark_own(node: &mut Node, file: usize) {
     value.extend(data.map(|data| ("data".to_string(), *data)));
     if let Ok(marked) = from_value(Value::Object(value)) {
         *node = marked;
+    }
+}
+
+/// Names the files of the snippet copies in a view whose nodes are rendered apart.
+pub(in crate::api) fn name_snippets(doc: &mut owned::Document, kept: Kept) {
+    if name_copies(doc, kept) {
+        tree::declare(doc, COPY_FILE, &[]);
     }
 }
 

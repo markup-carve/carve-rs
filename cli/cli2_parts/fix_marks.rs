@@ -6,6 +6,7 @@ use super::{Finding, Replaced, Replacement, Replacements, replaced};
 use crate::api;
 use crate::ast::owned::Node;
 use crate::chars::is_word;
+use crate::tables::INLINE_DEPTH;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
@@ -153,19 +154,69 @@ struct Unsure {
     range: Range<usize>,
     marks: Marks,
     braced: bool,
+    /// It fails only at the depth cap, or where another pair fails first.
+    capped: bool,
+}
+
+/// Counts what can stand open before a pair, as a mark opens no more than [`INLINE_DEPTH`] constructs deep (C2-I-118).
+struct Room<'s> {
+    source: &'s str,
+    at: usize,
+    line: usize,
+    open: usize,
+}
+
+impl Room<'_> {
+    /// Whether a pair at `start`, behind the pairs passed before, has room. Every opener has one of these characters or
+    /// gets it from another fix, and none stays open over a blank line.
+    fn reaches(&mut self, start: usize) -> bool {
+        let text = self.source.as_bytes().get(self.at..start).unwrap_or(&[]);
+        for (at, byte) in (self.at..).zip(text) {
+            match byte {
+                b'\n' => {
+                    let line = self.source.get(self.line..at).unwrap_or("x");
+                    if line.trim().is_empty() {
+                        self.open = 0;
+                    }
+                    self.line = at + 1;
+                }
+                b'{' | b'[' | b'*' | b'/' | b'_' | b'~' | b'=' => self.open += 1,
+                _ => {}
+            }
+        }
+        self.at = self.at.max(start);
+        self.open < INLINE_DEPTH
+    }
+
+    /// Leaves out a pair that holds, which closes what it opens.
+    fn pass(&mut self, range: &Range<usize>) {
+        self.at = self.at.max(range.end);
+    }
 }
 
 fn unsure_spans(source: &str, findings: &[Finding], replacements: &Replacements) -> Vec<Unsure> {
     let titles = source.contains("```");
+    let mut room = Room {
+        source,
+        at: 0,
+        line: 0,
+        open: 0,
+    };
     let spans = findings.iter().filter_map(|finding| {
         let (marks, range) = (marks(&finding.key.rule)?, finding.edit.clone());
         let own = replacements.get(&(range.start, range.end))?.first()?;
         let braced = own.text.starts_with('{');
-        let sure = !(titles && braced) && always_holds(source, &range, marks, braced);
-        (!sure).then_some(Unsure {
+        let capped = !room.reaches(range.start);
+        let plain = !(titles && braced) && always_holds(source, &range, marks, braced);
+        if plain && !capped {
+            room.pass(&range);
+            return None;
+        }
+        Some(Unsure {
             range,
             marks,
             braced,
+            capped: plain,
         })
     });
     spans.collect()
@@ -206,8 +257,11 @@ pub(super) fn replaced_spans(
             return Some(result);
         }
         let tried = |braced: bool| round >= if braced { 2 * SPAN_ROUNDS } else { SPAN_ROUNDS };
-        for (Unsure { range, braced, .. }, (holds, title)) in unsure.iter().zip(read) {
-            if holds && (title || !tried(*braced)) {
+        let mut others = unsure.iter().zip(&read).filter(|(own, _)| !own.capped);
+        let settled = others.all(|(_, (holds, _))| *holds);
+        for (own, (holds, title)) in unsure.iter().zip(read) {
+            let Unsure { range, braced, .. } = own;
+            if holds && (title || !tried(*braced)) || own.capped && !settled {
                 continue;
             }
             let key = (range.start, range.end);

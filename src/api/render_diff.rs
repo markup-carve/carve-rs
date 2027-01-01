@@ -171,16 +171,21 @@ impl Carve {
             old_facts.as_ref(),
             old_internal_positions,
         )?;
+        let (old_includes, next_includes) = (
+            copies::Includes::of(&before_tree),
+            copies::Includes::of(&after_tree),
+        );
+        let included = old_includes.changed(&next_includes);
         let diff = Diff {
             host: self,
             fragment_host,
             old: &old,
             next: &next,
-            changed: compare::ChangedDefinitions::between(&old_base, &next_base),
+            changed: compare::ChangedDefinitions::between(&old_base, &next_base, included),
             old_admonition_ranks: old_identity::admonition_ranks(&old),
             next_admonition_ranks: old_identity::admonition_ranks(&next),
-            old_base: FragmentContext::new(old_base, copies::Includes::of(&before_tree)),
-            next_base: FragmentContext::new(next_base, copies::Includes::of(&after_tree)),
+            old_base: FragmentContext::new(old_base, old_includes),
+            next_base: FragmentContext::new(next_base, next_includes),
             opts: &compared_opts,
             live_opts: opts,
             old_tasks: profile::OldTasks::new(old_view.labels, &old),
@@ -206,8 +211,9 @@ impl Carve {
             Some(view) => Ok(view),
             // The profile reads what the resolution found, which a supplied tree can lack.
             None if opts.profile != crate::options::Profile::Full => {
-                let (view, ..) =
+                let (mut view, _, kept) =
                     crate::resolved_owned_expanded(tree.document(), opts, &mut Vec::new());
+                super::extensions::name_snippets(&mut view, kept);
                 Tree::from_owned(view, tree.top.clone())
             }
             None => expanded(tree, opts),
@@ -217,10 +223,9 @@ impl Carve {
 
 /// The tree a render shows: its snippet uses expanded, as in carve-js `resolveDiffView`.
 fn expanded(tree: &Tree, opts: &RenderOptions) -> Result<Tree, Error> {
-    Tree::from_owned(
-        crate::expanded_owned(tree.document(), opts),
-        tree.top.clone(),
-    )
+    let (mut view, kept) = crate::expanded_owned(tree.document(), opts);
+    super::extensions::name_snippets(&mut view, kept);
+    Tree::from_owned(view, tree.top.clone())
 }
 
 fn children(node: &Value) -> &[Value] {

@@ -125,6 +125,32 @@ fn many_spans_are_fixed() {
     );
 }
 
+/// C2-I-118: at the depth cap a mark opens nothing, so the pair stays and is reported.
+#[test]
+fn a_pair_at_the_depth_cap_stays() {
+    for (open, close) in [("{+", "+}"), ("[", "]{.x}"), ("{+\n", "+}")] {
+        for (depth, fixed) in [(198, true), (199, true), (200, false), (230, false)] {
+            let nest =
+                |inner: &str| format!("{}{inner}{}\n", open.repeat(depth), close.repeat(depth));
+            for (pair, span) in [
+                (" x**y**z ", " x{*y*}z "),
+                (" **y** ", " *y* "),
+                (" **a** x **y** ", " *a* x *y* "),
+            ] {
+                let pairs = pair.matches("**").count() / 2;
+                let (expected, fixes, left) = if fixed {
+                    (span, pairs, 0)
+                } else {
+                    (pair, 0, pairs)
+                };
+                check(STRONG, &nest(pair), &nest(expected), fixes, left);
+            }
+        }
+    }
+    let source = format!("{}\n\na**b**c\n", "{+".repeat(200));
+    check(STRONG, &source, &source.replace("**b**", "{*b*}"), 1, 0);
+}
+
 /// A title of a code block holds no spans, so a braced form there would be text.
 #[test]
 fn a_fence_title_keeps_the_bare_mark() {

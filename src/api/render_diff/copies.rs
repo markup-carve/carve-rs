@@ -1,6 +1,7 @@
 //! The files of copied titles in the fragments of a diff. A fragment holds one node, so it has neither the node that
 //! names the file nor the include that the number means.
 
+use super::compare::{ChangedDefinitions, results_differ};
 use super::identity::{extension_slots, extension_slots_mut};
 use super::{Tree, Value};
 use crate::ast::owned::{Document, Include, Node, to_value};
@@ -42,7 +43,9 @@ fn name_inside(node: &mut Node, file: Option<usize>, depth: usize) {
             _ => {}
         }
     }
-    let inside = content.or(file);
+    // An include brings its own file along.
+    let whole = matches!(node, Node::Include(include) if include.children.is_some());
+    let inside = content.or(file).filter(|_| !whole);
     node.for_each_child_mut(&mut |child| name_inside(child, inside, depth + 1));
     if let Some(slots) = extension_slots_mut(node) {
         for child in slots.0.iter_mut().flat_map(|slot| slot.nodes.iter_mut()) {
@@ -72,12 +75,19 @@ impl File {
     }
 }
 
-/// The expanded includes of a document that holds copies.
+/// The expanded includes of a document.
 #[derive(Default)]
 pub(super) struct Includes {
     files: Vec<File>,
     /// The place in `files` by number.
     of: HashMap<usize, usize>,
+}
+
+fn same_definitions(a: &[(usize, &Value)], b: &[(usize, &Value)]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|((i, x), (j, y))| i == j && !results_differ(*x, *y))
 }
 
 /// What a node names: the files of its copies and the keys it looks up.
@@ -90,12 +100,42 @@ struct Named<'n> {
 impl Includes {
     pub(super) fn of(tree: &Tree) -> Self {
         let mut includes = Self::default();
-        if holds_copies(tree.document()) {
-            for node in &tree.document().children {
-                includes.read(node, None, 1);
-            }
+        for node in &tree.document().children {
+            includes.read(node, None, 1);
         }
         includes
+    }
+
+    /// The definitions that differ between the files of two sides. Where the files themselves differ, a number can mean
+    /// another one and a key can be looked up in others, so all count.
+    pub(super) fn changed(&self, next: &Self) -> ChangedDefinitions {
+        let parents = |side: &Self| {
+            side.files
+                .iter()
+                .map(|file| file.parent)
+                .collect::<Vec<_>>()
+        };
+        let same_files = self.of == next.of && parents(self) == parents(next);
+        let (old, new) = (self.defined(), next.defined());
+        let differs = |name: &&(&str, &str)| {
+            let pair = old.get(*name).zip(new.get(*name));
+            !same_files || !pair.is_some_and(|(a, b)| same_definitions(a, b))
+        };
+        ChangedDefinitions::of(old.keys().chain(new.keys()).filter(differs).copied())
+    }
+
+    /// Each definition with the place of its file, by type and key.
+    fn defined(&self) -> HashMap<(&str, &str), Vec<(usize, &Value)>> {
+        let mut found: HashMap<_, Vec<_>> = HashMap::new();
+        for (at, file) in self.files.iter().enumerate() {
+            for (key, all) in &file.definitions {
+                for definition in all {
+                    let name = (super::kind(definition), key.as_str());
+                    found.entry(name).or_default().push((at, definition));
+                }
+            }
+        }
+        found
     }
 
     fn read(&mut self, node: &Node, parent: Option<usize>, depth: usize) {
@@ -111,6 +151,7 @@ impl Includes {
                 match child {
                     Node::LinkReferenceDefinition(x) => self.define(parent, &x.key, child),
                     Node::AbbreviationDef(x) => self.define(parent, &x.key, child),
+                    Node::Footnote(x) => self.define(parent, &x.key, child),
                     _ => {}
                 }
             }

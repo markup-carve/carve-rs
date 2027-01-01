@@ -61,6 +61,7 @@ pub use index_terms::{IndexOptions, index};
 pub(crate) use inline_claims::InlineClaims;
 pub use list_table::{ListTableOptions, list_table};
 pub use math::{MathBlockOptions, MathBuilder, MathFn, MathRequest, math_block};
+pub(in crate::api) use navigation::name_snippets;
 pub use navigation::{
     AutolinkOptions, CrossrefStyle, ExternalLinksOptions, HeadingNumbersOptions,
     HeadingPermalinksOptions, HeadingReferenceOptions, LinkPolicyOptions, ListType, Position,

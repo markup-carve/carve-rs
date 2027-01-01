@@ -43,15 +43,7 @@ impl Files {
             file
         };
         tree::each_child(node, false, &mut |child| self.walk(child, inside, f));
-        tree::each_slot_node(node, &mut |child| Self::walk_slot(child, file, f));
-    }
-
-    /// A slot node and what it holds, in the file of its extension; slot
-    /// nodes take no place of their own.
-    fn walk_slot(node: &mut Node, file: usize, f: &mut dyn FnMut(&mut Node, usize)) {
-        f(node, file);
-        tree::each_child(node, false, &mut |child| Self::walk_slot(child, file, f));
-        tree::each_slot_node(node, &mut |child| Self::walk_slot(child, file, f));
+        tree::each_slot_node(node, &mut |child| self.walk(child, inside, f));
     }
 }
 
@@ -150,12 +142,7 @@ pub(in crate::api::extensions) fn unplace_copied_marks(doc: &mut owned::Document
         *place += 1;
         unplace(node, copied);
         tree::each_child(node, false, &mut |child| walk(child, copied, place, copies));
-        tree::each_slot_node(node, &mut |child| walk_slot(child, copied));
-    }
-    fn walk_slot(node: &mut Node, copied: bool) {
-        unplace(node, copied);
-        tree::each_child(node, false, &mut |child| walk_slot(child, copied));
-        tree::each_slot_node(node, &mut |child| walk_slot(child, copied));
+        tree::each_slot_node(node, &mut |child| walk(child, copied, place, copies));
     }
     fn unplace(node: &mut Node, copied: bool) {
         if let Node::FootnoteRef(mark) = node {

@@ -264,14 +264,26 @@ fn definitions<T: JsonTree + PartialEq>(base: &T) -> HashMap<(&str, &str), &T> {
     found
 }
 
+/// Whether only a node with its key uses a definition of this type.
+fn named(ty: &str) -> bool {
+    matches!(ty, "link_reference_definition" | "footnote")
+}
+
 /// The definitions that differ between the two sides, by key; `None` when a definition that
 /// applies without a key, such as an abbreviation, differs.
 pub(super) struct ChangedDefinitions(Option<HashSet<String>>);
 
 impl ChangedDefinitions {
-    pub(super) fn between<T: JsonTree + PartialEq>(old_base: &T, next_base: &T) -> Self {
+    /// `included` are those of the included files.
+    pub(super) fn between<T: JsonTree + PartialEq>(
+        old_base: &T,
+        next_base: &T,
+        included: Self,
+    ) -> Self {
         let (old, next) = (definitions(old_base), definitions(next_base));
-        let mut keys = HashSet::new();
+        let Some(mut keys) = included.0 else {
+            return included;
+        };
         for &(ty, key) in old.keys().chain(next.keys()) {
             if old
                 .get(&(ty, key))
@@ -280,12 +292,18 @@ impl ChangedDefinitions {
             {
                 continue;
             }
-            if !matches!(ty, "link_reference_definition" | "footnote") {
+            if !named(ty) {
                 return Self(None);
             }
             keys.insert(key.to_string());
         }
         Self(Some(keys))
+    }
+
+    /// Those with a type and key in `changed`.
+    pub(super) fn of<'k>(changed: impl Iterator<Item = (&'k str, &'k str)>) -> Self {
+        let key = |(ty, key): (&str, &str)| named(ty).then(|| key.to_string());
+        Self(changed.map(key).collect())
     }
 
     /// Whether an anchored pair may render differently through a changed definition.
