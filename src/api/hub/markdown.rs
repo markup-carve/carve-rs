@@ -478,7 +478,7 @@ fn note_read<'a>(
     let source = brackets.as_ref().map_or(read, |(text, _)| text.as_str());
     let noted = comrak::parse_document(arena, source, &options);
     if let Some((_, key)) = brackets {
-        super::escaped_note_brackets::settle(noted, key);
+        super::escaped_note_brackets::settle(noted, source, key);
     }
     lost_image_links.extend(repair_read(arena, noted, read, &options, true));
     text_emails::link(arena, noted, read, email_keys);

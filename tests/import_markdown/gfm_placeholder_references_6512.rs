@@ -57,3 +57,33 @@ fn a_pipe_keeps_a_stand_in_where_the_first_ones_are_taken() {
     let source = import(&format!("| t |\n|---|\n| a\\\\|b |\n\n{held}\n"));
     assert!(source.contains("| a\\|b |"), "{source:?}");
 }
+
+#[test]
+fn only_a_link_that_comrak_read_as_an_autolink_keeps_the_backslash() {
+    let definition = "\n\n[^a\\]b]: N\n";
+    for text in [
+        "See `<std:`[^a\\]b]->x",
+        "[x](u<ab:)[^a\\]b]>",
+        "<ab:\u{1}[^a\\]b]>",
+    ] {
+        let source = import(&format!("{text}{definition}"));
+        assert!(
+            source.contains("[^a\\]b]") && source.ends_with("[^a\\]b]: N\n"),
+            "{source:?}"
+        );
+        assert!(!source.contains("\\[^"), "{source:?}");
+    }
+    for (text, href) in [
+        ("[^q <https://a.b/[^a\\]b]>", r"https://a.b/[^a\]b]"),
+        ("<https://a.b/[^a\\]b]>", r"https://a.b/[^a\]b]"),
+        ("| <https://a.b/[^a\\]b]> |\n|---|", r"https://a.b/[^a\]b]"),
+        ("[t](/u[^a\\]b])", "/u[^a]b]"),
+    ] {
+        let source = import(&format!("{text}{definition}"));
+        let html = carve::api::render(&source, &carve::api::RenderOptions::default()).unwrap();
+        assert!(
+            html.contains(&format!("href=\"{href}\"")),
+            "{text}: {source:?}: {html}"
+        );
+    }
+}

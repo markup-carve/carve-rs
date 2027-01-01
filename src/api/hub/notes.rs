@@ -152,9 +152,10 @@ pub(super) fn read_document<'a>(
     }
     let cell_notes = cell_notes.map(|(_, held)| held).unwrap_or_default();
     let bracket = brackets.as_ref().map(|(_, key)| *key);
-    if let Some(key) = bracket {
-        escaped_note_brackets::settle(root, key);
-        text = text.map(|text| text.replace(key, "\\]"));
+    // `text` is set where a bracket was rewritten.
+    if let (Some(key), Some(text)) = (bracket, &mut text) {
+        escaped_note_brackets::settle(root, text, key);
+        *text = text.replace(key, "\\]");
     }
     Reread {
         root,

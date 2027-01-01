@@ -1,6 +1,7 @@
 //! Keep escaped closing brackets inside GFM note labels through Comrak's read.
 
 use super::numeric_refs::unheld;
+use super::reread::{line_starts, span};
 use comrak::nodes::{AstNode, NodeValue};
 
 /// Each as long as the escaped bracket, so no source position moves.
@@ -32,29 +33,13 @@ pub(super) fn rewrite(input: &str) -> Option<(String, char)> {
     Some((out, key))
 }
 
-/// The length of a URI autolink at `at`, whose backslashes are literal.
-fn autolink_len(input: &str, at: usize) -> Option<usize> {
-    let rest = input.get(at..)?.strip_prefix('<')?;
-    if super::reread::backslashes_before(input.as_bytes(), at) % 2 == 1 {
-        return None;
-    }
-    let end = rest.find(|c: char| matches!(c, '<' | '>') || c.is_ascii_whitespace())?;
-    let (scheme, _) = rest.get(..end)?.split_once(':')?;
-    let named = (2..=32).contains(&scheme.len())
-        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-        && scheme
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b));
-    (named && rest.get(end..)?.starts_with('>')).then_some(end + 2)
-}
-
 fn escaped_closing_ranges(input: &str) -> Vec<(usize, usize)> {
     let bytes = input.as_bytes();
     let mut ranges = Vec::new();
     let mut at = 0;
     while at + 2 < bytes.len() {
         if bytes.get(at..at + 2) != Some(b"[^".as_slice()) {
-            at += autolink_len(input, at).unwrap_or(1);
+            at += 1;
             continue;
         }
         let mut label = at + 2;
@@ -80,23 +65,35 @@ fn escaped_closing_ranges(input: &str) -> Vec<(usize, usize)> {
     ranges
 }
 
-pub(super) fn settle<'a>(root: &'a AstNode<'a>, key: char) {
+/// Reads the key back in the tree of `read`. An autolink, which starts with no bracket, holds its backslashes as text.
+pub(super) fn settle<'a>(root: &'a AstNode<'a>, read: &str, key: char) {
+    let starts = line_starts(read);
     let mut back = |text: &mut String| {
         if text.contains(key) {
             *text = text.replace(key, "\\]");
         }
     };
     for node in root.descendants() {
-        let value = &mut node.data.borrow_mut().value;
-        match value {
+        let data = &mut *node.data.borrow_mut();
+        match &mut data.value {
             NodeValue::Text(text) if text.contains(key) => {
                 *text = text.replace(key, "]").into();
             }
             NodeValue::Link(link) | NodeValue::Image(link) => {
-                link.url = link.url.replace(key, "]");
+                let autolink = link.url.contains(key)
+                    && span(&starts, data.sourcepos, read.len()).is_some_and(|(at, _)| {
+                        !matches!(read.as_bytes().get(at), Some(b'[' | b'!'))
+                    });
+                let bracket = if autolink { "\\]" } else { "]" };
+                link.url = link.url.replace(key, bracket);
                 link.title = link.title.replace(key, "]");
+                for child in node.children().filter(|_| autolink) {
+                    if let NodeValue::Text(text) = &mut child.data.borrow_mut().value {
+                        *text = text.replace(key, bracket).into();
+                    }
+                }
             }
-            _ => super::reread::pipes::restore(value, key, &mut back),
+            value => super::reread::pipes::restore(value, key, &mut back),
         }
     }
 }
