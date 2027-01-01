@@ -216,3 +216,27 @@ fn a_block_behind_a_repaired_line_block_has_no_report() -> Result<(), Error> {
         &[(FIELD, "/0/2/0/value")],
     )
 }
+
+/// C2-W-117: an empty text on a line without a CR has a report of its own, and one beside a CR goes with it.
+#[test]
+fn an_empty_text_on_a_line_without_a_cr_is_reported() -> Result<(), Error> {
+    let after = paragraph(&json!([text("b")]));
+    let mixed = paragraph(&json!([soft(), text("\r"), soft(), text(""), soft()]));
+    check(
+        &[block("block_quote", &json!([mixed, after]))],
+        ">\n> \r\n>\n> b\n",
+        &[
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/0/1/value"),
+            (NODE, "/0/0/2"),
+            (NODE, "/0/0/3"),
+            (NODE, "/0/0/4"),
+        ],
+    )?;
+    let mixed = paragraph(&json!([text(""), text("\r"), soft(), text("")]));
+    check(
+        &[block("block_quote", &json!([mixed, after]))],
+        "> \r\n>\n> b\n",
+        &[(FIELD, "/0/0/1/value"), (NODE, "/0/0/2"), (NODE, "/0/0/3")],
+    )
+}

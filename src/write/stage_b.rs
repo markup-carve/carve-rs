@@ -504,16 +504,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if self.note_now_or_later(original) {
             return;
         }
-        // A repair can hide a loss from the rounds before the fallback.
-        let hidden = bare.losses.is_empty() && verified.losses.is_empty();
-        // C2-W-117: what an earlier spelling lost reads back where the written one settles without it.
-        let (bare, verified) = if fallback.is_settled() && !fallback.losses.is_empty() {
-            (fallback, fallback)
-        } else if hidden {
-            (bare, fallback)
-        } else {
-            (bare, verified)
-        };
+        let (bare, verified) = losses::reported_checks(bare, verified, fallback);
         report_losses(
             self.w,
             (self.doc, self.group),

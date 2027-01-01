@@ -4,7 +4,7 @@
 use super::super::attrs::plain_block;
 use super::super::node::{N, children, text};
 use super::super::state::Writer;
-use super::{Check, RepairProcedure, lose_value, past_blanks};
+use super::{Check, RepairProcedure, lose_value, past_blanks, refs};
 use crate::ast::NodeKind;
 use crate::view::V;
 use crate::write::node::kind;
@@ -69,31 +69,29 @@ pub(super) fn takes_no_block(node: V<'_>, read: Option<V<'_>>, is_short: bool) -
     holds_only_breaks(node) || is_other && holds_cr_lines(node)
 }
 
-/// Reports such a paragraph: each CR, and each break or empty text that no CR stands for.
+/// Reports such a paragraph line by line: its CR, or each empty text of a line without one, and the break behind it.
 pub(super) fn lose_blank_paragraph<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>) {
-    let nodes = children(node);
-    if holds_only_breaks(node) {
-        lose_nodes(w, c, nodes.iter());
-        return;
-    }
-    let last_cr = nodes.iter().rposition(is_cr).unwrap_or_default();
-    let mut line_has_cr = false;
-    for (at, n) in nodes.iter().enumerate() {
-        if kind(n) == NodeKind::SoftBreak {
-            // The line ending between two lines of CRs goes with the CR in front of it.
-            if !line_has_cr || at > last_cr {
-                lose_nodes(w, c, std::iter::once(n));
-            }
-            line_has_cr = false;
-        } else if is_cr(n) {
-            lose_value(c, n, past_blanks(text(n), 0));
-            line_has_cr = true;
+    let nodes = refs(children(node));
+    let last_cr = nodes.iter().rposition(|n| is_cr(*n)).unwrap_or_default();
+    let mut end = 0;
+    for line in nodes.split(|n| kind(*n) == NodeKind::SoftBreak) {
+        let cr = line.iter().copied().find(|n| is_cr(*n));
+        if let Some(cr) = cr {
+            lose_value(c, cr, past_blanks(text(cr), 0));
+        } else {
+            lose_nodes(w, c, line);
         }
+        end += line.len();
+        // The line ending between two lines of CRs goes with the CR in front of it.
+        if cr.is_none() || end > last_cr {
+            lose_nodes(w, c, nodes.get(end..=end).unwrap_or_default());
+        }
+        end += 1;
     }
 }
 
-fn lose_nodes<'t>(w: &Writer<'t>, c: &mut Check<'t>, nodes: impl Iterator<Item = N<'t>>) {
-    let lost = nodes.filter(|n| !w.is_lost(*n));
+fn lose_nodes<'t>(w: &Writer<'t>, c: &mut Check<'t>, nodes: &[N<'t>]) {
+    let lost = nodes.iter().copied().filter(|n| !w.is_lost(*n));
     if c.procedure == RepairProcedure::StageB {
         c.inline_context.lost_blanks = true;
         c.unread.extend(lost.map(|n| (n, None)));
