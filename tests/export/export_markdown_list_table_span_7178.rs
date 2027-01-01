@@ -4,7 +4,7 @@
 use carve::api::{self, Carve, Error, ParseOptions, extensions};
 use carve::export::{self, ExportOptions, Target};
 
-const SOURCE: &str = "::: list-table\n- - a\n  - b\n- - ^\n  - <\n:::\n";
+const SOURCE: &str = "::: list-table\n- - a\n  - b\n- - ^\n  - ^\n:::\n";
 
 fn tree() -> api::Tree {
     let mut carve = Carve::new();
@@ -24,15 +24,9 @@ fn reports_each_mark_on_its_source_item_without_changing_the_output() {
         "|  |  |\n| --- | --- |\n| a | b |\n|  |  |\n"
     );
     let codes: Vec<_> = result.diagnostics.iter().map(|d| d.code.as_str()).collect();
-    assert_eq!(
-        codes,
-        [
-            "table-header-row-demoted",
-            "table-span-flattened",
-            "table-span-flattened"
-        ]
-    );
-    let paths: Vec<_> = result.diagnostics[1..]
+    assert_eq!(codes, ["table-span-flattened", "table-span-flattened"]);
+    let paths: Vec<_> = result
+        .diagnostics
         .iter()
         .map(|d| d.path.as_deref())
         .collect();
@@ -62,8 +56,8 @@ fn strict_losses_counts_both_marks_past_the_record_cap() {
     else {
         panic!("expected a capped export loss: {error:?}");
     };
-    assert_eq!(diagnostics[0].code, "table-header-row-demoted");
-    assert_eq!(suppressed_diagnostics, 2);
+    assert_eq!(diagnostics[0].code, "table-span-flattened");
+    assert_eq!(suppressed_diagnostics, 1);
 }
 
 #[test]

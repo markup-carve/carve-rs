@@ -1,9 +1,9 @@
 //! C2-I-077 for lint: whether a line comment starts inside a label that its text would close. The
 //! reader answers it: the content is read again with the comment as text (the ruling on carve#8399).
 
-use super::scan::{Bufs, OpenStack};
+use super::scan::{Bufs, CutLabel, OpenStack, ScanLog, is_plain};
 use super::token::{K, Kind, Sort, Tok};
-use super::atoms::comment_start;
+use super::atoms::{Label, comment_start, label};
 use super::content::Content;
 use super::{ContentKind, Join, Piece, with_scanned_tokens};
 use crate::ast::{CommentForm, ImageRefForm, LinkRefForm, Node};
@@ -26,6 +26,13 @@ pub(crate) struct LabelContent {
     /// The content and source offset of each piece.
     starts: Vec<(usize, usize)>,
     openers: Openers,
+    /// The labels that the comments left unclosed.
+    cuts: Vec<CutLabel>,
+    /// The last `]` with a link tail behind it, which may form an image.
+    last_tail: Option<usize>,
+    first_note: Option<usize>,
+    /// The last `]` outside the line comments.
+    last_closer: Option<usize>,
     budget: usize,
 }
 
@@ -37,12 +44,16 @@ impl LabelContent {
             .iter()
             .map(|line| source.get(line.clone()).unwrap_or(""))
             .collect();
-        scan(&raw.join("\n"), kind, Bufs::with_stacks(), |tokens, content, stacks| Self {
+        scan(&raw.join("\n"), kind, Bufs::with_log(), |tokens, content, log| Self {
             budget: READS * content.text.len(),
             text: content.text.clone(),
             kind,
             starts: starts(lines, content),
-            openers: Openers::of(tokens, &content.text, stacks),
+            openers: Openers::of(tokens, &content.text, log.stacks),
+            cuts: log.cuts,
+            first_note: content.text.find("^["),
+            last_closer: last_closer(tokens, &content.text),
+            last_tail: content.text.rfind("](").max(content.text.rfind("][")),
         })
     }
 
@@ -56,7 +67,11 @@ impl LabelContent {
         let line_end = self.starts.get(piece).map_or(self.text.len(), |next| next.0 - 1);
         let end = line_end.min(line + (comment.end - source));
         // C2-B-138: no atom runs past a line that holds only a comment; as text it bars none.
-        let mut window = if self.text.get(line..start).is_some_and(is_blank_line) {
+        let is_line = self.text.get(line..start).is_some_and(is_blank_line);
+        if !is_line && self.closes_apart(&(start..end)) {
+            return true;
+        }
+        let mut window = if is_line {
             0..self.text.len()
         } else {
             self.openers.window(start, end, self.text.len())
@@ -71,6 +86,32 @@ impl LabelContent {
             open = self.openers.reopen(&mut window, capped);
         }
         self.label_holds_comment(open, &window, &(start..end))
+    }
+
+    /// Whether the first read shows that the text of `comment` closes a label. It met the label, and
+    /// nothing else in the label or behind it opens or closes anything. So only a `]` below may decide
+    /// otherwise: it closes a note, in which the label is a bracket or one in front of it pairs
+    /// otherwise (C2-I-089), or an image that takes the label as alt text (C2-I-074).
+    fn closes_apart(&self, comment: &Range<usize>) -> bool {
+        let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
+        let Some(cut) = self.cuts.get(first).filter(|cut| !cut.of_image && comment.contains(&cut.comment)) else {
+            return false;
+        };
+        let Label::Ok(_, behind) = label(&self.text, cut.inner, false) else {
+            return false;
+        };
+        let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
+        // At the depth cap a bracket in a note finds no entry, so the `]` of the label may close it. The
+        // passes differ in what stands open, but no more than the marks in front.
+        let may_be_full = self.openers.marks_until(comment.end) >= INLINE_DEPTH;
+        let may_close_note = self.first_note.is_some_and(|note| note < cut.inner)
+            && (may_be_full || self.last_closer >= Some(comment.end));
+        let may_be_alt = self.last_tail >= Some(comment.end) && self.openers.in_image(cut.inner);
+        is_plain(part(cut.inner..cut.comment))
+            && behind <= comment.end
+            && is_plain(part(behind..comment.end))
+            && !may_close_note
+            && !may_be_alt
     }
 
     /// Reads `window` behind `open`, with the comment as text.
@@ -95,6 +136,19 @@ impl LabelContent {
     }
 }
 
+/// The last `]` in `text` that stands in no line comment.
+fn last_closer(tokens: &[Tok<'_>], text: &str) -> Option<usize> {
+    let is_comment = |token: &&Tok<'_>| {
+        matches!(&token.k, K::Leaf { node: Node::Comment(comment), .. } if comment.form == CommentForm::Line)
+    };
+    let mut comments = tokens.iter().rev().filter(is_comment).peekable();
+    let mut closers = text.rmatch_indices(']').map(|(at, _)| at);
+    closers.find(|&at| {
+        while comments.next_if(|comment| comment.v0 > at).is_some() {}
+        comments.peek().is_none_or(|comment| comment.v1 <= at)
+    })
+}
+
 /// The content offset and the source offset of each line, both behind its padding.
 fn starts(lines: &[Range<usize>], content: &Content<'_, '_>) -> Vec<(usize, usize)> {
     let mut joined = 0;
@@ -114,7 +168,7 @@ fn scan<R>(
     text: &str,
     kind: ContentKind,
     bufs: Bufs,
-    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, Vec<OpenStack>) -> R,
+    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, ScanLog) -> R,
 ) -> R {
     let mut at = 0;
     let pieces: Vec<_> = text
@@ -131,7 +185,7 @@ fn scan<R>(
         .collect();
     let source = Source::original_text(text);
     with_scanned_tokens(&source, &pieces, kind, bufs, |scanned, content, _, scratch| {
-        inspect(&scanned.toks, content, scratch.scan.stacks.take().unwrap_or_default())
+        inspect(&scanned.toks, content, scratch.scan.log.take().unwrap_or_default())
     })
 }
 
@@ -298,8 +352,11 @@ impl Openers {
     /// C2-I-118: whether the entries in front of `window` and in it may reach the cap.
     fn may_reach_cap(&self, window: &Range<usize>) -> bool {
         let (from, open) = self.stack(window.start).map_or((0, 0), |stack| (stack.at, stack.count));
-        let until = |end: usize| self.marks.partition_point(|&at| at < end);
-        open + until(window.end) - until(from) >= INLINE_DEPTH
+        open + self.marks_until(window.end) - self.marks_until(from) >= INLINE_DEPTH
+    }
+
+    fn marks_until(&self, end: usize) -> usize {
+        self.marks.partition_point(|&at| at < end)
     }
 
     fn images_reach_on(&mut self) {
@@ -350,6 +407,13 @@ impl Openers {
         }
     }
 
+    /// Whether an image opener that formed nothing is open at `at`.
+    fn in_image(&self, at: usize) -> bool {
+        let next = self.images.partition_point(|image| image.start < at);
+        let last = next.checked_sub(1).and_then(|last| self.images.get(last));
+        last.is_some_and(|image| at < image.end)
+    }
+
     /// The part of the content that decides about the comment from `start` to `end`.
     fn window(&self, start: usize, end: usize, content_end: usize) -> Range<usize> {
         let from = last_until(&self.settled, start);
@@ -357,9 +421,7 @@ impl Openers {
         let unsettled = self.notes.get(next).is_some_and(|note| note.start < start)
             || self.unsettled.is_some_and(|note| note < start);
         // C2-I-074: an image that closes behind the comment takes the brackets in it as its alt text.
-        let images = self.images.partition_point(|image| image.start < start);
-        let in_image = images.checked_sub(1).and_then(|at| self.images.get(at));
-        let runs_on = unsettled || in_image.is_some_and(|image| start < image.end);
+        let runs_on = unsettled || self.in_image(start);
         from..if runs_on { content_end } else { end }
     }
 

@@ -1,5 +1,7 @@
 //! C2-T-054: the transient resolved view before document transforms and HTML.
 
+mod walk;
+
 use super::deep_view::{defines_snippet, drop_deep, on_deep_stack};
 use super::{Carve, Error, Input, RenderOptions, Tree};
 use crate::ast::{self, Node};
@@ -123,8 +125,7 @@ impl RenderView {
             .ok_or_else(|| serde_json::Error::custom("render-view document is not an object"))?;
         fields.insert("type".into(), Value::String("document".into()));
         if !self.origins.is_empty() {
-            let mut index = 0;
-            walk_node_mut(&mut value, &mut index, &mut |node, index| {
+            walk::walk_json(&mut value, |node, index| {
                 if let Some(origin) = self.origins.get(&index)
                     && let Some(fields) = node.as_object_mut()
                 {
@@ -222,8 +223,7 @@ impl Carve {
                 let mut origins = BTreeMap::new();
                 crate::snippet::expand::with_side(|side| {
                     if let Some(side) = side.filter(|side| !side.origins.is_empty()) {
-                        let mut index = 0;
-                        walk_node(V::Doc(&doc), &mut index, &mut |node, index| {
+                        walk::walk_view(V::Doc(&doc), |node, index| {
                             let origin = match node {
                                 V::Node(node) => side.origins.get(&node.payload_addr()).cloned(),
                                 V::Json(value) => value
@@ -311,110 +311,4 @@ pub(crate) fn stamp_node(
         next.next().is_none(),
         "render view slot walk found extra child"
     );
-}
-
-fn walk_node<E>(
-    value: V<'_>,
-    next: &mut usize,
-    visit: &mut impl FnMut(V<'_>, RenderNodeIndex) -> Result<(), E>,
-) -> Result<(), E> {
-    let index = RenderNodeIndex(*next);
-    *next += 1;
-    visit(value, index)?;
-    let ty = value.ty().as_str().unwrap_or("");
-    let slots = slot_rows().get("nodes").and_then(|nodes| nodes.get(ty));
-    for row in slots
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        walk_slot(value, row, next, visit)?;
-    }
-    Ok(())
-}
-
-fn walk_slot<E>(
-    value: V<'_>,
-    row: &str,
-    next: &mut usize,
-    visit: &mut impl FnMut(V<'_>, RenderNodeIndex) -> Result<(), E>,
-) -> Result<(), E> {
-    if row.is_empty() {
-        if let Some(items) = value.as_array() {
-            for child in items {
-                if child.ty().as_str().is_some() {
-                    walk_node(child, next, visit)?;
-                }
-            }
-        } else if value.ty().as_str().is_some() {
-            walk_node(value, next, visit)?;
-        }
-    } else {
-        let (head, tail) = row.split_once('.').unwrap_or((row, ""));
-        if head == "*" {
-            let mut walked = Ok(());
-            value.each(&mut |_, child| {
-                if walked.is_ok() {
-                    walked = walk_slot(child, tail, next, visit);
-                }
-            });
-            walked?;
-        } else if let Some(child) = value.get(head) {
-            walk_slot(child, tail, next, visit)?;
-        }
-    }
-    Ok(())
-}
-
-fn walk_node_mut<E>(
-    value: &mut Value,
-    next: &mut usize,
-    visit: &mut impl FnMut(&mut Value, RenderNodeIndex) -> Result<(), E>,
-) -> Result<(), E> {
-    let index = RenderNodeIndex(*next);
-    *next += 1;
-    visit(value, index)?;
-    let ty = value.get("type").and_then(Value::as_str).unwrap_or("");
-    let slots = slot_rows().get("nodes").and_then(|nodes| nodes.get(ty));
-    for row in slots
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        walk_slot_mut(value, row, next, visit)?;
-    }
-    Ok(())
-}
-
-fn walk_slot_mut<E>(
-    value: &mut Value,
-    row: &str,
-    next: &mut usize,
-    visit: &mut impl FnMut(&mut Value, RenderNodeIndex) -> Result<(), E>,
-) -> Result<(), E> {
-    if row.is_empty() {
-        if let Some(items) = value.as_array_mut() {
-            for child in items {
-                if child.get("type").is_some() {
-                    walk_node_mut(child, next, visit)?;
-                }
-            }
-        } else if value.get("type").is_some() {
-            walk_node_mut(value, next, visit)?;
-        }
-    } else {
-        let (head, tail) = row.split_once('.').unwrap_or((row, ""));
-        if head == "*" {
-            if let Some(fields) = value.as_object_mut() {
-                for child in fields.values_mut() {
-                    walk_slot_mut(child, tail, next, visit)?;
-                }
-            }
-        } else if let Some(child) = value.get_mut(head) {
-            walk_slot_mut(child, tail, next, visit)?;
-        }
-    }
-    Ok(())
 }

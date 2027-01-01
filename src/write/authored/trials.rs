@@ -1,9 +1,10 @@
 //! The trials that write the blocks of a group as authored, one more at a time.
 
-use super::super::authored_titles::{OmittedTitles, Readback};
+use super::super::authored_titles::{OmittedTitles, Readback, may_miss_line_ends};
 use super::super::node::{N, id};
 use super::super::state::Writer;
-use super::super::{GroupReads, blocks, reset_lines, written_text};
+use super::super::{GroupReads, blocks, group_source, reset_lines};
+use super::failed_caption::{caption_leaf, misreads_caption};
 use super::{MAX_VERBATIM_TRIALS, authored_content};
 use crate::view::Arr;
 
@@ -17,18 +18,19 @@ pub(super) fn authored_reads_back<'t>(
     cache: GroupReads<'_>,
     titles: &OmittedTitles<'t>,
 ) -> bool {
-    let mut leaves = AuthoredContents {
+    let mut contents = AuthoredContents {
         rest: leaves.iter(),
         read: Vec::new(),
     };
     let mut trials = 0;
+    let caption = misread_caption(w, (group, first), leaves, cache);
     let mut kept = 0;
     let mut step = 1;
     loop {
         if trials >= MAX_VERBATIM_TRIALS {
             return false;
         }
-        let leaves = leaves.first(w, kept + step);
+        let leaves = contents.first(w, kept + step);
         let end = leaves.len();
         if end == kept {
             return false;
@@ -45,11 +47,31 @@ pub(super) fn authored_reads_back<'t>(
         step = 1;
         *tested = Some(w.lines.clone());
         trials += 1;
-        let text = written_text(w, group, first);
+        let text = group_source(w, first);
+        let restores = |caption| leaves.iter().take(kept).any(|(leaf, _)| *leaf == caption);
+        if caption.is_some_and(|caption| !restores(caption)) && !may_miss_line_ends(w) {
+            cache.charge(w, text);
+            continue;
+        }
         if titles.read(w, group, text, cache) == Readback::Equal {
             return true;
         }
     }
+}
+
+/// The caption that ends `leaves`, where the group as written misreads it. A trial that keeps the lines of that caption
+/// does not read back.
+fn misread_caption(
+    w: &Writer<'_>,
+    (group, first): (Arr<'_>, bool),
+    leaves: &[N<'_>],
+    cache: GroupReads<'_>,
+) -> Option<usize> {
+    let [_, .., last] = leaves else {
+        return None;
+    };
+    caption_leaf(group)
+        .filter(|caption| *caption == id(*last) && misreads_caption(w, (group, first), cache))
 }
 
 /// The authored contents of the blocks that have one. Each costs a scan of its line, so they are read as the trials

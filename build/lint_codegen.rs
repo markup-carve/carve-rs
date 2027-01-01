@@ -612,28 +612,50 @@ impl Compiler<'_> {
     }
 }
 
+/// The parts of a guard that read no candidate, each as large as possible: a match stands for its text, not its offsets.
 fn external_refs(value: &Value, refs: &mut Vec<Value>) -> bool {
     match value {
+        Value::Object(_) if candidate_free(value) && reads_subject(value) => {
+            if !refs.contains(value) {
+                refs.push(value.clone());
+            }
+            true
+        }
         Value::Array(values) => values.iter().all(|value| external_refs(value, refs)),
         Value::Object(object) => {
             if object.contains_key("lookup") || object.contains_key("run") {
                 return false;
             }
-            let external = object.contains_key("v")
-                || object.contains_key("match")
-                || object
-                    .get("f")
-                    .and_then(Value::as_str)
-                    .is_some_and(|field| field != "item" && !field.starts_with("item."));
-            if external {
-                if !refs.contains(value) {
-                    refs.push(value.clone());
-                }
-                return true;
-            }
             object.values().all(|value| external_refs(value, refs))
         }
         _ => true,
+    }
+}
+
+fn is_item(field: &str) -> bool {
+    field == "item" || field.starts_with("item.")
+}
+
+fn candidate_free(value: &Value) -> bool {
+    match value {
+        Value::Array(values) => values.iter().all(candidate_free),
+        Value::Object(object) => object.iter().all(|(name, value)| {
+            let reads_candidate =
+                matches!(name.as_str(), "lookup" | "run" | "some" | "count" | "find")
+                    || (name == "f" && value.as_str().is_some_and(is_item));
+            !reads_candidate && candidate_free(value)
+        }),
+        _ => true,
+    }
+}
+
+fn reads_subject(value: &Value) -> bool {
+    match value {
+        Value::Array(values) => values.iter().any(reads_subject),
+        Value::Object(object) => object.iter().any(|(name, value)| {
+            matches!(name.as_str(), "v" | "match" | "f") || reads_subject(value)
+        }),
+        _ => false,
     }
 }
 

@@ -7,11 +7,14 @@ use super::node::{N, children, has, id, span};
 use super::state::{AuthoredLeaves, Writer};
 use super::{GroupReads, blocks, group_source, node, reads_as, reset_lines, scope, written_text};
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
+use std::cell::LazyCell;
 use std::collections::HashSet;
 
+mod failed_caption;
 mod trials;
 use trials::authored_reads_back;
 
@@ -96,7 +99,7 @@ pub(super) fn take_authored_blocks<'t>(
     if w.sp.losses.len() == reported || w.authored.is_none() || w.lines.is_empty() {
         return;
     }
-    let omitted: HashSet<_> =
+    let omitted: AddrSet<_> =
         w.sp.losses
             .iter()
             .skip(reported)
@@ -108,7 +111,7 @@ pub(super) fn take_authored_blocks<'t>(
         return;
     }
     // No spelling keeps a CR at a line end, so it makes no block fail (C2-W-016).
-    let lost: HashSet<usize> =
+    let lost: AddrSet<usize> =
         w.sp.losses
             .get(reported..)
             .unwrap_or_default()
@@ -118,11 +121,12 @@ pub(super) fn take_authored_blocks<'t>(
             .collect();
     let mut failing = authored_leaves(group, Some(&lost));
     failing.retain(|n| !titles.owners.contains(&id(*n)));
-    let failing_ids: HashSet<usize> = failing.iter().map(|&n| id(n)).collect();
-    let rest: Vec<N<'t>> = authored_leaves(group, None)
-        .into_iter()
-        .filter(|&n| !failing_ids.contains(&id(n)) && !titles.owners.contains(&id(n)))
-        .collect();
+    let failing_ids: AddrSet<usize> = failing.iter().map(|&n| id(n)).collect();
+    let rest = LazyCell::new(|| {
+        let mut rest = authored_leaves(group, None);
+        rest.retain(|n| !failing_ids.contains(&id(*n)) && !titles.owners.contains(&id(*n)));
+        rest
+    });
     // The rounds can report a loss of the bare parse in one block where the last parse misses another one.
     if failing.is_empty()
         && (rest.is_empty()
@@ -137,7 +141,13 @@ pub(super) fn take_authored_blocks<'t>(
     let by_leaf = authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
         || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles);
     if by_leaf
-        || lazy_lines_read_back(w, (group, first), &[failing, rest].concat(), cache, &titles)
+        || lazy_lines_read_back(
+            w,
+            (group, first),
+            &[failing.as_slice(), rest.as_slice()].concat(),
+            cache,
+            &titles,
+        )
         || authored_group_reads_back(w, (group, first), cache, &titles)
     {
         let retained: Vec<_> =
@@ -392,7 +402,7 @@ fn without_trailing_blanks(line: &str) -> String {
 
 /// The leaf blocks of `group` in document order that can be written as authored and hold a node of `lost` or stand
 /// below one; every one for `None`.
-pub(super) fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&HashSet<usize>>) -> Vec<N<'t>> {
+pub(super) fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&AddrSet<usize>>) -> Vec<N<'t>> {
     let mut found = Vec::new();
     let mut pending: Vec<(N<'t>, bool)> = group.iter().rev().map(|n| (n, false)).collect();
     while let Some((n, below)) = pending.pop() {
@@ -444,7 +454,7 @@ fn holds_text_outside(w: &Writer<'_>, group: Arr<'_>) -> bool {
 }
 
 /// Whether `block` or a node below it is one of `lost`.
-pub(super) fn holds_lost(block: N<'_>, lost: &HashSet<usize>) -> bool {
+pub(super) fn holds_lost(block: N<'_>, lost: &AddrSet<usize>) -> bool {
     let mut pending = vec![block];
     while let Some(n) = pending.pop() {
         if lost.contains(&id(n)) {
@@ -483,6 +493,15 @@ pub(super) fn authored_content(w: &Writer<'_>, leaf: N<'_>) -> Option<String> {
         append_authored_break(b, to, &mut at, &mut prefixes, &mut text, &decode)?;
     }
     text.push_str(&prefixes.strip(&decode(at, to)?));
+    // C2-W-022, C2-W-079: a last hard break ends its line, unless a closing quote or a pipe stands behind it.
+    let is_line_end = node::title(leaf).is_none() && kind(leaf) != NodeKind::CellParagraph;
+    if is_line_end
+        && kids
+            .last()
+            .is_some_and(|last| kind(last) == NodeKind::HardBreak)
+    {
+        text.truncate(text.trim_end_matches([' ', '\t']).len());
+    }
     Some(normalize_authored_content(&text, kids, leaf))
 }
 

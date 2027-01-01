@@ -12,6 +12,7 @@ mod fingerprint;
 mod matching;
 mod scopes;
 mod transform;
+mod walk;
 mod work;
 pub(crate) use copying::copy_cost;
 use copying::{Copy, is_node};
@@ -164,19 +165,16 @@ pub(crate) fn registry_walk<'a>(
     file: Option<&'a str>,
     f: &mut dyn FnMut(&ast::SnippetDefinition<'a>, usize, Option<&'a str>),
 ) {
-    for n in nodes {
+    let mut walk = crate::resolve::walk::Slots::new(nodes, (include, file));
+    while let Some((n, (include, file))) = walk.next() {
         match n {
             Node::SnippetDefinition(d) => f(d, include, file),
             Node::Include(i) => {
                 if let Some(children) = i.children.as_deref() {
-                    registry_walk(children, n.payload_addr(), i.file.or(file), f);
+                    walk.push(children, (n.payload_addr(), i.file.or(file)));
                 }
             }
-            _ if crate::include::holds_blocks(n) => {
-                for c in crate::resolve::order::slots(n) {
-                    registry_walk(std::slice::from_ref(c), include, file, f);
-                }
-            }
+            _ if crate::include::holds_blocks(n) => walk.structural(n, (include, file)),
             _ => {}
         }
     }
@@ -519,119 +517,6 @@ impl<'a> Pass<'a, '_> {
             }
         } else if let Some(next) = value.get_mut(*head) {
             self.walk_json_path(next, tail);
-        }
-    }
-
-    #[allow(clippy::mut_mut)] // a list with a use is rebuilt into a new arena slice
-    fn walk_list(&mut self, list: &mut &'a mut [Node<'a>]) {
-        if self.planning.is_some() {
-            for n in list.iter_mut() {
-                self.plan_node(n);
-            }
-            return;
-        }
-        if !list.iter().any(|n| matches!(n, Node::SnippetUse(_))) {
-            for n in list.iter_mut() {
-                self.walk_node(n);
-            }
-            return;
-        }
-        if !self.keeps_origins() {
-            self.walk_list_without_paths(list);
-            return;
-        }
-        let before = self.side.kept.take(list);
-        let mut out = Vec::with_capacity(list.len());
-        let mut origins = Vec::with_capacity(list.len());
-        for (i, n) in list.iter_mut().enumerate() {
-            let own = before
-                .as_ref()
-                .and_then(|b| b.get(i).copied())
-                .unwrap_or(Origin::Authored(i));
-            if let Node::SnippetUse(u) = n {
-                let used = self.used_origin(own, u.pos);
-                let placed = self.place_use(u);
-                // A wrapper or a spelled use stands for the use; an unwrapped copy for its definition.
-                match self.placed.take() {
-                    Some(from) if from.len() == placed.len() => origins.extend(from),
-                    _ => origins.extend(placed.iter().map(|_| used)),
-                }
-                out.extend(placed);
-            } else {
-                self.walk_node(n);
-                out.push(take(self.arena, n));
-                origins.push(own);
-            }
-        }
-        *list = self.arena.fill(out.into_iter());
-        self.side.kept.set(list, origins);
-    }
-
-    /// Expand a render that has no finding to place in the authored tree yet.
-    #[allow(clippy::mut_mut)] // the expanded list replaces the arena slice
-    fn walk_list_without_paths(&mut self, list: &mut &'a mut [Node<'a>]) {
-        let mut out = Vec::with_capacity(list.len());
-        for n in list.iter_mut() {
-            if let Node::SnippetUse(u) = n {
-                out.extend(self.place_use(u));
-            } else {
-                self.walk_node(n);
-                out.push(take(self.arena, n));
-            }
-        }
-        *list = self.arena.fill(out.into_iter());
-    }
-
-    /// What a wrapper or spelled text in place of a use with origin `own` stands for.
-    fn used_origin(&mut self, own: Origin, pos: Option<Pos>) -> Origin {
-        match own {
-            Origin::Authored(index) => {
-                let file = self.file.as_deref().map(|f| self.side.kept.file_index(f));
-                let site = UseSite { pos, file };
-                Origin::Used { index, site }
-            }
-            other => other,
-        }
-    }
-
-    /// A render view tracks its own provenance; only a render keeps the authored places.
-    fn keeps_origins(&self) -> bool {
-        !self.settings.origins && self.settings.paths == PathMode::Keep
-    }
-
-    fn walk_node(&mut self, n: &mut Node<'a>) {
-        match n {
-            Node::SnippetDefinition(_) => {}
-            Node::Include(i) => {
-                let file = i.file.map(str::to_string);
-                if let Some(children) = &mut i.children {
-                    if let Some(original) = i.caption.as_deref() {
-                        self.match_caption(original, children);
-                    }
-                    let outer = std::mem::replace(&mut self.file, file);
-                    self.walk_list(children);
-                    self.file = outer;
-                    if let Some(original) = i.caption.as_deref_mut()
-                        && self.settings.tree == TreeKind::OwnedView
-                    {
-                        self.walk_node(original);
-                    }
-                } else if let Some(caption) = &mut i.caption {
-                    self.walk_node(caption);
-                }
-                self.walk_json_field(&mut i.metadata, "include", "metadata");
-            }
-            Node::BlockExtension(e) => self.walk_block_extension(e),
-            Node::InlineExtension(e) => self.walk_inline_extension(e),
-            _ => {
-                let ty = n.type_name();
-                let addr = n.payload_addr();
-                n.for_each_slot_mut(&mut |slot| match slot {
-                    SlotMut::List(l) => self.walk_list(l),
-                    SlotMut::One(c) => self.walk_node(c),
-                    SlotMut::Json(..) => self.mirror_field(addr, slot, ty),
-                });
-            }
         }
     }
 

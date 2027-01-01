@@ -41,7 +41,7 @@ impl<'s> GroupReads<'s> {
         first: bool,
         visit: impl for<'a> FnOnce(&mut Writer<'_>, &str, V<'a>),
     ) -> bool {
-        if let Some((source, tree)) = self.reads.get(&source) {
+        if let Some((source, tree)) = self.reads.get(w, &source) {
             visit(w, source, tree);
         } else if super::stage_b::may_parse(w, group, first) {
             self.round().read(w, source, visit);
@@ -60,14 +60,32 @@ impl<'s> GroupReads<'s> {
     ) -> R {
         self.round().read(w, text, |w, _, parsed| then(w, parsed))
     }
+
+    /// Charges a parse of `text` whose result is known. The kept parses then hold `text` as [`Self::read`] leaves it,
+    /// so no later charge differs (C2-W-133).
+    pub(super) fn charge(self, w: &mut Writer<'_>, text: String) {
+        count_read(w, &text);
+        let round = self.round();
+        if !self.reads.holds(&text) && round.keeps(&text) {
+            let chunk = round.alloc(text);
+            self.reads.insert(chunk.text(), Kept::Charged(chunk));
+        }
+    }
+}
+
+/// A kept text: its parse, or the charged text that nothing has asked to parse yet.
+#[derive(Clone, Copy)]
+enum Kept<'k> {
+    Parsed(V<'k>),
+    Charged(&'k Chunk),
 }
 
 /// The parses of the rounds by their text: a write the rounds try again reads as before.
 #[derive(Default)]
 pub(super) struct Reads<'k> {
     /// Searched in order while short; the map holds them all once it is not.
-    list: std::cell::RefCell<Vec<(&'k str, V<'k>)>>,
-    parsed: std::cell::RefCell<std::collections::HashMap<&'k str, V<'k>>>,
+    list: std::cell::RefCell<Vec<(&'k str, Kept<'k>)>>,
+    by_text: std::cell::RefCell<std::collections::HashMap<&'k str, Kept<'k>>>,
     /// The characters of the chunks held by the arena these parses live in.
     pub(super) chars: std::cell::Cell<usize>,
     /// `chars` when the current group started.
@@ -85,24 +103,52 @@ impl<'k> Reads<'k> {
         self.chars.get() - self.base.get()
     }
 
-    pub(super) fn get(&self, text: &str) -> Option<(&'k str, V<'k>)> {
+    /// The kept parse of `text`. It costs no charge.
+    pub(super) fn get(&self, w: &Writer<'_>, text: &str) -> Option<(&'k str, V<'k>)> {
+        let (source, kept) = self.kept(text)?;
+        let parsed = match kept {
+            Kept::Parsed(parsed) => parsed,
+            Kept::Charged(chunk) => {
+                let parsed = chunk.read(w, Some(&w.link_keys));
+                self.replace(source, Kept::Parsed(parsed));
+                parsed
+            }
+        };
+        Some((source, parsed))
+    }
+
+    /// Whether `text` has a kept parse or was charged for one.
+    pub(super) fn holds(&self, text: &str) -> bool {
+        self.kept(text).is_some()
+    }
+
+    fn kept(&self, text: &str) -> Option<(&'k str, Kept<'k>)> {
         let list = self.list.borrow();
         if list.len() <= LISTED_READS {
             return list.iter().find(|(source, _)| *source == text).copied();
         }
-        let (&source, &parsed) = self.parsed.borrow().get_key_value(text)?;
-        Some((source, parsed))
+        let (&source, &kept) = self.by_text.borrow().get_key_value(text)?;
+        Some((source, kept))
     }
 
-    fn insert(&self, source: &'k str, parsed: V<'k>) {
+    fn replace(&self, text: &'k str, kept: Kept<'k>) {
         let mut list = self.list.borrow_mut();
-        list.push((source, parsed));
         if list.len() > LISTED_READS {
-            let mut map = self.parsed.borrow_mut();
+            self.by_text.borrow_mut().insert(text, kept);
+        } else if let Some(entry) = list.iter_mut().find(|(source, _)| *source == text) {
+            entry.1 = kept;
+        }
+    }
+
+    fn insert(&self, source: &'k str, kept: Kept<'k>) {
+        let mut list = self.list.borrow_mut();
+        list.push((source, kept));
+        if list.len() > LISTED_READS {
+            let mut map = self.by_text.borrow_mut();
             if map.is_empty() {
                 map.extend(list.iter().copied());
             } else {
-                map.insert(source, parsed);
+                map.insert(source, kept);
             }
         }
     }
@@ -129,7 +175,7 @@ pub(super) struct Round<'s> {
 
 impl<'s> Round<'s> {
     fn known(&self, w: &mut Writer<'_>, text: &str) -> Option<(&'s str, V<'s>)> {
-        let (source, parsed) = self.reads.get(text)?;
+        let (source, parsed) = self.reads.get(w, text)?;
         count_read(w, source);
         Some((source, parsed))
     }
@@ -152,7 +198,7 @@ impl<'s> Round<'s> {
         }
         let chunk = self.alloc(text);
         let parsed = chunk.parse(w);
-        self.reads.insert(chunk.text(), parsed);
+        self.reads.insert(chunk.text(), Kept::Parsed(parsed));
         (chunk.text(), parsed)
     }
 
@@ -431,7 +477,7 @@ pub(super) fn reported_comment_closer(
 // Source extensions may substitute a core tree, and include children
 // are resolution results, so those subtrees require the full comparison.
 // The joined value of the text children is as invariant.
-fn different_children(expected: V<'_>, actual: V<'_>) -> bool {
+pub(super) fn different_children(expected: V<'_>, actual: V<'_>) -> bool {
     use crate::ast::NodeKind;
     let host = kind(expected);
     if matches!(

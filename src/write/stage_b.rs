@@ -8,12 +8,14 @@ use super::{
     group_end, group_source, reads_as, refuse_repair, reset_lines,
 };
 use crate::ast::NodeKind;
+use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::inline;
 use crate::write::node::kind;
+use bulk::FailedBulk;
 use plain::Outcome;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(super) use attribute_quote::restore_attribute_quotes;
 pub(super) use late::{LateNote, late_note};
@@ -33,6 +35,8 @@ mod attribute_quote;
 mod backticks;
 #[path = "stage_b_brackets.rs"]
 mod brackets;
+#[path = "stage_b_bulk.rs"]
+mod bulk;
 #[path = "stage_b_cell_backticks.rs"]
 mod cell_backticks;
 #[path = "stage_b_choices.rs"]
@@ -122,7 +126,7 @@ struct Choices<'t> {
     direct: Vec<(N<'t>, usize)>,
     reported: Vec<(N<'t>, usize)>,
     /// Bare-round trials no C2-W-125 row asked for, which the fallback leaves to the authored block.
-    rowless: HashSet<(usize, usize)>,
+    rowless: AddrSet<(usize, usize)>,
 }
 
 struct StageB<'w, 't, 'r> {
@@ -136,6 +140,10 @@ struct StageB<'w, 't, 'r> {
     restarted: bool,
     /// C2-W-099: the bare first line asked for the blank line above it.
     context_blank: bool,
+    /// How often the group was written.
+    writes: usize,
+    /// The work of the last write.
+    write_work: usize,
 }
 
 impl<'w, 't, 'r> StageB<'w, 't, 'r> {
@@ -154,12 +162,17 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             restart: None,
             restarted: false,
             context_blank: false,
+            writes: 0,
+            write_work: 0,
         }
     }
 
     fn write(&mut self) {
+        self.writes += 1;
+        let before = self.w.work_chars;
         reset_lines(self.w);
         blocks::write_blocks(self.w, self.group, "", 0, false);
+        self.write_work = self.w.work_chars.saturating_sub(before);
     }
 
     fn may_parse(&mut self) -> bool {
@@ -328,6 +341,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if !self.may_parse() {
             return;
         }
+        let candidate = self.bulk_candidate();
         let mut verified = self.compare();
         if self.round.equal {
             // CC-9233: a text of blanks alone leaves the lines as they would be without it.
@@ -339,18 +353,44 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             }
             return;
         }
+        if self.settles_bulk(&verified) {
+            return;
+        }
         // A proposed bulk opener escape can expose a closer of its enclosing pair. That closer belongs to the
         // bulk candidate under C2-W-088, before an authored-source fallback can keep the earlier spelling.
         if self.exposed_closers_read_back(&verified) {
             return;
         }
+        let repeatable = verified.constructs.is_empty()
+            && self.took_one_parse(&candidate)
+            && self.is_again(&candidate);
         // A kind in the candidate can repair its dependent closer.
         if !verified.constructs.is_empty() {
             brackets::drop_behind_except_backticks(&mut verified);
             super::check::drop_early_trials(&mut verified);
             super::check::drop_dependent_trials(&mut verified);
         }
-        self.fallback(bare, &verified, choices, original, losses);
+        let failed = (&verified, repeatable.then_some(&candidate));
+        self.fallback(bare, failed, choices, original, losses);
+    }
+
+    /// C2-W-088, C2-W-117: a bulk candidate that differs only at the losses its write reported reads back as far as any
+    /// spelling can, so it keeps every escape of its kinds.
+    fn settles_bulk(&mut self, verified: &Check<'t>) -> bool {
+        let is_explained = self.w.sp.losses.len() > self.reported;
+        if self.w.authored.is_some() || !is_explained || !verified.misses_only_reported(self.w) {
+            return false;
+        }
+        let at = (self.doc, self.group);
+        report_losses(
+            self.w,
+            at,
+            verified,
+            verified,
+            self.round.last,
+            self.reported,
+        );
+        true
     }
 
     fn exposed_closers_read_back(&mut self, verified: &Check<'t>) -> bool {
@@ -420,7 +460,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
     fn fallback(
         &mut self,
         bare: &Check<'t>,
-        verified: &Check<'t>,
+        (verified, bulk): (&Check<'t>, Option<&FailedBulk<'t>>),
         choices: &Choices<'t>,
         original: &SavedGroup<'t>,
         losses: usize,
@@ -445,11 +485,18 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         }
         original.clone().restore(self.w, losses, self.group);
         self.apply_fallback(verified, choices);
-        self.write();
+        let is_repeated = self.write_unless_repeated(bulk);
         if !self.may_parse() {
             return;
         }
-        let fallback = self.compare();
+        let other;
+        let fallback = if is_repeated {
+            self.charge_repeated();
+            verified
+        } else {
+            other = self.compare();
+            &other
+        };
         if self.round.equal {
             self.prune_verified_carets(&verified.escapes);
             return;
@@ -457,10 +504,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if self.escape_lone_carets_early(original, losses) {
             return;
         }
-        // carve#8862: `stray_code` escapes the backticks beside a node that is lost.
-        let is_stray_code =
-            fallback.unread_content().next().is_some() && fallback.asks_only_backticks();
-        if !is_stray_code && self.plain_fallback(&fallback, verified) {
+        if !fallback.is_stray_code() && self.plain_fallback(fallback, verified) {
             return;
         }
         if self.note_now_or_later(original) {
@@ -472,7 +516,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             self.w,
             (self.doc, self.group),
             bare,
-            if hidden { &fallback } else { verified },
+            if hidden { fallback } else { verified },
             self.round.last,
             self.reported,
         );
@@ -542,7 +586,7 @@ fn move_case_eight_openers(w: &Writer<'_>, check: &mut Check<'_>, case_eight: bo
     if check.early_closers == 0 && !case_eight {
         return;
     }
-    let moved: HashSet<_> = check
+    let moved: AddrSet<_> = check
         .constructs
         .iter()
         .filter_map(|(node, at)| {
@@ -586,15 +630,15 @@ fn drop_case_eight_carets(w: &mut Writer<'_>, group: Arr<'_>) {
     }
 }
 
-fn collapsed_reference_texts(group: Arr<'_>) -> HashSet<usize> {
+fn collapsed_reference_texts(group: Arr<'_>) -> AddrSet<usize> {
     texts_inside(group, |node| {
         matches!(kind(node), NodeKind::Link | NodeKind::Image) && grammar::content_label(node)
     })
 }
 
 /// The texts of the group with an ancestor for which `holds` is true.
-pub(super) fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) -> HashSet<usize> {
-    let mut texts = HashSet::new();
+pub(super) fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) -> AddrSet<usize> {
+    let mut texts = AddrSet::default();
     let mut pending: Vec<_> = group.iter().map(|node| (node, false)).collect();
     while let Some((node, inside)) = pending.pop() {
         if kind(node) == NodeKind::Text {
@@ -612,7 +656,7 @@ pub(super) fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) ->
 }
 
 /// The extensions among the losses from `before` on whose fallback is written in place of their source.
-fn written_fallbacks(w: &Writer<'_>, before: usize) -> HashSet<usize> {
+fn written_fallbacks(w: &Writer<'_>, before: usize) -> AddrSet<usize> {
     let losses = w.sp.losses.iter().skip(before);
     losses
         .filter(|loss| loss.holds_fallback)
@@ -642,7 +686,7 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
     if w.sp.losses.len() == before {
         return;
     }
-    let lost: HashSet<_> =
+    let lost: AddrSet<_> =
         w.sp.losses
             .get(before..)
             .unwrap_or(&[])
@@ -650,8 +694,8 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
             .filter_map(|loss| loss.node)
             .collect();
     let fallbacks = written_fallbacks(w, before);
-    let mut drop = HashSet::new();
-    let mut within = HashMap::new();
+    let mut drop = AddrSet::default();
+    let mut within = AddrMap::default();
     let mut nodes: Vec<_> = group.iter().map(|node| (node, false)).collect();
     while let Some((node, seen)) = nodes.pop() {
         if !seen {
@@ -674,7 +718,7 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
         within.insert(id(node), below.with(w, node, is_lost));
     }
     let mut recent = w.sp.losses.split_off(before);
-    let key_losses: HashSet<_> = recent
+    let key_losses: AddrSet<_> = recent
         .iter()
         .filter(|loss| {
             loss.code == "field-unspellable"
@@ -701,7 +745,7 @@ fn repair_bracket_content<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
     if check.constructs.is_empty() && check.escapes.is_empty() {
         return;
     }
-    let reported: HashSet<_> = check
+    let reported: AddrSet<_> = check
         .escapes
         .iter()
         .map(|(node, at)| (id(*node), *at))
