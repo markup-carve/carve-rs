@@ -59,6 +59,7 @@ pub use fenced::{
 pub use glossary::{GlossaryOptions, glossary};
 pub use index_terms::{IndexOptions, index};
 pub(crate) use inline_claims::InlineClaims;
+pub(crate) use list_table::list_table_count;
 pub use list_table::{ListTableOptions, list_table};
 pub use math::{MathBlockOptions, MathBuilder, MathFn, MathRequest, math_block};
 pub(in crate::api) use navigation::name_snippets;
