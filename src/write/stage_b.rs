@@ -416,16 +416,17 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
 
     /// C2-W-088: a closer exposed by escaping a potential opener earlier in
     /// its text belongs to the bulk candidate. A sibling's independent
-    /// repair belongs to the reported-openers-only fallback.
+    /// repair belongs to the reported-openers-only fallback, as does a freed `]`.
     fn exposes_closers(&self, freed: &[(N<'_>, usize)]) -> bool {
         let mut first = HashMap::new();
         for &(node, at) in &self.w.reported.openers {
             let start = first.entry(node).or_insert(at);
             *start = (*start).min(at);
         }
-        freed
-            .iter()
-            .all(|(node, at)| first.get(&id(*node)).is_some_and(|start| start < at))
+        freed.iter().all(|(node, at)| {
+            text(*node).as_bytes().get(*at) != Some(&byte::RBRACKET)
+                && first.get(&id(*node)).is_some_and(|start| start < at)
+        })
     }
 
     /// C2-W-099: try a leading blank before escaping openers hidden by line 1.
@@ -510,13 +511,12 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if self.note_now_or_later(original) {
             return;
         }
-        // A repair can hide a loss from the rounds before the fallback.
-        let hidden = bare.losses.is_empty() && verified.losses.is_empty();
+        let (bare, verified) = losses::reported_checks(bare, verified, fallback);
         report_losses(
             self.w,
             (self.doc, self.group),
             bare,
-            if hidden { fallback } else { verified },
+            verified,
             self.round.last,
             self.reported,
         );

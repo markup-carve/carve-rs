@@ -203,6 +203,8 @@ pub struct RenderOptions {
     pub includes: Option<crate::include::Includes>,
     /// C2-H-206, C2-H-207: the host's renderer of ordinary code blocks.
     pub code_block_renderer: Option<CodeBlockRenderer>,
+    /// C2-H-052: set by a render whose output holds escaped raw HTML.
+    pub(crate) raw_html_escaped: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// `codeBlockRenderer` (C2-H-206, C2-H-207): a host function from a
@@ -425,6 +427,7 @@ impl RenderOptions {
             social_resolvers: None,
             includes: None,
             code_block_renderer: None,
+            raw_html_escaped: None,
         }
     }
 }
@@ -441,6 +444,13 @@ impl RenderOptions {
             heading_ids: self.heading_ids,
             includes: self.includes.clone(),
             profile: self.profile,
+        }
+    }
+
+    /// C2-H-052: notes that the output holds escaped raw HTML.
+    pub(crate) fn note_escaped_raw_html(&self) {
+        if let Some(escaped) = &self.raw_html_escaped {
+            escaped.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 

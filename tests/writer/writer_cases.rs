@@ -38,14 +38,6 @@ const HELD: Holds = &[
         "carve#8736: the same with attributes on the paragraph",
     ),
     (
-        "CC-9528",
-        "carve-rs#6263: a text that reads back is reported behind a paragraph of a soft break",
-    ),
-    (
-        "CC-9529",
-        "carve-rs#6263: a text that reads back is reported behind a paragraph of a soft break",
-    ),
-    (
         "CC-9539",
         "carve#8736: an empty text between two soft breaks has no report",
     ),
