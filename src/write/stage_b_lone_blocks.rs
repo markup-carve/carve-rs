@@ -107,7 +107,7 @@ impl<'t> Lone<'t, '_, '_> {
         let starts = self.how.first && is_first;
         let source = group_source(w, starts);
         // The sole block of a group was read with it, and that parse is not charged again.
-        let is_known = is_first && self.group.len() == 1 && self.round.reads.get(&source).is_some();
+        let is_known = is_first && self.group.len() == 1 && self.round.reads.holds(&source);
         if !is_known && !fits_budget(w, starts) {
             return None;
         }

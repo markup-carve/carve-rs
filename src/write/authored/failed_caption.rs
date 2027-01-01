@@ -30,7 +30,7 @@ pub(super) fn misreads_caption(
         return false;
     }
     let read = || {
-        let (_, parsed) = cache.reads.get(&group_source(w, first))?;
+        let (_, parsed) = cache.reads.get(w, &group_source(w, first))?;
         node::caption(children(parsed).single()?)
     };
     group

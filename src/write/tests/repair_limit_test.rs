@@ -130,3 +130,40 @@ fn a_repeated_candidate_stays_in_the_budget() {
         assert!(write(limit) <= limit, "{limit}");
     }
 }
+
+/// The written form of `src` with a work budget of `limit`, and the work that it took.
+fn format_within(src: &str, limit: usize) -> (String, usize) {
+    let arena = crate::Arena::for_input(src);
+    let doc =
+        crate::parse_resolved_in(src, &crate::RenderOptions::default(), &arena).unwrap_or_default();
+    let settings = Settings {
+        layout: Some(facts::from_source(V::Doc(&doc), src)),
+        fallback_source: Some(src.to_string()),
+        ..Settings::default()
+    };
+    let pool = Pool::new();
+    let written = entry::write_tree(V::Doc(&doc), &pool, &settings, limit, None);
+    (written.source, written.spent)
+}
+
+/// C2-W-133: a step that skips a read of a known result charges what the read would.
+#[test]
+fn a_skipped_read_charges_what_the_read_would() {
+    // The work with every read taken.
+    for (table, work) in [
+        ("| {k=\\\"{\"} 1 |\n^ {k=\\\"{\"}\n", 128),
+        // The trial of the cell gives its backslash back.
+        ("| \\!{k=\\\"{\"} 1 | x |\n^ {k=\\\"{\"}\n", 155),
+        ("> {k=\\\"{\"} 1\n^ {k=\\\"{\"}\n", 143),
+    ] {
+        let written = format_within(table, repair::WORK_FLOOR);
+        assert_eq!(written, (table.to_string(), work));
+    }
+}
+
+#[test]
+fn a_table_with_a_misread_caption_leaves_the_budget_to_the_next_block() {
+    let table = "| {k=\\\"{\"} 1 |\n^ {k=\\\"{\"}\n";
+    let (written, _) = format_within(&format!("{table}\n<a> *abc\n"), 150);
+    assert_eq!(written, format!("{table}\n\\<a> \\*abc\n"));
+}

@@ -4,15 +4,16 @@ use super::super::check::Check;
 use super::super::node::{N, id, text};
 use super::super::state::Writer;
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::Arr;
 use crate::write::node::kind;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(super) fn repair_before_siblings<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>) {
     if check.before_node.is_empty() {
         return;
     }
-    let held: HashSet<_> = check.constructs.iter().map(|(node, _)| id(*node)).collect();
+    let held: AddrSet<_> = check.constructs.iter().map(|(node, _)| id(*node)).collect();
     let mut pairs = Vec::new();
     for node in group {
         collect_before_pairs(node, &mut pairs);

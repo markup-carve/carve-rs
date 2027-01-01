@@ -6,8 +6,8 @@ use super::node::{N, children, id, kind, span, text};
 use super::state::Writer;
 use super::{GroupReads, compare_group, node, reads_as};
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::{Arr, V};
-use std::collections::HashSet;
 
 /// How a source candidate reads. C2-W-161: an effective plus form counts only while another spelling remains.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,8 +23,8 @@ pub(super) struct OmittedTitles<'t> {
     doc: N<'t>,
     /// Whether the group is written without a blank line above it.
     first: bool,
-    pub(super) owners: HashSet<usize>,
-    ancestors: HashSet<usize>,
+    pub(super) owners: AddrSet<usize>,
+    ancestors: AddrSet<usize>,
     quoted: Vec<std::ops::Range<usize>>,
     /// C2-W-016: the last text of the group where it ends in a CR, and the offset of that CR.
     pub(super) lost_cr: Option<(usize, usize)>,
@@ -41,12 +41,12 @@ fn last_cr(value: &str) -> Option<usize> {
 }
 
 impl<'t> OmittedTitles<'t> {
-    pub(super) fn new((doc, group, first): (N<'t>, Arr<'t>, bool), owners: HashSet<usize>) -> Self {
+    pub(super) fn new((doc, group, first): (N<'t>, Arr<'t>, bool), owners: AddrSet<usize>) -> Self {
         let mut titles = Self {
             doc,
             first,
             owners,
-            ancestors: HashSet::new(),
+            ancestors: AddrSet::default(),
             quoted: Vec::new(),
             lost_cr: line_end_text(group.last())
                 .and_then(|last| Some((id(last), last_cr(text(last))?))),

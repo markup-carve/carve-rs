@@ -7,15 +7,14 @@ use super::node::{N, children, has, id, span};
 use super::state::{AuthoredLeaves, Writer};
 use super::{GroupReads, blocks, group_source, node, reads_as, reset_lines, scope, written_text};
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
-use std::collections::HashSet;
+use std::cell::LazyCell;
 
 mod failed_caption;
-mod late_lint;
 mod trials;
-pub(super) use late_lint::{lint_waits, take_authored_before_lint};
 use trials::authored_reads_back;
 
 /// Past this many references a group whose verbatim texts do not read back together keeps the rest from the tree.
@@ -89,17 +88,17 @@ pub(super) fn take_verbatim_references<'t>(
 
 /// C2-W-075: a kind round can stop at a missing tree-spelled reference without recording a loss. If the
 /// verbatim reference form reads back, it needs no reported-opener pass. The final restoration still runs after
-/// the C2-W-146 pair test. True where the group takes an authored form.
+/// the C2-W-146 pair test.
 pub(super) fn take_authored_blocks<'t>(
     w: &mut Writer<'t>,
     (doc, group): (N<'t>, Arr<'t>),
     (first, reported): (bool, usize),
     cache: GroupReads<'_>,
-) -> bool {
+) {
     if w.sp.losses.len() == reported || w.authored.is_none() || w.lines.is_empty() {
-        return false;
+        return;
     }
-    let omitted: HashSet<_> =
+    let omitted: AddrSet<_> =
         w.sp.losses
             .iter()
             .skip(reported)
@@ -108,10 +107,10 @@ pub(super) fn take_authored_blocks<'t>(
             .collect();
     let titles = OmittedTitles::new((doc, group, first), omitted);
     if titles.only_cr_lost(w, reported) {
-        return false;
+        return;
     }
     // No spelling keeps a CR at a line end, so it makes no block fail (C2-W-016).
-    let lost: HashSet<usize> =
+    let lost: AddrSet<usize> =
         w.sp.losses
             .get(reported..)
             .unwrap_or_default()
@@ -121,17 +120,18 @@ pub(super) fn take_authored_blocks<'t>(
             .collect();
     let mut failing = authored_leaves(group, Some(&lost));
     failing.retain(|n| !titles.owners.contains(&id(*n)));
-    let failing_ids: HashSet<usize> = failing.iter().map(|&n| id(n)).collect();
-    let rest: Vec<N<'t>> = authored_leaves(group, None)
-        .into_iter()
-        .filter(|&n| !failing_ids.contains(&id(n)) && !titles.owners.contains(&id(n)))
-        .collect();
+    let failing_ids: AddrSet<usize> = failing.iter().map(|&n| id(n)).collect();
+    let rest = LazyCell::new(|| {
+        let mut rest = authored_leaves(group, None);
+        rest.retain(|n| !failing_ids.contains(&id(*n)) && !titles.owners.contains(&id(*n)));
+        rest
+    });
     // The rounds can report a loss of the bare parse in one block where the last parse misses another one.
     if failing.is_empty()
         && (rest.is_empty()
             || titles.read(w, group, group_source(w, first), cache) != Readback::Other)
     {
-        return false;
+        return;
     }
     let lines = w.lines.clone();
     let losses = w.sp.losses.len();
@@ -139,10 +139,16 @@ pub(super) fn take_authored_blocks<'t>(
     let mut tested = None;
     let by_leaf = authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
         || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles);
-    let is_taken = by_leaf
-        || lazy_lines_read_back(w, (group, first), &[failing, rest].concat(), cache, &titles)
-        || authored_group_reads_back(w, (group, first), cache, &titles);
-    if is_taken {
+    if by_leaf
+        || lazy_lines_read_back(
+            w,
+            (group, first),
+            &[failing.as_slice(), rest.as_slice()].concat(),
+            cache,
+            &titles,
+        )
+        || authored_group_reads_back(w, (group, first), cache, &titles)
+    {
         let retained: Vec<_> =
             w.sp.losses
                 .drain(reported..losses)
@@ -161,7 +167,6 @@ pub(super) fn take_authored_blocks<'t>(
         w.lines = lines;
     }
     w.authored_leaves = AuthoredLeaves::default();
-    is_taken
 }
 
 /// The steps of a group that reads back with authored leaf blocks.
@@ -396,7 +401,7 @@ fn without_trailing_blanks(line: &str) -> String {
 
 /// The leaf blocks of `group` in document order that can be written as authored and hold a node of `lost` or stand
 /// below one; every one for `None`.
-pub(super) fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&HashSet<usize>>) -> Vec<N<'t>> {
+pub(super) fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&AddrSet<usize>>) -> Vec<N<'t>> {
     let mut found = Vec::new();
     let mut pending: Vec<(N<'t>, bool)> = group.iter().rev().map(|n| (n, false)).collect();
     while let Some((n, below)) = pending.pop() {
@@ -448,7 +453,7 @@ fn holds_text_outside(w: &Writer<'_>, group: Arr<'_>) -> bool {
 }
 
 /// Whether `block` or a node below it is one of `lost`.
-pub(super) fn holds_lost(block: N<'_>, lost: &HashSet<usize>) -> bool {
+pub(super) fn holds_lost(block: N<'_>, lost: &AddrSet<usize>) -> bool {
     let mut pending = vec![block];
     while let Some(n) = pending.pop() {
         if lost.contains(&id(n)) {
@@ -517,8 +522,8 @@ fn normalize_authored_content(text: &str, kids: Arr<'_>, leaf: N<'_>) -> String 
 }
 
 /// The source lines after the first of each multiline braced comment below `nodes`.
-fn braced_comment_continuation_lines(nodes: Arr<'_>) -> HashSet<i64> {
-    let mut lines = HashSet::new();
+fn braced_comment_continuation_lines(nodes: Arr<'_>) -> AddrSet<i64> {
+    let mut lines = AddrSet::default();
     let mut pending: Vec<N<'_>> = nodes.iter().collect();
     while let Some(n) = pending.pop() {
         if kind(n) == NodeKind::Comment
@@ -724,7 +729,7 @@ pub(super) fn verbatim_references<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<N<'
 
 /// C2-B-085: the first definition of a term wins.
 pub(super) fn read_abbreviations(doc: V<'_>) -> scope::Terms {
-    let mut seen = HashSet::new();
+    let mut seen = AddrSet::default();
     let mut terms = Vec::new();
     for c in children(doc) {
         if kind(c) != NodeKind::AbbreviationDef {

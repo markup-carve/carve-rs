@@ -236,9 +236,9 @@ fn end_cr(value: &str) -> Option<usize> {
 /// A line consisting only of a lone CR disappears in the read-back.
 /// Compare the remaining plain lines against the written bytes, since
 /// matching by child index then pairs each value with its successor.
-fn shifted_values(w: &Writer<'_>, group: Arr<'_>) -> std::collections::HashSet<usize> {
+fn shifted_values(w: &Writer<'_>, group: Arr<'_>) -> AddrSet<usize> {
     use crate::ast::NodeKind;
-    let mut surviving = std::collections::HashSet::new();
+    let mut surviving = AddrSet::default();
     if !w.lines.iter().any(|line| line == "\r") || group.len() != 1 {
         return surviving;
     }
@@ -255,7 +255,7 @@ fn shifted_values(w: &Writer<'_>, group: Arr<'_>) -> std::collections::HashSet<u
                     surviving.insert(id(child));
                 }
             }
-            _ => return std::collections::HashSet::new(),
+            _ => return AddrSet::default(),
         }
     }
     surviving

@@ -2,13 +2,13 @@
 
 use super::comments::escape_comment_text;
 use super::{
-    Arr, Check, Choices, HashSet, N, NodeKind, StageB, apply_candidate, brackets,
+    AddrSet, Arr, Check, Choices, N, NodeKind, StageB, apply_candidate, brackets,
     collapsed_reference_texts, drop_case_eight_carets, escape_kinds, id, kind,
     mark_reported_line_kinds, repair_before_siblings, repair_bracket_content, text, texts_inside,
 };
 use crate::write::grammar::{self, byte};
 use crate::write::inline::written_slots;
-use crate::write::node::{has, s};
+use crate::write::node::{for_each_slot, has, s};
 use crate::write::state::Writer;
 
 impl<'t> Choices<'t> {
@@ -21,7 +21,7 @@ impl<'t> Choices<'t> {
             let (before, rest) = text(*node).as_bytes().split_at(*at);
             rest.first() == Some(&byte::RBRACKET) && !before.contains(&byte::LBRACKET)
         };
-        let mut wanted: HashSet<_> = (asked.iter())
+        let mut wanted: AddrSet<_> = (asked.iter())
             .filter(|place| !bulk.rowless_trials.contains(&key(place)) || closes(place))
             .map(key)
             .collect();
@@ -42,16 +42,16 @@ impl<'t> StageB<'_, 't, '_> {
         };
         if !bare.constructs.is_empty() {
             brackets::drop_behind_except_backticks(bare);
-            let holders: HashSet<_> = bare.constructs.iter().map(|(node, _)| id(*node)).collect();
+            let holders: AddrSet<_> = bare.constructs.iter().map(|(node, _)| id(*node)).collect();
             // A probe escape confirmed by the whole bare parse is a reported
             // opener, not a speculative repair (C2-W-088).
             if !bare.trials.is_empty() {
-                let confirmed: HashSet<_> =
+                let confirmed: AddrSet<_> =
                     bare.unheld.iter().map(|(n, at)| (id(*n), *at)).collect();
                 bare.trials
                     .retain(|(n, at)| !confirmed.contains(&(id(*n), *at)));
             }
-            let before: HashSet<_> = (bare.before_node.iter())
+            let before: AddrSet<_> = (bare.before_node.iter())
                 .map(|(node, at)| (id(*node), *at))
                 .filter(|(node, _)| holders.contains(node))
                 .collect();
@@ -69,7 +69,7 @@ impl<'t> StageB<'_, 't, '_> {
         escape_comment_text(self.w, bare, self.group);
         mark_reported_line_kinds(self.w, bare, self.group);
         let mut choices = self.initial_choices(bare);
-        let given: HashSet<_> = (choices.direct.iter())
+        let given: AddrSet<_> = (choices.direct.iter())
             .map(|(node, at)| (id(*node), *at))
             .collect();
         choices.direct.extend(
@@ -79,7 +79,7 @@ impl<'t> StageB<'_, 't, '_> {
         );
         escape_kinds(self.w, bare, self.group);
         brackets::drop_literal_carets(self.w, bare);
-        let active: HashSet<_> = bare
+        let active: AddrSet<_> = bare
             .escapes
             .iter()
             .map(|(node, at)| (id(*node), *at))
@@ -100,7 +100,7 @@ impl<'t> StageB<'_, 't, '_> {
     }
 
     pub(super) fn initial_choices(&self, bare: &mut Check<'t>) -> Choices<'t> {
-        let reported: HashSet<_> = bare
+        let reported: AddrSet<_> = bare
             .constructs
             .iter()
             .map(|(node, at)| (id(*node), *at))
@@ -114,12 +114,12 @@ impl<'t> StageB<'_, 't, '_> {
                 .collect(),
             reported: bare.constructs.clone(),
             rowless: if self.w.authored.is_some() {
-                bare.rowless_trials.clone()
+                bare.rowless_trials.iter().copied().collect()
             } else {
-                HashSet::new()
+                AddrSet::default()
             },
         };
-        let kinds: HashSet<_> = choices
+        let kinds: AddrSet<_> = choices
             .reported
             .iter()
             .map(|(node, at)| (id(*node), *at))
@@ -139,7 +139,7 @@ impl<'t> StageB<'_, 't, '_> {
     }
 
     pub(super) fn apply_fallback(&mut self, verified: &Check<'t>, choices: &Choices<'t>) {
-        let mut offsets = HashSet::new();
+        let mut offsets = AddrSet::default();
         let collapsed = collapsed_reference_texts(self.group);
         let commented = commented_texts(self.w, self.group);
         for (node, at) in choices
@@ -175,9 +175,9 @@ impl<'t> StageB<'_, 't, '_> {
     pub(super) fn verified_repairs(
         &self,
         verified: &Check<'t>,
-        collapsed: &HashSet<usize>,
+        collapsed: &AddrSet<usize>,
     ) -> Vec<(N<'t>, usize)> {
-        let constructs: HashSet<_> = verified
+        let constructs: AddrSet<_> = verified
             .constructs
             .iter()
             .map(|(node, at)| (id(*node), *at))
@@ -211,8 +211,23 @@ fn drop_stray_closers<'t>(bare: &mut Check<'t>, group: Arr<'_>) -> Vec<(N<'t>, u
 }
 
 /// The texts that a line comment before them on their line takes (C2-I-024), where a backslash only changes the comment.
-fn commented_texts(w: &mut Writer<'_>, group: Arr<'_>) -> HashSet<usize> {
-    let mut texts = HashSet::new();
+/// Whether a line comment stands in `group`, or an extension whose written fallback could hold one.
+fn may_hold_line_comment(group: Arr<'_>) -> bool {
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if matches!(kind(node), NodeKind::Comment | NodeKind::InlineExtension) {
+            return true;
+        }
+        for_each_slot(node, true, &mut |slot, _, _| pending.extend(slot.iter()));
+    }
+    false
+}
+
+fn commented_texts(w: &mut Writer<'_>, group: Arr<'_>) -> AddrSet<usize> {
+    let mut texts = AddrSet::default();
+    if !may_hold_line_comment(group) {
+        return texts;
+    }
     let mut in_comment = false;
     // `None` ends the line of a content.
     let mut pending: Vec<_> = group.iter().rev().map(Some).collect();

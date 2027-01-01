@@ -5,9 +5,9 @@ use super::super::inline::{is_line_comment, unmarked_content, written_slots};
 use super::super::node::{N, for_each_slot, id, kind, list, text};
 use super::super::state::Writer;
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::Arr;
 use crate::write::grammar::LINE_COMMENT;
-use std::collections::HashSet;
 
 /// Escapes the percent signs of text that open a line comment, which hides what the comparison would ask for.
 pub(super) fn escape_comment_text<'t>(w: &mut Writer<'t>, check: &mut Check<'t>, group: Arr<'t>) {
@@ -18,7 +18,7 @@ pub(super) fn escape_comment_text<'t>(w: &mut Writer<'t>, check: &mut Check<'t>,
     {
         texts_behind_blanks(w, group)
     } else {
-        HashSet::new()
+        AddrSet::default()
     };
     for node in texts {
         let value = text(node);
@@ -82,8 +82,8 @@ enum Step<'t> {
 }
 
 /// The texts below `group` that start behind a blank of another node, such as the space of a lost break (C2-W-067).
-fn texts_behind_blanks<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> HashSet<usize> {
-    let mut found = HashSet::new();
+fn texts_behind_blanks<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> AddrSet<usize> {
+    let mut found = AddrSet::default();
     let mut lists = vec![group];
     while let Some(nodes) = lists.pop() {
         let mut before = Before::Other;
