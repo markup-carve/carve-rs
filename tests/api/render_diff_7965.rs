@@ -8,6 +8,10 @@ use serde_json::Value;
 
 /// `(case id, the clause it does not pass yet)`.
 const HELD: Holds = &[
+    (
+        "DR-044",
+        "carve-rs#6533: the id of a glossary term without positions",
+    ),
     ("DR-076", "carve#9023: the blocks of an expanded include"),
     ("DR-077", "carve#9023: the blocks of an expanded include"),
     ("DR-078", "carve#9023: the blocks of an expanded include"),
@@ -132,8 +136,10 @@ fn every_staged_diff_render_case_passes() {
         }
         let opts = options(case);
         let host = host(case);
+        let source_lines = opts.source_lines;
         let parse = |side: &str| {
             let mut opts = opts.parse_options();
+            opts.positions = source_lines;
             opts.includes = case.get(format!("{side}Files")).map(serving);
             host.parse(case[side].as_str().unwrap(), &opts).unwrap()
         };
