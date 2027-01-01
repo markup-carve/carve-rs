@@ -292,6 +292,21 @@ pub(super) fn frontmatter(document: &Value) -> String {
     )
 }
 
+/// The key of the abbreviation that is all of `nodes`, also inside inlines that write their children in place.
+pub(super) fn sole_abbreviation(mut nodes: &[Value]) -> Option<&str> {
+    while let [node] = nodes {
+        match ty(node) {
+            "abbreviation" => return sv(node, "key"),
+            "emphasis" | "strong" | "strike" | "underline" | "subscript" | "superscript"
+            | "highlight" | "insert" | "delete" | "small_caps" | "span" | "link" => {
+                nodes = children(node);
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// Each node of the tree, with the footnote definition it sits in (none at the top level).
 pub(super) fn each_owned_node<'v>(
     root: &'v Value,

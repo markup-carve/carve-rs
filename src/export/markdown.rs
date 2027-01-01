@@ -9,7 +9,7 @@
 use super::common::{
     Converting, Exporter, children, finds_note, flag, footnote_definitions, gfm_heading_text, int,
     is_skipped_break, is_unresolved, key_value, list, plain_inline_text, reference_label, slot,
-    sole_abbreviation, strip_bidi, sv, ty,
+    strip_bidi, sv, ty,
 };
 use super::list_table::{
     Content, Converted, Source, list_table_as_table, list_table_div_as_table, list_table_rows,
@@ -115,7 +115,7 @@ use blocks::{
 };
 use blocks_more::{
     code_block, each_owned_node, footnote_section, frontmatter, heading_slugs, holds_slug_heading,
-    list_block, quote, visible_footnotes, with_marker,
+    list_block, quote, sole_abbreviation, visible_footnotes, with_marker,
 };
 pub use entry::export_markdown;
 use escape::{
