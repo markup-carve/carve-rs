@@ -188,15 +188,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let base = self.steps.len();
         let Body { nodes, depth, .. } = body;
         while let Some(n) = nodes.get(body.at) {
-            if self.opts.roundtrip && matches!(n, Node::SnippetDefinition(_)) {
-                self.slot_snippets(body);
+            if self.opts.roundtrip && self.definitions_at(&body, n) > 0 {
+                self.slot_definitions(body, n);
                 return;
-            }
-            // C2-N-079: a definition of an included file gets no template.
-            let template = !(body.included && matches!(n, Node::AbbreviationDef(_)));
-            if template && let Some(run) = self.template_run(nodes, body.at, depth) {
-                body.at += run;
-                continue;
             }
             body.at += 1;
             self.open_block(n, depth);
@@ -207,14 +201,26 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    /// One template for a run of snippet definitions, which can go on in the file of an include.
-    fn slot_snippets(&mut self, body: Body<'r, 'a>) {
+    /// The length of the run of definitions of the kind of `first` at the start of `body`.
+    fn definitions_at(&self, body: &Body<'r, 'a>, first: &Node<'a>) -> usize {
+        let behind = body.nodes.get(body.at..).unwrap_or_default();
+        match first {
+            Node::SnippetDefinition(_) => {
+                behind.iter().take_while(|n| matches!(n, Node::SnippetDefinition(_))).count()
+            }
+            // C2-N-079: a definition of an included file gets no template.
+            Node::AbbreviationDef(_) if !body.included => self.abbreviations(body.nodes, body.at),
+            _ => 0,
+        }
+    }
+
+    /// One template for a run of definitions, which can go on behind the edge of an include.
+    fn slot_definitions(&mut self, body: Body<'r, 'a>, first: &Node<'a>) {
         let mut run = Vec::new();
         let mut rest = Some(body);
         while let Some(mut body) = rest.take() {
-            let behind = body.nodes.get(body.at..).unwrap_or_default();
-            let length = run_length(behind);
-            run.extend(behind.iter().take(length));
+            let length = self.definitions_at(&body, first);
+            run.extend(body.nodes.iter().skip(body.at).take(length));
             body.at += length;
             if body.at < body.nodes.len() {
                 self.steps.push(Step::Body(body));
@@ -223,12 +229,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 rest = Some(next);
             }
         }
-        self.snippet_template(&run, body.depth);
+        if matches!(first, Node::SnippetDefinition(_)) {
+            self.snippet_template(&run, body.depth);
+        } else {
+            self.abbreviation_run(&run, body.depth);
+        }
     }
-}
-
-fn run_length(nodes: &[Node<'_>]) -> usize {
-    nodes.iter().take_while(|n| matches!(n, Node::SnippetDefinition(_))).count()
 }
 
 /// The nodes of a slot with the children of its expanded includes in their place (C2-N-075), and

@@ -169,3 +169,45 @@ fn a_snippet_definition_of_an_included_file_in_a_slot_keeps_its_scope() {
         "<template data-carve-snippets data-carve-snippet-scope=\"include\">{$s}: S</template>";
     assert!(html.contains(template), "{html}");
 }
+
+#[test]
+fn a_run_of_abbreviations_in_a_slot_goes_on_behind_an_empty_include() {
+    // Only a tree holds a definition in a slot: in a source it is text there.
+    let definition = |key: &str| json!({"type": "abbreviation_def", "namespace": "abbr", "key": key, "expansion": "x"});
+    let include = |children: Value| json!({"type": "include", "path": "e", "file": "e", "children": children});
+    let empty = include(json!([]));
+    let one = ["*[A]: x\n\n*[B]: x"].as_slice();
+    // C2-N-079: a definition of an included file gets no template, and ends the run.
+    let two = ["*[A]: x", "*[B]: x"].as_slice();
+    for (between, templates) in [
+        (vec![empty.clone()], one),
+        (vec![empty.clone(), empty.clone()], one),
+        (vec![include(json!([empty]))], one),
+        (vec![include(json!([definition("Z")]))], two),
+    ] {
+        let mut body = vec![definition("A")];
+        body.extend(between.iter().cloned());
+        body.push(definition("B"));
+        let details = json!({
+            "type": "block_extension", "name": "carve.details", "version": "1", "children": [],
+            "slots": {"title": [], "body": body}, "fallback": between,
+        });
+        let tree = json!({
+            "type": "document", "astVersion": "3.0", "srcByteLength": 0, "children": [details],
+            "stages": ["includeExpansion", "referenceResolution", "tableAlignment"],
+            "extensions": [{"name": "carve.details", "version": "1", "required": false, "slots": ["title", "body"]}],
+        });
+        let options = json!({"extensions": ["carve.details"], "renderers": {"carve.details": "standard"}, "roundtrip": true});
+        let reply =
+            json::call(&json!({"call": "render", "tree": tree, "options": options}).to_string());
+        let reply: Value = serde_json::from_str(&reply).expect("reply");
+        let html = reply.pointer("/ok/html").and_then(Value::as_str);
+        let html = html.unwrap_or_else(|| panic!("{reply}"));
+        let found: Vec<_> = html
+            .split("<template data-carve-abbreviations>")
+            .skip(1)
+            .filter_map(|rest| rest.split("</template>").next())
+            .collect();
+        assert_eq!(found, templates, "{html}");
+    }
+}
