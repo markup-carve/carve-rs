@@ -134,53 +134,57 @@ fn language_props(language: impl Into<Value>) -> serde_json::Map<String, Value> 
     std::iter::once(("language".to_string(), language.into())).collect()
 }
 
-fn any_marker(nodes: &[Node], depth: usize) -> bool {
-    if depth > crate::resolve::WALK_CAP {
-        return false;
-    }
-    nodes.iter().any(|node| {
-        has_marker(node)
-            || node
-                .children()
-                .is_some_and(|children| any_marker(children, depth + 1))
-            || match node {
-                Node::BlockExtension(ext) => slots_have_marker(ext.slots.as_ref(), depth),
-                Node::InlineExtension(ext) => slots_have_marker(ext.slots.as_ref(), depth),
-                _ => false,
+fn any_marker(nodes: &[Node]) -> bool {
+    let mut open = vec![nodes];
+    while let Some(nodes) = open.pop() {
+        for node in nodes {
+            if has_marker(node) {
+                return true;
             }
-    })
+            open.extend(node.children().map(|children| &children[..]));
+            let slots = match node {
+                Node::BlockExtension(ext) => ext.slots.as_ref(),
+                Node::InlineExtension(ext) => ext.slots.as_ref(),
+                _ => None,
+            };
+            open.extend(slots.into_iter().flatten().map(|slot| &slot.nodes[..]));
+        }
+    }
+    false
 }
 
-fn slots_have_marker(slots: Option<&owned::ExtensionSlots>, depth: usize) -> bool {
+fn bind_tree(nodes: &mut [Node]) {
+    let mut open = vec![nodes];
+    while let Some(nodes) = open.pop() {
+        bind(nodes);
+        for node in nodes {
+            match node {
+                Node::BlockExtension(ext) => {
+                    open.push(&mut ext.children);
+                    open.extend(slot_lists(ext.slots.as_mut()));
+                }
+                Node::InlineExtension(ext) => {
+                    open.push(&mut ext.children);
+                    open.extend(slot_lists(ext.slots.as_mut()));
+                }
+                _ => open.extend(node.children_mut().map(|children| &mut children[..])),
+            }
+        }
+    }
+}
+
+fn slot_lists(
+    slots: Option<&mut owned::ExtensionSlots>,
+) -> impl Iterator<Item = &mut [Node]> {
     slots
         .into_iter()
-        .flatten()
-        .any(|slot| any_marker(&slot.nodes, depth + 1))
-}
-
-fn bind_tree(nodes: &mut [Node], depth: usize) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    bind(nodes);
-    for node in nodes {
-        if let Some(children) = node.children_mut() {
-            bind_tree(children, depth + 1);
-        }
-        let slots = match node {
-            Node::BlockExtension(ext) => ext.slots.as_mut(),
-            Node::InlineExtension(ext) => ext.slots.as_mut(),
-            _ => None,
-        };
-        for slot in slots.into_iter().flat_map(owned::ExtensionSlots::iter_mut) {
-            bind_tree(&mut slot.nodes, depth + 1);
-        }
-    }
+        .flat_map(owned::ExtensionSlots::iter_mut)
+        .map(|slot| &mut slot.nodes[..])
 }
 
 impl DocumentTransform for Transform {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
-        if !any_marker(&view.document().children, 0) {
+        if !any_marker(&view.document().children) {
             return Ok(view);
         }
         let top = view.top.clone();
@@ -196,10 +200,10 @@ impl EngineTransform for Transform {
     }
 
     fn transform_owned(&self, doc: &mut owned::Document) {
-        if !any_marker(&doc.children, 0) {
+        if !any_marker(&doc.children) {
             return;
         }
-        bind_tree(&mut doc.children, 0);
+        bind_tree(&mut doc.children);
         doc.extensions = declared_owned(doc.extensions.as_deref());
     }
 
@@ -213,10 +217,10 @@ impl EngineTransform for Transform {
         doc: &mut crate::ast::Document<'a>,
         arena: &'a crate::Arena,
     ) {
-        if !arena::any_marker(doc.children, 0) {
+        if !arena::any_marker(doc.children) {
             return;
         }
-        arena::bind_tree(doc.children, arena, 0);
+        arena::bind_tree(doc.children, arena);
         doc.extensions = declared(doc.extensions).map(|v| arena.json(v));
     }
 }
@@ -273,28 +277,23 @@ mod arena {
         count > 0
     }
 
-    pub(super) fn any_marker(nodes: &[Node<'_>], depth: usize) -> bool {
-        if depth > crate::resolve::WALK_CAP {
-            return false;
-        }
-        nodes.iter().any(|node| {
-            has_marker(node)
-                || node
-                    .children()
-                    .is_some_and(|children| any_marker(children, depth + 1))
-                || match node {
-                    Node::BlockExtension(ext) => slots_have_marker(ext.slots.as_deref(), depth),
-                    Node::InlineExtension(ext) => slots_have_marker(ext.slots.as_deref(), depth),
-                    _ => false,
+    pub(super) fn any_marker(nodes: &[Node<'_>]) -> bool {
+        let mut open = vec![nodes];
+        while let Some(nodes) = open.pop() {
+            for node in nodes {
+                if has_marker(node) {
+                    return true;
                 }
-        })
-    }
-
-    fn slots_have_marker(slots: Option<&[ExtensionSlot<'_>]>, depth: usize) -> bool {
-        slots
-            .into_iter()
-            .flatten()
-            .any(|slot| any_marker(slot.nodes, depth + 1))
+                open.extend(node.children());
+                let slots = match node {
+                    Node::BlockExtension(ext) => ext.slots.as_deref(),
+                    Node::InlineExtension(ext) => ext.slots.as_deref(),
+                    _ => None,
+                };
+                open.extend(slots.into_iter().flatten().map(|slot| &*slot.nodes));
+            }
+        }
+        false
     }
 
     /// [`super::code_node`] in the arena; the code block moves into the fallback.
@@ -366,32 +365,36 @@ mod arena {
         }
     }
 
-    pub(super) fn bind_tree<'a>(nodes: &mut [Node<'a>], arena: &'a crate::Arena, depth: usize) {
-        if depth > crate::resolve::WALK_CAP {
+    pub(super) fn bind_tree<'a>(nodes: &mut [Node<'a>], arena: &'a crate::Arena) {
+        let mut open = vec![nodes];
+        while let Some(nodes) = open.pop() {
+            bind(nodes, arena);
+            for node in nodes {
+                let slots = match node {
+                    Node::BlockExtension(ext) => ext.slots.is_some(),
+                    Node::InlineExtension(ext) => ext.slots.is_some(),
+                    _ => false,
+                };
+                if slots {
+                    bind_slots(node, arena);
+                } else {
+                    open.extend(node.children_mut());
+                }
+            }
+        }
+    }
+
+    /// A node with slots binds as the owned tree does; its own level is bound
+    /// already, so `bind` finds nothing on it again.
+    fn bind_slots<'a>(node: &mut Node<'a>, arena: &'a crate::Arena) {
+        // Nothing to bind in it: the owned binding would leave it as it is.
+        if !any_marker(std::slice::from_ref(node)) {
             return;
         }
-        bind(nodes, arena);
-        for node in nodes {
-            let slots = match node {
-                Node::BlockExtension(ext) => ext.slots.is_some(),
-                Node::InlineExtension(ext) => ext.slots.is_some(),
-                _ => false,
-            };
-            if slots {
-                // Nothing to bind in it: the owned binding would leave it as it is.
-                if !any_marker(std::slice::from_ref(node), depth) {
-                    continue;
-                }
-                // A node with slots binds as the owned tree does; its own
-                // level is bound above, so `bind` finds nothing on it again.
-                let mut one = vec![node.owned_in(arena)];
-                super::bind_tree(&mut one, depth);
-                if let Some(bound) = one.first() {
-                    *node = bound.in_arena(arena);
-                }
-            } else if let Some(children) = node.children_mut() {
-                bind_tree(children, arena, depth + 1);
-            }
+        let mut one = vec![node.owned_in(arena)];
+        super::bind_tree(&mut one);
+        if let Some(bound) = one.first() {
+            *node = bound.in_arena(arena);
         }
     }
 }

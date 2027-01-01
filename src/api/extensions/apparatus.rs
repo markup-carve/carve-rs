@@ -4,7 +4,8 @@ use crate::api::extension::places::{PlaceRenderer, Places, needs_block, slot};
 use crate::api::{Error, RenderContext, Tree};
 use crate::ast::extension::DeclaredSlots;
 use crate::ast::owned;
-use serde_json::{Value, json};
+use crate::ast::preorder::reverse_from;
+use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
 #[path = "apparatus_output_attrs.rs"]
@@ -38,16 +39,37 @@ pub(super) fn walk(view: &mut Value, visit: &mut impl FnMut(&mut Value) -> bool)
 }
 
 /// [`walk`] with the file of each node: 0 is the document, and each include that the walk enters is the next number.
+/// The open values wait in a list: the tree of a chain of includes nests past the depth of one file.
 pub(super) fn walk_files(view: &mut Value, visit: &mut impl FnMut(&mut Value, usize) -> bool) {
     let declared = DeclaredSlots::of(view.get("extensions"));
-    if let Some(body) = view.get_mut("children") {
-        let mut walk = Walk {
-            visit,
-            declared,
-            file: 0,
-            includes: 0,
+    let mut includes = 0;
+    let mut open: Vec<(&mut Value, usize)> = Vec::new();
+    open.extend(view.get_mut("children").map(|body| (body, 0)));
+    while let Some((value, file)) = open.pop() {
+        let is_node = value.get("type").is_some();
+        if is_node && !visit(value, file) {
+            continue;
+        }
+        let file = if is_node && ty(value) == "include" {
+            includes += 1;
+            includes
+        } else {
+            file
         };
-        walk.descend(body, 0);
+        let first = open.len();
+        match value {
+            Value::Array(nodes) => open.extend(nodes.iter_mut().map(|node| (node, file))),
+            Value::Object(map) => {
+                if is_node {
+                    fields(map, &declared, &mut |value| open.push((value, file)));
+                } else {
+                    // The object of a locator or of metadata.
+                    open.extend(map.values_mut().map(|value| (value, file)));
+                }
+            }
+            _ => {}
+        }
+        reverse_from(&mut open, first);
     }
 }
 
@@ -70,85 +92,39 @@ const SLOT_FIELDS: &[&str] = &[
     "metadata",
 ];
 
-/// The [`SLOT_FIELDS`] among `keys` as bits: most nodes have one or none, and a lookup hashes.
-fn present_fields<'k>(keys: impl Iterator<Item = &'k String>) -> u32 {
-    keys.filter_map(|key| SLOT_FIELDS.iter().position(|field| field == key))
-        .fold(0, |bits, at| bits | (1 << at))
-}
-
-struct Walk<'v, F> {
-    visit: &'v mut F,
-    declared: DeclaredSlots,
-    file: usize,
-    includes: usize,
-}
-
-impl<F: FnMut(&mut Value, usize) -> bool> Walk<'_, F> {
-    fn descend(&mut self, node: &mut Value, depth: usize) {
-        if depth > crate::resolve::VIEW_WALK_CAP {
-            return;
+/// Gives `f` the values of the [`SLOT_FIELDS`] of a node in their order, each named slot in its declared order.
+fn fields<'v>(
+    map: &'v mut Map<String, Value>,
+    declared: &DeclaredSlots,
+    f: &mut impl FnMut(&'v mut Value),
+) {
+    let extension = map.contains_key("slots").then(|| map.get("name").cloned());
+    let mut present: Vec<(usize, &mut Value)> = map
+        .iter_mut()
+        .filter(|(_, value)| value.is_array() || value.is_object())
+        .filter_map(|(key, value)| Some((SLOT_FIELDS.iter().position(|field| field == key)?, value)))
+        .collect();
+    present.sort_unstable_by_key(|(at, _)| *at);
+    for (at, value) in present {
+        if SLOT_FIELDS.get(at) != Some(&"slots") {
+            f(value);
+            continue;
         }
-        if let Some(nodes) = node.as_array_mut() {
-            for child in nodes {
-                self.descend(child, depth + 1);
-            }
-            return;
-        }
-        if node.get("type").is_none() {
-            // The object of a locator or of metadata.
-            for (_, child) in node.as_object_mut().into_iter().flatten() {
-                self.descend(child, depth + 1);
-            }
-            return;
-        }
-        if !(self.visit)(node, self.file) {
-            return;
-        }
-        let outer = self.file;
-        if ty(node) == "include" {
-            self.includes += 1;
-            self.file = self.includes;
-        }
-        self.fields(node, depth);
-        self.file = outer;
-    }
-
-    fn fields(&mut self, node: &mut Value, depth: usize) {
-        let mut present = node.as_object().map_or(0, |map| present_fields(map.keys()));
-        while present != 0 {
-            let field = SLOT_FIELDS.get(present.trailing_zeros() as usize);
-            present &= present - 1;
-            if field == Some(&"slots") {
-                self.named_slots(node, depth + 1);
-            } else if let Some(child) = field.and_then(|field| node.get_mut(*field)) {
-                self.descend(child, depth + 1);
-            }
-        }
-    }
-
-    fn named_slots(&mut self, node: &mut Value, depth: usize) {
-        if let Some(slots) = node
-            .get_mut("slots")
-            .and_then(|slots| slots.as_object_mut())
-            && slots.len() < 2
-        {
-            slots
-                .values_mut()
-                .for_each(|nodes| self.descend(nodes, depth + 1));
-            return;
-        }
-        let names: Vec<String> = {
-            let slots = node.get("slots").and_then(|slots| slots.as_object());
-            let names = slots.into_iter().flat_map(|s| s.keys().map(String::as_str));
-            let extension = node.get("name").and_then(|name| name.as_str());
-            let ordered = self.declared.ordered(extension.unwrap_or_default(), names);
-            ordered.into_iter().map(str::to_string).collect()
+        let Some(slots) = value.as_object_mut() else {
+            continue;
         };
-        for name in names {
-            if let Some(nodes) = node.get_mut("slots").and_then(|s| s.get_mut(&name)) {
-                self.descend(nodes, depth + 1);
-            }
-        }
+        let name = extension.as_ref().and_then(|name| name.as_ref()?.as_str());
+        let order: Vec<String> = declared
+            .ordered(name.unwrap_or_default(), slots.keys().map(String::as_str))
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let mut named: Vec<(usize, &mut Value)> = slots
+            .iter_mut()
+            .filter_map(|(key, value)| Some((order.iter().position(|name| name == key)?, value)))
+            .collect();
+        named.sort_unstable_by_key(|(at, _)| *at);
+        named.into_iter().for_each(|(_, value)| f(value));
     }
 }
 

@@ -34,39 +34,34 @@ pub(super) fn render_quote_view(
     mut tree: Tree,
     quotes: &crate::resolve::plain::QuoteGlyphs,
 ) -> Result<Tree, Error> {
-    fn visit(value: &mut Value, quotes: &crate::resolve::plain::QuoteGlyphs, depth: usize) {
-        if depth > crate::resolve::VIEW_WALK_CAP {
+    fn write_glyph(map: &mut serde_json::Map<String, Value>, quotes: &crate::resolve::plain::QuoteGlyphs) {
+        if map.get("type").and_then(Value::as_str) != Some("smart_punctuation") {
             return;
         }
-        match value {
-            Value::Array(items) => {
-                for item in items {
-                    visit(item, quotes, depth + 1);
-                }
+        let kind = map
+            .get("kind")
+            .and_then(Value::as_str)
+            .and_then(crate::ast::SmartPunctuationKind::from_name);
+        let glyph = map.get("glyph").and_then(Value::as_str);
+        if let (Some(kind), Some(glyph)) = (kind, glyph) {
+            let written = crate::resolve::plain::quote_glyph(kind, glyph, Some(quotes));
+            if written != glyph {
+                map.insert("glyph".into(), Value::String(written.to_string()));
             }
+        }
+    }
+    let mut value = tree.value()?;
+    let mut pending = vec![&mut value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(items) => pending.extend(items),
             Value::Object(map) => {
-                if map.get("type").and_then(Value::as_str) == Some("smart_punctuation") {
-                    let kind = map
-                        .get("kind")
-                        .and_then(Value::as_str)
-                        .and_then(crate::ast::SmartPunctuationKind::from_name);
-                    let glyph = map.get("glyph").and_then(Value::as_str);
-                    if let (Some(kind), Some(glyph)) = (kind, glyph) {
-                        let written = crate::resolve::plain::quote_glyph(kind, glyph, Some(quotes));
-                        if written != glyph {
-                            map.insert("glyph".into(), Value::String(written.to_string()));
-                        }
-                    }
-                }
-                for child in map.values_mut() {
-                    visit(child, quotes, depth + 1);
-                }
+                write_glyph(map, quotes);
+                pending.extend(map.values_mut());
             }
             _ => {}
         }
     }
-    let mut value = tree.value()?;
-    visit(&mut value, quotes, 0);
     let mut view = Tree::trusted_view(value, tree.top.take())?;
     view.sources = std::mem::take(&mut tree.sources);
     Ok(view)

@@ -5,6 +5,7 @@
 use super::order::{Order, Visit, addr, caption_of};
 use super::{Needs, Res, caption_mark, caption_numbers, every_node, heading_ids, lookups, plain};
 use crate::Arena;
+use crate::ast::preorder::{self, View};
 use crate::ast::{Document, Node, owned};
 use crate::hash::AddrMap;
 use crate::options::RenderOptions;
@@ -378,9 +379,7 @@ pub(crate) fn clear_internal_positions(doc: &mut crate::ast::Document<'_>) {
     if !INTERNAL_POSITIONS.with(Cell::get) {
         return;
     }
-    for node in doc.children.iter_mut() {
-        clear_node_position(node, 1);
-    }
+    preorder::visit_mut(doc.children, View::All, clear_node_position);
 }
 
 /// Resolves a render view, then removes copied positions before HTML and host callbacks.
@@ -396,10 +395,7 @@ pub(crate) fn resolve_for_render<'a>(
     files
 }
 
-fn clear_node_position(node: &mut Node<'_>, depth: usize) {
-    if depth > super::WALK_CAP {
-        return;
-    }
+fn clear_node_position(node: &mut Node<'_>) -> bool {
     if let Some(slot) = node.pos_slot()
         && slot
             .as_ref()
@@ -407,17 +403,7 @@ fn clear_node_position(node: &mut Node<'_>, depth: usize) {
     {
         *slot = None;
     }
-    node.for_each_child_mut(&mut |child| clear_node_position(child, depth + 1));
-    let slots = match node {
-        Node::BlockExtension(ext) => ext.slots.as_deref_mut(),
-        Node::InlineExtension(ext) => ext.slots.as_deref_mut(),
-        _ => None,
-    };
-    for slot in slots.into_iter().flatten() {
-        for child in slot.nodes.iter_mut() {
-            clear_node_position(child, depth + 1);
-        }
-    }
+    true
 }
 
 /// Whether this thread holds the state of a fragment render.

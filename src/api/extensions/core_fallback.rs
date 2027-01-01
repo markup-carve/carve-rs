@@ -2,6 +2,7 @@
 //! the core nodes that render as it does without a renderer (C2-X-035).
 
 use super::semantic_span::SEMANTIC_SPAN_KEYS;
+use crate::ast::preorder::{self, View};
 use crate::ast::owned::{Attrs, BlockExtension, Children, Div, InlineExtension, Node, Span, Text};
 use crate::snippet::expand::core_form::{
     is_captioned_fence, is_extension, lower_lists, move_block,
@@ -13,13 +14,7 @@ pub(super) fn lower(nodes: &mut Children) {
 }
 
 pub(super) fn holds_extension(nodes: &[Node]) -> bool {
-    nodes.iter().any(|node| {
-        let mut found = is_extension(node);
-        node.for_each_child(&mut |child| {
-            found = found || holds_extension(std::slice::from_ref(child));
-        });
-        found
-    })
+    preorder::any(nodes, View::Fields, is_extension)
 }
 
 fn core_list(nodes: Children) -> Children {

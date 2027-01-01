@@ -7,51 +7,10 @@ use super::{CrossrefStyle, HeadingNumbersOptions, count_heading, nest};
 use crate::api::extensions::core_fallback;
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Attrs, Node};
+use crate::ast::preorder::{View, Walk, WalkMut, visit_mut};
 use crate::ast::{DirectiveKind, XrefDisplay, XrefNamespace};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-
-/// Each node before what it holds, then its extension slots. `f` returns
-/// false to leave what a node holds unvisited; `fallback` enters fallbacks.
-fn walk(nodes: &mut [Node], fallback: bool, f: &mut dyn FnMut(&mut Node) -> bool) {
-    for node in nodes {
-        walk_node(node, fallback, f);
-    }
-}
-
-fn walk_node(node: &mut Node, fallback: bool, f: &mut dyn FnMut(&mut Node) -> bool) {
-    if !f(node) {
-        return;
-    }
-    each_child(node, fallback, &mut |child| walk_node(child, fallback, f));
-    each_slot_node(node, &mut |child| walk_node(child, fallback, f));
-}
-
-/// Calls `f` with every node of the extension slots of `node`.
-pub(super) fn each_slot_node(node: &mut Node, f: &mut dyn FnMut(&mut Node)) {
-    for slot in slots(node)
-        .into_iter()
-        .flat_map(owned::ExtensionSlots::iter_mut)
-    {
-        slot.nodes.iter_mut().for_each(&mut *f);
-    }
-}
-
-pub(super) fn each_child(node: &mut Node, fallback: bool, f: &mut dyn FnMut(&mut Node)) {
-    match node {
-        Node::BlockExtension(e) if !fallback => e.children.iter_mut().for_each(f),
-        Node::InlineExtension(e) if !fallback => e.children.iter_mut().for_each(f),
-        _ => node.for_each_child_mut(f),
-    }
-}
-
-pub(super) fn slots(node: &mut Node) -> Option<&mut owned::ExtensionSlots> {
-    match node {
-        Node::BlockExtension(e) => e.slots.as_mut(),
-        Node::InlineExtension(e) => e.slots.as_mut(),
-        _ => None,
-    }
-}
 
 pub(super) fn heading_id(h: &owned::Heading) -> Option<String> {
     h.attrs
@@ -76,7 +35,7 @@ pub(super) fn derived(nodes: &[Node]) -> Vec<Node> {
         .filter(|node| !left_out(node))
         .cloned()
         .collect();
-    copy.iter_mut().for_each(clean);
+    clean(&mut copy);
     if let Some(Node::Text(first)) = copy.first_mut() {
         first.value = first.value.trim_start().to_string().into();
     }
@@ -87,20 +46,21 @@ pub(super) fn derived(nodes: &[Node]) -> Vec<Node> {
     copy
 }
 
-fn clean(node: &mut Node) {
-    if let Some(slot) = node.attrs_slot() {
-        let had_id = slot.as_mut().and_then(|attrs| attrs.id.take()).is_some();
-        if had_id && slot.as_ref().is_some_and(|attrs| attrs.is_empty()) {
-            *slot = None;
+fn clean(nodes: &mut [Node]) {
+    visit_mut(nodes, View::All, |node| {
+        if let Some(slot) = node.attrs_slot() {
+            let had_id = slot.as_mut().and_then(|attrs| attrs.id.take()).is_some();
+            if had_id && slot.as_ref().is_some_and(|attrs| attrs.is_empty()) {
+                *slot = None;
+            }
         }
-    }
-    node.for_each_slot_mut(&mut |slot| {
-        if let owned::SlotMut::List(list) = slot {
-            list.retain(|child| !left_out(child));
-        }
+        node.for_each_slot_mut(&mut |slot| {
+            if let owned::SlotMut::List(list) = slot {
+                list.retain(|child| !left_out(child));
+            }
+        });
+        true
     });
-    node.for_each_child_mut(&mut clean);
-    each_slot_node(node, &mut clean);
 }
 
 fn text(value: String, data: Option<Value>) -> Node {
@@ -180,12 +140,10 @@ pub(super) fn number_xrefs(
         titles,
         options,
     };
-    for node in &mut doc.children {
-        cx.node(node);
-    }
+    visit_mut(&mut doc.children, View::Shown, |node| cx.node(node));
 }
 
-/// The numbering walk: [`walk`] without fallbacks. It does not enter the
+/// The numbering walk, without fallbacks. It does not enter the
 /// link a reference becomes, and the title it copies holds no reference
 /// (carve#6540), so the output stays linear in the input.
 struct Numbering<'x> {
@@ -196,7 +154,8 @@ struct Numbering<'x> {
 }
 
 impl Numbering<'_> {
-    fn node(&mut self, node: &mut Node) {
+    /// Whether the walk enters `node`.
+    fn node(&mut self, node: &mut Node) -> bool {
         if let Node::Xref(x) = &mut *node
             && is_title_xref(x)
             && let Some((number, title)) = self.labels.get(x.key.as_str())
@@ -214,14 +173,9 @@ impl Numbering<'_> {
             if let Some(link) = numbered(x, number, title, self.options) {
                 *node = link;
             }
-            return;
+            return false;
         }
-        match node {
-            Node::BlockExtension(e) => e.children.iter_mut().for_each(|c| self.node(c)),
-            Node::InlineExtension(e) => e.children.iter_mut().for_each(|c| self.node(c)),
-            _ => node.for_each_child_mut(&mut |c| self.node(c)),
-        }
-        each_slot_node(node, &mut |c| self.node(c));
+        true
     }
 }
 
@@ -263,7 +217,7 @@ pub(super) fn numbered(
 /// transform edits a title (C2-I-096), slots included.
 pub(super) fn heading_texts(doc: &mut owned::Document) -> Titles {
     let mut by_id: BTreeMap<String, Vec<Node>> = BTreeMap::new();
-    walk(&mut doc.children, false, &mut |node| {
+    visit_mut(&mut doc.children, View::Shown, |node| {
         if let Node::Heading(h) = node
             && let Some(id) = heading_id(h)
         {
@@ -310,7 +264,7 @@ impl Titles {
     /// is a link holding that heading's plain title, so nothing is copied again.
     pub(super) fn copy(&mut self, title: &[Node], owner: &str) -> Vec<Node> {
         let mut nodes = title.to_vec();
-        walk(&mut nodes, true, &mut |node| {
+        visit_mut(&mut nodes, View::All, |node| {
             let Node::Xref(x) = &*node else {
                 return true;
             };
@@ -363,7 +317,7 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner
     if titles.is_empty() {
         return;
     }
-    walk(&mut doc.children, true, &mut |node| {
+    visit_mut(&mut doc.children, View::All, |node| {
         let Node::Xref(x) = &*node else {
             return true;
         };
@@ -428,7 +382,7 @@ pub(super) fn place_tocs(doc: &mut owned::Document) {
             Some((level, heading_id(h)?, derived(&h.children)))
         })
         .collect();
-    let directives: usize = doc.children.iter().map(count_tocs).sum();
+    let directives = count_tocs(&doc.children);
     if directives == 0 {
         return;
     }
@@ -439,9 +393,7 @@ pub(super) fn place_tocs(doc: &mut owned::Document) {
         left: placement_budget(doc, directives),
         open_levels: Vec::new(),
     };
-    for node in &mut doc.children {
-        placer.node(node, 1);
-    }
+    placer.place(&mut doc.children, 1);
     declare_placement(doc);
 }
 
@@ -486,71 +438,44 @@ fn is_toc(node: &Node) -> bool {
     matches!(node, Node::Directive(d) if d.kind == DirectiveKind::Toc)
 }
 
-/// The toc directives below `node`, slots included, fallbacks not.
-fn count_tocs(node: &Node) -> usize {
-    let mut count = usize::from(is_toc(node));
-    match node {
-        Node::BlockExtension(e) => {
-            count += e.children.iter().map(count_tocs).sum::<usize>();
-            count += slot_tocs(e.slots.as_ref());
-        }
-        Node::InlineExtension(e) => {
-            count += e.children.iter().map(count_tocs).sum::<usize>();
-            count += slot_tocs(e.slots.as_ref());
-        }
-        _ => node.for_each_child(&mut |child| count += count_tocs(child)),
+/// The toc directives in `nodes` and below, slots included, fallbacks not.
+fn count_tocs(nodes: &[Node]) -> usize {
+    let mut count = 0;
+    let mut walk = Walk::new(nodes, ());
+    while let Some((node, ())) = walk.next() {
+        count += usize::from(is_toc(node));
+        walk.enter(node, View::Shown, &());
     }
     count
 }
 
-fn slot_tocs(slots: Option<&owned::ExtensionSlots>) -> usize {
-    slots
-        .into_iter()
-        .flatten()
-        .flat_map(|slot| &slot.nodes)
-        .map(count_tocs)
-        .sum()
-}
-
 impl Placer<'_> {
-    /// Places the toc directives at and below `node`; `ancestors` counts the
-    /// nodes above it, the document included.
-    fn node(&mut self, node: &mut Node, ancestors: usize) {
-        if ancestors == 1
-            && let Node::Heading(h) = &*node
-        {
-            let level = u8::try_from(h.level).unwrap_or(0);
-            while self.open_levels.last().is_some_and(|open| *open >= level) {
-                self.open_levels.pop();
-            }
-            self.open_levels.push(level);
-        }
-        if let Node::Directive(d) = node
-            && d.kind == DirectiveKind::Toc
-        {
-            // The authored body renders before this nav: nested placements first, then this one.
-            let fallback_body = d.children.clone();
-            for child in &mut d.children {
-                self.node(child, ancestors + 1);
-            }
-            let depth = self.open_levels.len() + ancestors - 1;
-            *node = self.placed(d, depth, fallback_body);
-            return;
-        }
-        match node {
-            Node::BlockExtension(e) => {
-                for child in &mut e.children {
-                    self.node(child, ancestors + 1);
+    /// Places the toc directives in `nodes` and below; `ancestors` counts the
+    /// nodes above them, the document included.
+    fn place(&mut self, nodes: &mut [Node], ancestors: usize) {
+        let mut walk = WalkMut::new(nodes, ancestors);
+        while let Some((node, ancestors)) = walk.next() {
+            if ancestors == 1
+                && let Node::Heading(h) = &*node
+            {
+                let level = u8::try_from(h.level).unwrap_or(0);
+                while self.open_levels.last().is_some_and(|open| *open >= level) {
+                    self.open_levels.pop();
                 }
+                self.open_levels.push(level);
             }
-            Node::InlineExtension(e) => {
-                for child in &mut e.children {
-                    self.node(child, ancestors + 1);
-                }
+            if let Node::Directive(d) = node
+                && d.kind == DirectiveKind::Toc
+            {
+                // The authored body renders before this nav: nested placements first, then this one.
+                let fallback_body = d.children.clone();
+                self.place(&mut d.children, ancestors + 1);
+                let depth = self.open_levels.len() + ancestors - 1;
+                *node = self.placed(d, depth, fallback_body);
+                continue;
             }
-            _ => node.for_each_child_mut(&mut |child| self.node(child, ancestors + 1)),
+            walk.enter(node, View::Shown, &(ancestors + 1));
         }
-        each_slot_node(node, &mut |child| self.node(child, ancestors + 1));
     }
 
     fn plan(&mut self, low: u8, high: u8) -> &Plan {

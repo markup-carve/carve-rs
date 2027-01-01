@@ -8,6 +8,7 @@ use serde::Serialize;
 
 pub(crate) mod deep;
 pub(crate) mod extension;
+pub(crate) mod preorder;
 pub use extension::{ExtensionForm, ExtensionPayload, ExtensionSlot, ExtensionSource};
 
 /// A source range of the arena tree (C2-A-140). The fields are `u32`, which

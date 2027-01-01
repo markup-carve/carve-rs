@@ -3,6 +3,7 @@
 use super::Form;
 use crate::api::Error;
 use crate::api::ast::{BlockExtension, InlineExtension, Node};
+use crate::ast::preorder::{View, Walk};
 use crate::write::SourceScope;
 use serde_json::{Map, Value, json};
 
@@ -33,9 +34,8 @@ impl Claim<'_> {
             Node::CodeBlock(code) => code.syntax.as_ref().map(ToString::to_string),
             Node::Div(div) => {
                 let at = div.pos.as_ref()?.start();
-                let file = file_in(self.node, node, self.file.map(str::to_string), 0)
-                    .unwrap_or_else(|| self.file.map(str::to_string));
-                (self.opener)(file.as_deref(), at)
+                let file = file_in(self.node, node, self.file).unwrap_or(self.file);
+                (self.opener)(file, at)
             }
             _ => None,
         }
@@ -63,31 +63,21 @@ pub(crate) fn json_source_name(
 
 /// The file of `target` found by identity below `node`, which belongs to
 /// `file`: `Some(file)` when found, `None` when it is not there.
-fn file_in(
-    node: &Node,
-    target: &Node,
-    file: Option<String>,
-    depth: usize,
-) -> Option<Option<String>> {
-    if std::ptr::eq(node, target) {
-        return Some(file);
-    }
-    if depth > crate::resolve::VIEW_WALK_CAP {
-        return None;
-    }
-    let inner = match node {
-        Node::Include(include) if include.children.is_some() => {
-            include.file.as_ref().map(ToString::to_string).or(file)
+fn file_in<'r>(node: &'r Node, target: &Node, file: Option<&'r str>) -> Option<Option<&'r str>> {
+    let mut walk = Walk::new(std::slice::from_ref(node), file);
+    while let Some((node, file)) = walk.next() {
+        if std::ptr::eq(node, target) {
+            return Some(file);
         }
-        _ => file,
-    };
-    let mut found = None;
-    node.for_each_child(&mut |child| {
-        if found.is_none() {
-            found = file_in(child, target, inner.clone(), depth + 1);
-        }
-    });
-    found
+        let inner = match node {
+            Node::Include(include) if include.children.is_some() => {
+                include.file.as_deref().or(file)
+            }
+            _ => file,
+        };
+        walk.enter(node, View::Fields, &inner);
+    }
+    None
 }
 
 /// The source record of a claim (C2-X-024): the form, the source name and
@@ -152,16 +142,17 @@ const MAX_LEVELS: usize = 2 * crate::resolve::WALK_CAP;
 /// Whether more than `left` nodes stand on one path below `node`, counted
 /// again from each include (C2-N-015).
 fn nests_deeper(node: &Node, left: usize) -> bool {
-    let below = if matches!(node, Node::Include(_)) {
-        Some(MAX_LEVELS)
-    } else {
-        left.checked_sub(1)
-    };
-    let mut deeper = false;
-    node.for_each_child(&mut |child| {
-        deeper = deeper || below.is_none_or(|left| nests_deeper(child, left));
-    });
-    deeper
+    let mut walk = Walk::new(std::slice::from_ref(node), Some(left));
+    while let Some((node, left)) = walk.next() {
+        let Some(left) = left else { return true };
+        let below = if matches!(node, Node::Include(_)) {
+            Some(MAX_LEVELS)
+        } else {
+            left.checked_sub(1)
+        };
+        walk.enter(node, View::Fields, &below);
+    }
+    false
 }
 
 /// Drops `node` without recursion, however deep it nests.

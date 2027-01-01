@@ -1,6 +1,7 @@
 //! The footnote section (C2-H-089 to C2-H-094, C2-H-158, C2-H-169).
 
 use super::Renderer;
+use super::block::Step;
 use super::attrs::El;
 use super::esc;
 use super::ext_output::{Enclosing, EnclosingGuard, ExtensionHook, SharedNotes};
@@ -66,9 +67,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// title and label.
     pub(super) fn placing_directive(&mut self, n: &'r Node<'a>, depth: usize) {
         let Node::Directive(d) = n else { return };
-        for c in d.children.iter() {
-            self.block(c, depth);
-        }
+        self.steps.push(Step::Endnotes(n, depth));
+        self.steps.push(Step::Blocks(d.children, depth));
+    }
+
+    pub(super) fn placed_endnotes(&mut self, n: &'r Node<'a>, depth: usize) {
+        let Node::Directive(d) = n else { return };
         let id = self.adm_ids.get(&addr(n)).cloned();
         let first = self.title_lines(d.title.as_deref(), d.group_label, id.clone());
         self.footnote_section(depth, Some((first, id)));
@@ -97,14 +101,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         self.line(depth + 1, "<hr>");
         self.line(depth + 1, "<ol>");
-        let saved = self.level;
-        self.level = 1;
         for i in 0..self.order.notes.len() {
             if self.shown.get(i) == Some(&true) {
                 self.note(i, depth + 2);
             }
         }
-        self.level = saved;
         self.line(depth + 1, "</ol>");
         self.line(depth, "</section>");
     }

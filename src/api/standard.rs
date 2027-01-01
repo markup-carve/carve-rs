@@ -7,6 +7,7 @@ pub(crate) mod tabs_output;
 use super::extension::ExtensionDeclaration;
 use super::extensions::{declaration, included_scope};
 use crate::ast::owned;
+use crate::ast::preorder::{self, View};
 use crate::view::V;
 use crate::write::{ClaimLines, Definition, SourceScope, Spelled};
 use serde_json::{Map, Value, json};
@@ -709,35 +710,17 @@ pub(crate) struct UsedIds {
 impl UsedIds {
     /// The ids of a resolved render view in an arena.
     pub(crate) fn of_arena(view: &crate::ast::Document<'_>) -> Self {
-        fn walk(node: &crate::ast::Node<'_>, used: &mut UsedIds, depth: usize) {
-            if depth > crate::resolve::WALK_CAP {
-                return;
-            }
-            if let Some(id) = node.attrs().and_then(|attrs| attrs.id) {
-                used.ids.insert(id.to_string());
-            }
-            if let crate::ast::Node::Heading(heading) = node
-                && let Some(id) = heading.generated_id
-            {
-                used.ids.insert(id.to_string());
-            }
-            node.for_each_child(&mut |child| walk(child, used, depth + 1));
-            let slots = match node {
-                crate::ast::Node::BlockExtension(ext) => ext.slots.as_deref(),
-                crate::ast::Node::InlineExtension(ext) => ext.slots.as_deref(),
-                _ => None,
-            };
-            for child in slots.into_iter().flatten().flat_map(|slot| &*slot.nodes) {
-                walk(child, used, depth + 1);
-            }
-        }
         let mut used = Self::default();
         if let Some(id) = view.attrs.and_then(|attrs| attrs.id) {
             used.ids.insert(id.to_string());
         }
-        for node in &*view.children {
-            walk(node, &mut used, 0);
-        }
+        preorder::visit(view.children, View::All, |node| {
+            used.ids.extend(node.attrs().and_then(|a| a.id).map(str::to_string));
+            if let crate::ast::Node::Heading(heading) = node {
+                used.ids.extend(heading.generated_id.map(str::to_string));
+            }
+            true
+        });
         used
     }
 
