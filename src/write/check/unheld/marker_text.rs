@@ -6,7 +6,7 @@ use super::super::super::node::{
 };
 use super::super::super::state::{PLACE_COLUMNS, Writer};
 use super::super::Chunk;
-use super::super::blank_paragraphs::disappears_at_lf;
+use super::super::blank_paragraphs::{disappears_at_lf, starts_at_lone_cr};
 use super::Starts;
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
@@ -22,6 +22,8 @@ pub(super) struct MarkerText<'p> {
     inlines: HashMap<i64, Vec<Piece<'p>>>,
     /// The lines that share an inline node with another line.
     crossed: AddrSet<i64>,
+    /// Whether a paragraph goes on below its lone CR, which leaves the escapes of the items behind it in place.
+    goes_on: bool,
 }
 
 impl<'p> MarkerText<'p> {
@@ -35,12 +37,15 @@ impl<'p> MarkerText<'p> {
         let mut found = Self::default();
         let mut empty: Vec<usize> = written
             .iter()
-            .filter(|(node, place)| place % PLACE_COLUMNS > 0 && disappears_at_lf(*node))
+            .filter(|(node, place)| place % PLACE_COLUMNS > 0 && starts_at_lone_cr(*node))
             .map(|(_, place)| *place)
             .collect();
         if empty.is_empty() || written.iter().any(|(node, _)| holds_cr_text(*node)) {
             return found;
         }
+        found.goes_on = written
+            .iter()
+            .any(|(node, _)| starts_at_lone_cr(*node) && !disappears_at_lf(*node));
         empty.sort_unstable();
         for (&start, paragraph) in &starts.paragraph_lines {
             // A paragraph that starts at the place itself, or behind it, holds no marker in front of it.
@@ -86,10 +91,19 @@ impl<'p> MarkerText<'p> {
     /// nothing behind its own marker, and the parse reads the content of `e` there.
     pub(super) fn holds(&self, w: &Writer<'_>, e: N<'_>, place: usize) -> bool {
         let line = i64::try_from(place / PLACE_COLUMNS).unwrap_or(0);
-        self.lines.contains(&line)
-            && !disappears_at_lf(e)
+        !self.goes_on
+            && self.lines.contains(&line)
+            && !starts_at_lone_cr(e)
             && self.holds_inlines(e, line)
             && !opens_behind_marker(w, place)
+    }
+
+    /// Whether the paragraph `e`, written at `place`, is text behind such a marker that the parse reads otherwise. The
+    /// comparison of the blocks stops in front of it.
+    pub(super) fn differs(&self, e: N<'_>, place: usize) -> bool {
+        let line = i64::try_from(place / PLACE_COLUMNS).unwrap_or(0);
+        let own = line + i64::from(starts_at_lone_cr(e));
+        !disappears_at_lf(e) && self.lines.contains(&own) && !self.holds_inlines(e, line)
     }
 
     fn holds_inlines(&self, e: N<'_>, first: i64) -> bool {
@@ -97,7 +111,8 @@ impl<'p> MarkerText<'p> {
         let mut inlines = Vec::new();
         for node in children(e) {
             if is_break(Some(node)) {
-                if !self.reads_as(line, &inlines) {
+                let is_marker = line == first && starts_at_lone_cr(e);
+                if !is_marker && !self.reads_as(line, &inlines) {
                     return false;
                 }
                 line += 1;
@@ -171,10 +186,11 @@ fn opens_behind_marker(w: &Writer<'_>, place: usize) -> bool {
     })
 }
 
-/// Whether the paragraph `node` holds a CR beside other text, which can move the lines of its group.
+/// Whether the paragraph `node` holds a CR beside other text, which can move the lines of its group. The lone CR of its
+/// first line joins the line ending.
 fn holds_cr_text(node: V<'_>) -> bool {
+    let first = usize::from(starts_at_lone_cr(node));
     kind(node) == NodeKind::Paragraph
-        && !disappears_at_lf(node)
-        && (children(node).iter())
+        && (children(node).iter().skip(first))
             .any(|kid| kind(kid) == NodeKind::Text && text(kid).contains('\r'))
 }

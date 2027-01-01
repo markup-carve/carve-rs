@@ -2,7 +2,7 @@
 //! paragraph behind the marker of a lone CR keeps its escapes (C2-W-117).
 
 use crate::tree_losses::{FIELD, NODE, block, check, comment, extension, hard, soft, text};
-use carve::api::{Carve, Error, FormatOptions, ParseOptions};
+use carve::api::{Carve, Error, FormatOptions, RenderOptions};
 use serde_json::{Value, json};
 
 /// The source `carve fmt` writes and the paths of its reports.
@@ -20,7 +20,7 @@ fn fmt(source: &str) -> Result<(String, Vec<String>), Error> {
 fn writes(source: &str, expected: &str) -> Result<(), Error> {
     assert_eq!(fmt(source)?, (expected.to_string(), vec![]), "{source:?}");
     assert_eq!(fmt(expected)?.0, expected, "second format of {source:?}");
-    let html = |source: &str| Carve::new().render(source, &ParseOptions::default());
+    let html = |source: &str| Carve::new().render(source, &RenderOptions::default());
     assert_eq!(html(expected)?, html(source)?, "{source:?}");
     Ok(())
 }
@@ -84,20 +84,14 @@ fn the_candidates_place_the_backslashes_of_carve_js() -> Result<(), Error> {
 /// C2-W-125 asks for the last brace inside the construct, here that of the deletion. carve-js takes the first one.
 #[test]
 fn the_last_brace_inside_a_construct_takes_the_backslash() -> Result<(), Error> {
-    writes(
-        "{+[{*](){~\\`\\{~}e+}`\n",
-        "{+[{*](){~\\`\\{~}e+}\\`\n",
-    )
+    writes("{+[{*](){~\\`\\{~}e+}`\n", "{+[{*](){~\\`\\{~}e+}\\`\n")
 }
 
 /// C2-W-016: the item of a lone CR reads back as text, with the lines behind it in the same paragraph.
 #[test]
 fn an_escape_behind_the_marker_of_a_lone_cr_is_kept() -> Result<(), Error> {
     for (source, expected) in [
-        (
-            "- \r\r\n- a [a\\](u)](v)\n",
-            "- \r\n- a [a\\](u)](v)\n",
-        ),
+        ("- \r\r\n- a [a\\](u)](v)\n", "- \r\n- a [a\\](u)](v)\n"),
         ("- \r\r\n- [a\\](u)](v)\n", "- \r\n- [a\\](u)](v)\n"),
         ("- \r\r\n- [x \\[y](u)\n", "- \r\n- [x \\[y](u)\n"),
         (
@@ -108,15 +102,13 @@ fn an_escape_behind_the_marker_of_a_lone_cr_is_kept() -> Result<(), Error> {
             "- \r\r\n- a\n- b\n  [a\\](u)](v)\n",
             "- \r\n- a\n- b\n  [a\\](u)](v)\n",
         ),
-        (
-            "1. \r\r\n2. a [a\\](u)](v)\n",
-            "1. \r\n2. a [a\\](u)](v)\n",
-        ),
+        ("1. \r\r\n2. a [a\\](u)](v)\n", "1. \r\n2. a [a\\](u)](v)\n"),
         // The paragraph of the CR has the line itself.
         ("- \r\r\n  [a\\](u)](v)\n", "- \r\n  [a\\](u)](v)\n"),
         ("- \r\r\n> [a\\](u)](v)\n", "- \r\n  > [a\\](u)](v)\n"),
     ] {
-        let lost = vec!["structure-unspellable /children/0/children/0/children/0/children/0".into()];
+        let lost =
+            vec!["structure-unspellable /children/0/children/0/children/0/children/0".into()];
         assert_eq!(fmt(source)?, (expected.to_string(), lost), "{source:?}");
     }
     Ok(())
@@ -126,10 +118,7 @@ fn an_escape_behind_the_marker_of_a_lone_cr_is_kept() -> Result<(), Error> {
 fn behind_a_loss(line: &Value) -> Value {
     let empty = block("paragraph", &json!([soft()]));
     let lines = json!([block("line", line), block("line", &json!([text("b")]))]);
-    block(
-        "block_quote",
-        &json!([empty, block("line_block", &lines)]),
-    )
+    block("block_quote", &json!([empty, block("line_block", &lines)]))
 }
 
 #[test]
@@ -144,7 +133,7 @@ fn a_cr_in_front_of_a_hard_break_or_a_comment_of_a_line_block_is_reported() -> R
     )?;
     check(
         &[behind_a_loss(&json!([text("a\r"), comment("line", "x")]))],
-        &written("a\r\n> %% x"),
+        &written("a\r\n%% x"),
         &[first, cr],
     )?;
     let empty = extension(&json!([]), &json!([text("")]));

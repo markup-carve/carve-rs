@@ -3,7 +3,9 @@
 
 use super::super::inline::write_inlines;
 use super::super::node::{N, children, id, is_break, is_inline_parent, line_inlines, text};
-use super::super::state::Writer;
+use super::super::state::{Spelling, Writer};
+use super::blank_paragraphs::starts_at_lone_cr;
+use super::opener_shape::has_opener_shape;
 use super::probe::probe_spelling;
 use super::probe_chain::add_probe_escape;
 use super::{
@@ -11,8 +13,10 @@ use super::{
     escape_line_start, pos_field, refs,
 };
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
+use std::collections::HashSet;
 
 /// The escape a line that opened a block asks for, and whether it reports its kind.
 #[derive(Clone, Copy)]
@@ -61,8 +65,27 @@ pub(super) fn repair_opened_line<'t>(
             return;
         }
     }
-    let line_escapes = &proposed.unwrap_or(c).line_escapes;
-    // The line's own spelling only, as the probes of C2-W-125 take it: a copy of the document's would cost its size.
+    let (sp, escaped) = line_spelling(w, line, owner, &proposed.unwrap_or(c).line_escapes);
+    if !escaped {
+        return;
+    }
+    compare_line(
+        w,
+        c,
+        line,
+        owner,
+        (sp, proposed.is_none() && leaf.is_some()),
+    );
+}
+
+/// The spelling of `line` with its escapes among `line_escapes`, and whether it has one. It holds the line alone, as the
+/// probes of C2-W-125 take it: a copy of the document's would cost its size.
+fn line_spelling<'t>(
+    w: &Writer<'t>,
+    line: &[N<'t>],
+    owner: N<'t>,
+    line_escapes: &HashSet<(usize, usize)>,
+) -> (Spelling<'t>, bool) {
     let mut sp = probe_spelling(w, line, owner);
     let mut escaped = false;
     for &node in line.iter().filter(|n| kind(**n) == NodeKind::Text) {
@@ -71,20 +94,58 @@ pub(super) fn repair_opened_line<'t>(
             escaped = true;
         }
     }
-    if !escaped {
+    (sp, escaped)
+}
+
+/// The parse read each line of the paragraph `owner` behind the marker of a lone CR, and otherwise than the tree holds
+/// it. Each line is written and parsed alone. Adds the nodes that read back so to `read`.
+pub(super) fn repair_marker_lines<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    owner: N<'t>,
+    read: &mut AddrSet<usize>,
+) {
+    if c.procedure != RepairProcedure::StageB || c.round == RoundKind::Repeated {
         return;
     }
+    let marker = usize::from(starts_at_lone_cr(owner));
+    for line in refs(children(owner))
+        .split(|n| is_break(Some(*n)))
+        .skip(marker)
+    {
+        if !line.is_empty() {
+            // Behind the marker its opener is text. The line alone needs the escape.
+            let mut opened = Check::default();
+            if has_opener_shape(line, 0) {
+                escape_line_start(w, &mut opened, line, 0, owner);
+            }
+            let (sp, _) = line_spelling(w, line, owner, &opened.line_escapes);
+            if let Some(forms) = compare_line(w, c, line, owner, (sp, true)) {
+                let forms: AddrSet<_> = forms.into_iter().map(id).collect();
+                read.extend(line.iter().map(|n| id(*n)).filter(|n| !forms.contains(n)));
+            }
+        }
+    }
+}
+
+/// Writes `line` of `owner` with the spelling `sp`, parses it alone and keeps the escapes its comparison asks for.
+/// `report` says whether their constructs are reported. Gives the nodes that ask for another form, unless the line
+/// opens a block.
+fn compare_line<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    line: &[N<'t>],
+    owner: N<'t>,
+    (mut sp, report): (Spelling<'t>, bool),
+) -> Option<Vec<N<'t>>> {
     std::mem::swap(&mut w.sp, &mut sp);
     let written = write_inlines(w, line, c.flags);
     std::mem::swap(&mut w.sp, &mut sp);
     let chunk = Chunk::new(format!("{written}\n"));
     let parsed = chunk.parse(w);
-    let Some(block) = children(parsed)
+    let block = children(parsed)
         .single()
-        .filter(|b| kind(*b) == NodeKind::Paragraph)
-    else {
-        return;
-    };
+        .filter(|b| kind(*b) == NodeKind::Paragraph)?;
     let mut probe = Check {
         procedure: RepairProcedure::StageB,
         flags: c.flags,
@@ -93,7 +154,6 @@ pub(super) fn repair_opened_line<'t>(
         ..Check::default()
     };
     compare_inlines(w, &mut probe, line, children(block), owner);
-    let report = proposed.is_none() && leaf.is_some();
     for &(node, at) in &probe.escapes {
         let construct = report
             && probe
@@ -106,6 +166,7 @@ pub(super) fn repair_opened_line<'t>(
             construct,
         });
     }
+    Some(probe.forms)
 }
 
 /// The line at `nodes[from]` starts the content of a leaf that opened on an attribute line above it. Its opener is
