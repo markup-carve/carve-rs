@@ -378,3 +378,35 @@ fn a_line_block_behind_two_crs_keeps_its_escape() -> Result<(), Error> {
         &[(FIELD, "/0/1/0/value"), (FIELD, "/0/2/0/value")],
     )
 }
+
+/// C2-W-117: an empty paragraph in front leaves the report of a split text at its value.
+#[test]
+fn a_split_line_behind_an_empty_paragraph_names_its_value() -> Result<(), Error> {
+    check(
+        &[block(
+            "block_quote",
+            &json!([
+                paragraph(&json!([text("")])),
+                lines(&[":::"]),
+                lines(&[":::", "a\nb"])
+            ]),
+        )],
+        ">\n>\n> ::: |\n> \\:::\n> :::\n>\n> ::: |\n> \\:::\n> a\n> b\n> :::\n",
+        &[(NODE, "/0/0/0"), (FIELD, "/0/2/1/0/value")],
+    )
+}
+
+/// C2-B-123: a line that closes one line block early leaves the escapes of the blocks behind it.
+#[test]
+fn colon_lines_of_every_later_block_keep_their_escape() -> Result<(), Error> {
+    let blocks = [
+        lines(&[":::"]),
+        lines(&[" :::", "a\n\nb"]),
+        lines(&["::::"]),
+    ];
+    check(
+        &[block("block_quote", &json!(blocks))],
+        "> ::: |\n> \\:::\n> :::\n>\n> ::: |\n>  \\:::\n> a\n>\n> b\n> :::\n>\n> ::: |\n> \\::::\n> :::\n",
+        &[(FIELD, "/0/1/1/0/value")],
+    )
+}

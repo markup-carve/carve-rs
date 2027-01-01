@@ -5,7 +5,7 @@ use super::super::raw_text;
 use super::super::state::{PLACE_COLUMNS, Writer};
 use super::across::interrupts_paragraph;
 use super::blank_paragraphs::{lose_blank_paragraph, takes_no_block};
-use super::opened_line::{escape_closers, repair_opened_line};
+use super::opened_line::{escape_closers, escape_later_closers, repair_opened_line};
 use super::opener_shape::{has_opener_shape, is_pending, nested_opener};
 use super::placed_lines::{lose_split_nodes, splits};
 use super::resume::{resume_ended_leaf, resume_leaf_line};
@@ -735,12 +735,17 @@ fn compare_aligned<'t>(
             unread = (index == as_.len() + skipped).then_some(index);
             break;
         };
-        let losses = c.losses.len();
+        let (losses, forms) = (c.losses.len(), c.changes());
         if !compare_block(w, c, e, a) {
             if kind(a) != NodeKind::Paragraph {
                 repair_opened_line(w, c, &refs(children(e)), e, Some(a), None);
             }
             return resume_leaf_line(w, c, e, as_, at);
+        }
+        let is_cut = kind(e) == NodeKind::LineBlock && children(e).len() > children(a).len();
+        if is_cut && c.losses.len() == losses && c.changes() > forms {
+            // A line closed the block early, so what follows in the parse is the rest of it and not the next block.
+            return escape_later_closers(w, c, es.from(index + 1));
         }
         let split = lose_behind(w, c, e, as_.from(at), losses);
         resume_ended_leaf(w, c, e, as_, at);

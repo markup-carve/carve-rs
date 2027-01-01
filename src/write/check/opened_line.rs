@@ -167,6 +167,19 @@ pub(super) fn escape_closers<'t>(w: &Writer<'t>, c: &mut Check<'t>, lines: Arr<'
     }
 }
 
+/// The same for the line blocks among `blocks`, which stand behind one that a line closed.
+pub(super) fn escape_later_closers<'t>(w: &Writer<'t>, c: &mut Check<'t>, blocks: Arr<'t>) {
+    for block in blocks.iter().filter(|b| kind(*b) == NodeKind::LineBlock) {
+        for line in children(block) {
+            let closes =
+                |text_node: N<'t>| is_bare_div_line(text_node) && !w.has_escapes(text_node);
+            if children(line).single().is_some_and(closes) {
+                escape_line_start(w, c, &refs(children(line)), 0, line);
+            }
+        }
+    }
+}
+
 /// Whether `node` is a text of three or more colons, with blanks around them at most.
 fn is_bare_div_line(node: V<'_>) -> bool {
     let value = if kind(node) == NodeKind::Text {
