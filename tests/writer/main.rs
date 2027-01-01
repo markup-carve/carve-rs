@@ -19,6 +19,7 @@ mod writer_arrow_behind_hyphen_8537;
 mod writer_attribute_line_feed_6542;
 mod writer_authored_blocks_6848;
 mod writer_authored_brace_6092;
+mod writer_authored_break_end_8960;
 mod writer_authored_notes_6208;
 mod writer_authored_quote_markers_5681;
 mod writer_backslash_before_lost_space_8536;
