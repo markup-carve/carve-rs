@@ -541,6 +541,15 @@ impl MarkRun {
     }
 }
 
+/// Whether braces around `nodes` close before their end.
+pub(super) fn closes_braces_early(w: &mut Writer<'_>, nodes: Arr<'_>, mark: char) -> bool {
+    let mut edges = InlineEdges {
+        writer: w,
+        past_comments: true,
+    };
+    closes_early(&mut edges, nodes, mark)
+}
+
 /// Whether the joined spelling of `nodes` closes a braced pair before its end,
 /// or ends in marks behind a literal `{`, which close no bare pair.
 fn closes_early(edges: &mut InlineEdges<'_, '_>, nodes: Arr<'_>, mark: char) -> bool {

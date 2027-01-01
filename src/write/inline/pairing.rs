@@ -15,13 +15,16 @@ fn starts_pair_after_inline(
     let Some(after) = after.filter(|after| *after != mark) else {
         return false;
     };
-    super::edges::written_before(w, nodes, index).is_some_and(|before| {
-        // C2-I-048: a mark that closes here ends the pair early. Behind a word the repair rounds decide.
-        let closes = !crate::chars::is_flank_space(before)
-            && !crate::chars::is_word(before)
-            && !crate::chars::is_word(after);
-        closes || grammar::can_open(Some(before), Some(after))
-    })
+    // Behind the same mark it is part of a run, which pairs with nothing.
+    super::edges::written_before(w, nodes, index)
+        .filter(|before| *before != mark)
+        .is_some_and(|before| {
+            // C2-I-048: a mark that closes here ends the pair early. Behind a word the repair rounds decide.
+            let closes = !crate::chars::is_flank_space(before)
+                && !crate::chars::is_word(before)
+                && !crate::chars::is_word(after);
+            closes || grammar::can_open(Some(before), Some(after))
+        })
 }
 
 /// How the writer treats the marks of a text below a pair.
@@ -259,8 +262,19 @@ pub(super) fn lone_nested_mark(node: V<'_>, mark: char) -> bool {
 /// C2-W-069: the node's own mark needs a braced form only where a text child can pair with it.
 pub(super) fn braced_by_content(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bool {
     super::edges::needs_braces(w, node, mark)
-        || holds_pairing_mark(w, children(node), mark)
+        || holds_pairing_mark(children(node), mark)
         || pairs_into_wrapper(w, children(node), mark)
+        || pairs_behind_inline(w, children(node), mark)
+}
+
+/// Whether a text pairs its first mark, unless a raw value would close the braced form early.
+fn pairs_behind_inline(w: &mut super::Writer<'_>, nodes: Arr<'_>, mark: char) -> bool {
+    let mut texts = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| kind(*node) == NodeKind::Text);
+    texts.any(|(index, _)| starts_pair_after_inline(w, nodes, index, mark))
+        && !super::edges::closes_braces_early(w, nodes, mark)
 }
 
 /// C2-A-040, C2-W-069: a text that ends in the mark pairs with what a wrapper writes directly behind it, as it does
@@ -288,13 +302,10 @@ fn pairs_into_wrapper(w: &mut super::Writer<'_>, nodes: Arr<'_>, mark: char) -> 
     })
 }
 
-fn holds_pairing_mark(w: &mut super::Writer<'_>, nodes: Arr<'_>, mark: char) -> bool {
+fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
     nodes.iter().enumerate().any(|(index, node)| {
         if kind(node) != NodeKind::Text {
             return false;
-        }
-        if starts_pair_after_inline(w, nodes, index, mark) {
-            return true;
         }
         // A mark split from the smart punctuation behind it can pair in the bare form.
         if text(node)
