@@ -37,6 +37,8 @@ pub(super) struct PathMap {
     pub(super) kept: HashMap<String, Vec<usize>>,
     /// The cuts inside the value of each text, by its pointer in the supplied tree.
     pub(super) cuts: HashMap<String, Vec<Cut>>,
+    /// Whether the tree lost any space or tab. One at the end of a text moves no path.
+    pub(super) is_changed: bool,
 }
 
 /// Bytes removed inside a text: `len` of them before the byte `at` of the trimmed value.
@@ -89,7 +91,11 @@ pub fn trim_with(
         .collect();
     Some(Trimmed {
         doc: copy,
-        paths: PathMap { kept, cuts },
+        paths: PathMap {
+            kept,
+            cuts,
+            is_changed: true,
+        },
     })
 }
 

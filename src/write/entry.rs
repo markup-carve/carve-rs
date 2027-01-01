@@ -18,7 +18,7 @@ use super::{
     node, pairs, parse_in_scope, parse_plain, read_abbreviations, reference_href, repair_budget,
     replace_attribute_lines, spans, table, trim, write_document, written_estimate,
 };
-use crate::api::Entry;
+use crate::api::{Entry, WriterMark};
 use crate::ast::NodeKind;
 use crate::shared_value::Value as Imp;
 use crate::view::V;
@@ -89,6 +89,7 @@ pub(crate) fn write_value_with(
     let (result, trimmed) = write_with_trim_map(V::Json(&normalized), &pool, &moved, None, None);
     let source = result.source;
     let mut written_losses = result.entries;
+    drop_flattened(&mut written_losses);
     let lines = WrittenLines {
         edges: *result.boundaries.unwrap_or_default(),
         doc: V::Json(trimmed.as_ref().map_or(&normalized, |t| &t.doc)),
@@ -111,6 +112,16 @@ pub(crate) fn write_value_with(
         super::unhosted_fields::without_covered_values(V::Json(doc), &written_losses, losses);
     written_losses.extend(losses);
     (source, in_document_order(V::Json(doc), written_losses))
+}
+
+/// Takes the mark off the reports `entries` of a write whose tree is a changed copy of the supplied one. Its source says
+/// nothing of what the change lost.
+pub(super) fn drop_flattened(entries: &mut [Entry]) {
+    for entry in entries {
+        if entry.mark == WriterMark::Flattened {
+            entry.mark = WriterMark::None;
+        }
+    }
 }
 
 /// `settings` with the layout at the paths of the coalesced tree.
@@ -256,6 +267,7 @@ fn write_with_trim_map<'t>(
             settings
         };
         let mut result = write_sized(V::Json(&trimmed.doc), &pool, settings, source_len, None);
+        drop_flattened(&mut result.entries);
         for entry in &mut result.entries {
             if let Some(path) = &entry.path {
                 entry.path = Some(trimmed.remap(path));
@@ -508,21 +520,34 @@ fn configure_writer(
     };
 }
 
-/// The losses of a write that gave `source`, which is read back at most once.
+/// The losses of a write that gave `source`, which is read back at most once. `only_blocks` tells that `w` holds those of
+/// the blocks of table cells and no other.
 fn loss_entries(
     w: &mut Writer<'_>,
     supplied: V<'_>,
     source: &str,
     settings: &Settings,
+    only_blocks: bool,
 ) -> Vec<Entry> {
     let parsed = std::cell::LazyCell::new(|| parse_plain(source));
     let readback = || parsed.as_ref().map(V::Json);
     joined_code_losses::suppress_carrier_losses(w, supplied);
+    let known = w.sp.losses.len();
     if settings.origin != super::Origin::Format {
         hidden_losses::report(w, supplied, &readback);
     }
-    let entries = located(supplied, w, settings.text_at);
+    let mut entries = located(supplied, w, settings.text_at);
+    if only_blocks && w.sp.losses.len() == known {
+        for entry in entries.iter_mut().filter(|entry| is_lost_node(entry)) {
+            entry.mark = WriterMark::Flattened;
+        }
+    }
     super::code_loss_alignment::reconcile(supplied, source, entries, &readback)
+}
+
+/// Whether `entry` reports a whole node, without the mark of another step.
+fn is_lost_node(entry: &Entry) -> bool {
+    entry.code == "structure-unspellable" && entry.mark == WriterMark::None
 }
 
 /// One write of `supplied`, from its copy in `flat` where there is one. With `tree_refs` the rounds write each
@@ -571,7 +596,8 @@ pub(super) fn write_tree_once<'t>(
         captions::report(&mut w);
     }
     lost |= report_marker_fields(&mut w, supplied, settings, facts);
-    let entries = loss_entries(&mut w, supplied, &source, settings);
+    let only_blocks = !lost && flat.is_some_and(|(flat, _)| flat.loses_only_cell_blocks());
+    let entries = loss_entries(&mut w, supplied, &source, settings, only_blocks);
     if flat.is_none() {
         lost = has_loss(&entries);
     }
