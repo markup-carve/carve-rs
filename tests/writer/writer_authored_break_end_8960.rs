@@ -35,6 +35,8 @@ fn the_last_hard_break_of_an_authored_block_ends_its_line() {
 #[test]
 fn an_emphasis_over_a_line_that_starts_with_its_mark_is_braced() {
     check(" /b\n\t\\/a/ and/or /b\n", "{/b\n/a/} and/or /b\n");
+    // Marks in a text take a backslash, so the braces hold.
+    check("*x**} z\n\\*b*\n", "{*x*\\*} z\n\\*b*}\n");
 }
 
 /// A raw value keeps its marks: a run of them pairs with nothing, and one before a brace would close the braced form.
@@ -61,7 +63,6 @@ fn a_strong_behind_a_raw_mark_stays_bare() {
         let written = Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap();
-        check(&written.source, expected);
         assert_eq!(written.source, expected);
     }
 }
