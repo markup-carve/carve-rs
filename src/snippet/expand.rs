@@ -124,6 +124,11 @@ pub(crate) fn copy_scope(n: &Node<'_>) -> Option<usize> {
     })
 }
 
+/// Whether the view whose snippets were expanded holds an extension node.
+pub(crate) fn holds_extension() -> bool {
+    with_side(|side| side.is_some_and(|side| side.extensions))
+}
+
 /// Whether `n` is the root of a snippet copy in a view that left its arena.
 pub(crate) fn is_copy(n: &Node<'_>) -> bool {
     with_side(|side| side.is_some_and(|side| side.copies.contains(&n.payload_addr())))

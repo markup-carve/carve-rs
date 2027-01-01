@@ -66,12 +66,12 @@ fn unwrap_includes(view: &mut Value) {
     let blocks = view["children"].as_array_mut().unwrap();
     *blocks = std::mem::take(blocks)
         .into_iter()
-        .flat_map(|mut node| match is_include(&node) {
-            true => node["children"]
-                .as_array_mut()
-                .map(std::mem::take)
-                .unwrap_or_default(),
-            false => vec![node],
+        .flat_map(|mut node| {
+            if !is_include(&node) {
+                return vec![node];
+            }
+            let body = node["children"].as_array_mut().map(std::mem::take);
+            body.unwrap_or_default()
         })
         .collect();
 }
@@ -103,7 +103,9 @@ fn strip_data_and_shift(view: &mut Value) {
     view["children"].as_array_mut().unwrap().insert(0, more);
 }
 
-const EDITS: &[(&str, fn(&mut Value))] = &[
+type Edit = fn(&mut Value);
+
+const EDITS: &[(&str, Edit)] = &[
     ("positions", strip_positions),
     ("numbers", strip_numbers),
     ("include", strip_include),
@@ -248,4 +250,49 @@ fn a_note_of_an_include_that_a_transform_unwraps_is_written_once() {
     let html = rendered(&edited(host(vec![]), drop_includes), source, files);
     assert_eq!(images(&html), ["/q"], "{html}");
     assert_eq!(html.matches("role=\"doc-noteref\"").count(), 1, "{html}");
+}
+
+/// Puts a copy of the children of each heading in an include in a paragraph before the document.
+fn copy_titles(view: &mut Value) {
+    let mut titles = Vec::new();
+    each(view, &mut |fields| {
+        if fields.get("type").is_some_and(|ty| ty == "heading") {
+            titles.push(json!({"type": "paragraph", "children": fields["children"]}));
+        }
+    });
+    view["children"]
+        .as_array_mut()
+        .unwrap()
+        .splice(0..0, titles);
+}
+
+#[test]
+fn a_copy_that_a_transform_takes_out_of_its_own_file_keeps_it() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n= Hi {{ $s }}\n\n{.q}\n[r]: /q\n")];
+    let html = rendered(
+        &edited(host(vec![]), copy_titles),
+        "[r]: /outer\n\n{{ q }}\n",
+        files,
+    );
+    assert_eq!(images(&html), ["/q", "/q"], "{html}");
+    assert_eq!(html.matches("class=\"q\"").count(), 2, "{html}");
+}
+
+/// Leaves the body of a claimed block only in its slot.
+fn strip_fallbacks(view: &mut Value) {
+    each(view, &mut |fields| {
+        if let Some(fallback) = fields.get_mut("fallback") {
+            *fallback = json!([]);
+        }
+    });
+}
+
+#[test]
+fn an_include_that_stands_only_in_a_slot_has_its_own_file() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n![B][r]\n\n[r]: /q\n")];
+    let source = "[r]: /outer\n\n::: details [T]\n{{ q }}\n:::\n\n{{ $s }} ![C][r]\n";
+    for bundles in [vec![details()], vec![details(), numbers()]] {
+        let html = rendered(&edited(host(bundles), strip_fallbacks), source, files);
+        assert_eq!(images(&html), ["/q", "/q", "/outer"], "{html}");
+    }
 }

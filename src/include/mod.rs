@@ -518,7 +518,7 @@ pub(crate) struct Place {
     pub pos: Option<crate::ast::Pos>,
 }
 
-/// Whether an include of the tree was expanded.
+/// Whether an include of the tree was expanded. A claimed body can hold one in a slot alone.
 pub(crate) fn has_expanded(nodes: &[Node<'_>]) -> bool {
     let mut open: Vec<&Node<'_>> = nodes.iter().collect();
     while let Some(n) = open.pop() {
@@ -528,6 +528,10 @@ pub(crate) fn has_expanded(nodes: &[Node<'_>]) -> bool {
                 || matches!(n, Node::List(_) | Node::DefinitionList(_)) =>
             {
                 n.for_each_child(&mut |c| open.push(c));
+                if let Node::BlockExtension(e) = n {
+                    let slots = e.slots.as_deref().unwrap_or_default();
+                    open.extend(slots.iter().flat_map(|slot| &*slot.nodes));
+                }
             }
             _ => {}
         }

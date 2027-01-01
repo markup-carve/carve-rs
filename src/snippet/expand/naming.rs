@@ -6,8 +6,8 @@ use super::{AddrMap, Arena, Node, SlotMut, ast, copy_scope, first_twin, with_sid
 use crate::resolve::files::{INCLUDE, OWN, copy_number, name_file};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-/// Names the file on each node of a copy that looks a key up, where that is not the file around it, and numbers the
-/// includes. An empty result leaves `doc` as it was.
+/// Names the file on each node of a copy that looks a key up, where an include is involved, and numbers
+/// the includes. An empty result leaves `doc` as it was.
 pub(crate) fn name_copies<'a>(doc: &mut ast::Document<'a>, arena: &'a Arena) -> Named {
     if with_side(|side| side.is_none_or(|side| side.scope.is_empty())) {
         return Named::default();
@@ -49,7 +49,9 @@ fn numbers(nodes: &[Node<'_>]) -> AddrMap<usize, usize> {
             found.push((first_twin(n.payload_addr()), copy_number(n.data(), INCLUDE)));
         }
     });
-    let known = found.iter().filter_map(|(at, number)| Some((*at, (*number)?)));
+    let known = found
+        .iter()
+        .filter_map(|(at, number)| Some((*at, (*number)?)));
     let mut numbers: AddrMap<usize, usize> = known.collect();
     let mut last = numbers.values().max().copied().unwrap_or(0);
     for (at, _) in found {
@@ -76,7 +78,10 @@ impl<'a> Names<'a> {
     /// `around` is the file that holds the node, `named` that of the copy around it.
     fn walk(&mut self, n: &mut Node<'a>, around: usize, named: Option<usize>) {
         let own = copy_scope(n).map(|at| self.includes.get(&at).copied().unwrap_or(0));
-        let named = own.filter(|own| named.is_some() || *own != around).or(named);
+        // In the document alone a copy and the nodes beside it read the same file.
+        let named = own
+            .filter(|own| named.is_some() || (*own, around) != (0, 0))
+            .or(named);
         if let Some(file) = named {
             self.name(n, file);
         }
