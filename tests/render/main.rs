@@ -1,4 +1,5 @@
 // Integration tests grouped by area to share one Cargo test executable.
+mod column_width_percent_6495;
 mod dropped_attribute_ranges_6260;
 mod duplicate_targets_6139;
 mod hidden_block_diagnostics;
