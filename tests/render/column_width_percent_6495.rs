@@ -86,3 +86,9 @@ fn a_list_table_writes_the_same_percentages() {
         .unwrap();
     assert_eq!(column_widths(&html), ["7", "28", "29"]);
 }
+
+#[test]
+fn a_width_that_underflows_to_zero_is_still_a_number() {
+    let source = format!("{{widths=0.{}1}}\n| a |\n", "0".repeat(321));
+    assert_eq!(column_widths(&html(&source)), ["0"]);
+}

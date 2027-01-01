@@ -52,8 +52,11 @@ pub(crate) fn spell(x: f64, out: &mut Vec<u8>) {
     }
 }
 
-/// Finite, positive `x` with the digits of [`spell`] and never an exponent.
+/// Finite `x` of at least 0 with the digits of [`spell`] and never an exponent.
 pub(crate) fn plain(x: f64) -> String {
+    if x == 0.0 {
+        return "0".to_string();
+    }
     let mut buffer = zmij::Buffer::new();
     let Some((_, digits, point)) = decimal(buffer.format_finite(x).as_bytes()) else {
         return String::new();
