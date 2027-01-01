@@ -126,15 +126,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         }
     }
     // Uncalled notes are only in the tree that leaves them in place.
-    let fence_start = sink.fence_meta_lines.len();
-    super::fence_meta::record(noted.unwrap_or(root), sink);
-    if let Some(repair) = &repaired
-        && let Some(lines) = sink.fence_meta_lines.get_mut(fence_start..)
-    {
-        for line in lines {
-            *line = repair.original_line(line.saturating_sub(base)) + base;
-        }
-    }
+    record_lines(noted.unwrap_or(root), base, repaired.as_ref(), sink);
     let destinations = Destinations::new(&sink.marker).held(root, read);
     gfm_directives::loosen_spread_lists(root, &options);
     // Uncalled notes are only in the tree that leaves them in place.
@@ -165,6 +157,27 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     let out = destinations.restore(&format_read(root, &options, gfm)?);
     let out = masks.restore_text(&out).unwrap_or(out);
     Ok(mark_tight(&out, &tight))
+}
+
+/// The input lines of the fences and the GFM table rows in `root`.
+fn record_lines(
+    root: comrak::nodes::Node<'_>,
+    base: usize,
+    repaired: Option<&super::indented_setext::Rewritten>,
+    sink: &mut Sink,
+) {
+    let original = |line| repaired.map_or(line, |repair| repair.original_line(line));
+    let fence_start = sink.fence_meta_lines.len();
+    super::fence_meta::record(root, sink);
+    for line in sink.fence_meta_lines.iter_mut().skip(fence_start) {
+        *line = original(line.saturating_sub(base)) + base;
+    }
+    if sink.gfm {
+        sink.table_rows = super::excess_cells::rows(root);
+        for row in &mut sink.table_rows {
+            row.line = original(row.line) + base;
+        }
+    }
 }
 
 fn frontmatter_lines(whole: &str, body: &str) -> usize {
