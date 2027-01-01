@@ -32,8 +32,8 @@ enum Group {
     Main,
     /// In the fallback of the extension with this number, which holds the same content in a slot.
     Spare(usize),
-    /// In the list a table of contents makes of the headings: no copy of a use.
-    Generated,
+    /// No copy of a use: in the list a table of contents makes of the headings, or in a snippet definition.
+    Apart,
 }
 
 /// Makes the place of a node from that of its parent, its parent and its index there.
@@ -77,8 +77,8 @@ fn walk_place<'a>(
             at.group
         } else if fallback.contains(&std::ptr::from_ref(c)) {
             Group::Spare(at.number)
-        } else if list.contains(&std::ptr::from_ref(c)) {
-            Group::Generated
+        } else if list.contains(&std::ptr::from_ref(c)) || matches!(n, Node::SnippetDefinition(_)) {
+            Group::Apart
         } else {
             Group::Main
         };
@@ -226,7 +226,7 @@ fn match_group<C>(
     let mut moved: HashMap<(u64, u64), VecDeque<usize>> = HashMap::new();
     let free = found.iter().enumerate().zip(&*taken).filter(|(_, taken)| !**taken);
     for ((at, seen), _) in free {
-        if seen.at.group == Group::Generated || spare(seen) != to {
+        if seen.at.group == Group::Apart || spare(seen) != to {
             continue;
         }
         places.insert(seen.at.place, at);

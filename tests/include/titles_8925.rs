@@ -746,3 +746,13 @@ fn a_snippet_from_another_file_is_marked_where_nothing_else_changes() {
         );
     }
 }
+
+#[test]
+fn equal_snippets_in_a_heading_without_positions_keep_their_file() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n[r]: /q\n")];
+    let host = host(vec![numbers()]);
+    let source = "[r]: /top\n\n{{ q }}\n\n= Hi {{ $s }} and {{ $s }} and {{ $s }}\n";
+    let tree = without_positions(&parsed(&host, source, files));
+    let html = host.render_tree(&tree, &RenderOptions::default()).unwrap();
+    assert_eq!(images(&html), ["/q", "/q", "/q"], "{html}");
+}
