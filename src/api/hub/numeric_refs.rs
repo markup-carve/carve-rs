@@ -212,6 +212,15 @@ pub(super) fn decoded_source(source: &str) -> String {
     output
 }
 
+/// The first of `candidates` that `source` neither holds nor spells as a character reference, so that it can stand in
+/// for another character while comrak reads.
+pub(super) fn unheld(source: &str, candidates: impl IntoIterator<Item = char>) -> Option<char> {
+    let decoded = source.contains('&').then(|| decoded_source(source));
+    let text = decoded.as_deref().unwrap_or(source);
+    let held: HashSet<char> = text.chars().filter(|ch| !ch.is_ascii()).collect();
+    candidates.into_iter().find(|key| !held.contains(key))
+}
+
 /// The text of the `CommonMark` character reference at the `&` at `at`, and its end.
 pub(in crate::api) fn character_reference(source: &str, at: usize) -> Option<(String, usize)> {
     if let Some(reference) = numeric_at(source, at) {

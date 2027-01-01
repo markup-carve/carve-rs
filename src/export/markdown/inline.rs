@@ -528,6 +528,9 @@ pub(super) fn inline_span<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
         if abbr.is_empty() || !m.x.draw_derived(node, abbr) {
             return Ok(inner);
         }
+        if let Shown::Term(key) = Shown::by(children(node)) {
+            m.used_expansions.insert((key, abbr.to_string()));
+        }
         format!("<abbr title=\"{}\">{inner}</abbr>", escape_attribute(abbr))
     })
 }
@@ -639,13 +642,13 @@ pub(super) fn inline_inline_footnote<'v>(m: &mut State<'_, 'v>, node: &'v Value)
 
 pub(super) fn inline_abbreviation<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
-        let term = escape_html(sv(node, "key").unwrap_or(""));
+        let key = sv(node, "key").unwrap_or("");
+        let term = escape_html(key);
         match m.x.expansion(node) {
             Some(expansion) if m.abbr_depth == 0 && m.x.draw_derived(node, &expansion) => {
-                format!(
-                    "<abbr title=\"{}\">{term}</abbr>",
-                    escape_attribute(&expansion)
-                )
+                let title = escape_attribute(&expansion);
+                m.used_expansions.insert((key, expansion));
+                format!("<abbr title=\"{title}\">{term}</abbr>")
             }
             _ => term,
         }

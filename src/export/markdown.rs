@@ -45,6 +45,8 @@ struct State<'x, 'v> {
     next_inline_note: usize,
     referenced: HashSet<&'v str>,
     abbr_depth: usize,
+    /// The keys and expansions written as `<abbr>` for a use of a definition.
+    used_expansions: HashSet<(&'v str, String)>,
     /// Above 0 while the children of an inline node are written.
     inline_level: usize,
     /// The literal underscores of each node that can pair across the inline list being written.
@@ -112,8 +114,8 @@ use blocks::{
     write_block,
 };
 use blocks_more::{
-    code_block, each_owned_node, footnote_section, frontmatter, heading_slugs, holds_slug_heading,
-    list_block, quote, visible_footnotes, with_marker,
+    Shown, code_block, each_owned_node, footnote_section, frontmatter, heading_slugs,
+    holds_slug_heading, list_block, quote, visible_footnotes, with_marker,
 };
 pub use entry::export_markdown;
 use escape::{

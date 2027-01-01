@@ -1,14 +1,23 @@
 //! Keep escaped closing brackets inside GFM note labels through Comrak's read.
 
+use super::numeric_refs::unheld;
+use super::reread::{line_starts, span};
 use comrak::nodes::{AstNode, NodeValue};
 
+/// Each as long as the escaped bracket, so no source position moves.
 const KEYS: [char; 4] = ['§', '¶', '¤', '¿'];
+/// More of them, for an input that holds all of [`KEYS`].
+const MORE_KEYS: [std::ops::RangeInclusive<char>; 2] =
+    ['\u{2C2}'..='\u{2C5}', '\u{2D2}'..='\u{2DF}'];
 
 pub(super) fn rewrite(input: &str) -> Option<(String, char)> {
     if !input.contains("[^") || !input.contains("\\]") {
         return None;
     }
-    let key = KEYS.into_iter().find(|&key| !input.contains(key))?;
+    let key = unheld(
+        input,
+        KEYS.into_iter().chain(MORE_KEYS.into_iter().flatten()),
+    )?;
     let ranges = escaped_closing_ranges(input);
     if ranges.is_empty() {
         return None;
@@ -56,23 +65,35 @@ fn escaped_closing_ranges(input: &str) -> Vec<(usize, usize)> {
     ranges
 }
 
-pub(super) fn settle<'a>(root: &'a AstNode<'a>, key: char) {
+/// Reads the key back in the tree of `read`. An autolink, which starts with no bracket, holds its backslashes as text.
+pub(super) fn settle<'a>(root: &'a AstNode<'a>, read: &str, key: char) {
+    let starts = line_starts(read);
     let mut back = |text: &mut String| {
         if text.contains(key) {
             *text = text.replace(key, "\\]");
         }
     };
     for node in root.descendants() {
-        let value = &mut node.data.borrow_mut().value;
-        match value {
+        let data = &mut *node.data.borrow_mut();
+        match &mut data.value {
             NodeValue::Text(text) if text.contains(key) => {
                 *text = text.replace(key, "]").into();
             }
             NodeValue::Link(link) | NodeValue::Image(link) => {
-                link.url = link.url.replace(key, "]");
+                let autolink = link.url.contains(key)
+                    && span(&starts, data.sourcepos, read.len()).is_some_and(|(at, _)| {
+                        !matches!(read.as_bytes().get(at), Some(b'[' | b'!'))
+                    });
+                let bracket = if autolink { "\\]" } else { "]" };
+                link.url = link.url.replace(key, bracket);
                 link.title = link.title.replace(key, "]");
+                for child in node.children().filter(|_| autolink) {
+                    if let NodeValue::Text(text) = &mut child.data.borrow_mut().value {
+                        *text = text.replace(key, bracket).into();
+                    }
+                }
             }
-            _ => super::reread::pipes::restore(value, key, &mut back),
+            value => super::reread::pipes::restore(value, key, &mut back),
         }
     }
 }

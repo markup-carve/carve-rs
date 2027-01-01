@@ -557,6 +557,7 @@ These inputs are the 0.2 sources that the upgrade rows give for the 0.1.14 test 
 - A thematic break in a nested list: `- - text\n\n  ***\n- c\n` (U-018) exported as `- - text\n  ---\n\n- c\n`, which GFM reads back as a loose list; 0.2 writes `- - text\n\n  ---\n- c\n`.
 - Two quotes in an item (U-014): `- x\n\n  > q\n\n  > r\n` exported as one quote, `- x\n  > q\n  > r\n`; 0.2 writes `- x\n  > q\n\n  > r\n`, two quotes on GFM import.
 - A body row before the header row: `|{>} R1 |\n|= H2 |\n| D |\n` (U-162) exported with the header moved up, `| H2 |\n| --- |\n| R1 |\n| D |\n`; 0.2 keeps the row order behind an empty GFM header, `|  |\n| ---: |\n| R1 |\n| H2 |\n| D |\n`, and reports `table-header-row-demoted`. The HTML of the Carve source is the same in both versions.
+- An abbreviation definition is left out, because Markdown readers show its line as text: `*[A]: b\n\nA\n` exported as `*[A]: b\n\n<abbr title="b">A</abbr>\n`; 0.2 writes `<abbr title="b">A</abbr>\n`. A definition that no `<abbr>` carries is reported as `markdown-abbreviation-dropped`. Markdown read back into Carve therefore has no definition, and a use of the term added to the Markdown file later gets no expansion (C2-T-084).
 
 ### Trees and positions
 

@@ -102,6 +102,7 @@ pub const EXPORT_LOSS_CODES: &[crate::api::DiagnosticCode] = &[
     crate::api::DiagnosticCode::TableSpanFlattened,
     crate::api::DiagnosticCode::RubyFlattened,
     crate::api::DiagnosticCode::EditorialCommentFlattened,
+    crate::api::DiagnosticCode::MarkdownAbbreviationDropped,
 ];
 
 mod sealed {

@@ -77,6 +77,7 @@ fn state<'x, 'v>(x: &'x mut Exporter<'v>, initial: Initial<'v>, roundtrip: bool)
         next_inline_note: 1,
         referenced,
         abbr_depth: 0,
+        used_expansions: HashSet::new(),
         inline_level: 0,
         underscore_pairs: None,
         open: Vec::new(),
@@ -107,6 +108,7 @@ pub fn export_markdown(x: &mut Exporter<'_>, roundtrip: bool) -> R {
         blocks(&mut m, children(document))?,
         footnote_section(&mut m, document)?
     );
+    m.x.drop_used_definitions(&m.used_expansions);
     let body = collapse_blank_lines(&written);
     let body = trim_end_line(body.trim_start_matches('\n'));
     let head = frontmatter(document);
@@ -117,5 +119,32 @@ pub fn export_markdown(x: &mut Exporter<'_>, roundtrip: bool) -> R {
             format!("{}\n", head.trim_end())
         });
     }
-    Ok(strip_bidi(&format!("{head}{body}\n")))
+    let opens_with_break = body == "---" || body.starts_with("---\n");
+    let written = strip_bidi(&format!("{head}{body}\n"));
+    Ok(if head.is_empty() {
+        guard_start(written, opens_with_break)
+    } else {
+        written
+    })
+}
+
+/// `written` with a start that a reader takes as it is meant. What would be frontmatter becomes a break `***` or a text
+/// line behind a backslash. A byte-order mark is text here, but a reader takes it off, which could open a block.
+fn guard_start(mut written: String, opens_with_break: bool) -> String {
+    if !crate::api::opens_frontmatter(&written) {
+        return match written.strip_prefix('\u{feff}') {
+            Some(text) if !text.starts_with(|c: char| c == '\n' || c.is_alphabetic()) => {
+                format!("&#xFEFF;{text}")
+            }
+            _ => written,
+        };
+    }
+    if opens_with_break {
+        written.replace_range(..3, "***");
+    } else {
+        // A reader takes a byte-order mark off, so the backslash goes behind it.
+        let mark = written.len() - written.trim_start_matches('\u{feff}').len();
+        written.insert(mark, '\\');
+    }
+    written
 }
