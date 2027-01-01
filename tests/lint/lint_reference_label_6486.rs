@@ -98,3 +98,21 @@ fn what_closes_around_the_label_still_decides() {
     assert_eq!(starts("^[ [x][k %% b]\n]"), [8]);
     assert_eq!(starts("^[[^c] [x][k %% b]\n]"), [12]);
 }
+
+#[test]
+fn what_the_comment_opens_in_a_note_still_decides() {
+    for source in [
+        // As text the comment opens an image, which the next comment closes behind the label.
+        "^[ [^a %% ![a[b]\nb %% ](u)",
+        "^[[^a %% b ![a[b]\n %% ](u)",
+        "^[ [^a %% (u) *![a[b] \n%% ](u)",
+        // The backtick changes nothing.
+        "^[ [^a %% *c ![`[]\n> %% x ][k]",
+    ] {
+        assert_eq!(starts(source), [0; 0], "{source:?}");
+    }
+    // The bracket pair of the image is complete, so the next comment closes nothing.
+    assert_eq!(starts("^[ [^a %% ![b]\n %% ](u)"), [6]);
+    // Outside a note the label takes the opener.
+    assert_eq!(starts("[^a %% ![a[b]\nb %% ](u)"), [3]);
+}

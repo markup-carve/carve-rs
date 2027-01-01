@@ -97,15 +97,18 @@ impl LabelContent {
         let Some(cut) = self.cuts.get(first).filter(|cut| !cut.of_image && comment.contains(&cut.comment)) else {
             return false;
         };
-        let Label::Ok(_, behind) = label(&self.text, cut.inner, false) else {
+        let Label::Ok(close, behind) = label(&self.text, cut.inner, false) else {
             return false;
         };
         let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
         // At the depth cap a bracket in a note finds no entry, so the `]` of the label may close it. The
         // passes differ in what stands open, but no more than the marks in front.
         let may_be_full = self.openers.marks_until(comment.end) >= INLINE_DEPTH;
+        // In a note the label may be a bracket. Then an opener in the comment may reach over a comment
+        // below and take a `]` there.
+        let may_open = !part(cut.comment..close).split('%').all(is_plain);
         let may_close_note = self.first_note.is_some_and(|note| note < cut.inner)
-            && (may_be_full || self.last_closer >= Some(comment.end));
+            && (may_be_full || may_open || self.last_closer >= Some(comment.end));
         let may_be_alt = self.last_tail >= Some(comment.end) && self.openers.in_image(cut.inner);
         is_plain(part(cut.inner..cut.comment))
             && behind <= comment.end
