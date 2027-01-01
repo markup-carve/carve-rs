@@ -88,27 +88,12 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
     Some(node.into())
 }
 
-/// `Number(value)` for the decimal forms a count is written in.
-#[allow(clippy::cast_precision_loss)]
-fn js_number(value: &str) -> Option<f64> {
-    let t = value.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-    if t.is_empty() {
-        return Some(0.0);
-    }
-    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
-        if let (Some(head), Some(digits)) = (t.get(..2), t.get(2..))
-            && !digits.is_empty()
-            && head.eq_ignore_ascii_case(prefix)
-        {
-            return u64::from_str_radix(digits, radix).ok().map(|n| n as f64);
-        }
-    }
-    if t.bytes()
-        .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'))
-    {
-        return t.parse::<f64>().ok();
-    }
-    None
+/// C2-X-078: `header-rows`, `header-cols` and `footer-rows` take decimal digits only, and a count too large to hold
+/// takes every row. The HTML renderer and the Markdown export both read them here.
+pub(crate) fn list_table_count(written: Option<&str>) -> usize {
+    written
+        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(0, |v| v.parse().unwrap_or(usize::MAX))
 }
 
 fn mark(item: &Node<'_>) -> Option<Mark> {
@@ -216,12 +201,8 @@ fn attr<'a>(attrs: Option<&Attrs<'a>>, key: &str) -> Option<&'a str> {
     attrs.and_then(|attrs| attrs.get(key))
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn count(attrs: Option<&Attrs<'_>>, key: &str) -> usize {
-    attr(attrs, key)
-        .and_then(js_number)
-        .filter(|n| n.fract() == 0.0 && (0.0..=10_000.0).contains(n))
-        .map_or(0, |n| n as usize)
+    list_table_count(attr(attrs, key))
 }
 
 /// A cell's own alignment, as C2-H-015 reads `align`.

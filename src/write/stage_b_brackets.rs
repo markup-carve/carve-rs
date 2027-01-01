@@ -4,10 +4,10 @@ use super::super::check::{Check, escape_at};
 use super::super::node::{N, children, id, text};
 use super::super::state::Writer;
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::Arr;
 use crate::write::grammar::byte;
 use crate::write::node::kind;
-use std::collections::HashSet;
 
 /// A caret escape right behind a literal opening brace moves to that brace,
 /// unless the caret starts an inline note.
@@ -35,7 +35,7 @@ pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
                 .map(|prev| (node, at, prev))
         })
         .collect();
-    let mut literal = HashSet::new();
+    let mut literal = AddrSet::default();
     for (node, at, prev) in before_caret {
         if escape_at(w, check, node, prev) {
             literal.insert((id(node), at));
@@ -54,26 +54,26 @@ pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
         .constructs
         .iter()
         .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::TICK));
-    let reported_in: HashSet<usize> = check.constructs.iter().map(|(n, _)| id(*n)).collect();
-    let braced_in: HashSet<usize> = check
+    let reported_in: AddrSet<usize> = check.constructs.iter().map(|(n, _)| id(*n)).collect();
+    let braced_in: AddrSet<usize> = check
         .constructs
         .iter()
         .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::LBRACE))
         .map(|(node, _)| id(*node))
         .collect();
-    let marked_in: HashSet<usize> = check
+    let marked_in: AddrSet<usize> = check
         .constructs
         .iter()
         .filter(|(node, at)| text(*node).as_bytes().get(*at) != Some(&byte::LBRACE))
         .map(|(node, _)| id(*node))
         .collect();
-    let backticks: HashSet<_> = check
+    let backticks: AddrSet<_> = check
         .escapes
         .iter()
         .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::TICK))
         .map(|(node, at)| (id(*node), *at))
         .collect();
-    let mut fixed = HashSet::new();
+    let mut fixed = AddrSet::default();
     for (&key, &owner) in &check.behind {
         // A kind reported elsewhere, such as a line kind on another line, leaves the node missing: its case-six
         // escape stays (carve-js#6456). Only a kind that opens inside the node repairs it in bulk (carve#7701).
@@ -93,7 +93,7 @@ pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
 }
 
 /// Whether `root` is one of the texts `texts` or holds one.
-fn holds_text(root: N<'_>, texts: &HashSet<usize>) -> bool {
+fn holds_text(root: N<'_>, texts: &AddrSet<usize>) -> bool {
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         if kind(node) == NodeKind::Text && texts.contains(&id(node)) {
@@ -109,7 +109,7 @@ pub(super) fn unrepaired_forms<'t>(check: &Check<'t>) -> Vec<N<'t>> {
     if check.forms.is_empty() {
         return Vec::new();
     }
-    let repaired: HashSet<_> = check
+    let repaired: AddrSet<_> = check
         .escapes
         .iter()
         .filter(|(node, at)| {
@@ -124,7 +124,7 @@ pub(super) fn unrepaired_forms<'t>(check: &Check<'t>) -> Vec<N<'t>> {
 }
 
 /// Whether a text below `root` is one of `repaired`.
-fn holds_repaired(root: N<'_>, repaired: &HashSet<usize>) -> bool {
+fn holds_repaired(root: N<'_>, repaired: &AddrSet<usize>) -> bool {
     if repaired.is_empty() {
         return false;
     }
@@ -175,7 +175,7 @@ pub(super) fn repair_nested_closers<'t>(w: &Writer<'t>, check: &mut Check<'t>, g
 }
 
 pub(super) fn confirm_form_repairs(check: &mut Check<'_>, forms: &[N<'_>]) {
-    let mut contents = HashSet::new();
+    let mut contents = AddrSet::default();
     for &form in forms {
         contents.extend(
             children(form)

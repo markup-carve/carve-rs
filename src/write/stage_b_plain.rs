@@ -10,8 +10,8 @@ use super::cell_backticks::paired_backticks;
 use super::lone_blocks::{Reading, failing_texts};
 use super::{may_parse, texts_inside};
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::Arr;
-use std::collections::HashSet;
 use std::ops::ControlFlow;
 
 /// What the plain fallback of a group starts from. With an authored source it waits until the authored-block fallback
@@ -78,7 +78,7 @@ impl<'t> PlainFallback<'t> {
         let steps = Steps {
             at,
             line_ends: w.lines.iter().any(|line| line.contains('\r')),
-            escaped: HashSet::new(),
+            escaped: AddrSet::default(),
         };
         let kept = match steps.run(w, round, &self.forms, &self.earlier) {
             ControlFlow::Break(outcome) => outcome,
@@ -100,7 +100,7 @@ struct Steps<'t> {
     at: (N<'t>, Arr<'t>, bool),
     line_ends: bool,
     /// The texts whose punctuation is escaped.
-    escaped: HashSet<usize>,
+    escaped: AddrSet<usize>,
 }
 
 impl<'t> Steps<'t> {
@@ -128,7 +128,7 @@ impl<'t> Steps<'t> {
         let is_changed = self.escape(w, failing);
         self.attempt(w, round, is_changed)?;
         // The bulk candidate asked for its forms beside marks that are escaped now, so they come late.
-        let asked: HashSet<_> = forms.iter().map(|node| id(*node)).collect();
+        let asked: AddrSet<_> = forms.iter().map(|node| id(*node)).collect();
         add_forms(w, earlier);
         let is_changed = earlier.iter().any(|node| !asked.contains(&id(*node)));
         self.attempt(w, round, is_changed)?;
@@ -198,7 +198,7 @@ impl<'t> Steps<'t> {
 
 /// In the rows that hold one of `texts`: the backticks that pair with a later run of their line.
 fn paired_runs<'t>(w: &Writer<'t>, group: Arr<'t>, texts: &[N<'t>]) -> Vec<(N<'t>, usize)> {
-    let failing: HashSet<_> = texts.iter().map(|node| id(*node)).collect();
+    let failing: AddrSet<_> = texts.iter().map(|node| id(*node)).collect();
     let mut below = Vec::new();
     for node in group {
         below.push(node);
@@ -242,7 +242,7 @@ pub(super) fn read_back<'t>(
 }
 
 /// The texts inside the references of the group, which the next write reads from the sidecar (C2-W-075).
-fn reference_texts(group: Arr<'_>) -> HashSet<usize> {
+fn reference_texts(group: Arr<'_>) -> AddrSet<usize> {
     texts_inside(group, |node| {
         matches!(kind(node), NodeKind::Link | NodeKind::Image) && node::has(node, "key")
     })

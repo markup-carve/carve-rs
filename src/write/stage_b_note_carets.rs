@@ -10,10 +10,10 @@ use super::{
     GroupReads, Round, StageB, Writer, collapsed_reference_texts, fits_budget, texts_inside,
 };
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::Arr;
 use crate::write::grammar::{self, byte};
 use crate::write::node::kind;
-use std::collections::HashSet;
 
 /// C2-W-133: each turn writes and reads the whole group, so their number does not grow with the group.
 const BARE_TURNS: usize = 4;
@@ -124,7 +124,7 @@ impl<'t> StageB<'_, 't, '_> {
             return false;
         }
         // The candidate that failed last says nothing about these carets, so they come from the tree.
-        let lone: HashSet<_> = (leaf_blocks(self.group).into_iter())
+        let lone: AddrSet<_> = (leaf_blocks(self.group).into_iter())
             .flat_map(lone_behind_note)
             .collect();
         let (pairs, mut others): (Vec<_>, Vec<_>) =
@@ -157,7 +157,7 @@ impl<'t> StageB<'_, 't, '_> {
     /// Whether the group reads back with what its parses report in its texts, or in those of `nodes` alone.
     fn reads_back_beside(
         &mut self,
-        nodes: Option<&HashSet<usize>>,
+        nodes: Option<&AddrSet<usize>>,
         losses: usize,
         rounds: usize,
     ) -> bool {
@@ -251,7 +251,7 @@ impl<'t> StageB<'_, 't, '_> {
 
     /// Whether the group holds an escape that is no leading caret of `pairs`.
     fn holds_other_escapes(&self, pairs: &[(N<'t>, N<'t>)]) -> bool {
-        let carets: HashSet<_> = pairs.iter().map(|(_, first)| id(*first)).collect();
+        let carets: AddrSet<_> = pairs.iter().map(|(_, first)| id(*first)).collect();
         group_node_ids(self.w, self.group).iter().any(|node| {
             let escapes = self.w.sp.escapes.get(node);
             escapes.is_some_and(|list| list.iter().any(|&at| at != 0 || !carets.contains(node)))
@@ -409,10 +409,10 @@ pub(in crate::write) fn respell_authored_carets<'t>(
 fn authored_leaves_with_lone(
     w: &Writer<'_>,
     group: Arr<'_>,
-) -> (Vec<usize>, HashSet<usize>, HashSet<usize>) {
+) -> (Vec<usize>, AddrSet<usize>, AddrSet<usize>) {
     let mut leaves = Vec::new();
-    let mut nodes = HashSet::new();
-    let mut lone = HashSet::new();
+    let mut nodes = AddrSet::default();
+    let mut lone = AddrSet::default();
     if w.authored_leaves.contents.is_empty() {
         return (leaves, nodes, lone);
     }
@@ -434,8 +434,8 @@ fn authored_leaves_with_lone(
 
 /// The links and spans of the leaf block `leaf` whose text is a caret alone right behind a text `^[`. A caret that is the
 /// key of its link takes no backslash, and one inside a mark keeps the source of its author.
-fn lone_behind_note(leaf: N<'_>) -> HashSet<usize> {
-    let mut lone = HashSet::new();
+fn lone_behind_note(leaf: N<'_>) -> AddrSet<usize> {
+    let mut lone = AddrSet::default();
     for_each_slot(leaf, false, &mut |slot, _, _| {
         for (before, pair) in slot.iter().zip(slot.iter().skip(1)) {
             if lone_caret_opener(pair, Some(before)).is_some() && !grammar::content_label(pair) {
@@ -447,13 +447,13 @@ fn lone_behind_note(leaf: N<'_>) -> HashSet<usize> {
 }
 
 /// Those of `lone` that the last write left bare for the bare candidate.
-fn pinned_among(w: &Writer<'_>, lone: &HashSet<usize>) -> Vec<usize> {
+fn pinned_among(w: &Writer<'_>, lone: &AddrSet<usize>) -> Vec<usize> {
     let pinned = |pair: &&usize| w.notes.case_eight.contains(*pair);
     lone.iter().filter(pinned).copied().collect()
 }
 
 /// Takes the backslash of `lone` back, with the state of [`pinned_among`].
-fn pin_again(w: &mut Writer<'_>, lone: &HashSet<usize>, pinned: Vec<usize>) {
+fn pin_again(w: &mut Writer<'_>, lone: &AddrSet<usize>, pinned: Vec<usize>) {
     for pair in lone {
         w.notes.escaped_lone.remove(pair);
         w.notes.case_eight.remove(pair);
@@ -518,6 +518,7 @@ pub(in crate::write) fn keep_lost_pairs<'t>(
         restarted: false,
         context_blank: false,
         writes: 0,
+        write_work: 0,
     };
     let certain = stage.certain_pairs(&pairs);
     let kept = stage.holds_closer(&pairs) && stage.write_bare_openers(&pairs, &certain);
@@ -538,7 +539,7 @@ enum Beside {
 /// through the nodes it stands before. Says whether `node` is or holds such a pair.
 fn texts_beside<'t>(
     node: N<'t>,
-    carets: &HashSet<usize>,
+    carets: &AddrSet<usize>,
     side: Beside,
     texts: &mut Vec<N<'t>>,
 ) -> bool {
