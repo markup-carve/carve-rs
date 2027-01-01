@@ -15,7 +15,7 @@ use std::ops::Range;
 
 /// The second reads of one content cover at most this many times its length, so the cost stays linear.
 const READS: usize = 16;
-/// Past that limit a comment is read with its line and this much of the content on either side.
+/// Past that limit a comment is read with its line, its label and this much of the content on either side.
 const NEAR: usize = 256;
 
 /// One inline content whose line comments are asked for in source order.
@@ -81,11 +81,19 @@ impl LabelContent {
         if let Some(rest) = self.budget.checked_sub(window.len()) {
             self.budget = rest;
         } else {
-            let from = line.min(start.saturating_sub(NEAR));
+            // The labels of two comments never overlap, so reading them whole stays linear.
+            let label = self.cut_by(&(start..end)).map_or(start, |cut| cut.inner.saturating_sub(2));
+            let from = line.min(start.saturating_sub(NEAR)).min(label);
             window = self.openers.near(from, end, &window);
             open = self.openers.reopen(&mut window, capped);
         }
         self.label_holds_comment(open, &window, &(start..end))
+    }
+
+    /// The first label that `comment` left unclosed.
+    fn cut_by(&self, comment: &Range<usize>) -> Option<&CutLabel> {
+        let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
+        self.cuts.get(first).filter(|cut| comment.contains(&cut.comment))
     }
 
     /// Whether the first read shows that the text of `comment` closes a label. It met the label, and
@@ -93,8 +101,7 @@ impl LabelContent {
     /// otherwise: it closes a note, in which the label is a bracket or one in front of it pairs
     /// otherwise (C2-I-089), or an image that takes the label as alt text (C2-I-074).
     fn closes_apart(&self, comment: &Range<usize>) -> bool {
-        let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
-        let Some(cut) = self.cuts.get(first).filter(|cut| !cut.of_image && comment.contains(&cut.comment)) else {
+        let Some(cut) = self.cut_by(comment).filter(|cut| !cut.of_image) else {
             return false;
         };
         let Label::Ok(close, behind) = label(&self.text, cut.inner, false) else {

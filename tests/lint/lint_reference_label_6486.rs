@@ -116,3 +116,14 @@ fn what_the_comment_opens_in_a_note_still_decides() {
     // Outside a note the label takes the opener.
     assert_eq!(starts("[^a %% ![a[b]\nb %% ](u)"), [3]);
 }
+
+#[test]
+fn a_long_label_is_read_whole_behind_many_comments() {
+    let many = "[^a %% b!]\n".repeat(16);
+    for label in ["[^k", "[x][k"] {
+        for below in ["", "\n x %% ]"] {
+            let source = format!("^[ {many}{label}\n{}\nfoo %% b!]{below}", "a ".repeat(170));
+            assert_eq!(starts(&source).len(), 17, "{label:?} {below:?}");
+        }
+    }
+}
