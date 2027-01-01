@@ -547,7 +547,7 @@ mod tests {
         });
         let mut nodes: Vec<Node> =
             vec![owned::from_value(outer).unwrap_or_else(|_| Node::Div(Box::default()))];
-        bind_tree(&mut nodes, 0);
+        bind_tree(&mut nodes);
         let slots = owned::to_value(&nodes).unwrap_or_default();
         assert_eq!(
             slots.pointer("/0/fallback/0/type"),
