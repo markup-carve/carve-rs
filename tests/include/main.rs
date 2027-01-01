@@ -3,6 +3,7 @@
 mod cli_stdin;
 #[path = "../support/common.rs"]
 mod common;
+mod headings_8925;
 #[path = "../support/holds.rs"]
 mod holds;
 mod include_absolute_option;
@@ -15,4 +16,5 @@ mod include_vectors;
 mod included_by_6812;
 mod losses_with_extensions_6321;
 mod resolve_examples;
+mod titles_8925;
 mod tree_render_includes;

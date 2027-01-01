@@ -5,6 +5,7 @@
 use crate::ast::{Attrs, Document, LinkReferenceDefinition, Node, Pos};
 use crate::diagnostic::IncludeSite;
 use crate::hash::AddrMap;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 /// The address of the node a `Node` points to, which stays put when a list
@@ -57,8 +58,51 @@ impl<'a> LinkDefinition<'a> {
     }
 }
 
-/// A snippet copy whose include the walk has not reached: the copy and the include.
-type Later<'r, 'a> = (&'r Node<'a>, usize);
+/// The key of `data` on a node that a transform copied out of another file, and its two fields. Each names a file by the
+/// number of its include in the view, 0 for the document.
+pub(crate) const COPY_FILE: &str = "carve.copyFile";
+/// The file of the node and of what it holds.
+pub(crate) const OWN: &str = "own";
+/// The file of only what the node holds.
+pub(crate) const CONTENT: &str = "content";
+
+/// A copy whose include the walk has not reached: its nodes, the include, and whether they name it themselves.
+struct Later<'r, 'a> {
+    nodes: &'r [Node<'a>],
+    include: usize,
+    own: bool,
+}
+
+/// The copies of a view that stand before the include of their file.
+struct Copies<'r, 'a> {
+    top: &'r [Node<'a>],
+    /// The includes of the view by their numbers.
+    includes: OnceCell<Vec<usize>>,
+    later: Vec<Later<'r, 'a>>,
+}
+
+impl<'r, 'a> Copies<'r, 'a> {
+    fn new(top: &'r [Node<'a>]) -> Self {
+        Self {
+            top,
+            includes: OnceCell::new(),
+            later: Vec::new(),
+        }
+    }
+
+    /// The include that the `field` of [`COPY_FILE`] names on the node, 0 for the document.
+    fn named(&self, n: &Node<'a>, field: &str) -> Option<usize> {
+        let number = n.data()?.get(COPY_FILE)?.get(field)?.as_u64()?;
+        let number = usize::try_from(number).ok()?;
+        let Some(at) = number.checked_sub(1) else {
+            return Some(0);
+        };
+        let includes = self
+            .includes
+            .get_or_init(|| crate::snippet::expand::numbered_includes(self.top));
+        includes.get(at).copied()
+    }
+}
 
 /// File 0 is the top-level document.
 #[derive(Default)]
@@ -93,12 +137,16 @@ impl<'a> Files<'a> {
         };
         // C2-X-032: the same view of each extension node that resolution visits.
         let _view = super::view::scope();
-        let mut later = Vec::new();
-        f.add(&*doc.children, None, None, None, &mut later);
-        // C2-N-092: a snippet copy that stands before the include of its definition.
-        while let Some((n, include)) = later.pop() {
+        let mut copies = Copies::new(&*doc.children);
+        f.add(&*doc.children, None, None, None, &mut copies);
+        while let Some(Later {
+            nodes,
+            include,
+            own,
+        }) = copies.later.pop()
+        {
             let file = f.includes.get(&include).copied().unwrap_or(0);
-            f.walk(std::slice::from_ref(n), file, &mut Vec::new(), true);
+            f.walk(nodes, file, &mut copies, own);
         }
         f
     }
@@ -109,7 +157,7 @@ impl<'a> Files<'a> {
         parent: Option<usize>,
         id: Option<&'a str>,
         site: Option<IncludeSite>,
-        later: &mut Vec<Later<'r, 'a>>,
+        copies: &mut Copies<'r, 'a>,
     ) {
         let mut file = File {
             id,
@@ -135,7 +183,7 @@ impl<'a> Files<'a> {
         }
         let at = self.list.len();
         self.list.push(file);
-        self.walk(top, at, later, false);
+        self.walk(top, at, copies, false);
     }
 
     fn definition(
@@ -163,24 +211,42 @@ impl<'a> Files<'a> {
         &mut self,
         nodes: &'r [Node<'a>],
         file: usize,
-        later: &mut Vec<Later<'r, 'a>>,
+        copies: &mut Copies<'r, 'a>,
         mut deferred_root: bool,
     ) {
         let mut walk = super::walk::Slots::new(nodes, file);
         while let Some((n, mut file)) = walk.next() {
             // C2-N-092: each copy resolves against its definition's file.
-            if !deferred_root && let Some(include) = crate::snippet::expand::copy_scope(n) {
-                if include == 0 {
-                    file = 0;
-                } else if let Some(&at) = self.includes.get(&include) {
-                    file = at;
-                } else {
-                    later.push((n, include));
+            if !deferred_root
+                && let Some(include) =
+                    crate::snippet::expand::copy_scope(n).or_else(|| copies.named(n, OWN))
+            {
+                let Some(at) = self.reached(include) else {
+                    copies.later.push(Later {
+                        nodes: std::slice::from_ref(n),
+                        include,
+                        own: true,
+                    });
                     continue;
-                }
+                };
+                file = at;
             }
             deferred_root = false;
-            self.record(n, file, later);
+            self.record(n, file, copies);
+            if let Some(include) = copies.named(n, CONTENT) {
+                match (self.reached(include), n.children()) {
+                    (Some(at), _) => file = at,
+                    (None, Some(nodes)) => {
+                        copies.later.push(Later {
+                            nodes,
+                            include,
+                            own: false,
+                        });
+                        continue;
+                    }
+                    (None, None) => {}
+                }
+            }
             // C2-N-074: only an unexpanded include has a caption that is read.
             if !matches!(n, Node::Include(i) if i.children.is_some()) {
                 walk.descend(n, file);
@@ -188,7 +254,15 @@ impl<'a> Files<'a> {
         }
     }
 
-    fn record<'r>(&mut self, n: &'r Node<'a>, file: usize, later: &mut Vec<Later<'r, 'a>>) {
+    /// The file of an include that the walk has reached, 0 for the document.
+    fn reached(&self, include: usize) -> Option<usize> {
+        if include == 0 {
+            return Some(0);
+        }
+        self.includes.get(&include).copied()
+    }
+
+    fn record<'r>(&mut self, n: &'r Node<'a>, file: usize, copies: &mut Copies<'r, 'a>) {
         let id = self.list.get(file).and_then(|f| f.id);
         if let Some((id, p)) = id.zip(n.pos()) {
             self.reaches.push((id, p.start(), p.end(), file));
@@ -206,7 +280,7 @@ impl<'a> Files<'a> {
                     end_offset: pos.end(),
                 });
                 self.includes.insert(n.payload_addr(), self.list.len());
-                self.add(children, Some(file), i.file, site, later);
+                self.add(children, Some(file), i.file, site, copies);
             }
             return;
         }

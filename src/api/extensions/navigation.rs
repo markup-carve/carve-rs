@@ -3,12 +3,14 @@
 use super::{Bundle, declaration};
 use crate::api::extension::{ArenaRenderer, EngineTransform, engine_transform, places::InPlace};
 use crate::api::{Channel, DocumentTransform, Error, Extension, Tree};
+use crate::ast::owned::{Attrs, BlockExtension, Children, Node};
 pub(super) use references::unplace_copied_marks;
 use references::{Reference, frozen_xref, marked_data};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 mod references;
+mod titles;
 mod toc_output;
 mod tree;
 
@@ -121,35 +123,22 @@ fn key(attrs: &mut Map<String, Value>, name: &str, value: &str) {
     keys.push(json!([name, value]));
 }
 
-/// [`tree::derived`] of the title of a heading on the JSON view.
-fn derived(nodes: &[Value]) -> Vec<Value> {
-    let title: Vec<crate::ast::owned::Node> =
-        crate::ast::owned::from_value(Value::Array(nodes.to_vec())).unwrap_or_default();
-    tree::derived(&title)
-        .iter()
-        .filter_map(|node| crate::ast::owned::to_value(node).ok())
-        .collect()
-}
-
-fn freeze_xrefs(doc: &mut Value, owner: &str) {
-    let mut by_id = BTreeMap::new();
-    visit_read(doc, &mut |node| heading_title(node, &mut by_id));
-    if by_id.is_empty() {
+fn freeze_xrefs(doc: &mut Value, titles: &mut titles::Titles, owner: &str) {
+    if titles.is_empty() {
         return;
     }
-    let mut titles = tree::Titles::new(
-        by_id
-            .into_iter()
-            .map(|(id, title)| {
-                let title = crate::ast::owned::from_value(Value::Array(title)).unwrap_or_default();
-                (id, title)
-            })
-            .collect(),
-    );
     rewrite(doc, &mut Vec::new(), &mut |node, _| {
         let key = title_xref_key(node)?;
         let children = titles.frozen_json(key, owner)?.to_vec();
-        Some(vec![frozen_xref_link(node, key, children, owner)])
+        let mut link = frozen_xref_link(node, key, children, owner);
+        let mut data = link.get_mut("data").map(Value::take).map(Box::new);
+        if let Some(title) = titles.title(key) {
+            title.mark(&mut data);
+        }
+        if let (Some(link), Some(data)) = (link.as_object_mut(), data) {
+            link.insert("data".into(), *data);
+        }
+        Some(vec![link])
     });
 }
 
@@ -170,19 +159,6 @@ fn frozen_xref_link(node: &Value, key: &str, children: Vec<Value>, owner: &str) 
         ),
     );
     Value::Object(link)
-}
-
-/// Records the title of the first heading with an id.
-fn heading_title(node: &Map<String, Value>, by_id: &mut BTreeMap<String, Vec<Value>>) {
-    if node.get("type").and_then(Value::as_str) == Some("heading")
-        && let Some(id) = heading_id(node)
-    {
-        by_id.entry(id).or_insert_with(|| {
-            node.get("children")
-                .and_then(Value::as_array)
-                .map_or_else(Vec::new, |nodes| derived(nodes))
-        });
-    }
 }
 
 /// The key of a title cross-reference to a heading.
@@ -358,8 +334,12 @@ impl DocumentTransform for HeadingPermalinks {
         let top = view.top.clone();
         let mut doc = view.into_document();
         references::freeze(&mut doc, "carve.headingPermalinks");
+        let headings = titles::headings(&doc, false);
+        titles::declare(&mut doc, &headings);
+        tree::declare(&mut doc, "carve.headingPermalinks", &[]);
+        let mut titles = titles::Titles::new(headings);
         edit(&Tree::lazy_view(doc, top), |doc| {
-            freeze_xrefs(doc, "carve.headingPermalinks");
+            freeze_xrefs(doc, &mut titles, "carve.headingPermalinks");
             if self.0.lowercase_ids {
                 retarget_lowered_ids(doc, &self.0.levels);
             }
@@ -490,8 +470,11 @@ impl EngineTransform for HeadingNumbers {
 
     fn transform_owned(&self, doc: &mut crate::ast::owned::Document) {
         references::freeze(doc, "carve.headingNumbers");
-        let mut titles = tree::heading_texts(doc);
-        let labels = tree::number_headings(doc, self.0.min_level);
+        let headings = titles::headings(doc, false);
+        titles::declare(doc, &headings);
+        tree::declare(doc, "carve.headingNumbers", &[]);
+        let labels = tree::number_headings(doc, self.0.min_level, &headings);
+        let mut titles = titles::Titles::new(headings);
         tree::number_xrefs(doc, &labels, &mut titles, &self.0);
         tree::freeze_xrefs(doc, &mut titles, "carve.headingNumbers");
     }
@@ -604,65 +587,6 @@ fn nest<T>(
     stack.pop().map(|(_, items)| finish(items))
 }
 
-fn list_node(entries: &[(u8, String, Vec<Value>)], ordered: bool) -> Option<Value> {
-    let marker = if ordered {
-        json!({"kind":"ordered","style":"1","delimiter":"."})
-    } else {
-        json!({"kind":"bullet","char":"-"})
-    };
-    nest(
-        entries.iter().map(|(level, id, title)| {
-            (
-                *level,
-                json!({"type":"list_item","children":[
-                    {"type":"paragraph","children":[{"type":"link","href":format!("#{id}"),"children":title}]}
-                ]}),
-            )
-        }),
-        &|items| {
-            let mut list = Map::new();
-            list.insert("type".into(), "list".into());
-            list.insert("marker".into(), marker.clone());
-            list.insert("spacing".into(), "tight".into());
-            list.insert("children".into(), Value::Array(items));
-            Value::Object(list)
-        },
-        &|item, list| {
-            if let Some(Value::Array(children)) = item.get_mut("children") {
-                children.push(list);
-            }
-        },
-    )
-}
-
-fn toc_entries(doc: &Value) -> Vec<(u8, String, Vec<Value>)> {
-    let mut entries = Vec::new();
-    let mut add = |node: &Map<String, Value>| {
-        if node.get("type").and_then(Value::as_str) != Some("heading") {
-            return;
-        }
-        let level = node
-            .get("level")
-            .and_then(Value::as_u64)
-            .and_then(|n| u8::try_from(n).ok())
-            .unwrap_or(0);
-        if let Some(id) = heading_id(node) {
-            let title = node
-                .get("children")
-                .and_then(Value::as_array)
-                .map_or_else(Vec::new, |nodes| derived(nodes));
-            entries.push((level, id, title));
-        }
-    };
-    if let Some(children) = doc.get("children").and_then(Value::as_array) {
-        for node in children {
-            if let Some(map) = node.as_object() {
-                add(map);
-            }
-        }
-    }
-    entries
-}
 fn visit_read(value: &Value, f: &mut impl FnMut(&Map<String, Value>)) {
     match value {
         Value::Array(items) => {
@@ -687,35 +611,53 @@ fn visit_read(value: &Value, f: &mut impl FnMut(&Map<String, Value>)) {
     }
 }
 struct TableOfContents(TableOfContentsOptions);
+impl TableOfContents {
+    fn node(&self, list: Node) -> Node {
+        let options = &self.0;
+        let attrs = Attrs {
+            classes: vec![options.css_class.clone()],
+            ..Default::default()
+        };
+        let props = options.collapsible.then(|| {
+            [
+                ("collapsible", Value::from(true)),
+                ("summary", options.summary.clone().into()),
+                ("open", options.open.into()),
+            ]
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value))
+            .collect()
+        });
+        let slot: Children = std::iter::once(list.clone()).collect();
+        Node::BlockExtension(Box::new(BlockExtension {
+            name: "carve.toc".into(),
+            version: "1".into(),
+            attrs: Some(Box::new(attrs)),
+            slots: Some(std::iter::once(("list", slot)).collect()),
+            fallback: std::iter::once(list).collect(),
+            props,
+            ..Default::default()
+        }))
+    }
+}
+
 impl DocumentTransform for TableOfContents {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
-        edit(&view, |doc| {
-            let entries: Vec<_> = toc_entries(doc)
-                .into_iter()
-                .filter(|(level, _, _)| *level >= self.0.min_level && *level <= self.0.max_level)
-                .collect();
-            let Some(list) = list_node(&entries, matches!(self.0.list_type, ListType::Ol)) else {
-                return;
-            };
-            let mut node = json!({"type":"block_extension","name":"carve.toc","version":"1",
-                "children":[],"attrs":{"classes":[self.0.css_class]},"slots":{"list":[list.clone()]},
-                "fallback":[list]});
-            if self.0.collapsible
-                && let Some(map) = node.as_object_mut()
-            {
-                map.insert(
-                    "props".into(),
-                    json!({"collapsible":true,"summary":self.0.summary,"open":self.0.open}),
-                );
+        let top = view.top.clone();
+        let mut doc = view.into_document();
+        let entries = tree::entries(&mut doc);
+        let listed = entries
+            .iter()
+            .filter(|entry| (self.0.min_level..=self.0.max_level).contains(&entry.level));
+        if let Some(list) = tree::list(listed, matches!(self.0.list_type, ListType::Ol)) {
+            let node = self.node(list);
+            tree::declare(&mut doc, "carve.toc", &["list"]);
+            match self.0.position {
+                Position::Top => doc.children.insert(0, node),
+                Position::Bottom => doc.children.push(node),
             }
-            if let Some(children) = doc.get_mut("children").and_then(Value::as_array_mut) {
-                if matches!(self.0.position, Position::Top) {
-                    children.insert(0, node);
-                } else {
-                    children.push(node);
-                }
-            }
-        })
+        }
+        Ok(Tree::lazy_view(doc, top))
     }
 }
 

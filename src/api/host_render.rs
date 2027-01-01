@@ -454,7 +454,7 @@ impl Carve {
                     self.extensions.transform_owned(&mut resolved);
                 });
                 crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
-                return Ok(Tree::render_view(resolved, tree.top.clone()));
+                return Ok(Tree::lazy_view(resolved, tree.top.clone()));
             }
             let view = Tree::lazy_view(resolved, tree.top.clone());
             let apply = || self.extensions.transform(view, opts);

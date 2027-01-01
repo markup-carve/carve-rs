@@ -1,0 +1,366 @@
+//! C2-N-054, C2-N-055, C2-N-092: a heading title that an extension copies out of its file resolves as in that file, and
+//! a finding of the copy names it (C2-N-063). Port of carve-js `test/include-copied-title.test.ts` (carve#8925).
+
+use carve::api::extensions::{self as ext, Bundle};
+use carve::api::{
+    Carve, DocumentTransform, Entry, Error, Extension, ExtensionDeclaration, IncludeAnswer, Input,
+    ParseOptions, RenderOptions, Tree, TreeReadOptions, decode_tree, encode_tree,
+};
+use carve::include::{Cause, Includes, Request};
+use carve::options::UrlPolicy;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+pub type Files = &'static [(&'static str, &'static str)];
+
+const PART: Files = &[("part.crv", "= Hi ![A][r]\n\n[r]: /local\n")];
+const INCLUDE: &str = "{{ part.crv }}\n";
+const PLACED: &str = "::: toc\n:::\n\n";
+const REFERRED: &str = "See </#Hi-A>.\n\n";
+
+pub fn includes(files: Files) -> Includes {
+    Includes::new(Arc::new(move |request: &Request<'_>| {
+        files
+            .iter()
+            .find(|(name, _)| *name == request.path)
+            .map(|(name, text)| IncludeAnswer::new(text.as_bytes().to_vec(), (*name).to_string()))
+            .ok_or(Cause::NotFound)
+    }))
+}
+
+pub fn host(bundles: Vec<Bundle>) -> Carve {
+    let mut host = Carve::new();
+    for bundle in bundles {
+        host.register(bundle).unwrap();
+    }
+    host
+}
+
+fn toc() -> Bundle {
+    ext::table_of_contents(ext::TableOfContentsOptions::default())
+}
+
+fn placement() -> Bundle {
+    ext::toc_placement(ext::TocPlacementOptions::default())
+}
+
+fn numbers() -> Bundle {
+    ext::heading_numbers(ext::HeadingNumbersOptions::default())
+}
+
+/// Each extension that copies a title, with what stands before the heading.
+fn copies() -> Vec<(&'static str, Carve)> {
+    let mut bottom = ext::TableOfContentsOptions::default();
+    bottom.position = ext::Position::Bottom;
+    let mut titles = ext::HeadingNumbersOptions::default();
+    titles.crossref = ext::CrossrefStyle::Title;
+    let permalinks = ext::heading_permalinks(ext::HeadingPermalinksOptions::default());
+    [
+        ("", toc()),
+        ("", ext::table_of_contents(bottom)),
+        ("", toc().without_renderers()),
+        (PLACED, placement()),
+        (PLACED, placement().without_renderers()),
+        (REFERRED, numbers()),
+        (REFERRED, ext::heading_numbers(titles)),
+        (REFERRED, permalinks),
+    ]
+    .map(|(lead, bundle)| (lead, host(vec![bundle])))
+    .into()
+}
+
+fn options(files: Files) -> RenderOptions {
+    let mut options = RenderOptions::default();
+    options.includes = Some(includes(files));
+    options
+}
+
+fn https(files: Files) -> RenderOptions {
+    let mut options = options(files);
+    options.url_policy = UrlPolicy::Allow(vec!["https".into()]);
+    options
+}
+
+fn images(html: &str) -> Vec<String> {
+    html.split("<img src=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .map(str::to_string)
+        .collect()
+}
+
+fn entries(html: &str) -> &str {
+    html.split("</nav>").next().unwrap_or_default()
+}
+
+fn rendered(host: &Carve, source: &str, files: Files) -> String {
+    let result = host.render_with_diagnostics(source, &options(files));
+    let result = result.unwrap();
+    let failed = |entry: &&Entry| entry.code == "extension-transform-failed";
+    assert_eq!(result.diagnostics.iter().find(failed), None);
+    result.html
+}
+
+/// File, include chain and covered text of each denied destination.
+fn denied<'s>(
+    host: &Carve,
+    source: impl Into<Input<'s>>,
+    top: &str,
+    files: Files,
+) -> Vec<(Value, Value, String)> {
+    let result = host.render_with_diagnostics(source, &https(files)).unwrap();
+    result
+        .diagnostics
+        .iter()
+        .map(|entry| serde_json::to_value(entry).unwrap())
+        .filter(|entry| entry["code"] == "destination-denied")
+        .map(|entry| {
+            let text = match entry["file"].as_str() {
+                Some(file) => files.iter().find(|(name, _)| *name == file).unwrap().1,
+                None => top,
+            };
+            let at = |key: &str| usize::try_from(entry["range"][key].as_u64().unwrap()).unwrap();
+            let covered = text[at("startOffset")..at("endOffset")].to_string();
+            (entry["file"].clone(), sites(&entry["includedBy"]), covered)
+        })
+        .collect()
+}
+
+/// The file and the offsets of each include in a chain.
+fn sites(chain: &Value) -> Value {
+    let sites = chain.as_array().into_iter().flatten();
+    sites
+        .map(|site| {
+            let range = &site["range"];
+            json!([site["file"], range["startOffset"], range["endOffset"]])
+        })
+        .collect()
+}
+
+#[test]
+fn a_reference_resolves_in_the_file_of_the_heading() {
+    for (lead, host) in copies() {
+        for outer in ["[r]: /outer\n\n", ""] {
+            let html = rendered(&host, &format!("{outer}{lead}{INCLUDE}"), PART);
+            assert_eq!(images(&html), ["/local", "/local"], "{html}");
+        }
+    }
+}
+
+#[test]
+fn a_title_in_the_body_of_a_placed_table_resolves_in_its_file() {
+    let source = "[r]: /outer\n\n::: toc\nSee </#Hi-A>.\n:::\n\n{{ part.crv }}\n";
+    let html = rendered(&host(vec![numbers(), placement()]), source, PART);
+    assert_eq!(images(&html), ["/local"; 3], "{html}");
+}
+
+#[test]
+fn a_reference_falls_back_to_the_files_further_out() {
+    let files: Files = &[
+        ("mid", "{{ deep }}\n\n[r]: /mid\n[s]: /mid-s\n"),
+        ("deep", "= Hi ![A][r]![A][s]![A][t]\n\n[r]: /deep\n"),
+    ];
+    for (lead, host) in copies() {
+        let lead = lead.replace("Hi-A", "Hi-AAA");
+        let source = format!("[r]: /outer\n[s]: /outer\n[t]: /top\n\n{lead}{{{{ mid }}}}\n");
+        let html = rendered(&host, &source, files);
+        let expected = ["/deep", "/mid-s", "/top"].repeat(2);
+        assert_eq!(images(&html), expected, "{html}");
+    }
+}
+
+#[test]
+fn a_tree_and_a_diff_resolve_it_too() {
+    for (lead, host) in copies() {
+        let mut parse = ParseOptions::default();
+        parse.includes = Some(includes(PART));
+        let source = format!("[r]: /outer\n\n{lead}{INCLUDE}");
+        let tree = host.parse(source.as_str(), &parse).unwrap();
+        let html = host.render_tree(&tree, &RenderOptions::default()).unwrap();
+        assert_eq!(images(&html), ["/local", "/local"], "{html}");
+        let html = host
+            .render_diff(&tree, &tree, &RenderOptions::default())
+            .unwrap();
+        assert_eq!(images(&html), ["/local", "/local"], "{html}");
+    }
+}
+
+/// Builds the view again from its JSON and adds a paragraph.
+struct Rebuild;
+
+impl DocumentTransform for Rebuild {
+    fn transform(&self, view: Tree) -> Result<Tree, Error> {
+        let mut view: Value = serde_json::from_str(&encode_tree(&view)).unwrap();
+        let more = json!({"type": "paragraph", "children": [{"type": "text", "value": "more"}]});
+        let children = view["children"].as_array_mut().unwrap();
+        children.push(more);
+        decode_tree(&view.to_string(), &TreeReadOptions::default())
+    }
+}
+
+#[test]
+fn a_later_transform_keeps_the_file_of_a_copy() {
+    for (lead, mut host) in copies() {
+        host.register_extension(
+            Extension::new(ExtensionDeclaration::new("x.rebuild", "1")).with_transform(Rebuild),
+        )
+        .unwrap();
+        let html = rendered(&host, &format!("[r]: /outer\n\n{lead}{INCLUDE}"), PART);
+        assert!(html.contains("more"), "{html}");
+        assert_eq!(images(&html), ["/local", "/local"], "{html}");
+    }
+}
+
+#[test]
+fn a_finding_of_the_copy_names_the_file_of_its_range() {
+    let files: Files = &[("p", "ü\n\n= Hi ![A](file:pic)\n")];
+    for (lead, host) in copies() {
+        let source = format!("{lead}{{{{ p }}}}\n");
+        let at = lead.len();
+        let entry = (json!("p"), json!([[null, at, at + 7]]), "file:pic".into());
+        assert_eq!(
+            denied(&host, source.as_str(), &source, files),
+            vec![entry; 2],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn the_chain_of_the_heading_is_that_of_the_copy() {
+    let nested: Files = &[("mid", "{{ deep }}\n"), ("deep", "= Hi ![A](file:x)\n")];
+    let source = "{{ mid }}\n";
+    let chain = json!([[null, 0, 9], ["mid", 0, 10]]);
+    assert_eq!(
+        denied(&host(vec![toc()]), source, source, nested),
+        vec![(json!("deep"), chain, "file:x".into()); 2]
+    );
+    let twice: Files = &[("p", "See </#Hi-A>.\n\n= Hi ![A](file:x)\n")];
+    let source = "{{ p @lines:1-1 }}\n\n{{ p @lines:3-3 }}\n";
+    assert_eq!(
+        denied(&host(vec![numbers()]), source, source, twice),
+        vec![(json!("p"), json!([[null, 20, 38]]), "file:x".into()); 2]
+    );
+}
+
+#[test]
+fn a_copy_in_an_included_file_names_the_file_of_its_heading() {
+    let files: Files = &[("p", "ü See </#Hi-A>.\n\n"), ("q", "= Hi ![A](file:qq)\n")];
+    let host = host(vec![numbers()]);
+    let top = "ü\n\n= Hi ![A](file:top)\n\n{{ p }}\n";
+    assert_eq!(
+        denied(&host, top, top, files),
+        vec![(Value::Null, json!([]), "file:top".into()); 2]
+    );
+    let both = "{{ p }}\n\n{{ q }}\n";
+    assert_eq!(
+        denied(&host, both, both, files),
+        vec![(json!("q"), json!([[null, 9, 16]]), "file:qq".into()); 2]
+    );
+}
+
+#[test]
+fn a_title_of_the_including_document_resolves_there() {
+    let source = "[r]: /outer\n\n= Hi ![A][r]\n\n{{ p }}\n";
+    let cases: [(Bundle, Files); 3] = [
+        (numbers(), &[("p", "See </#Hi-A>.\n\n[r]: /local\n")]),
+        (placement(), &[("p", "::: toc\n:::\n\n[r]: /local\n")]),
+        (toc(), &[("p", "[r]: /local\n")]),
+    ];
+    for (bundle, files) in cases {
+        let html = rendered(&host(vec![bundle]), source, files);
+        assert_eq!(images(&html), ["/outer", "/outer"], "{html}");
+    }
+}
+
+#[test]
+fn two_selections_of_a_file_stay_apart() {
+    let files: Files = &[(
+        "p",
+        "= One ![A][x]\n\n= Two ![A][y]\n\n[x]: /x\n\n[y]: /y\n",
+    )];
+    let source = "[x]: /no\n\n[y]: /no\n\n{{ p @lines:1-1 }}\n\n{{ p @lines:3-3 }}\n";
+    let html = rendered(&host(vec![toc()]), source, files);
+    assert_eq!(images(&html), ["/x", "/y", "/x", "/y"], "{html}");
+}
+
+#[test]
+fn a_denied_definition_is_the_one_of_its_selection() {
+    let files: Files = &[(
+        "p",
+        "= One ![A][x]\n\n[x]: /ok\n\n%% #region b\n= Two ![B][x]\n\n[x]: javascript:second\n%% #endregion b\n",
+    )];
+    let source = "{{ p @lines:1-3 }}\n\n{{ p @lines:6-8 }}\n";
+    let host = host(vec![toc()]);
+    assert_eq!(
+        images(&rendered(&host, source, files)),
+        ["/ok", "", "/ok", ""]
+    );
+    let found = denied(&host, source, source, files);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0], found[1]);
+    assert_eq!(
+        (&found[0].0, &*found[0].2),
+        (&json!("p"), "javascript:second")
+    );
+}
+
+#[test]
+fn abbreviations_and_footnotes_are_those_of_the_file() {
+    let files: Files = &[("p", "= The HTML page\n\n*[HTML]: Inner\n")];
+    let source = "HTML\n\n*[HTML]: Outer\n\n{{ p }}\n";
+    let html = rendered(&host(vec![toc()]), source, files);
+    let titles: Vec<_> = html
+        .split("<abbr title=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert_eq!(titles, ["Inner", "Outer", "Inner"], "{html}");
+
+    let files: Files = &[("p", "= Hi[^n] ![A][r]\n\n[^n]: Inner\n\n[r]: /local\n")];
+    let html = rendered(
+        &host(vec![toc()]),
+        "Top[^n]\n\n[^n]: Outer\n\n{{ p }}\n",
+        files,
+    );
+    let entry = "<a href=\"#Hi-A\">Hi <img src=\"/local\" alt=\"A\"></a>";
+    assert!(entries(&html).contains(entry), "{html}");
+    assert_eq!(html.matches("<li id=\"fn").count(), 2, "{html}");
+}
+
+#[test]
+fn a_snippet_in_a_title_resolves_in_the_file_that_defines_it() {
+    let files: Files = &[
+        (
+            "p",
+            "{$own}: ![A][r]\n\n{{ q }}\n\n= Hi {{ $own }} *b {{ $deep }}* ![A][r]\n\n[r]: /p\n",
+        ),
+        ("q", "{$deep}: ![A][r]\n\n[r]: /q\n"),
+    ];
+    for bundle in [toc(), toc().without_renderers()] {
+        let html = rendered(&host(vec![bundle]), "[r]: /outer\n\n{{ p }}\n", files);
+        let (listed, heading) = html.split_once("<h1>").unwrap();
+        assert_eq!(images(heading), ["/p", "/q", "/p"], "{html}");
+        assert_eq!(images(listed), images(heading), "{html}");
+    }
+}
+
+#[test]
+fn an_inline_extension_in_a_title_keeps_its_file() {
+    let files: Files = &[("p", "= :x[![A][r]]\n\n[r]: /local\n")];
+    for bundle in [toc(), toc().without_renderers()] {
+        let html = rendered(&host(vec![bundle]), "[r]: /outer\n\n{{ p }}\n", files);
+        assert_eq!(images(&html), ["/local", "/local"], "{html}");
+    }
+}
+
+#[test]
+fn a_copied_snippet_gets_no_second_roundtrip_carrier() {
+    let files: Files = &[("p", "{$s}: *b*\n\n= Hi {{ $s }}\n")];
+    let mut options = options(files);
+    options.roundtrip = true;
+    let host = host(vec![toc()]);
+    let alone = host.render(files[0].1, &options).unwrap();
+    let html = host.render("{{ p }}\n", &options).unwrap();
+    assert_eq!(entries(&html), entries(&alone));
+}
