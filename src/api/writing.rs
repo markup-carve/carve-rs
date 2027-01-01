@@ -252,6 +252,12 @@ impl Carve {
         &self,
         mut opts: FormatOptions,
     ) -> Result<(Self, FormatOptions), Error> {
+        if opts.includes.is_some() {
+            return Err(Error::unread_option(
+                "includes",
+                "a format call does not read it",
+            ));
+        }
         writer::check_extensions(&opts.extensions)?;
         let mut host = self.clone();
         for name in &opts.extensions {
@@ -287,7 +293,7 @@ fn format_has_extension(host: &Carve, name: &str) -> bool {
 }
 
 /// `format` of a valid text input on the arena parse, where the owned tree would be the
-/// same: no include and no matcher of `host` that could claim a node. `None` otherwise.
+/// same: no matcher of `host` that could claim a node. `None` otherwise.
 fn format_arena(
     host: &Carve,
     input: Input<'_>,
@@ -295,10 +301,7 @@ fn format_arena(
     parse_opts: &RenderOptions,
     settings: &crate::write::Settings,
 ) -> Result<Option<WriteResult>, Error> {
-    if parse_opts.includes.is_some()
-        || !host.standard.is_empty()
-        || !host.matchers.engine_only()
-        || host.extensions.has_transforms()
+    if !host.standard.is_empty() || !host.matchers.engine_only() || host.extensions.has_transforms()
     {
         return Ok(None);
     }

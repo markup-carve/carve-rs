@@ -6,6 +6,22 @@ An include resolver now receives `Request::options` as `api::ast::IncludeOptions
 
 `MigrationResult::envelope` now exposes its decoded `document`, `ast_version`, and extension declarations through accessors. `json()` remains available for transport. Previously a host had to parse that JSON to inspect these members.
 
+## Format calls refuse `includes`
+
+`format`, `formatWithDiagnostics` and `formatSourcePatch` write each include directive back as it stands and read no included file (C2-N-005). They now refuse `includes`: in the options of a JSON request, as the resolver of `api::json::call_with_includes`, and as `FormatOptions::includes`. The error is `CarveOptionError` (`Error::Option` in Rust) with path `/includes` and reason `unread-option`. Previously these calls read the included files and reported what was missing in them.
+
+To find a missing file, pass the resolver to `parseWithDiagnostics` or `lint`:
+
+```rust
+// 0.2.0: format.includes = Some(includes);
+//        let written = host.format_with_diagnostics(source, &format)?;
+// 0.2.1:
+let mut lint = carve::api::LintOptions::default();
+lint.includes = Some(includes);
+let missing = carve::api::lint(source, &lint)?.diagnostics;
+let written = host.format_with_diagnostics(source, &FormatOptions::default())?;
+```
+
 ## Layout records and node kinds
 
 `SourceLayout::record()` exposes a typed `LayoutRecord` with `NodeLayout` and `LayoutWrap` entries and enums for encoding, line endings, table source format, continuation style, and attachment. `SourceLayout::from_record` accepts edited typed facts. The JSON boundary remains available through `from_json`, `as_value`, and `to_json`; a malformed unvalidated value has no decoded record and is still refused by the writer. Previously every field required indexing an untyped JSON value.
