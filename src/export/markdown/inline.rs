@@ -535,21 +535,6 @@ pub(super) fn inline_span<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     })
 }
 
-/// The key of the abbreviation that is all of `nodes`, also inside inlines that write their children in place.
-fn sole_abbreviation(mut nodes: &[Value]) -> Option<&str> {
-    while let [node] = nodes {
-        match ty(node) {
-            "abbreviation" => return sv(node, "key"),
-            "emphasis" | "strong" | "strike" | "underline" | "subscript" | "superscript"
-            | "highlight" | "insert" | "delete" | "small_caps" | "span" | "link" => {
-                nodes = children(node);
-            }
-            _ => return None,
-        }
-    }
-    None
-}
-
 pub(super) fn inline_code<'v>(_m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(code_span(sv(node, "value").unwrap_or("")))
 }

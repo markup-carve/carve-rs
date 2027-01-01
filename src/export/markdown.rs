@@ -9,7 +9,7 @@
 use super::common::{
     Converting, Exporter, children, finds_note, flag, footnote_definitions, gfm_heading_text, int,
     is_skipped_break, is_unresolved, key_value, list, plain_inline_text, reference_label, slot,
-    strip_bidi, sv, ty,
+    sole_abbreviation, strip_bidi, sv, ty,
 };
 use super::list_table::{
     Content, Converted, Source, list_table_as_table, list_table_div_as_table, list_table_rows,
