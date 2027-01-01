@@ -15,8 +15,18 @@ use std::ops::Range;
 
 /// The second reads of one content cover at most this many times its length, so the cost stays linear.
 const READS: usize = 16;
-/// Past that limit a comment is read with its line, its label and this much of the content on either side.
+/// Past that limit a comment is read with its line and this much of the content on either side.
 const NEAR: usize = 256;
+
+/// What the first read tells about a comment.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FirstRead {
+    /// Its text closes a label.
+    Closes,
+    /// The same, unless an opener in its text takes the label.
+    MayClose,
+    Unknown,
+}
 
 /// One inline content whose line comments are asked for in source order.
 pub(crate) struct LabelContent {
@@ -34,6 +44,8 @@ pub(crate) struct LabelContent {
     /// The last `]` outside the line comments.
     last_closer: Option<usize>,
     budget: usize,
+    /// For the comments that `MayClose`, so they take no read from the others.
+    opener_budget: usize,
 }
 
 impl LabelContent {
@@ -46,6 +58,7 @@ impl LabelContent {
             .collect();
         scan(&raw.join("\n"), kind, Bufs::with_log(), |tokens, content, log| Self {
             budget: READS * content.text.len(),
+            opener_budget: READS * content.text.len(),
             text: content.text.clone(),
             kind,
             starts: starts(lines, content),
@@ -68,7 +81,8 @@ impl LabelContent {
         let end = line_end.min(line + (comment.end - source));
         // C2-B-138: no atom runs past a line that holds only a comment; as text it bars none.
         let is_line = self.text.get(line..start).is_some_and(is_blank_line);
-        if !is_line && self.closes_apart(&(start..end)) {
+        let first = if is_line { FirstRead::Unknown } else { self.first_read(&(start..end)) };
+        if first == FirstRead::Closes {
             return true;
         }
         let mut window = if is_line {
@@ -78,50 +92,56 @@ impl LabelContent {
         };
         let capped = self.openers.may_reach_cap(&window);
         let mut open = self.openers.reopen(&mut window, capped);
-        if let Some(rest) = self.budget.checked_sub(window.len()) {
-            self.budget = rest;
+        let budget = match first {
+            FirstRead::MayClose => &mut self.opener_budget,
+            _ => &mut self.budget,
+        };
+        if let Some(rest) = budget.checked_sub(window.len()) {
+            *budget = rest;
+        } else if first == FirstRead::MayClose {
+            // Few openers take a label, so the first read is the better guess than a part of the content.
+            return true;
         } else {
-            // The labels of two comments never overlap, so reading them whole stays linear.
-            let label = self.cut_by(&(start..end)).map_or(start, |cut| cut.inner.saturating_sub(2));
-            let from = line.min(start.saturating_sub(NEAR)).min(label);
+            let from = line.min(start.saturating_sub(NEAR));
             window = self.openers.near(from, end, &window);
             open = self.openers.reopen(&mut window, capped);
         }
         self.label_holds_comment(open, &window, &(start..end))
     }
 
-    /// The first label that `comment` left unclosed.
-    fn cut_by(&self, comment: &Range<usize>) -> Option<&CutLabel> {
-        let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
-        self.cuts.get(first).filter(|cut| comment.contains(&cut.comment))
-    }
-
-    /// Whether the first read shows that the text of `comment` closes a label. It met the label, and
+    /// Whether the text of `comment` closes a label as far as the first read shows. It met the label, and
     /// nothing else in the label or behind it opens or closes anything. So only a `]` below may decide
     /// otherwise: it closes a note, in which the label is a bracket or one in front of it pairs
     /// otherwise (C2-I-089), or an image that takes the label as alt text (C2-I-074).
-    fn closes_apart(&self, comment: &Range<usize>) -> bool {
-        let Some(cut) = self.cut_by(comment).filter(|cut| !cut.of_image) else {
-            return false;
+    fn first_read(&self, comment: &Range<usize>) -> FirstRead {
+        let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
+        let Some(cut) = self.cuts.get(first).filter(|cut| !cut.of_image && comment.contains(&cut.comment)) else {
+            return FirstRead::Unknown;
         };
         let Label::Ok(close, behind) = label(&self.text, cut.inner, false) else {
-            return false;
+            return FirstRead::Unknown;
         };
         let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
         // At the depth cap a bracket in a note finds no entry, so the `]` of the label may close it. The
         // passes differ in what stands open, but no more than the marks in front.
         let may_be_full = self.openers.marks_until(comment.end) >= INLINE_DEPTH;
-        // In a note the label may be a bracket. Then an opener in the comment may reach over a comment
-        // below and take a `]` there.
-        let may_open = !part(cut.comment..close).split('%').all(is_plain);
-        let may_close_note = self.first_note.is_some_and(|note| note < cut.inner)
-            && (may_be_full || may_open || self.last_closer >= Some(comment.end));
+        let may_be_in_note = self.first_note.is_some_and(|note| note < cut.inner);
+        let may_close_note = may_be_in_note
+            && (may_be_full || self.last_closer >= Some(comment.end));
         let may_be_alt = self.last_tail >= Some(comment.end) && self.openers.in_image(cut.inner);
-        is_plain(part(cut.inner..cut.comment))
+        let closes = is_plain(part(cut.inner..cut.comment))
             && behind <= comment.end
             && is_plain(part(behind..comment.end))
             && !may_close_note
-            && !may_be_alt
+            && !may_be_alt;
+        // In a note the label may be a bracket. Then an opener in the comment may reach over a comment
+        // below and take a `]` there.
+        let may_open = may_be_in_note && !part(cut.comment..close).split('%').all(is_plain);
+        match (closes, may_open) {
+            (false, _) => FirstRead::Unknown,
+            (true, true) => FirstRead::MayClose,
+            (true, false) => FirstRead::Closes,
+        }
     }
 
     /// Reads `window` behind `open`, with the comment as text.
