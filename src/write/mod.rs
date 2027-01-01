@@ -81,6 +81,8 @@ mod lost_captions;
 pub(crate) mod lost_declarations;
 mod lost_names;
 mod pair_forms;
+mod pair_losses;
+mod pair_spans;
 mod read_form;
 mod repair;
 mod respelling;

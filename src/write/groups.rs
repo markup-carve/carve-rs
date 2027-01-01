@@ -301,6 +301,17 @@ pub(super) fn node_changes(
     source: String,
     reads: GroupReads<'_>,
 ) -> u64 {
+    let counts = node_differences(w, group, source, reads);
+    counts.values().map(|count| count.unsigned_abs()).sum()
+}
+
+/// The nodes that [`node_changes`] counts: how many of each hash the parse misses, or adds below zero.
+pub(super) fn node_differences(
+    w: &mut Writer<'_>,
+    group: Arr<'_>,
+    source: String,
+    reads: GroupReads<'_>,
+) -> HashMap<u64, i64> {
     let count = |nodes: Arr<'_>, step: i64, counts: &mut HashMap<u64, i64>| {
         let mut pending = vec![nodes];
         while let Some(nodes) = pending.pop() {
@@ -323,7 +334,8 @@ pub(super) fn node_changes(
     reads.read(w, source, |_, parsed| {
         count(children(parsed), -1, &mut counts);
     });
-    counts.values().map(|count| count.unsigned_abs()).sum()
+    counts.retain(|_, count| *count != 0);
+    counts
 }
 
 /// C2-W-146: a step that reads back takes the losses of its group back and gets the pair rounds of any other form.

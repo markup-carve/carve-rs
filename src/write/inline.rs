@@ -1425,8 +1425,11 @@ fn paired_into<'t>(
         out.insert(start, mark);
         out.push(mark);
     }
-    if let Some(spelling) = out.get(start..) {
-        w.pair_forms.note(node, spelling, mark, first_inner);
+    if w.authored.is_none()
+        && let Some(spelling) = out.get(start..)
+    {
+        let losses = w.sp.losses.len();
+        (w.pair_forms).note(node, (spelling, mark), first_inner, losses);
     }
     true
 }

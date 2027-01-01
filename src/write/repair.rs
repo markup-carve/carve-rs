@@ -188,15 +188,6 @@ impl<'t> SavedGroup<'t> {
             && self.braced_anyway.is_empty()
     }
 
-    /// Whether the pair `node` has its braced form.
-    pub(super) fn is_braced(&self, node: usize) -> bool {
-        self.braced_anyway.contains(&node)
-            || self
-                .forms
-                .iter()
-                .any(|(pair, form)| *pair == node && *form > 0)
-    }
-
     pub(super) fn lines(&self) -> &[String] {
         &self.lines
     }

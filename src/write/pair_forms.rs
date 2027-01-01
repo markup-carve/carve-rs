@@ -1,17 +1,18 @@
 //! C2-W-069, C2-W-117: an emphasis or strong that does not read back as it was written takes its other form, bare or
 //! braced, where a parse of the whole group proves that form better. Every other group keeps its spelling.
 
-use super::groups::{group_source, node_changes, write_group_rounds};
-use super::node::{N, children, for_each_slot, id, kind, span};
+use super::groups::{group_source, node_differences, write_group_rounds};
+use super::node::{N, children, for_each_slot, id};
+use super::pair_losses::{KnownLosses, drop_disproved};
+use super::pair_spans::{Fit, Pair, fits};
 use super::repair::SavedGroup;
-use super::state::{Loss, Writer};
+use super::source_places::opens_all_sources;
+use super::state::{Loss, Settlement, Writer};
 use super::{
     Entry, GroupReads, blocks, loss_entry, reset_lines, selected_edges, stage_b, without_live_text,
 };
-use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
-use crate::write::grammar::ch;
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -23,27 +24,6 @@ const MAX_STEPS: usize = 3;
 const WORK_SHARE: usize = 4;
 /// A trial parses its group at least this often.
 const TRIAL_READS: usize = 4;
-
-/// The emphasis and strong whose form a parse of their group decides.
-#[derive(Clone, Default)]
-pub(super) struct PairForms {
-    /// Whether the pair is braced, for each that does not take the form of C2-W-069.
-    pub(super) braces: AddrMap<usize, bool>,
-    /// The last write of each pair of the group that holds its own mark.
-    written: AddrMap<usize, Pair>,
-    /// Every pair of the group in the order of the writes, a pair behind those it holds.
-    log: Vec<usize>,
-    /// The characters that the trials of the document parsed.
-    work: usize,
-}
-
-/// How a pair was written.
-#[derive(Clone)]
-struct Pair {
-    spelling: String,
-    /// How many pairs it holds.
-    inner: usize,
-}
 
 /// The group under trial and where its losses start.
 #[derive(Clone, Copy)]
@@ -68,10 +48,12 @@ struct Spelled<'t> {
     saved: SavedGroup<'t>,
     losses: Vec<Loss>,
     braces: AddrMap<usize, bool>,
-    /// The pairs with their own mark in their content, and whether each reads back whole.
-    whole: AddrMap<usize, bool>,
-    /// The nodes that the parse misses or adds.
-    changes: u64,
+    /// The pairs with their own mark in their content.
+    fits: AddrMap<usize, Fit>,
+    source: String,
+    /// The nodes that the parse misses, or adds below zero, by [`node_differences`].
+    differences: HashMap<u64, i64>,
+    settlement: Settlement,
 }
 
 impl Spelled<'_> {
@@ -80,12 +62,20 @@ impl Spelled<'_> {
         let refused = self.losses.iter().any(|loss| loss.code == "writer-refused");
         !refused
             && self.losses.len() <= other.losses.len()
-            && self.changes <= other.changes
-            && (other.whole.iter()).all(|(pair, whole)| !whole || self.is_whole(*pair))
+            && self.changes() <= other.changes()
+            && (self.differences.iter())
+                .all(|(node, count)| *count <= 0 || other.differences.get(node) >= Some(count))
+            && (other.fits.iter()).all(|(pair, fit)| !fit.is_whole || self.is_whole(*pair))
+    }
+
+    fn changes(&self) -> u64 {
+        (self.differences.values())
+            .map(|count| count.unsigned_abs())
+            .sum()
     }
 
     fn is_whole(&self, pair: usize) -> bool {
-        self.whole.get(&pair) == Some(&true)
+        self.fits.get(&pair).is_some_and(|fit| fit.is_whole)
     }
 }
 
@@ -114,7 +104,8 @@ pub(super) fn settle_pair_forms<'t>(
     let limit = w.work_limit.min(w.work_cap);
     let before = (limit - limit / WORK_SHARE).saturating_add(w.pair_forms.work);
     w.work_chars = before;
-    if !place.reads_back(w, &pairs) {
+    let source = place.source(w);
+    if stage_b::budget_covers(w, source.len()) && !place.reads_back(w, &pairs, source) {
         place.settle(w);
     }
     w.pair_forms.work += w.work_chars.saturating_sub(before);
@@ -124,10 +115,10 @@ pub(super) fn settle_pair_forms<'t>(
 
 impl<'t> Place<'t, '_> {
     fn settle(self, w: &mut Writer<'t>) {
-        let settlement = w.settlement;
         let Some(mut best) = self.read(w) else {
             return;
         };
+        let known = KnownLosses::of(&best.losses, self.group);
         let mut tried = AddrSet::default();
         let mut is_settled = true;
         for _ in 0..MAX_STEPS {
@@ -145,7 +136,10 @@ impl<'t> Place<'t, '_> {
                 };
                 let asked = switched.len();
                 switched.retain(|pair| trial.is_whole(*pair));
-                is_settled = switched.len() == asked && trial.keeps_all_of(&best);
+                is_settled = switched.len() == asked
+                    && trial.keeps_all_of(&best)
+                    && known.cover(&trial.losses)
+                    && self.opens_sources(w);
                 if is_settled {
                     best = trial;
                 }
@@ -156,7 +150,6 @@ impl<'t> Place<'t, '_> {
         }
         if !is_settled {
             self.restore(w, best);
-            w.settlement = settlement;
         }
     }
 
@@ -164,14 +157,20 @@ impl<'t> Place<'t, '_> {
         spelled.saved.restore(w, self.reported, self.group);
         w.sp.losses.extend(spelled.losses);
         w.pair_forms.braces = spelled.braces;
+        w.settlement = spelled.settlement;
         selected_edges::record(w, self.group);
     }
 
     /// Whether the settled spelling holds `pairs`, as the last write of each gave it. Most groups need no more.
-    fn reads_back(self, w: &mut Writer<'t>, pairs: &AddrMap<usize, Pair>) -> bool {
+    fn reads_back(self, w: &mut Writer<'t>, pairs: &AddrMap<usize, Pair>, source: String) -> bool {
+        pairs.values().all(|pair| pair.spelling.is_some())
+            && (self.fits(w, pairs, source).values()).all(|fit| fit.is_whole)
+    }
+
+    /// C2-X-023: whether each inline source of the spelling in `w` still opens at its place.
+    fn opens_sources(self, w: &mut Writer<'t>) -> bool {
         let source = self.source(w);
-        let held = self.whole(w, pairs, source);
-        held.values().all(|whole| *whole)
+        opens_all_sources(w, self.group, source, self.reads)
     }
 
     fn source(self, w: &Writer<'_>) -> String {
@@ -188,7 +187,7 @@ impl<'t> Place<'t, '_> {
         SavedGroup::unwritten(w).restore(w, self.reported, self.group);
         w.pair_forms.braces.clone_from(&base.braces);
         for pair in switched {
-            let braced = base.saved.is_braced(*pair) || base.braces.get(pair) == Some(&true);
+            let braced = base.fits.get(pair).is_some_and(|fit| fit.is_braced);
             w.pair_forms.braces.insert(*pair, !braced);
         }
         write_group_rounds(
@@ -199,7 +198,17 @@ impl<'t> Place<'t, '_> {
             self.reported,
             self.reads,
         );
-        self.read(w)
+        let trial = self.read(w)?;
+        let Spelled { fits, source, .. } = &trial;
+        let has_dropped = (self.reads).read(w, source.clone(), |w, parsed| {
+            drop_disproved(w, self.group, self.reported, parsed, fits)
+        });
+        // The last escapes depend on the losses.
+        if has_dropped {
+            self.read(w)
+        } else {
+            Some(trial)
+        }
     }
 
     /// Reads the spelling in `w` back as the document will hold it: the last step of a write with a loss escapes what
@@ -215,23 +224,24 @@ impl<'t> Place<'t, '_> {
         let tree = json!({"type": "document", "children": blocks});
         let source = without_live_text(V::Json(&tree), source, &self.entries(&losses));
         Some(Spelled {
-            whole: self.whole(w, &pairs, source.clone()),
-            changes: node_changes(w, self.group, source, self.reads),
+            fits: self.fits(w, &pairs, source.clone()),
+            differences: node_differences(w, self.group, source.clone(), self.reads),
+            settlement: w.settlement,
+            source,
             braces: w.pair_forms.braces.clone(),
             saved,
             losses,
         })
     }
 
-    /// Whether the parse of `source` holds each of `pairs`.
-    fn whole(
+    fn fits(
         self,
         w: &mut Writer<'t>,
         pairs: &AddrMap<usize, Pair>,
         source: String,
-    ) -> AddrMap<usize, bool> {
+    ) -> AddrMap<usize, Fit> {
         let text = source.clone();
-        (self.reads).read(w, source, |_, parsed| whole_pairs(pairs, parsed, &text))
+        (self.reads).read(w, source, |_, parsed| fits(pairs, parsed, &text))
     }
 
     /// `losses` with their paths in a document of the group alone.
@@ -288,114 +298,12 @@ impl<'t> Place<'t, '_> {
         let mut pending: Vec<_> = self.group.iter().collect();
         while let Some(node) = pending.pop() {
             let pair = id(node);
-            if spelled.whole.get(&pair) == Some(&false) {
+            if spelled.fits.get(&pair).is_some_and(|fit| !fit.is_whole) {
                 wrong.extend((!tried.contains(&pair)).then_some(pair));
                 continue;
             }
             for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
         }
         wrong
-    }
-}
-
-/// Whether the parse of `source` holds each of the written `pairs` from its opener to its closer, with no pair in it
-/// that the tree lacks. Pairs of one spelling count together.
-fn whole_pairs(pairs: &AddrMap<usize, Pair>, parsed: V<'_>, source: &str) -> AddrMap<usize, bool> {
-    let keys: Vec<_> = (pairs.iter())
-        .map(|(id, pair)| (*id, unprefixed(&pair.spelling), pair.inner))
-        .collect();
-    let mut missing: HashMap<&str, (i64, usize)> = HashMap::new();
-    for (_, key, inner) in &keys {
-        missing.entry(key).or_insert((0, *inner)).0 += 1;
-    }
-    let mut pending = vec![parsed];
-    while let Some(node) = pending.pop() {
-        if let Some((count, inner)) = pair_spelling(node, source)
-            .and_then(|spelling| missing.get_mut(unprefixed(spelling).as_str()))
-            && inner_pairs(node) <= *inner
-        {
-            *count -= 1;
-        }
-        for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
-    }
-    let whole = |key: &str| missing.get(key).is_some_and(|(count, _)| *count <= 0);
-    (keys.iter())
-        .map(|(id, key, _)| (*id, whole(key)))
-        .collect()
-}
-
-/// How many pairs `node` holds.
-fn inner_pairs(node: V<'_>) -> usize {
-    let mut count = 0;
-    let mut pending = vec![node];
-    while let Some(outer) = pending.pop() {
-        for_each_slot(outer, false, &mut |slot, _, _| {
-            count += slot.iter().filter(|inner| is_pair(*inner)).count();
-            pending.extend(slot.iter());
-        });
-    }
-    count
-}
-
-fn is_pair(node: V<'_>) -> bool {
-    matches!(kind(node), NodeKind::Emphasis | NodeKind::Strong)
-}
-
-/// The source of a parsed pair without its attributes.
-fn pair_spelling<'s>(node: V<'_>, source: &'s str) -> Option<&'s str> {
-    if !is_pair(node) {
-        return None;
-    }
-    let (start, _) = span(node)?;
-    let (_, content_end) = span(children(node).last()?)?;
-    let is_braced = source.get(start..)?.starts_with(ch::LBRACE);
-    source.get(start..content_end + if is_braced { 2 } else { 1 })
-}
-
-/// `spelling` without what its container writes before its later lines, and without its backslashes: the last step of
-/// the write adds some.
-fn unprefixed(spelling: &str) -> String {
-    let mut lines = spelling.split('\n');
-    let mut out = lines.next().unwrap_or_default().replace('\\', "");
-    for line in lines {
-        out.push('\n');
-        out.push_str(&line.trim_start_matches([' ', '\t', '>']).replace('\\', ""));
-    }
-    out
-}
-
-impl PairForms {
-    /// Where the pairs begin that a pair about to be written holds.
-    pub(super) fn mark(&self) -> usize {
-        self.log.len()
-    }
-
-    /// Notes the pair `node`, written as `spelling` with the delimiter `mark`. Its content began at `from` in the log.
-    pub(super) fn note(&mut self, node: V<'_>, spelling: &str, mark: char, from: usize) {
-        let opener = if spelling.starts_with(ch::LBRACE) {
-            2
-        } else {
-            1
-        };
-        let content = spelling.get(opener..spelling.len() - opener);
-        if content.is_some_and(|content| content.contains(mark)) {
-            let held: AddrSet<_> = self.log.iter().skip(from).copied().collect();
-            let pair = Pair {
-                spelling: spelling.to_string(),
-                inner: held.len(),
-            };
-            self.written.insert(id(node), pair);
-        }
-        self.log.push(id(node));
-    }
-
-    /// Forgets the writes of earlier groups.
-    pub(super) fn start_group(&mut self) {
-        self.take_written();
-    }
-
-    fn take_written(&mut self) -> AddrMap<usize, Pair> {
-        self.log.clear();
-        std::mem::take(&mut self.written)
     }
 }

@@ -27,7 +27,7 @@ pub(super) fn write_group_at_place<'t>(
     (first, reported): (bool, usize),
     reads: GroupReads<'_>,
 ) -> usize {
-    w.pair_forms.start_group();
+    w.pair_forms.start_group(reported);
     let unwritten = SavedGroup::unwritten(w);
     let (mut written, mut round) = (0, 0);
     loop {
@@ -106,6 +106,16 @@ fn closed_sources<'t>(
     let placed = written.into_iter().filter_map(|piece| piece.source);
     let closed = placed.zip(open).filter(|(_, open)| !open);
     closed.map(|(place, _)| place).collect()
+}
+
+/// Whether each inline source of `group` opens at its place in `source`, the last write.
+pub(super) fn opens_all_sources<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    source: String,
+    reads: GroupReads<'_>,
+) -> bool {
+    closed_sources(w, group, source, reads).is_empty()
 }
 
 /// Adds the extensions below `node` that the last write gave as their source, and the texts beside them, in document

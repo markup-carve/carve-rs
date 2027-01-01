@@ -200,9 +200,9 @@ fn every_lost_strong_of_a_paragraph_reads_back() -> Result<(), Error> {
     )
 }
 
-/// Braces around the first strong would pair marks inside it and leave the second one no opener.
+/// Braces around one strong alone would pair marks inside it and leave the other no opener.
 #[test]
-fn a_form_that_costs_the_next_strong_is_not_taken() -> Result<(), Error> {
+fn two_strongs_change_their_form_together() -> Result<(), Error> {
     let ruby = |base: &str, annotation: &str| {
         let pair =
             json!({"type": "ruby_pair", "base": [cited(base)], "annotation": [text(annotation)]});
@@ -226,7 +226,54 @@ fn a_form_that_costs_the_next_strong_is_not_taken() -> Result<(), Error> {
             "paragraph",
             &json!([text("p "), pair(), text(" , p "), pair()]),
         )],
-        "p *{% *} %} z}({*)*(x)\nx* , p *{% *} %} z}({*)*(x)\nx*\n",
+        "p {*{% *} %} z}(\\{\\*)*(x)\nx*} , p {*{% *} %} z}(\\{\\*)*(x)\nx*}\n",
         &losses,
+    )
+}
+
+/// The new form holds the class of the first strong and the whole second one, so no report names them.
+#[test]
+fn a_taken_form_reports_only_what_it_loses() -> Result<(), Error> {
+    let mut first = block("strong", &json!([cited("a**}"), text("*}a")]));
+    first["attrs"] = json!({"classes": ["c"]});
+    let second = block("strong", &json!([text("S")]));
+    check(
+        &[block("paragraph", &json!([first, text("}"), second]))],
+        "*a**}\\*}a*{.c}}*S*\n",
+        &[(NODE, "/0/0/0")],
+    )
+}
+
+/// Two strongs that differ only in a backslash are told apart.
+#[test]
+fn an_escaped_twin_does_not_hide_a_lost_strong() -> Result<(), Error> {
+    let whole = block("strong", &json!([text("x**}a*b")]));
+    let lost = block("strong", &json!([cited("x**}"), text("a*b")]));
+    check(
+        &[block("paragraph", &json!([whole, text(" and "), lost]))],
+        "{*x*\\*}a*b*} and *x**}a\\*b*\n",
+        &[(NODE, "/0/2/0")],
+    )
+}
+
+/// Braces would hold the whole strong and lose the code span in it, so the bare form stays.
+#[test]
+fn a_form_that_costs_another_node_is_not_taken() -> Result<(), Error> {
+    let ruby = |base: Value, annotation: &str| {
+        let pair = json!({"type": "ruby_pair", "base": [base], "annotation": [text(annotation)]});
+        json!({"type": "ruby", "pairs": [pair]})
+    };
+    let first = ruby(text("*}`"), "a");
+    let second = ruby(cited("*"), "q");
+    check(
+        &[strong(&[cited("^"), first, cited("`"), second, code("yz")])],
+        "*^\\*}`(a)`*(q)`yz`*\n",
+        &[
+            (NODE, "/0/0/0"),
+            (NODE, "/0/0/1"),
+            (NODE, "/0/0/2"),
+            (NODE, "/0/0/3"),
+            (NODE, "/0/0/3/pairs/0/base/0"),
+        ],
     )
 }
