@@ -1235,11 +1235,10 @@ pub(crate) fn lower_core_extensions(value: &mut Value) {
     while let Some(value) = open.pop() {
         match value {
             Value::Array(items) => open.extend(items),
-            Value::Object(map) if core_extension(map) => {
-                *map = core_span(map);
-                open.extend(map.get_mut("children"));
-            }
             Value::Object(map) => {
+                if core_extension(map) {
+                    *map = core_span(map);
+                }
                 let extension = is_extension(map);
                 let inner = map.iter_mut();
                 let inner = inner.filter(|(key, _)| descends(key, extension));
