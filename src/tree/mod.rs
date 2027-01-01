@@ -2,7 +2,7 @@
 //! pass for each content (C2-I-001).
 
 mod delimited;
-pub(crate) use delimited::records as delimited_records;
+pub(crate) use delimited::{records as delimited_records, unclosed_quote_offset};
 pub(crate) mod table;
 mod leaf;
 

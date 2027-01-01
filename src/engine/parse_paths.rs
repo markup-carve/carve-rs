@@ -92,8 +92,9 @@ impl Owners {
         let targets: HashSet<_> = self.0.iter().filter_map(|site| site.owner).collect();
         let paths = node_paths(doc.children, &targets, None);
         for site in self.0 {
-            if let Some(entry) = entries.get_mut(site.entry) {
-                entry.path = site.owner.and_then(|owner| paths.get(&owner).cloned());
+            let path = site.owner.and_then(|owner| paths.get(&owner));
+            if let (Some(entry), Some(path)) = (entries.get_mut(site.entry), path) {
+                entry.path = Some(path.clone());
             }
         }
     }
