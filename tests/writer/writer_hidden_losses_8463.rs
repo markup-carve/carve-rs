@@ -1,5 +1,6 @@
 //! C2-W-117: each changed value is reported at its own path, also inside a flattened wrapper
 //! (carve#8463) and behind a raw citation that joins the text before it (carve#8464).
+use crate::tree_losses::beside_the_list;
 use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
 
 const STRUCTURE: &str = "structure-unspellable";
@@ -14,9 +15,8 @@ fn check(nodes: &str, source: &str, losses: &[(&str, &str)]) -> Result<(), Error
     let tree = decode_tree(&wire, &TreeReadOptions::default())?;
     let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
     assert_eq!(result.source, source, "{nodes}");
-    let found: Vec<(String, &str)> = result
-        .diagnostics
-        .iter()
+    let found: Vec<(String, &str)> = beside_the_list(&result.diagnostics)
+        .into_iter()
         .map(|entry| (entry.code.to_string(), entry.path.as_deref().unwrap_or("")))
         .collect();
     let found: Vec<(&str, &str)> = found.iter().map(|(c, p)| (c.as_str(), *p)).collect();

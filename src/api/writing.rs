@@ -130,6 +130,10 @@ impl Carve {
         for name in self.matchers.names(extensions::Form::Div) {
             options.to_mut().div_matchers.push(name.to_owned());
         }
+        let list = tree.document().extensions.as_deref();
+        if !crate::write::lost_declarations::reportable(list).is_empty() {
+            options.to_mut().host = Some(writer::WritingHost::of(self));
+        }
         // C2-X-049: the inline matchers matter only for a tree that holds their nodes.
         let declared = |name: &str| {
             let extensions = tree.document().extensions.as_deref();

@@ -259,7 +259,10 @@ fn a_bundle_checks_the_claims_of_each_matcher_it_registers() {
         let lost = "structure-unspellable /children/0/children/0".to_string();
         assert_eq!(
             write(&cite, &[extension]),
-            ("wrong\n".to_string(), vec![lost]),
+            (
+                "wrong\n".to_string(),
+                vec!["field-unspellable /extensions".to_string(), lost]
+            ),
             "{extension}"
         );
     }
@@ -286,7 +289,10 @@ fn a_lost_extension_reports_only_itself() {
         let lost = format!("structure-unspellable /children/0/children/{at}");
         assert_eq!(
             write(&children, &["carve.wiki"]),
-            (source.to_string(), vec![lost])
+            (
+                source.to_string(),
+                vec!["field-unspellable /extensions".to_string(), lost]
+            )
         );
     }
 }

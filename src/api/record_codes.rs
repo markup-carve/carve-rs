@@ -511,6 +511,10 @@ pub enum DiagnosticCode {
     DeprecatedSemanticNameForm,
     /// The `markdown-table-separator-row` built-in code.
     MarkdownTableSeparatorRow,
+    /// The `markdown-abbreviation-dropped` built-in code.
+    MarkdownAbbreviationDropped,
+    /// The `markdown-metadata-dropped` built-in code.
+    MarkdownMetadataDropped,
 }
 
 impl DiagnosticCode {
@@ -677,6 +681,7 @@ const SORTED: &[DiagnosticCode] = &[
     DiagnosticCode::ListMarkerBelowContentColumn,
     DiagnosticCode::ListMarkerWithoutBlankLine,
     DiagnosticCode::ListStyleDropped,
+    DiagnosticCode::MarkdownAbbreviationDropped,
     DiagnosticCode::MarkdownAttributesDropped,
     DiagnosticCode::MarkdownAtxHeading,
     DiagnosticCode::MarkdownAutolink,
@@ -704,6 +709,7 @@ const SORTED: &[DiagnosticCode] = &[
     DiagnosticCode::MarkdownMathBlock,
     DiagnosticCode::MarkdownMathFlow,
     DiagnosticCode::MarkdownMathText,
+    DiagnosticCode::MarkdownMetadataDropped,
     DiagnosticCode::MarkdownParagraph,
     DiagnosticCode::MarkdownSetextHeading,
     DiagnosticCode::MarkdownStrikethrough,

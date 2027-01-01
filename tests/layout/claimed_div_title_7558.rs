@@ -113,6 +113,9 @@ fn c2_x_026_records_the_spelling_of_a_div_title_and_the_text_of_a_fence_title() 
     );
 }
 
+/// C2-W-167: the declaration is lost with the node.
+const LOST: [&str; 2] = ["field-unspellable", "structure-unspellable"];
+
 #[test]
 fn c2_x_023_writes_the_fallback_where_the_recorded_title_is_not_canonical() {
     for title in [
@@ -125,10 +128,7 @@ fn c2_x_023_writes_the_fallback_where_the_recorded_title_is_not_canonical() {
     ] {
         let mut tree = parse("::: details \"T\"\nx\n:::\n");
         tree["children"][0]["source"]["title"] = title.into();
-        let expected = (
-            "*T*\n\nx\n".to_string(),
-            vec!["structure-unspellable".into()],
-        );
+        let expected = ("*T*\n\nx\n".to_string(), LOST.map(Into::into).to_vec());
         assert_eq!(write(&tree), expected, "{title}");
     }
 }
@@ -138,7 +138,7 @@ fn c2_x_023_does_not_read_a_recorded_title_as_the_label_of_the_opener() {
     for title in ["a\" [b", "a\\\\\" [b", "a\\"] {
         let mut tree = parse("::: details \"T\" [c]\nx\n:::\n");
         tree["children"][0]["source"]["title"] = title.into();
-        assert_eq!(write(&tree).1, ["structure-unspellable"], "{title}");
+        assert_eq!(write(&tree).1, LOST, "{title}");
     }
 }
 

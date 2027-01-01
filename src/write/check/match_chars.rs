@@ -29,6 +29,30 @@ pub(super) struct Cursor {
     pub(super) actual_lines: LineCount,
     /// Whether a node behind the cursor may still have a known place (`resume_by_place`).
     pub(super) seeks_places: bool,
+    /// Per paired kind, the index behind the last parsed construct of another kind, found once per run.
+    pub(super) constructs_end: [Option<usize>; 2],
+}
+
+impl Cursor {
+    /// Whether the parse holds a construct other than `pair`, an emphasis or strong, from the cursor on.
+    pub(super) fn is_beside_construct(&mut self, as_: Arr<'_>, pair: NodeKind) -> bool {
+        let is_other = |read: V<'_>| {
+            kind(read) != NodeKind::Text && !super::is_break(Some(read)) && kind(read) != pair
+        };
+        let [emphasis, strong] = &mut self.constructs_end;
+        let known = if pair == NodeKind::Strong {
+            strong
+        } else {
+            emphasis
+        };
+        let end = *known.get_or_insert_with(|| {
+            let found = (0..as_.len())
+                .rev()
+                .find(|&j| as_.get(j).is_some_and(is_other));
+            found.map_or(0, |j| j + 1)
+        });
+        self.j < end
+    }
 }
 
 /// The line endings spelled before child `upto` of a run, counted forward so a paragraph is walked once.

@@ -1,5 +1,5 @@
 //! Writes supplied trees and checks the source and every loss.
-use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
+use carve::api::{Carve, Entry, Error, TreeReadOptions, WriteOptions, decode_tree};
 use serde_json::{Value, json};
 
 pub(crate) const FIELD: &str = "field-unspellable";
@@ -47,23 +47,31 @@ pub(crate) fn row(cells: &[Value]) -> Value {
     json!({"type": "table", "columns": columns, "children": [body]})
 }
 
-/// Writes the document `blocks`. The paths of `losses` leave out each `children` step.
+/// Writes the document `blocks`. The paths of `losses` leave out each `children` step. C2-W-167: where no
+/// `x.y` has a source form, the list that declares it is lost in front of them.
 pub(crate) fn check(blocks: &[Value], source: &str, losses: &[(&str, &str)]) -> Result<(), Error> {
     let tree = json!({"type": "document", "astVersion": "3.0",
         "extensions": [{"name": "x.y", "version": "1", "required": false, "slots": []}],
         "children": blocks});
     let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
     let written = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
-    let found: Vec<_> = written
-        .diagnostics
-        .iter()
+    let is_unused = !json!(blocks).to_string().contains("\"source\":{");
+    let found = if is_unused {
+        written.diagnostics.iter().collect()
+    } else {
+        beside_the_list(&written.diagnostics)
+    };
+    let found: Vec<_> = found
+        .into_iter()
         .map(|loss| {
             let path = loss.path.clone().unwrap_or_default();
             (loss.code.to_string(), path.replace("/children/", "/"))
         })
         .collect();
-    let wanted: Vec<_> = losses
-        .iter()
+    let wanted: Vec<_> = is_unused
+        .then_some(&(FIELD, "/extensions"))
+        .into_iter()
+        .chain(losses)
         .map(|(code, path)| ((*code).to_string(), (*path).to_string()))
         .collect();
     assert_eq!(
@@ -72,4 +80,11 @@ pub(crate) fn check(blocks: &[Value], source: &str, losses: &[(&str, &str)]) -> 
         "{blocks:?}"
     );
     Ok(())
+}
+
+/// The losses without the one of the extension list, for trees that declare more than they use (C2-W-167).
+/// `writer_extension_list_8935` checks the list.
+pub(crate) fn beside_the_list(losses: &[Entry]) -> Vec<&Entry> {
+    let list = |loss: &&Entry| loss.path.as_deref() != Some("/extensions");
+    losses.iter().filter(list).collect()
 }

@@ -143,6 +143,11 @@ pub(super) fn split_frontmatter(input: &str) -> Option<(String, String, &str)> {
     None
 }
 
+/// Whether an import of the Markdown `text` takes its start as frontmatter.
+pub(crate) fn opens_frontmatter(text: &str) -> bool {
+    split_frontmatter(text).is_some()
+}
+
 /// The shape test of carve#2799: ignore leading blank and comment lines, then
 /// inspect the first content line at column zero. This is deliberately not a
 /// full YAML or TOML parse; malformed values still count as metadata.

@@ -259,8 +259,12 @@ fn a_blank_behind_which_nothing_is_written_is_dropped() -> Checked {
             "b\nz\n",
         ),
     ] {
+        let is_extension = behind[0]["type"] == "inline_extension";
         let mut children = vec![text("b ")];
         children.extend(behind);
+        // C2-W-167: the declaration of the extension is lost with its node.
+        let declared = is_extension.then_some((FIELD, "/extensions"));
+        let lost: Vec<_> = declared.into_iter().chain(lost).collect();
         written(&json!([paragraph(&children)]), source, &lost)?;
     }
     written(
@@ -316,7 +320,7 @@ fn a_source_that_does_not_open_in_its_place_gives_its_fallback() -> Checked {
             paragraph(&[wiki])
         ]),
         "f`c`\n\n:wiki[`a]\n",
-        &first,
+        &[(FIELD, "/extensions"), first[0]],
     )?;
     written(
         &json!([
@@ -337,10 +341,9 @@ fn a_source_that_does_not_open_in_its_place_gives_its_fallback() -> Checked {
     let paths: Vec<_> = (0..9)
         .map(|i| format!("/children/0/children/{}", 3 * i))
         .collect();
-    let losses: Vec<_> = paths
-        .iter()
-        .map(|path| (STRUCTURE, path.as_str()))
-        .collect();
+    let lost = paths.iter().map(|path| (STRUCTURE, path.as_str()));
+    let declared = [(FIELD, "/extensions")];
+    let losses: Vec<_> = declared.into_iter().chain(lost).collect();
     written(
         &json!([paragraph(&lines), paragraph(&[text(&long)])]),
         &format!("{}\n\n{long}\n", ["f`c`"; 9].join("\n")),

@@ -375,6 +375,10 @@ impl Matchers {
             .map(|m| m.name.as_str())
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Matcher> {
+        self.list.iter().map(AsRef::as_ref)
+    }
+
     /// The qualified names that the inline matchers of the standard bundles give.
     pub(crate) fn inline_extensions(&self) -> impl Iterator<Item = &str> {
         self.list

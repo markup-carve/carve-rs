@@ -781,7 +781,8 @@ fn linkify_text(source: &str, url: &regex::Regex, allowed: &[String]) -> Option<
         if let Some(before) = source.get(last..found.start()).filter(|s| !s.is_empty()) {
             result.push(json!({"type":"text","value":before}));
         }
-        let href = if is_url || word.starts_with("mailto:") {
+        // An address holds no colon, so a colon ends a scheme, whatever its case.
+        let href = if word.contains(':') {
             word.to_string()
         } else {
             format!("mailto:{word}")

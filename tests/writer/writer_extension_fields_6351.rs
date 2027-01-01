@@ -161,14 +161,23 @@ fn a_captioned_fence_keeps_its_caption() -> Result<(), Failure> {
 
 #[test]
 fn a_fence_body_without_a_last_line_feed_is_not_its_source() -> Result<(), Failure> {
+    let undeclared = "field-unspellable /extensions";
     let lost = "structure-unspellable /children/0";
     let value = "field-unspellable /children/0/fallback/0/value";
     let attrs = json!({"keyValues": [["k", "a\nb"]]});
     for (fallback, text, losses) in [
-        (json!([]), "\n", &[lost][..]),
-        (fence("q\n", false), "```foo\nq\n```\n", &[lost]),
-        (fence("q", false), "```foo\nq\n```\n", &[lost, value]),
-        (fence("q", true), "```foo\nq\n```\n^ cap\n", &[lost, value]),
+        (json!([]), "\n", &[undeclared, lost][..]),
+        (fence("q\n", false), "```foo\nq\n```\n", &[undeclared, lost]),
+        (
+            fence("q", false),
+            "```foo\nq\n```\n",
+            &[undeclared, lost, value],
+        ),
+        (
+            fence("q", true),
+            "```foo\nq\n```\n^ cap\n",
+            &[undeclared, lost, value],
+        ),
     ] {
         let fields = json!({"dir": "rtl", "attrs": attrs, "fallback": fallback});
         assert_eq!(
@@ -192,7 +201,10 @@ fn an_inline_source_with_a_title_or_a_label_is_not_spelled() -> Result<(), Failu
             write(&extension("inline", "q", &json!({"source": source})))?,
             (
                 "a  b\n".to_string(),
-                vec!["structure-unspellable /children/0/children/1".to_string()]
+                vec![
+                    "field-unspellable /extensions".to_string(),
+                    "structure-unspellable /children/0/children/1".to_string()
+                ]
             ),
             "{field}"
         );

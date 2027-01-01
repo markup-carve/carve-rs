@@ -74,7 +74,8 @@ fn a_text_below_a_section_reads_back() -> Result<(), Error> {
         let own = paragraph(&[text(value)]);
         let (source, paths) = written(&[section(std::slice::from_ref(&own))])?;
         assert_eq!(read_back(&source)?, json!([own]), "{source}");
-        assert_eq!(paths, ["/children/0"], "{source}");
+        // C2-W-167: nothing in the document uses the declared extension.
+        assert_eq!(paths, ["/extensions", "/children/0"], "{source}");
     }
     Ok(())
 }

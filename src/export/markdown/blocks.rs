@@ -372,6 +372,7 @@ pub(super) const BLOCKS: &[(&str, BlockFn)] = &[
     ("figure_group", block_figure_group),
     ("raw_block", block_raw_block),
     ("abbreviation_def", block_abbreviation_def),
+    ("frontmatter", block_frontmatter),
     ("link_reference_definition", block_link_reference_definition),
 ];
 
@@ -448,12 +449,11 @@ pub(super) fn block_raw_block<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok(format!("{text}\n\n"))
 }
 
-pub(super) fn block_abbreviation_def<'v>(_m: &mut State<'_, 'v>, node: &'v Value) -> R {
-    Ok(format!(
-        "*[{}]: {}\n\n",
-        escape_html(sv(node, "key").unwrap_or("")),
-        escape_html(sv(node, "expansion").unwrap_or(""))
-    ))
+/// The uses can follow the definition, so `Exporter::drop_used_definitions` takes this loss back once they are written.
+pub(super) fn block_abbreviation_def<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
+    let message = "Dropped an abbreviation definition that nothing uses in Markdown";
+    m.x.loss(node, "markdown-abbreviation-dropped", message);
+    Ok(String::new())
 }
 
 pub(super) fn block_link_reference_definition<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {

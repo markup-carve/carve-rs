@@ -1,5 +1,6 @@
 //! Private Markdown export blocks more stage.
 
+use super::inline::INLINES;
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
@@ -279,17 +280,44 @@ pub(super) fn note_children<'v>(value: &'v Value, out: &mut Vec<&'v Value>) {
     }
 }
 
-pub(super) fn frontmatter(document: &Value) -> String {
-    let Some(node) = children(document).iter().find(|c| ty(c) == "frontmatter") else {
-        return String::new();
-    };
-    let value = sv(node, "value").unwrap_or("");
-    let value = value.strip_suffix('\n').unwrap_or(value);
-    let format = sv(node, "format").unwrap_or("");
-    format!(
-        "---{}\n{value}\n---\n\n",
-        if format == "yaml" { "" } else { format }
-    )
+/// What a reader sees of some inlines (carve#9035).
+pub(super) enum Shown<'v> {
+    Nothing,
+    /// Only the abbreviation with this key, also inside inlines that write their children in place.
+    Term(&'v str),
+    More,
+}
+
+impl<'v> Shown<'v> {
+    pub(super) fn by(nodes: &'v [Value]) -> Self {
+        let mut shown = Self::Nothing;
+        for node in nodes {
+            let next = match ty(node) {
+                "abbreviation" => sv(node, "key").map_or(Self::More, Self::Term),
+                // It shows its brackets and its label.
+                "link" if is_unresolved(node) => Self::More,
+                "emphasis" | "strong" | "strike" | "underline" | "subscript" | "superscript"
+                | "highlight" | "insert" | "delete" | "small_caps" | "link" => {
+                    Self::by(children(node))
+                }
+                "span" | "inline_extension" => {
+                    flattened_inlines(node).map_or(Self::Nothing, Self::by)
+                }
+                "text" if strip_bidi(&clean(sv(node, "value").unwrap_or(""))).is_empty() => {
+                    Self::Nothing
+                }
+                "raw_inline" if sv(node, "format") != Some("html") => Self::Nothing,
+                kind if INLINES.iter().all(|(name, _)| *name != kind) => Self::Nothing,
+                _ => Self::More,
+            };
+            shown = match (shown, next) {
+                (shown, Self::Nothing) => shown,
+                (Self::Nothing, next) => next,
+                _ => return Self::More,
+            };
+        }
+        shown
+    }
 }
 
 /// Each node of the tree, with the footnote definition it sits in (none at the top level).
@@ -298,6 +326,7 @@ pub(super) fn each_owned_node<'v>(
     visit: &mut impl FnMut(&'v Value, Option<&'v Value>),
 ) {
     let mut pending: Vec<(&Value, Option<&Value>)> = vec![(root, None)];
+    let mut nodes = Vec::new();
     while let Some((node, owner)) = pending.pop() {
         if node.get("type").is_some() {
             visit(node, owner);
@@ -314,13 +343,8 @@ pub(super) fn each_owned_node<'v>(
             if key == "pos" || key == "attrs" {
                 continue;
             }
-            match value {
-                Value::Array(items) => {
-                    pending.extend(items.iter().filter(|i| i.is_object()).map(|i| (i, inner)));
-                }
-                Value::Object(_) => pending.push((value, inner)),
-                _ => {}
-            }
+            note_children(value, &mut nodes);
+            pending.extend(nodes.drain(..).map(|node| (node, inner)));
         }
     }
 }

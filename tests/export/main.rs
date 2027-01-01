@@ -2,6 +2,7 @@
 mod cli_stdin;
 // Integration tests grouped by area to share one Cargo test executable.
 mod export_01_ports;
+mod export_ansi_cell_tab_8936;
 mod export_api_5627;
 mod export_derived_budget_5186;
 mod export_examples;
@@ -11,6 +12,7 @@ mod export_lost_content_8889;
 mod export_markdown_8039;
 mod export_markdown_8057;
 mod export_markdown_8190;
+mod export_markdown_abbreviation_definitions_8934;
 mod export_markdown_carriers_7244;
 mod export_markdown_counted_headings_8792;
 mod export_markdown_dropped_first_line_8789;
@@ -29,6 +31,7 @@ mod export_markdown_list_table_captions_8809;
 mod export_markdown_list_table_keys_6507;
 mod export_markdown_list_table_references;
 mod export_markdown_list_table_span_7178;
+mod export_markdown_metadata_8932;
 mod export_markdown_note_labels_8894;
 mod export_markdown_ports_7226_7246_7248_7249;
 mod export_markdown_raw_escapes_6125;

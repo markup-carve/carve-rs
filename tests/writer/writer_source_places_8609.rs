@@ -1,4 +1,5 @@
 //! C2-X-023, C2-W-006: the source of an inline extension is written only where it reads back at its place.
+use crate::tree_losses::beside_the_list;
 use carve::api::{self, Carve, TreeReadOptions, WriteOptions};
 use serde_json::{Value, json};
 
@@ -39,7 +40,7 @@ fn write_blocks(blocks: &Value, enabled: &[&str]) -> Result<(String, Vec<String>
         options.extensions.push(name.parse()?);
     }
     let written = Carve::new().write_with_diagnostics(&tree, &options)?;
-    let losses = written.diagnostics.iter();
+    let losses = beside_the_list(&written.diagnostics).into_iter();
     let losses = losses.map(|loss| format!("{} {}", loss.code, loss.path.as_deref().unwrap_or("")));
     Ok((written.source, losses.collect()))
 }

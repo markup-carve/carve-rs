@@ -58,7 +58,7 @@ fn a_cr_behind_a_paragraph_of_a_soft_break_is_reported() -> Result<(), Error> {
     check(
         &[quote(&json!([empty, joined]))],
         ">\n>\n> aa\r\n",
-        &[(NODE, "/0/0/0"), (NODE, "/0/1/0"), (FIELD, "/0/1/1/value")],
+        &[(NODE, "/0/0/0"), (FIELD, "/0/1/1/value")],
     )
 }
 
@@ -85,7 +85,7 @@ fn a_cr_behind_an_empty_text_of_its_run_is_reported() -> Result<(), Error> {
     check(
         &[quote(&json!([empty, joined]))],
         ">\n>\n> a\r\n",
-        &[(NODE, "/0/0/0"), (NODE, "/0/1/0"), (FIELD, "/0/1/1/value")],
+        &[(NODE, "/0/0/0"), (FIELD, "/0/1/1/value")],
     )
 }
 
@@ -97,7 +97,7 @@ fn a_cr_that_reads_back_is_not_reported() -> Result<(), Error> {
     check(
         &[quote(&json!([empty, block("paragraph", &joined)]))],
         ">\n>\n> a\n> b\r x\n",
-        &[(NODE, "/0/0/0"), (NODE, "/0/1/0")],
+        &[(NODE, "/0/0/0"), (FIELD, "/0/1/0/value")],
     )
 }
 
@@ -153,10 +153,10 @@ fn a_cr_in_front_of_a_soft_break_in_a_cell_is_kept() -> Result<(), Error> {
 #[test]
 fn a_cr_inside_a_joined_run_is_reported_by_what_follows_it() -> Result<(), Error> {
     let empty = block("paragraph", &json!([soft()]));
-    let first = [(NODE, "/0/0/0"), (NODE, "/0/1/0")];
-    let lost = [first[0], first[1], (FIELD, "/0/1/1/value")];
+    let first = [(NODE, "/0/0/0")];
+    let lost = [first[0], (FIELD, "/0/1/1/value")];
     // The source keeps no mark of the small caps, so their soft break stands behind the CR.
-    let lost_caps = [lost[0], lost[1], lost[2], (NODE, "/0/1/2")];
+    let lost_caps = [lost[0], lost[1], (NODE, "/0/1/2")];
     let caps = block("small_caps", &json!([soft(), text("c")]));
     let braced = comment("braced", "x");
     let cases = [

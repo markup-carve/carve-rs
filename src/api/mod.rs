@@ -50,6 +50,7 @@ mod gfm;
 #[cfg(any(feature = "unstable-incremental", carve_internal))]
 mod host_identity;
 mod hub;
+pub(crate) use hub::opens_frontmatter;
 mod img_fence;
 mod import;
 #[cfg(any(feature = "unstable-incremental", carve_internal))]
