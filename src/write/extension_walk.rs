@@ -1,6 +1,7 @@
 //! The walk to the extensions of a tree whose source forms are compared as core nodes.
 
 use crate::ast::NodeKind;
+use crate::ast::preorder::reverse_from;
 use crate::view::{Arr, V};
 use crate::write::node::{for_each_slot, kind};
 
@@ -80,8 +81,6 @@ fn enter<'t>(
                 open.push(list(nodes, format!("/{step}"), single));
             }
         });
-        if let Some(own) = open.get_mut(first..) {
-            own.reverse();
-        }
+        reverse_from(open, first);
     }
 }

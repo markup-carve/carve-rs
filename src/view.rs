@@ -506,10 +506,10 @@ impl<'a> V<'a> {
         Some(match self {
             Self::Json(json) => copy_tree(json),
             Self::Imp(value) => value.to_json(),
-            Self::Str(text) => Value::String(text.to_string()),
-            Self::Int(n) => Value::from(n),
-            Self::Num(n) => Value::from(n),
-            Self::Bool(b) => Value::Bool(b),
+            Self::Str(text) => text.into(),
+            Self::Int(n) => n.into(),
+            Self::Num(n) => n.into(),
+            Self::Bool(b) => b.into(),
             _ if self.is_container() => return None,
             _ => Value::Null,
         })

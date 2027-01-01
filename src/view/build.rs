@@ -2,36 +2,14 @@
 //! depth of one file (C2-A-171), which the stack of a WASM build does not hold.
 
 use super::V;
+use crate::ast::preorder::reverse_from;
 use serde_json::{Map, Value};
-
-enum Built {
-    Array(Vec<Value>),
-    Object(Map<String, Value>),
-}
-
-impl Built {
-    fn put(&mut self, key: &str, value: Value) {
-        match self {
-            Self::Array(items) => items.push(value),
-            Self::Object(fields) => {
-                fields.insert(key.to_string(), value);
-            }
-        }
-    }
-
-    fn into_value(self) -> Value {
-        match self {
-            Self::Array(items) => Value::Array(items),
-            Self::Object(fields) => Value::Object(fields),
-        }
-    }
-}
 
 /// An array or an object whose entries are being built.
 struct Level<'a> {
     /// Its key in the level around it.
     key: &'a str,
-    built: Built,
+    built: Value,
     /// Where its entries start in the list of entries to build.
     first: usize,
 }
@@ -42,15 +20,21 @@ impl<'a> Level<'a> {
         let first = entries.len();
         let built = if let Some(items) = value.as_array() {
             entries.extend(items.iter().rev().map(|item| ("", item)));
-            Built::Array(Vec::with_capacity(items.len()))
+            Value::Array(Vec::with_capacity(items.len()))
         } else {
             value.each(&mut |key, child| entries.push((key, child)));
-            if let Some(own) = entries.get_mut(first..) {
-                own.reverse();
-            }
-            Built::Object(Map::new())
+            reverse_from(entries, first);
+            Map::new().into()
         };
         Self { key, built, first }
+    }
+
+    fn put(&mut self, key: &str, value: Value) {
+        if let Some(items) = self.built.as_array_mut() {
+            items.push(value);
+        } else if let Some(fields) = self.built.as_object_mut() {
+            fields.insert(key.to_string(), value);
+        }
     }
 }
 
@@ -63,20 +47,19 @@ pub(super) fn value_of(root: V<'_>) -> Value {
         if entries.len() > level.first
             && let Some((key, value)) = entries.pop()
         {
-            match value.scalar_value() {
-                Some(value) => level.built.put(key, value),
-                None => {
-                    let inner = Level::open(key, value, &mut entries);
-                    around.push(std::mem::replace(&mut level, inner));
-                }
+            if let Some(value) = value.scalar_value() {
+                level.put(key, value);
+            } else {
+                let inner = Level::open(key, value, &mut entries);
+                around.push(std::mem::replace(&mut level, inner));
             }
             continue;
         }
         let Some(outer) = around.pop() else {
-            return level.built.into_value();
+            return level.built;
         };
         let done = std::mem::replace(&mut level, outer);
-        level.built.put(done.key, done.built.into_value());
+        level.put(done.key, done.built);
     }
 }
 
@@ -118,7 +101,7 @@ mod tests {
             drop_value_iteratively(json);
         };
         let thread = std::thread::Builder::new().stack_size(1 << 18).spawn(run);
-        assert!(thread.expect("a thread").join().is_ok());
+        assert!(thread.is_ok_and(|thread| thread.join().is_ok()));
     }
 
     #[test]
@@ -126,8 +109,9 @@ mod tests {
         let source = "= T {#a .b k=v}\n\n- [x] one\n  1. two[^n] :e[x]\n\n|= h |\n| [c]{.d} |\n\n[^n]: note\n\n::: q \"t\"\n::x[]\n:::\n";
         let arena = Arena::new();
         let doc = crate::parse_resolved_in(source, &crate::RenderOptions::default(), &arena)
-            .expect("a document");
-        let children = serde_json::to_value(&*doc.children).expect("JSON");
+            .unwrap_or_default();
+        let children = serde_json::to_value(&*doc.children).unwrap_or_default();
+        assert_eq!(children.as_array().map(Vec::len), Some(5));
         assert_eq!(V::Nodes(doc.children).to_value(), children);
         assert_eq!(V::Json(&children).to_value(), children);
     }

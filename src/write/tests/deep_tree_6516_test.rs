@@ -11,7 +11,7 @@ const LEVELS: usize = 32_000;
 
 fn on_a_small_stack(run: impl FnOnce() + Send + 'static) {
     let thread = std::thread::Builder::new().stack_size(1 << 18).spawn(run);
-    assert!(thread.expect("a thread").join().is_ok());
+    assert!(thread.is_ok_and(|thread| thread.join().is_ok()));
 }
 
 /// Quotes and divs in turn.
