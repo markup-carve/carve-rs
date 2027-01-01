@@ -366,6 +366,16 @@ fn a_short_read_opens_again_what_a_second_read_may_see() {
         (format!("` {long}{long}[^a\n%% b]`\n"), 0),
         // The note closed in front of the label while its caret pair opened.
         (format!("^[[^a[b]] {long}{long}[^a %% ![a[b]\n]]\n"), 1),
+        (format!("^[[[^a[b]] {wide}\n{wide}\n[^a %% b]\n]\n"), 0),
+        (format!("^[:x[[^a[b]] {wide}\n{wide}\n[^a %% b]\n]\n"), 0),
+        (
+            format!("^[q ^[[^a[b]] {wide}\n{wide}\n[^a %% b]\n]\n[^z %% ]]\n"),
+            1,
+        ),
+        (
+            format!("^[[^a[b]] see [q [^a[b]] {wide}\n{wide}\n[^a %% b]\n]\n"),
+            1,
+        ),
         // As alt text the first comment opens the label that holds the second one.
         (format!("![x %%][k\n{long}{long}[^a %% b] [\n]](u)\n"), 1),
         // At the depth cap one entry is left for the note.

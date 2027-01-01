@@ -156,11 +156,6 @@ impl Notes {
         self.texts.covers(at) || self.added.covers(at)
     }
 
-    /// Where the note at `start` closed in the first pass that read it, if it may close.
-    pub(super) fn first_end(&self, start: usize) -> Option<usize> {
-        *self.candidates.as_ref()?.get(&start)?
-    }
-
     /// The start and the end of the last `most` notes in front of `at` that are text though they
     /// closed once, in source order.
     pub(super) fn closed_texts(&self, at: usize, most: usize) -> Vec<(usize, usize)> {

@@ -170,7 +170,7 @@ pub(super) fn scan_pass<'a>(
     images: &AltImages,
     notes: &mut Notes,
 ) -> (Read<'a>, PassNotes) {
-    let log = bufs.log.take().map(|_| ContentLog::default());
+    let log = bufs.log.take().map(|log| log.next_pass(notes.is_first_pass()));
     let atoms = bufs.atoms.take();
     let mut comments = std::mem::take(&mut bufs.comments);
     comments.clear();
@@ -1004,6 +1004,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             return true;
         }
         let tok = self.push(v0, v1, K::Pending);
+        self.log_opener(v1, kind);
         match kind {
             BKind::Image { .. } => self.open_images += 1,
             BKind::Footnote { .. } => self.start_note(v0),
