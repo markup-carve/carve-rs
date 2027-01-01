@@ -185,10 +185,7 @@ fn a_row_that_keeps_its_first_cells_is_degraded() {
 
 #[test]
 fn a_pipe_behind_an_even_backslash_run_counts_as_it_was_read() {
-    let keys: String = ('\u{2016}'..='\u{2027}')
-        .chain('\u{2030}'..='\u{205e}')
-        .chain('\u{2e00}'..='\u{2e4f}')
-        .collect();
+    let keys = pipe_keys();
     for (row, dropped) in [
         (r"| x \\| y |", "y"),
         (r"| x \\\\| y | z |", "y | z"),
@@ -212,15 +209,39 @@ fn a_pipe_behind_an_even_backslash_run_counts_as_it_was_read() {
     }
 }
 
+/// Every placeholder of an escaped pipe.
+fn pipe_keys() -> String {
+    ('\u{2016}'..='\u{2027}')
+        .chain('\u{2030}'..='\u{205e}')
+        .chain('\u{2e00}'..='\u{2e4f}')
+        .collect()
+}
+
 #[test]
 fn a_pipe_in_a_note_label_that_was_read_whole_ends_no_cell() {
-    let input = "| [^a\\\\\\|b] |\n|---|\n| x |\n\n| [^a\\\\|b] |\n|---|\n| [^a\\\\|b] |\n\n[^a\\\\|b]: Note.\n";
-    let imported = import(input, ImportFormat::Gfm);
-    let codes: Vec<_> = imported.diagnostics.iter().map(|d| &d.code).collect();
-    assert!(
-        codes
-            .iter()
-            .all(|code| **code != "import-structure-repaired"),
-        "{codes:?}"
+    let label = "| [^a\\\\\\|b] |\n|---|\n| x |\n\n| [^a\\\\|b] |\n|---|\n| [^a\\\\|b] |\n\n[^a\\\\|b]: Note.\n";
+    let taken = format!("{label}\nq\\\\|r\n\n{}\n", pipe_keys());
+    let bare = "| a |\n|---|\n| [^a\\|b] \\\\| [^a|b] |\n\n[^a|b]: N\n";
+    for input in [label, taken.as_str(), bare] {
+        let imported = import(input, ImportFormat::Gfm);
+        let codes: Vec<_> = imported.diagnostics.iter().map(|d| &d.code).collect();
+        assert!(
+            codes
+                .iter()
+                .all(|code| **code != "import-structure-repaired"),
+            "{input:?}: {codes:?}"
+        );
+    }
+    let cut = bare.replace("|b] |\n\n", "|b] | z |\n\n");
+    let imported = import(&cut, ImportFormat::Gfm);
+    let messages: Vec<_> = imported
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "import-structure-repaired")
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        ["Table row 2 has more cells than its header; dropped: z"]
     );
 }

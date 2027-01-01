@@ -14,7 +14,7 @@ const BLANK: [char; 2] = [' ', '\t'];
 pub(super) enum PipeSplit {
     /// Those without a backslash in front, as in cmark-gfm.
     Bare,
-    /// Those behind an even run of backslashes: comrak read the row without the keys of `reread::pipes`.
+    /// Those behind an even run of backslashes, none included, as in comrak.
     EvenRun,
 }
 
@@ -25,7 +25,7 @@ impl PipeSplit {
     }
 }
 
-/// A body row of a GFM table.
+/// A body row of a GFM table with more cells than its header.
 pub(crate) struct Row {
     /// The 1-based input line.
     pub(super) line: usize,
@@ -33,45 +33,67 @@ pub(crate) struct Row {
     prefix: usize,
     /// The position in the table, whose header is row 1.
     number: usize,
-    /// The columns of the header.
-    columns: usize,
+    /// The cells beyond the columns of the header.
+    excess: usize,
     split: PipeSplit,
 }
 
-/// The body rows of the tables in `trees` in source order, with the lines comrak read. comrak moves the notes to the end.
-pub(super) fn rows(trees: &[Node<'_>], split: PipeSplit) -> Vec<Row> {
+/// Such rows of the tables in `trees` in source order, with the lines of `read`, the text comrak read: a pipe that a
+/// placeholder hid from it ends no cell. comrak moves the notes to the end.
+pub(super) fn rows(trees: &[Node<'_>], read: &str, split: PipeSplit) -> Vec<Row> {
+    let starts = std::cell::LazyCell::new(|| line_starts(read));
     let mut rows = Vec::new();
     for node in trees.iter().flat_map(|root| root.descendants()) {
         let NodeValue::Table(table) = &node.data.borrow().value else {
             continue;
         };
-        rows.extend(node.children().enumerate().skip(1).map(|(index, row)| {
-            let start = row.data.borrow().sourcepos.start;
-            Row {
-                line: start.line,
-                prefix: start.column.saturating_sub(1),
-                number: index + 1,
-                columns: table.alignments.len(),
-                split,
-            }
-        }));
+        rows.extend(
+            node.children()
+                .enumerate()
+                .skip(1)
+                .filter_map(|(index, row)| {
+                    let start = row.data.borrow().sourcepos.start;
+                    let prefix = start.column.saturating_sub(1);
+                    let (_, source) = row_source(read, &starts, start.line, prefix)?;
+                    let cells = Cells::new(source, PipeSplit::EvenRun).count();
+                    let excess = cells.saturating_sub(table.alignments.len());
+                    (excess > 0).then_some(Row {
+                        line: start.line,
+                        prefix,
+                        number: index + 1,
+                        excess,
+                        split,
+                    })
+                }),
+        );
     }
     rows.sort_by_key(|row| row.line);
     rows
 }
 
-/// One loss for each of `rows` that has more cells than its header.
+/// The row behind `prefix` bytes of the 1-based `line` of `text` without its outer blanks, and its offset.
+fn row_source<'s>(
+    text: &'s str,
+    starts: &[usize],
+    line: usize,
+    prefix: usize,
+) -> Option<(usize, &'s str)> {
+    let start = *starts.get(line.checked_sub(1)?)? + prefix;
+    let end = starts.get(line).copied().unwrap_or(text.len());
+    let line = text.get(start..end)?.trim_end_matches(['\n', '\r']);
+    let source = line.trim_start_matches(BLANK);
+    let start = start + line.len() - source.len();
+    Some((start, source.trim_end_matches(BLANK)))
+}
+
+/// One loss for each of `rows`.
 pub(crate) fn losses(input: &str, rows: &[Row]) -> Vec<Entry> {
     let starts = line_starts(input);
     rows.iter()
         .filter_map(|row| {
-            let start = *starts.get(row.line.checked_sub(1)?)? + row.prefix;
-            let end = starts.get(row.line).copied().unwrap_or(input.len());
-            let line = input.get(start..end)?.trim_end_matches(['\n', '\r']);
-            let source = line.trim_start_matches(BLANK);
-            let start = start + line.len() - source.len();
-            let source = source.trim_end_matches(BLANK);
-            let dropped = dropped_cells(source, row)?;
+            let (start, source) = row_source(input, &starts, row.line, row.prefix)?;
+            let cells: Vec<_> = Cells::new(source, row.split).collect();
+            let dropped = cells[cells.len().saturating_sub(row.excess)..].join(" | ");
             Some(entry(row, &dropped, start, start + source.len()))
         })
         .collect()
@@ -97,25 +119,17 @@ fn entry(row: &Row, dropped: &str, start_offset: usize, end_offset: usize) -> En
     entry
 }
 
-/// The cells of `source` past the columns of `row`, or `None` where it has none.
-fn dropped_cells(source: &str, row: &Row) -> Option<String> {
-    let cells = Cells {
-        rest: source.strip_prefix('|').unwrap_or(source),
-        split: row.split,
-    };
-    let mut cells = cells.skip(row.columns);
-    let mut dropped = cells.next()?.to_string();
-    for cell in cells {
-        dropped.push_str(" | ");
-        dropped.push_str(cell);
-    }
-    Some(dropped)
-}
-
 /// The cells of a row without its leading pipe.
 struct Cells<'s> {
     rest: &'s str,
     split: PipeSplit,
+}
+
+impl<'s> Cells<'s> {
+    fn new(row: &'s str, split: PipeSplit) -> Self {
+        let rest = row.strip_prefix('|').unwrap_or(row);
+        Self { rest, split }
+    }
 }
 
 impl<'s> Iterator for Cells<'s> {

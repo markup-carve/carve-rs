@@ -15,7 +15,7 @@ pub(super) struct Reread<'a> {
     keys: reread::Keys,
     pipe: Option<char>,
     bracket: Option<char>,
-    /// How the pipes of the table rows end a cell.
+    /// How the pipes of the authored table rows end a cell.
     pub(super) pipe_split: PipeSplit,
     pub(super) cell_notes: cell_note_keys::Placeholders,
 }

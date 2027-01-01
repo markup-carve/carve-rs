@@ -310,7 +310,7 @@ fn collect_assessments<'a>(
         },
         |noted| vec![noted],
     );
-    sink.table_rows = super::excess_cells::rows(&trees, work.reread.pipe_split);
+    sink.table_rows = super::excess_cells::rows(&trees, work.read, work.reread.pipe_split);
     sink.assessments = gfm_assessments(
         &trees,
         work.read,
