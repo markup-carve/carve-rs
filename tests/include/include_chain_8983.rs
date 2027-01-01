@@ -1,5 +1,5 @@
 //! The HTML of a chain of nested includes holds every block (C2-A-171), and so does the input of a document transform.
-use carve::api::{IncludeAnswer, json};
+use carve::api::{IncludeAnswer, ParseOptions, json, parse};
 use carve::include::{Cause, Includes, Request};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -9,7 +9,11 @@ const DEPTH: usize = 60;
 
 /// A file of the chain: each line of `inner` in [`DEPTH`] quotes.
 fn quoted(inner: &str) -> String {
-    let quotes = "> ".repeat(DEPTH);
+    quoted_at(DEPTH, inner)
+}
+
+fn quoted_at(depth: usize, inner: &str) -> String {
+    let quotes = "> ".repeat(depth);
     let mut text = String::new();
     for line in inner.lines() {
         text.push_str(format!("{quotes}{line}").trim_end());
@@ -97,4 +101,35 @@ fn check_transform(name: &str) {
     let view = chain("renderView", "", &last, Some(&extension));
     let quotes = view.matches(r#""type":"block_quote""#).count();
     assert_eq!(quotes, FILES * DEPTH, "{name}");
+}
+
+/// A copy of a tree takes one stack frame per level, and a debug build the largest ones.
+#[test]
+fn the_tree_of_a_chain_is_copied_on_a_default_stack() {
+    const LEVELS: usize = 99;
+    let resolver = |request: &Request<'_>| {
+        let at: usize = request.path.parse().map_err(|_| Cause::NotFound)?;
+        let inner = if at + 1 < FILES {
+            format!("{{{{ {} }}}}", at + 1)
+        } else {
+            "INNERMOST".to_string()
+        };
+        Ok(IncludeAnswer::new(
+            quoted_at(LEVELS, &inner),
+            request.path.to_string(),
+        ))
+    };
+    let run = move || {
+        let mut options = ParseOptions::default();
+        options.includes = Some(Includes::new(Arc::new(resolver)));
+        let tree = parse(&quoted_at(LEVELS, "{{ 1 }}"), &options).expect("a tree");
+        let copy = std::thread::scope(|scope| {
+            let small = std::thread::Builder::new().stack_size(2 << 20);
+            let copy = small.spawn_scoped(scope, || tree.clone());
+            copy.expect("a thread").join().expect("a copy")
+        });
+        assert_eq!(copy.document(), tree.document());
+    };
+    let thread = std::thread::Builder::new().stack_size(1 << 27).spawn(run);
+    assert!(thread.expect("a thread").join().is_ok());
 }

@@ -318,8 +318,16 @@ pub mod owned {
     pub struct Children(smallvec::SmallVec<[Node; 1]>);
 
     impl Clone for Children {
+        // Runs once per level: an iterator chain here takes half as much stack again in a debug build.
         fn clone(&self) -> Self {
-            super::deep::clone_children(self)
+            if let Some(copy) = super::deep::copied_part(self) {
+                return copy;
+            }
+            let mut copy = Self::with_capacity(self.len());
+            for node in self.as_slice() {
+                copy.push(node.clone());
+            }
+            copy
         }
     }
 

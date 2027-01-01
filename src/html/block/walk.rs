@@ -188,7 +188,8 @@ mod tests {
     };
     use crate::options::RenderOptions;
 
-    const LEVELS: usize = 10_000;
+    /// Past the cap of the recursive walks, and too many for a stack frame each in 256 KB. The HTML grows with the square.
+    const LEVELS: usize = crate::resolve::WALK_CAP + 200;
 
     fn table<'a>(arena: &'a Arena, children: &'a mut [Node<'a>]) -> Node<'a> {
         let cell = Node::TableCell(arena.alloc(TableCell {

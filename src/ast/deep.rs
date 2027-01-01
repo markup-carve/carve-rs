@@ -288,18 +288,16 @@ fn arena_parts<'a>(lists: &[List<'_, owned::Node>], a: &'a Arena) -> &'a mut [No
     copies.first_mut().map(std::mem::take).unwrap_or_default()
 }
 
-/// The copy of a child list. The outermost call copies the parts from the inside out; the copy of the list around a
-/// part then takes it over.
-pub(super) fn clone_children(nodes: &[owned::Node]) -> owned::Children {
+/// The copy of a child list that is made in parts. The outermost call copies the parts from the inside out; the copy
+/// of the list around a part then takes it over.
+pub(super) fn copied_part(nodes: &[owned::Node]) -> Option<owned::Children> {
+    if !cfg!(any(test, target_family = "wasm")) {
+        return None;
+    }
     if CLONING.get() {
-        let done = CLONED.with_borrow_mut(|done| done.remove(&nodes.as_ptr().addr()));
-        return done.unwrap_or_else(|| nodes.iter().cloned().collect());
+        return CLONED.with_borrow_mut(|done| done.remove(&nodes.as_ptr().addr()));
     }
-    if IN_PARTS {
-        clone_in_parts(nodes)
-    } else {
-        nodes.iter().cloned().collect()
-    }
+    IN_PARTS.then(|| clone_in_parts(nodes))
 }
 
 fn clone_in_parts(nodes: &[owned::Node]) -> owned::Children {
