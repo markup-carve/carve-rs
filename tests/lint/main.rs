@@ -69,6 +69,7 @@ mod lpfix_lint_parity;
 mod port_7103_lint;
 mod port_7108_lint;
 mod prepared_lint;
+mod quoted_marker_columns_8986;
 mod raw_fence_6039;
 mod rslint2_core_catalog;
 mod rslint2_lint;

@@ -190,44 +190,9 @@ struct OwnerColumns {
 }
 
 fn column_of(source: &Source<'_>, at: usize, quotes: usize) -> usize {
-    let (start, _) = source.line_range(source.line_of(at));
-    let prefix = source.slice(start, at);
-    let mut chars = prefix.chars().peekable();
-    let mut column: usize = 0;
-    let mut origin: usize = 0;
-    for _ in 0..quotes {
-        while let Some(ch) = chars.peek().copied() {
-            if ch != ' ' && ch != '\t' {
-                break;
-            }
-            column = if ch == '\t' {
-                column + 4 - column % 4
-            } else {
-                column + 1
-            };
-            chars.next();
-        }
-        if chars.peek() != Some(&'>') {
-            break;
-        }
-        chars.next();
-        column += 1;
-        if chars.peek() == Some(&' ') {
-            chars.next();
-            column += 1;
-        }
-        origin = column;
-    }
-    for ch in chars {
-        column = if ch == '\t' {
-            column + 4 - column % 4
-        } else if ch == '\u{feff}' && column == 0 {
-            column
-        } else {
-            column + 1
-        };
-    }
-    column.saturating_sub(origin)
+    let line = source.line_of(at);
+    let start = source.line_range(line).0;
+    crate::block::columns::column_in_quotes(source.line(line), at - start, quotes)
 }
 
 /// Past the attribute lines of a block and the comment-only lines between them and the opener (C2-B-137).
