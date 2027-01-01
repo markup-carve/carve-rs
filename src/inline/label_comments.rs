@@ -50,6 +50,8 @@ pub(crate) struct LabelContent {
     opener_budget: usize,
     /// For the reads past the other two that follow an atom further below.
     atom_budget: usize,
+    /// For the reads past the first two that look for the end of a note or an image around the label.
+    closer_budget: usize,
     /// Asked for only once one of the first two is used up.
     atom_ends: OnceCell<AtomEnds>,
 }
@@ -66,6 +68,7 @@ impl LabelContent {
             budget: READS * content.text.len(),
             opener_budget: READS * content.text.len(),
             atom_budget: READS * content.text.len(),
+            closer_budget: READS * content.text.len(),
             atom_ends: OnceCell::new(),
             text: content.text.clone(),
             kind,
@@ -102,10 +105,9 @@ impl LabelContent {
             FirstRead::MayClose => &mut self.opener_budget,
             _ => &mut self.budget,
         };
-        let Some(rest) = budget.checked_sub(window.len()) else {
+        if !take(budget, window.len()) {
             return self.near_label_holds_comment(line, &(start..end), &window);
-        };
-        *budget = rest;
+        }
         let capped = self.openers.may_reach_cap(&window);
         let open = self.openers.reopen(&mut window, capped);
         let excerpt = Excerpt::new(&self.text, open, window);
@@ -153,18 +155,19 @@ impl LabelContent {
         }
     }
 
-    /// The read past the budgets: from a little in front of the label to a little behind the comment, or
-    /// behind the next `]` where what stands below `window` decides too. The entries that the first read
-    /// had open in front are open here too. Each comment asked for holds a `]`, so the stretches up to
-    /// the next one do not overlap and the cost stays linear.
+    /// The read past the budgets: from a little in front of the label to a little behind the next `]`.
+    /// The entries that the first read had open in front are open here too. It reads on while an atom
+    /// or what stands open around the label ends further below. Each comment asked for holds a `]`, so
+    /// the first stretches do not overlap, and budgets bound the others: the cost stays linear.
     fn near_label_holds_comment(&mut self, line: usize, comment: &Range<usize>, window: &Range<usize>) -> bool {
         let label = self.cut(comment).map_or(line, |cut| cut.inner - 1);
         let from = line.min(comment.start.saturating_sub(NEAR)).min(label);
         let mut window = self.openers.last_space(from).max(window.start)..window.end;
+        let runs_on = window.end > comment.end;
         let open = self.openers.reopen(&mut window, true);
-        // The bracket that may decide. What opens behind it seldom does.
+        // The bracket that may decide.
         let mut decider = comment.end;
-        if window.end > comment.end {
+        if runs_on {
             decider = self.next_closer(comment.end);
             window.end = self.line_end(decider + NEAR);
         }
@@ -172,17 +175,28 @@ impl LabelContent {
         loop {
             let read = self.read(&excerpt, comment, Bufs::with_atom_log());
             let below = self.atoms_below(&excerpt, &read.unclosed, comment);
-            let Some(end) = below.iter().map(|atom| atom.end).min() else {
+            if let Some(end) = below.iter().map(|atom| atom.end).min() {
+                let is_open = below.iter().any(|atom| atom.start < decider);
+                decider = decider.max(self.next_closer(end));
+                excerpt.window.end = self.line_end(end + NEAR);
+                if !take(&mut self.atom_budget, excerpt.window.len()) {
+                    // Rather a report too many than a comment that cuts a label without one.
+                    return read.holds || is_open;
+                }
+                continue;
+            }
+            if !(runs_on && read.holds && read.is_enclosed) {
                 return read.holds;
+            }
+            let Some(closer) = self.atom_ends().bracket(excerpt.window.end) else {
+                return true;
             };
-            let is_open = below.iter().any(|atom| atom.start < decider);
-            decider = decider.max(self.next_closer(end));
+            // At least twice the text, so that a note without an end takes few reads.
+            let end = closer.max(excerpt.window.end + excerpt.window.len());
             excerpt.window.end = self.line_end(end + NEAR);
-            let Some(rest) = self.atom_budget.checked_sub(excerpt.window.len()) else {
-                // Rather a report too many than a comment that cuts a label without one.
-                return read.holds || is_open;
-            };
-            self.atom_budget = rest;
+            if !take(&mut self.closer_budget, excerpt.window.len()) {
+                return true;
+            }
         }
     }
 
@@ -225,15 +239,28 @@ impl LabelContent {
                 .filter(|label| label.start < at && at < label.end)
                 // A label holds no `]`, so one behind the comment ends the alt text of an image.
                 .any(|label| closers(text.get(at..label.end - 1).unwrap_or("")).next().is_none());
-            ExcerptRead { holds, unclosed: log.unclosed }
+            ExcerptRead {
+                holds,
+                is_enclosed: log.open.is_some_and(|open| open < at),
+                unclosed: log.unclosed,
+            }
         })
     }
+}
+
+/// Takes a read of `len` bytes from `budget`; false where it does not last.
+fn take(budget: &mut usize, len: usize) -> bool {
+    let rest = budget.checked_sub(len);
+    *budget = rest.unwrap_or(*budget);
+    rest.is_some()
 }
 
 /// What the read of an excerpt shows.
 struct ExcerptRead {
     /// Whether a label holds the comment.
     holds: bool,
+    /// Whether a note or an image in front of the comment is still open at the end.
+    is_enclosed: bool,
     /// The openers that found no closer, where the scan logs them.
     unclosed: Vec<usize>,
 }

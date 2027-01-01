@@ -285,3 +285,31 @@ fn a_read_past_the_budget_finds_what_stands_far_from_the_comment() {
         }
     }
 }
+
+#[test]
+fn a_note_that_closes_far_below_is_read_to_its_end() {
+    // Each of these takes one of the exact reads.
+    let many = "[^a\n%% b]\n".repeat(16);
+    let long = "x".repeat(300);
+    for copy in [
+        // The closer stands far below the end of the atom.
+        format!("^[ [^a %% b] {{% ]\nx ]\n{long}%}}\n{long}\n]\n"),
+        // The next bracket stands in an atom that is complete.
+        format!("^[ [^a %% b] {{% ]\n{long} ] %}}\n{long}\n]\n"),
+        format!("^[ [^a %% b] {{# ] #}}\n{long}\n]\n"),
+        format!("^[ [^a %% b] `]`\n{long}\n]\n"),
+        format!("^[ [^a %% b] <http://a/]>\n{long}\n]\n"),
+        // It closes a bracket of its own.
+        format!("^[ [^a %% b] [c]\n{long}\n]\n"),
+        format!("^[ [^a %% b] [c](d)\n{long}\n[e]\n{long}\n]\n"),
+        format!("^[ [q [^a %% b] ]\n{long}\n]\n"),
+        // The image takes the label as alt text.
+        format!("![ [^a %% b] `]`\n{long}\n](u)\n"),
+    ] {
+        assert_eq!(starts(&copy), [0; 0], "{copy:?}");
+        for copies in [1, 20, 60] {
+            let found = starts(&format!("{many}{}", copy.repeat(copies))).len();
+            assert_eq!(found, 16, "{copies} of {copy:?}");
+        }
+    }
+}

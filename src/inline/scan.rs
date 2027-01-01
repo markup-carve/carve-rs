@@ -82,7 +82,7 @@ pub struct CutLabel {
 /// What a scan logs for the lint of comments in labels.
 #[derive(Default)]
 pub struct ScanLog {
-    /// Whether it keeps only `unclosed`.
+    /// Whether it keeps only `unclosed` and `open`, which no other log keeps.
     pub atoms_only: bool,
     /// The open entries at line starts.
     pub stacks: Vec<OpenStack>,
@@ -90,6 +90,8 @@ pub struct ScanLog {
     pub cuts: Vec<CutLabel>,
     /// Each opener of an atom that found no closer in one of the passes, and one of a label.
     pub unclosed: Vec<usize>,
+    /// The first note or image that stood open at the end of one of the passes.
+    pub open: Option<usize>,
     has_open_label: bool,
 }
 
@@ -117,7 +119,7 @@ impl Bufs {
         }
     }
 
-    /// Logs the openers that found no closer and nothing else.
+    /// Logs the openers that found no closer, and nothing else.
     pub fn with_atom_log() -> Self {
         Self {
             log: Some(ScanLog { atoms_only: true, ..ScanLog::default() }),
@@ -239,6 +241,9 @@ pub(super) fn scan_pass<'a>(
     s.flush();
     let end = s.mark();
     let is_short = s.end < s.b.len() && s.notes_open > 0;
+    if s.end == s.b.len() {
+        s.log_open();
+    }
     s.finish_brackets();
     if s.pass_notes.nested {
         s.nested_carets_to_text();
@@ -1001,8 +1006,19 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     }
 
     fn log_unclosed(&mut self, opener: usize) {
-        if let Some(log) = &mut self.log {
+        if let Some(log) = self.log.as_mut().filter(|log| log.atoms_only) {
             log.unclosed.push(opener);
+        }
+    }
+
+    fn log_open(&mut self) {
+        let Some(log) = self.log.as_mut().filter(|log| log.atoms_only) else {
+            return;
+        };
+        let mut open = self.brackets.iter();
+        let first = open.find(|entry| matches!(entry.kind, BKind::Footnote { .. } | BKind::Image { .. }));
+        if let Some(entry) = first {
+            log.open = Some(log.open.map_or(entry.start, |start| start.min(entry.start)));
         }
     }
 
@@ -1017,7 +1033,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                 of_image,
             }),
             // Where one finds no `]`, none behind it does.
-            Label::End if !log.has_open_label => {
+            Label::End if log.atoms_only && !log.has_open_label => {
                 log.has_open_label = true;
                 log.unclosed.push(inner - 1);
             }
