@@ -1,5 +1,6 @@
 //! The new text of a finding that `lint --fix` and `fix` can fix.
 use super::PLUS_BULLET;
+use super::fix_marks::span_text;
 use serde_json::Value;
 
 /// C2-W-162: the fix range of a plus is wider than its finding.
@@ -18,7 +19,10 @@ pub(super) fn fragment_candidate(
     end: usize,
 ) -> Option<((usize, usize), String)> {
     let slice = source.get(start..end)?;
-    let replacement = fix_fragment(code, slice)?;
+    let replacement = match span_text(source, code, &(start..end)) {
+        Some(text) => text?,
+        None => fix_fragment(code, slice)?,
+    };
     if replacement == slice {
         return None;
     }
@@ -47,12 +51,10 @@ fn fix_fragment(code: &str, text: &str) -> Option<String> {
         })
     };
     match code {
-        "markdown-strong-double-star" => paired("**", "**", "*", "*"),
         "markdown-strikethrough-double-tilde" => paired("~~", "~~", "{~", "~}"),
         "deprecated-bare-strike" => paired("~", "~", "{~", "~}"),
         "djot-subscript-tilde" => paired("~", "~", "{,", ",}"),
         "deprecated-bare-highlight" => paired("=", "=", "{=", "=}"),
-        "djot-emphasis-underscore" => paired("_", "_", "/", "/"),
         "djot-intraword-underscore" => paired("_", "_", "{/", "/}"),
         // C2-T-049 permits the edit only if its replacement parses as the
         // construct it promises. Braces inside a pair need this check.

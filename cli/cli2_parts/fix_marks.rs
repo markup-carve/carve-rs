@@ -1,0 +1,220 @@
+//! The fixes that write a bare `*` or `/`. Where that mark would not open or close (C2-I-047, C2-I-048), they write the
+//! braced form, which has no condition on the characters around it (C2-I-055).
+use super::super::fix_map::EditMap;
+use super::super::fix_references::{region, visit};
+use super::{Finding, Replaced, Replacement, Replacements, replaced};
+use crate::api;
+use crate::ast::owned::Node;
+use crate::chars::is_word;
+use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
+
+/// Runs that each brace or leave out only the spans that failed. After them every bare one that can fail is braced, and
+/// after as many again every braced one is left out.
+const SPAN_ROUNDS: usize = 10;
+
+/// What a rule replaces at both ends of a span, and the bare mark it writes there.
+#[derive(Clone, Copy)]
+struct Marks {
+    old: &'static str,
+    new: char,
+}
+
+fn marks(rule: &str) -> Option<Marks> {
+    let (old, new) = match rule {
+        "markdown-strong-double-star" => ("**", '*'),
+        "djot-emphasis-underscore" => ("_", '/'),
+        _ => return None,
+    };
+    Some(Marks { old, new })
+}
+
+/// The content of a span between its old marks.
+fn content(source: &str, range: &Range<usize>, marks: Marks) -> Option<Range<usize>> {
+    let text = source.get(range.clone())?;
+    let inner = text.strip_prefix(marks.old)?.strip_suffix(marks.old)?;
+    let start = range.start + marks.old.len();
+    (!inner.is_empty()).then(|| start..start + inner.len())
+}
+
+fn beside(source: &str, range: &Range<usize>) -> [Option<char>; 2] {
+    let before = source
+        .get(..range.start)
+        .and_then(|text| text.chars().next_back());
+    let after = source.get(range.end..).and_then(|text| text.chars().next());
+    [before, after]
+}
+
+fn written(source: &str, range: &Range<usize>, marks: Marks, braced: bool) -> Option<String> {
+    let inner = source.get(content(source, range, marks)?)?;
+    let mark = marks.new;
+    Some(if braced {
+        format!("{{{mark}{inner}{mark}}}")
+    } else {
+        format!("{mark}{inner}{mark}")
+    })
+}
+
+/// The new text of a finding of the two rules, braced next to a word character. `None` for another rule.
+pub(super) fn span_text(source: &str, rule: &str, range: &Range<usize>) -> Option<Option<String>> {
+    let marks = marks(rule)?;
+    let braced = beside(source, range).into_iter().flatten().any(is_word);
+    Some(written(source, range, marks, braced))
+}
+
+/// ASCII words between whitespace, or in the braced form also between words: these marks always make a span.
+fn always_holds(source: &str, range: &Range<usize>, marks: Marks, braced: bool) -> bool {
+    let inner = content(source, range, marks).and_then(|inner| source.get(inner));
+    let plain = |text: &str| {
+        text.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b' ')
+            && !text.starts_with(' ')
+            && !text.ends_with(' ')
+    };
+    inner.is_some_and(plain)
+        && beside(source, range)
+            .into_iter()
+            .flatten()
+            .all(|own| own.is_whitespace() || (braced && is_word(own)))
+}
+
+/// What a source makes of the marks in it.
+struct Spans {
+    /// Where the spans that a bare mark can write end, by the mark and where they start.
+    ends: HashMap<(char, usize), usize>,
+    /// The titles of its code blocks, which hold no spans: there the mark is only text. In source order.
+    titles: Vec<Range<usize>>,
+}
+
+impl Spans {
+    fn read(source: &str) -> Option<Self> {
+        let tree = api::parse(source.as_bytes(), &api::ParseOptions::default()).ok()?;
+        let (mut ends, mut titles) = (HashMap::new(), Vec::new());
+        for node in &tree.document().children {
+            visit(node, &mut |node| {
+                let mark = match node {
+                    Node::Strong(_) => '*',
+                    Node::Emphasis(_) => '/',
+                    Node::CodeBlock(code) => {
+                        let title = code.title.iter().flatten();
+                        titles.extend(title.filter_map(|text| region(text.pos())));
+                        return;
+                    }
+                    _ => return,
+                };
+                if let Some(own) = region(node.pos()) {
+                    ends.insert((mark, own.start), own.end);
+                }
+            });
+        }
+        titles.sort_by_key(|title| title.start);
+        Some(Self { ends, titles })
+    }
+
+    fn in_title(&self, at: usize) -> bool {
+        let next = self.titles.partition_point(|title| title.start <= at);
+        next.checked_sub(1)
+            .and_then(|own| self.titles.get(own))
+            .is_some_and(|title| at < title.end)
+    }
+
+    /// A span starts and ends where the fix wrote its marks. Its range takes in the attributes behind the last mark.
+    fn holds(&self, mark: char, range: &Range<usize>, fixed: &str) -> bool {
+        self.ends.get(&(mark, range.start)).is_some_and(|end| {
+            *end == range.end
+                || (*end > range.end && fixed.as_bytes().get(range.end) == Some(&b'{'))
+        })
+    }
+}
+
+/// Another form of a span that failed: a bare one is braced, and a braced one is left out. In a `title` it is bare.
+fn respell(source: &str, found: &mut Vec<Replacement>, range: &Range<usize>, title: bool) -> bool {
+    for own in found.iter_mut() {
+        let Some(marks) = marks(&own.finding.key.rule) else {
+            continue;
+        };
+        match written(source, range, marks, !title) {
+            Some(text) if text != own.text => own.text = text,
+            _ => {
+                found.clear();
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// A pair that the fixed source must show to be a span.
+struct Unsure {
+    range: Range<usize>,
+    marks: Marks,
+    braced: bool,
+}
+
+fn unsure_spans(source: &str, findings: &[Finding], replacements: &Replacements) -> Vec<Unsure> {
+    let titles = source.contains("```");
+    let spans = findings.iter().filter_map(|finding| {
+        let (marks, range) = (marks(&finding.key.rule)?, finding.edit.clone());
+        let own = replacements.get(&(range.start, range.end))?.first()?;
+        let braced = own.text.starts_with('{');
+        let sure = !(titles && braced) && always_holds(source, &range, marks, braced);
+        (!sure).then_some(Unsure {
+            range,
+            marks,
+            braced,
+        })
+    });
+    spans.collect()
+}
+
+/// For each pair whether it holds and whether it stands in a title.
+fn read_spans(fixed: &str, map: &EditMap, unsure: &[Unsure]) -> Option<Vec<(bool, bool)>> {
+    let spans = Spans::read(fixed)?;
+    let read = unsure.iter().map(|own| {
+        let place = map.before(own.range.start)..map.before(own.range.end);
+        let title = spans.in_title(place.start);
+        let holds = if title {
+            !own.braced
+        } else {
+            spans.holds(own.marks.new, &place, fixed)
+        };
+        (holds, title)
+    });
+    Some(read.collect())
+}
+
+/// [`replaced`], with each span of the two rules in a form that the fixed source reads as that span. `left` takes the
+/// starts of the findings that make no span in either form.
+pub(super) fn replaced_spans(
+    source: &str,
+    mut replacements: Replacements,
+    left: &mut BTreeSet<usize>,
+) -> Option<Replaced> {
+    for round in 0.. {
+        let result = replaced(source, &replacements)?;
+        let (fixed, findings, edits, _) = &result;
+        let unsure = unsure_spans(source, findings, &replacements);
+        if unsure.is_empty() {
+            return Some(result);
+        }
+        let read = read_spans(fixed, &EditMap::new(edits.clone()), &unsure)?;
+        if read.iter().all(|(holds, _)| *holds) {
+            return Some(result);
+        }
+        let tried = |braced: bool| round >= if braced { 2 * SPAN_ROUNDS } else { SPAN_ROUNDS };
+        for (Unsure { range, braced, .. }, (holds, title)) in unsure.iter().zip(read) {
+            if holds && (title || !tried(*braced)) {
+                continue;
+            }
+            let key = (range.start, range.end);
+            let kept = replacements
+                .get_mut(&key)
+                .is_none_or(|found| respell(source, found, range, title));
+            if !kept {
+                replacements.remove(&key);
+                left.insert(range.start);
+            }
+        }
+    }
+    None
+}
