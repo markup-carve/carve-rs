@@ -288,7 +288,9 @@ fn resolve_kept_of<'a>(
     if matches!(
         opts.profile,
         options::Profile::Full | options::Profile::Article
-    ) {
+    ) || resolve::fragment::profiled().is_some()
+    {
+        // The includes of a fragment that has the form of its profile hold only definitions.
         files.flat = include::flatten(doc, arena);
     }
     Some(files)

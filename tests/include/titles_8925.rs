@@ -7,7 +7,7 @@ use carve::api::{
     ParseOptions, RenderOptions, Tree, TreeReadOptions, decode_tree, encode_tree,
 };
 use carve::include::{Cause, Includes, Request};
-use carve::options::UrlPolicy;
+use carve::options::{Profile, UrlPolicy};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -322,6 +322,47 @@ fn a_changed_title_keeps_the_files_of_its_copies_in_a_diff() {
         assert!(images.len() >= 6, "{html}");
         assert!(!images.iter().any(|src| src == "/outer"), "{html}");
     }
+}
+
+#[test]
+fn a_diff_under_a_profile_writes_no_include_twice() {
+    let mut parse = ParseOptions::default();
+    parse.includes = Some(includes(PART));
+    let host = host(vec![numbers()]);
+    for profile in [Profile::Full, Profile::Article, Profile::Comment] {
+        let mut options = RenderOptions::default();
+        options.profile = profile;
+        let side = |end: &str| {
+            let source = format!("[r]: /outer\n\n{REFERRED}{INCLUDE}\n{end}");
+            host.parse(source.as_str(), &parse).unwrap()
+        };
+        let (old, next) = (side(""), side("end\n"));
+        let html = host.render_diff(&old, &next, &options).unwrap();
+        let whole = host.render_tree(&next, &options).unwrap();
+        let count = |html: &str| html.matches("{{").count();
+        assert_eq!(count(&html), count(&whole), "{html}\n{whole}");
+        assert_eq!(images(&html), images(&whole), "{html}\n{whole}");
+    }
+}
+
+#[test]
+fn a_copy_that_reads_another_definition_is_marked_in_a_diff() {
+    let side = |files: Files, source: &str| {
+        let mut parse = ParseOptions::default();
+        parse.includes = Some(includes(files));
+        host(vec![toc()]).parse(source, &parse).unwrap()
+    };
+    let old = side(&[], "[r]: /u\n\n= Hi ![A][r]\n");
+    let files: Files = &[("p", "= Hi ![A][r]\n\n{.big}\n[r]: /u\n")];
+    let next = side(files, "[r]: /u\n\n{{ p }}\n");
+    let html = host(vec![toc()])
+        .render_diff(&old, &next, &RenderOptions::default())
+        .unwrap();
+    let (nav, _) = html.split_once("<h1").unwrap();
+    assert!(
+        nav.contains("<ins") && nav.contains("class=\"big\""),
+        "{html}"
+    );
 }
 
 /// Builds the view again from its JSON and adds a paragraph.

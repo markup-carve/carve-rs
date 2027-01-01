@@ -42,7 +42,7 @@ impl FragmentContext {
             .and_then(|value| value.as_array_mut())
         {
             kept.insert(0, node.clone());
-            kept.extend(self.includes.named_in(node).cloned());
+            kept.extend(self.includes.named_in(node));
             if !self.notes.is_empty() {
                 let mut names = NoteNames::default();
                 names.collect(node);

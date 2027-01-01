@@ -51,99 +51,128 @@ fn name_inside(node: &mut Node, file: Option<usize>, depth: usize) {
     }
 }
 
-/// The numbered includes of a document with only the definitions in them.
+/// An expanded include without its content, and the definitions of its file by key.
+struct File {
+    include: Value,
+    parent: Option<usize>,
+    definitions: HashMap<String, Vec<Value>>,
+}
+
+/// The expanded includes of a document that holds copies.
 #[derive(Default)]
 pub(super) struct Includes {
-    /// Each outermost include with those inside it.
-    outer: Vec<Value>,
-    /// The place in `outer` by number.
+    files: Vec<File>,
+    /// The place in `files` by number.
     of: HashMap<usize, usize>,
+}
+
+/// What a node names: the files of its copies and the keys it looks up.
+#[derive(Default)]
+struct Named<'n> {
+    files: BTreeSet<usize>,
+    keys: BTreeSet<&'n str>,
 }
 
 impl Includes {
     pub(super) fn of(tree: &Tree) -> Self {
         let mut includes = Self::default();
-        if !holds_copies(tree.document()) {
-            return includes;
-        }
-        let mut found = Vec::new();
-        for node in &tree.document().children {
-            definitions_of(node, &mut found, 1);
-        }
-        for include in &found {
-            if let Ok(json) = to_value(include) {
-                includes.register(include);
-                includes.outer.push(json);
+        if holds_copies(tree.document()) {
+            for node in &tree.document().children {
+                includes.read(node, None, 1);
             }
         }
         includes
     }
 
-    fn register(&mut self, include: &Node) {
-        if let Some(number) = copy_number(include.data(), INCLUDE) {
-            self.of.entry(number).or_insert(self.outer.len());
+    fn read(&mut self, node: &Node, parent: Option<usize>, depth: usize) {
+        if depth > WALK_CAP {
+            return;
         }
-        include.for_each_child(&mut |child| self.register(child));
-    }
-
-    /// The includes whose files `node` names.
-    pub(super) fn named_in(&self, node: &Value) -> impl Iterator<Item = &Value> {
-        let mut places = BTreeSet::new();
-        if !self.of.is_empty() {
-            self.collect(node, &mut places);
+        let mut parent = parent;
+        match node {
+            Node::Include(include) if include.children.is_some() => {
+                parent = self.open(include, parent).or(parent);
+            }
+            Node::LinkReferenceDefinition(x) => self.define(parent, &x.key, node),
+            Node::AbbreviationDef(x) => self.define(parent, &x.key, node),
+            _ => {}
         }
-        places.into_iter().filter_map(|at| self.outer.get(at))
-    }
-
-    fn collect(&self, value: &Value, places: &mut BTreeSet<usize>) {
-        if let Some(items) = value.as_array() {
-            items.iter().for_each(|item| self.collect(item, places));
-        } else if let Some(fields) = value.as_object() {
-            let named = [OWN, CONTENT].map(|field| copy_number(fields.get("data"), field));
-            places.extend(
-                named
-                    .iter()
-                    .flatten()
-                    .filter_map(|number| self.of.get(number)),
-            );
-            fields
-                .values()
-                .for_each(|field| self.collect(field, places));
-        }
-    }
-}
-
-/// The outermost expanded includes at and below `node`, each with the definitions and the includes of its file.
-fn definitions_of(node: &Node, found: &mut Vec<Node>, depth: usize) {
-    if depth > WALK_CAP {
-        return;
-    }
-    if let Node::Include(include) = node
-        && let Some(children) = &include.children
-    {
-        let mut kept = Vec::new();
-        for child in children {
-            match child {
-                Node::LinkReferenceDefinition(_) | Node::AbbreviationDef(_) => {
-                    kept.push(child.clone());
-                }
-                _ => definitions_of(child, &mut kept, depth + 1),
+        node.for_each_child(&mut |child| self.read(child, parent, depth + 1));
+        if let Some(slots) = extension_slots(node) {
+            for child in slots.0.iter().flat_map(|slot| slot.nodes.iter()) {
+                self.read(child, parent, depth + 1);
             }
         }
-        found.push(Node::Include(Box::new(Include {
-            children: Some(kept.into()),
+    }
+
+    fn open(&mut self, include: &Include, parent: Option<usize>) -> Option<usize> {
+        let shell = Node::Include(Box::new(Include {
+            children: Some(Vec::new().into()),
             data: include.data.clone(),
             file: include.file.clone(),
             path: include.path.clone(),
             pos: include.pos.clone(),
             ..Default::default()
-        })));
-        return;
+        }));
+        let at = self.files.len();
+        self.files.push(File {
+            include: to_value(&shell).ok()?,
+            parent,
+            definitions: HashMap::new(),
+        });
+        if let Some(number) = copy_number(include.data.as_deref(), INCLUDE) {
+            self.of.entry(number).or_insert(at);
+        }
+        Some(at)
     }
-    node.for_each_child(&mut |child| definitions_of(child, found, depth + 1));
-    if let Some(slots) = extension_slots(node) {
-        for child in slots.0.iter().flat_map(|slot| slot.nodes.iter()) {
-            definitions_of(child, found, depth + 1);
+
+    fn define(&mut self, file: Option<usize>, key: &str, node: &Node) {
+        if let Some(file) = file.and_then(|at| self.files.get_mut(at))
+            && let Ok(definition) = to_value(node)
+        {
+            let all = file.definitions.entry(key.to_string()).or_default();
+            all.push(definition);
+        }
+    }
+
+    /// The includes whose files `node` names, each in those around it, with the definitions that `node` looks up.
+    pub(super) fn named_in(&self, node: &Value) -> Vec<Value> {
+        let mut named = Named::default();
+        if !self.of.is_empty() {
+            self.collect(node, &mut named);
+        }
+        let chain = |at: &usize| self.chain(*at, &named.keys);
+        named.files.iter().filter_map(chain).collect()
+    }
+
+    fn chain(&self, at: usize, keys: &BTreeSet<&str>) -> Option<Value> {
+        let mut inner = None;
+        let mut next = Some(at);
+        while let Some(file) = next.and_then(|at| self.files.get(at)) {
+            let mut include = file.include.clone();
+            let defined = keys.iter().filter_map(|key| file.definitions.get(*key));
+            let children = defined.flatten().cloned().chain(inner);
+            let children = children.collect::<Vec<_>>().into();
+            include.as_object_mut()?.insert("children".into(), children);
+            inner = Some(include);
+            next = file.parent;
+        }
+        inner
+    }
+
+    fn collect<'n>(&self, value: &'n Value, named: &mut Named<'n>) {
+        if let Some(items) = value.as_array() {
+            items.iter().for_each(|item| self.collect(item, named));
+        } else if let Some(fields) = value.as_object() {
+            let files = [OWN, CONTENT].map(|field| copy_number(fields.get("data"), field));
+            let files = files.iter().flatten();
+            named
+                .files
+                .extend(files.filter_map(|number| self.of.get(number)));
+            named
+                .keys
+                .extend(fields.get("key").and_then(|key| key.as_str()));
+            fields.values().for_each(|field| self.collect(field, named));
         }
     }
 }

@@ -24,13 +24,13 @@ fn only_files<T: JsonTree>(data: &T) -> bool {
 }
 
 fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
-    if matches!(
-        key,
-        "pos" | "segments" | "srcByteLength" | "generatedId" | COPY_FILE
-    ) {
+    if matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId") {
         return false;
     }
-    if key == "data" && node.field(key).is_some_and(only_files) {
+    // Another number can mean another file, so the results then depend on the renders.
+    if compared != Compared::Resolved
+        && (key == COPY_FILE || key == "data" && node.field(key).is_some_and(only_files))
+    {
         return false;
     }
     let view = node.view();
