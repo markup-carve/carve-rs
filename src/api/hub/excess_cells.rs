@@ -21,10 +21,10 @@ pub(crate) struct Row {
     columns: usize,
 }
 
-/// The body rows of the tables in `root` in source order, with the lines comrak read. comrak moves the notes to the end.
-pub(super) fn rows(root: Node<'_>) -> Vec<Row> {
+/// The body rows of the tables in `trees` in source order, with the lines comrak read. comrak moves the notes to the end.
+pub(super) fn rows(trees: &[Node<'_>]) -> Vec<Row> {
     let mut rows = Vec::new();
-    for node in root.descendants() {
+    for node in trees.iter().flat_map(|root| root.descendants()) {
         let NodeValue::Table(table) = &node.data.borrow().value else {
             continue;
         };

@@ -280,11 +280,26 @@ impl super::Carve {
         repair_local_fragments: bool,
         published_ids: Option<&[String]>,
     ) -> Result<Imported, Error> {
-        if let Some(text) = byte_order_mark::text_behind(input, opts.from) {
-            let result =
-                self.import_from_with(text, opts, limits, repair_local_fragments, published_ids);
-            return byte_order_mark::counted(result);
+        match byte_order_mark::text_behind(input, opts.from) {
+            Some(text) => byte_order_mark::counted(self.import_text(
+                text,
+                opts,
+                limits,
+                repair_local_fragments,
+                published_ids,
+            )),
+            None => self.import_text(input, opts, limits, repair_local_fragments, published_ids),
         }
+    }
+
+    fn import_text(
+        &self,
+        input: &str,
+        opts: &ImportOptions,
+        limits: &LossOptions,
+        repair_local_fragments: bool,
+        published_ids: Option<&[String]>,
+    ) -> Result<Imported, Error> {
         let format = opts.from;
         check_call(opts, limits, format)?;
         let markdown = matches!(

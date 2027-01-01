@@ -98,6 +98,11 @@ fn a_loss_names_the_authored_row_and_text() {
             "[^n]: a\n\n    | a |\n    |---|\n    | 1 | 2 |\n\nx[^n]\n\n| a |\n|---|\n| 3 | 4 |\n",
             vec![one, loss("| 3 | 4 |", 2, "4")],
         ),
+        // A repeated note is dropped as a whole.
+        (
+            "[^n]: a\n\nx[^n]\n\n[^n]: b\n\n    | a |\n    |---|\n    | 1 | 2 |\n",
+            vec![loss("| 1 | 2 |", 2, "2")],
+        ),
         (
             "| a |\n|---|\n| 1\\\\|1 | `2\\\\|2` | [x\\|y] |\n\n[x\\|y]: /u\n",
             vec![loss(

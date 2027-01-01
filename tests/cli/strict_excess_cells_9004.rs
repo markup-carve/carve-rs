@@ -2,7 +2,7 @@
 use std::io::{self, Write};
 use std::process::{Command, Output, Stdio};
 
-fn import(args: &[&str]) -> io::Result<Output> {
+fn import(input: &[u8], args: &[&str]) -> io::Result<Output> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))
         .args(["import", "--from", "gfm"])
         .args(args)
@@ -11,11 +11,7 @@ fn import(args: &[&str]) -> io::Result<Output> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    child
-        .stdin
-        .take()
-        .expect("piped stdin")
-        .write_all(b"| a | b |\n|---|---|\n| 1 | `x | y` |\n")?;
+    child.stdin.take().expect("piped stdin").write_all(input)?;
     child.wait_with_output()
 }
 
@@ -36,12 +32,20 @@ fn an_excess_cell_fails_only_under_strict_losses() -> io::Result<()> {
         ),
     ];
     for (args, status, output) in cases {
-        let result = import(args)?;
+        let result = import(b"| a | b |\n|---|---|\n| 1 | `x | y` |\n", args)?;
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert_eq!(result.status.code(), Some(status), "{args:?}: {stderr}");
         assert_eq!(String::from_utf8_lossy(&result.stdout), output, "{args:?}");
         let reported = stderr.contains("dropped: y`");
         assert_eq!(reported, args.len() < 2, "{args:?}: {stderr}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_dropped_cell_writes_no_control_character_to_the_terminal() -> io::Result<()> {
+    let result = import(b"| a |\n|---|\n| 1 | \x1b[31mred |\n", &[])?;
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("dropped: \\u{1b}[31mred\n"), "{stderr}");
     Ok(())
 }

@@ -49,5 +49,6 @@ fn a_file_reads_the_same_with_a_byte_order_mark() {
 #[test]
 fn a_second_mark_is_text() {
     let (source, _) = import("\u{feff}\u{feff}# h\n", ImportFormat::Gfm);
-    assert_eq!(source, "\u{feff}# h\n");
+    // The writer keeps the text from reading as the mark of the Carve file.
+    assert_eq!(source, "\n\u{feff}# h\n");
 }

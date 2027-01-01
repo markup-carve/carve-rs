@@ -159,7 +159,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     Ok(mark_tight(&out, &tight))
 }
 
-/// The input lines of the fences and the GFM table rows in `root`.
+/// The input lines of the fences in `root` and of the GFM table rows.
 fn record_lines(
     root: comrak::nodes::Node<'_>,
     base: usize,
@@ -172,11 +172,8 @@ fn record_lines(
     for line in sink.fence_meta_lines.iter_mut().skip(fence_start) {
         *line = original(line.saturating_sub(base)) + base;
     }
-    if sink.gfm {
-        sink.table_rows = super::excess_cells::rows(root);
-        for row in &mut sink.table_rows {
-            row.line = original(row.line) + base;
-        }
+    for row in &mut sink.table_rows {
+        row.line = original(row.line) + base;
     }
 }
 
@@ -313,6 +310,7 @@ fn collect_assessments<'a>(
         },
         |noted| vec![noted],
     );
+    sink.table_rows = super::excess_cells::rows(&trees);
     sink.assessments = gfm_assessments(
         &trees,
         work.read,
