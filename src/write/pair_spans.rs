@@ -1,12 +1,11 @@
 //! The written emphasis and strong of a group, and their match with those of a parse.
 
-use super::node::{attrs, children, for_each_slot, id, kind, span};
+use super::node::{children, for_each_slot, id, kind, span};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
-use crate::view::V;
+use crate::view::{Arr, V};
 use crate::write::grammar::ch;
-use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::collections::{HashMap, HashSet};
 
 /// The emphasis and strong whose form a parse of their group decides.
 #[derive(Clone, Default)]
@@ -19,6 +18,8 @@ pub(super) struct PairForms {
     log: Vec<usize>,
     /// The losses of the groups before.
     reported: usize,
+    /// Whether a trial reads the group back, which needs every spelling.
+    pub(super) is_trial: bool,
     /// The characters that the trials of the document parsed.
     pub(super) work: usize,
 }
@@ -39,8 +40,6 @@ pub(super) struct Fit {
     /// Whether the parse holds it from its opener to its closer, with no pair in it that the tree lacks.
     pub(super) is_whole: bool,
     pub(super) is_braced: bool,
-    /// The [`tree_hash`] of the parsed attributes.
-    pub(super) attrs: u64,
 }
 
 impl PairForms {
@@ -75,7 +74,7 @@ impl PairForms {
         if content.is_some_and(|content| content.contains(mark)) {
             let held: AddrSet<_> = self.log.iter().skip(from).copied().collect();
             let pair = Pair {
-                spelling: (losses > self.reported).then(|| spelling.to_string()),
+                spelling: (self.is_trial || losses > self.reported).then(|| spelling.to_string()),
                 inner: held.len(),
                 is_braced,
             };
@@ -90,11 +89,55 @@ impl PairForms {
     }
 }
 
+/// How many characters the search for twins may read for each of the source.
+const TWIN_WORK: usize = 8;
+
+/// Takes the pairs as lost whose spelling stands in a value of `group` too: the parse of that value can take the place
+/// of the pair in the count. With too much to search none is whole.
+pub(super) fn doubt_twins(
+    fits: &mut AddrMap<usize, Fit>,
+    pairs: &AddrMap<usize, Pair>,
+    group: Arr<'_>,
+    source_len: usize,
+) {
+    let plain = |text: &str| unprefixed(text).replace('\\', "");
+    let keys: HashMap<_, _> = (pairs.iter())
+        .map(|(id, pair)| (*id, plain(pair.spelling.as_deref().unwrap_or_default())))
+        .collect();
+    let Some(shortest) = keys.values().map(String::len).min() else {
+        return;
+    };
+    let mut values = String::new();
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(value) = pending.pop() {
+        if let Some(text) = value.as_str().filter(|text| text.len() >= shortest) {
+            values.push_str(&plain(text));
+            values.push('\0');
+        } else if let Some(items) = value.as_array() {
+            pending.extend(items.iter());
+        } else if value.is_object() {
+            value.each(&mut |name, field| pending.extend((name != "pos").then_some(field)));
+        }
+    }
+    if values.is_empty() {
+        return;
+    }
+    let spellings: HashSet<&str> = keys.values().map(String::as_str).collect();
+    let is_too_much = spellings.len().saturating_mul(values.len()) > TWIN_WORK * source_len;
+    let twins: HashSet<&str> = (spellings.into_iter())
+        .filter(|spelling| is_too_much || values.contains(spelling))
+        .collect();
+    for (id, fit) in fits {
+        fit.is_whole &= keys
+            .get(id)
+            .is_some_and(|key| !twins.contains(key.as_str()));
+    }
+}
+
 /// The pairs of one spelling that the parse still has to show, and how many pairs each holds.
 struct Missing {
     count: usize,
     inner: usize,
-    attrs: u64,
 }
 
 /// How each of the written `pairs` reads back in the parse of `source`. Pairs of one spelling count together. The last
@@ -139,12 +182,10 @@ pub(super) fn fits(
         meet(&mut plain, &spelling.replace('\\', ""), node);
     }
     let fit = |pair: &Pair, key: &str, loose: &str| {
-        let places = [exact.get(key), plain.get(loose)];
-        let met = places.into_iter().flatten().find(|left| left.count == 0);
+        let mut places = [exact.get(key), plain.get(loose)].into_iter().flatten();
         Fit {
-            is_whole: pair.spelling.is_some() && met.is_some(),
+            is_whole: pair.spelling.is_some() && places.any(|left| left.count == 0),
             is_braced: pair.is_braced,
-            attrs: met.map_or(0, |met| met.attrs),
         }
     };
     (keys.iter())
@@ -153,11 +194,7 @@ pub(super) fn fits(
 }
 
 fn want<'k>(missing: &mut HashMap<&'k str, Missing>, key: &'k str, inner: usize, count: usize) {
-    let entry = missing.entry(key).or_insert(Missing {
-        count: 0,
-        inner,
-        attrs: 0,
-    });
+    let entry = missing.entry(key).or_insert(Missing { count: 0, inner });
     entry.count += count;
 }
 
@@ -170,7 +207,6 @@ fn meet(missing: &mut HashMap<&str, Missing>, key: &str, node: V<'_>) -> bool {
         return false;
     }
     wanted.count -= 1;
-    wanted.attrs = attrs(node).map_or(0, tree_hash);
     true
 }
 
@@ -211,31 +247,4 @@ fn unprefixed(spelling: &str) -> String {
         out.push_str(line.trim_start_matches([' ', '\t', '>']));
     }
     out
-}
-
-/// A hash of `value` with all below it but the positions.
-pub(super) fn tree_hash(value: V<'_>) -> u64 {
-    subtree_hashes(value, &mut |_, _| ())
-}
-
-/// [`tree_hash`], with that of each object in `value` given to `visit`.
-pub(super) fn subtree_hashes<'t>(value: V<'t>, visit: &mut dyn FnMut(V<'t>, u64)) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    if let Some(text) = value.as_str() {
-        text.hash(&mut hasher);
-    } else if let Some(items) = value.as_array() {
-        for item in items {
-            subtree_hashes(item, visit).hash(&mut hasher);
-        }
-    } else if value.is_object() {
-        value.each(&mut |name, field| {
-            if name != "pos" {
-                (name, subtree_hashes(field, visit)).hash(&mut hasher);
-            }
-        });
-        visit(value, hasher.finish());
-    } else {
-        (value.as_bool(), value.as_i64()).hash(&mut hasher);
-    }
-    hasher.finish()
 }

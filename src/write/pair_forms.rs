@@ -3,8 +3,8 @@
 
 use super::groups::{group_source, node_differences, write_group_rounds};
 use super::node::{N, children, for_each_slot, id};
-use super::pair_losses::{KnownLosses, drop_disproved};
-use super::pair_spans::{Fit, Pair, fits};
+use super::pair_losses::KnownLosses;
+use super::pair_spans::{Fit, Pair, doubt_twins, fits};
 use super::repair::SavedGroup;
 use super::source_places::opens_all_sources;
 use super::state::{Loss, Settlement, Writer};
@@ -50,7 +50,6 @@ struct Spelled<'t> {
     braces: AddrMap<usize, bool>,
     /// The pairs with their own mark in their content.
     fits: AddrMap<usize, Fit>,
-    source: String,
     /// The nodes that the parse misses, or adds below zero, by [`node_differences`].
     differences: HashMap<u64, i64>,
     settlement: Settlement,
@@ -198,17 +197,7 @@ impl<'t> Place<'t, '_> {
             self.reported,
             self.reads,
         );
-        let trial = self.read(w)?;
-        let Spelled { fits, source, .. } = &trial;
-        let has_dropped = (self.reads).read(w, source.clone(), |w, parsed| {
-            drop_disproved(w, self.group, self.reported, parsed, fits)
-        });
-        // The last escapes depend on the losses.
-        if has_dropped {
-            self.read(w)
-        } else {
-            Some(trial)
-        }
+        self.read(w)
     }
 
     /// Reads the spelling in `w` back as the document will hold it: the last step of a write with a loss escapes what
@@ -223,11 +212,12 @@ impl<'t> Place<'t, '_> {
         let blocks: Vec<_> = self.group.iter().map(V::to_value).collect();
         let tree = json!({"type": "document", "children": blocks});
         let source = without_live_text(V::Json(&tree), source, &self.entries(&losses));
+        let mut fits = self.fits(w, &pairs, source.clone());
+        doubt_twins(&mut fits, &pairs, self.group, source.len());
         Some(Spelled {
-            fits: self.fits(w, &pairs, source.clone()),
-            differences: node_differences(w, self.group, source.clone(), self.reads),
+            fits,
+            differences: node_differences(w, self.group, source, self.reads),
             settlement: w.settlement,
-            source,
             braces: w.pair_forms.braces.clone(),
             saved,
             losses,
@@ -278,7 +268,9 @@ impl<'t> Place<'t, '_> {
         let earlier = w.boundaries.take();
         w.pair_forms.take_written();
         reset_lines(w);
+        w.pair_forms.is_trial = true;
         blocks::write_blocks(w, self.group, "", 0, false);
+        w.pair_forms.is_trial = false;
         let pairs = w.pair_forms.take_written();
         let is_same = w.lines == saved.lines();
         saved.clone().restore(w, self.reported, self.group);

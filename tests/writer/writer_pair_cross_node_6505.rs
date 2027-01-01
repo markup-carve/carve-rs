@@ -231,16 +231,20 @@ fn two_strongs_change_their_form_together() -> Result<(), Error> {
     )
 }
 
-/// The new form holds the class of the first strong and the whole second one, so no report names them.
+/// The bare form of the first strong comes with a report for the second one, which the braces do not lose.
 #[test]
-fn a_taken_form_reports_only_what_it_loses() -> Result<(), Error> {
+fn a_form_with_a_new_report_is_not_taken() -> Result<(), Error> {
     let mut first = block("strong", &json!([cited("a**}"), text("*}a")]));
     first["attrs"] = json!({"classes": ["c"]});
     let second = block("strong", &json!([text("S")]));
     check(
         &[block("paragraph", &json!([first, text("}"), second]))],
-        "*a**}\\*}a*{.c}}*S*\n",
-        &[(NODE, "/0/0/0")],
+        "{*a**}\\*}a*}{.c}\\}{*S*}\n",
+        &[
+            (FIELD, "/0/0/attrs"),
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/1/value"),
+        ],
     )
 }
 
@@ -274,6 +278,30 @@ fn a_form_that_costs_another_node_is_not_taken() -> Result<(), Error> {
             (NODE, "/0/0/2"),
             (NODE, "/0/0/3"),
             (NODE, "/0/0/3/pairs/0/base/0"),
+        ],
+    )
+}
+
+/// The code span takes the second strong in, and the parse of the last raw value stands in for it.
+#[test]
+fn a_raw_value_that_spells_the_strong_proves_nothing() -> Result<(), Error> {
+    let pair = || {
+        let mut pair = block("strong", &json!([cited("a**}"), text("*}a")]));
+        pair["attrs"] = json!({"classes": ["c"]});
+        pair
+    };
+    let twin = cited("` *a**}\\*}a*{.c}");
+    let nodes = json!([pair(), text("} "), cited("q`"), pair(), twin]);
+    check(
+        &[block("paragraph", &nodes)],
+        "{*a**}\\*}a*}{.c}\\} q`*a**}\\*}a*{.c}` *a**}\\*}a*{.c}\n",
+        &[
+            (FIELD, "/0/0/attrs"),
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/1/value"),
+            (NODE, "/0/2"),
+            (NODE, "/0/3/0"),
+            (NODE, "/0/4"),
         ],
     )
 }
