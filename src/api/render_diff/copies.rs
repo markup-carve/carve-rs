@@ -83,13 +83,6 @@ pub(super) struct Includes {
     of: HashMap<usize, usize>,
 }
 
-fn same_definitions(a: &[(usize, &Value)], b: &[(usize, &Value)]) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .all(|((i, x), (j, y))| i == j && !results_differ(*x, *y))
-}
-
 /// What a node names: the files of its copies and the keys it looks up.
 #[derive(Default)]
 struct Named<'n> {
@@ -119,7 +112,12 @@ impl Includes {
         let (old, new) = (self.defined(), next.defined());
         let differs = |name: &&(&str, &str)| {
             let pair = old.get(*name).zip(new.get(*name));
-            !same_files || !pair.is_some_and(|(a, b)| same_definitions(a, b))
+            !same_files
+                || !pair.is_some_and(|(a, b)| {
+                    let mut pairs = a.iter().zip(b);
+                    a.len() == b.len()
+                        && pairs.all(|((i, x), (j, y))| i == j && !results_differ(*x, *y))
+                })
         };
         ChangedDefinitions::of(old.keys().chain(new.keys()).filter(differs).copied())
     }
