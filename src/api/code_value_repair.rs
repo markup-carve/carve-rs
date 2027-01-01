@@ -48,7 +48,21 @@ impl CodeRepair {
             out.push(if *kept { '\n' } else { ' ' });
             out.push_str(line);
         }
+        self.drop_edge_spaces(&mut out);
         out
+    }
+
+    /// C2-I-016: a space joined in at an edge of the value, next to a backtick, is the padding of the span and no content.
+    fn drop_edge_spaces(&self, out: &mut String) {
+        let is_joined = |kept: Option<&bool>, line: Option<&String>| {
+            kept == Some(&false) && line.is_some_and(String::is_empty)
+        };
+        if is_joined(self.kept.last(), self.lines.last()) && out.ends_with("` ") {
+            out.pop();
+        }
+        if is_joined(self.kept.first(), self.lines.first()) && out.starts_with(" `") {
+            out.remove(0);
+        }
     }
 }
 

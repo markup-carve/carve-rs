@@ -432,6 +432,8 @@ pub(super) fn compare_slots<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         (Some(x), Some(y)) => {
             compare_block(w, c, x, y);
         }
+        // C2-W-117: the write left the caption out, as no spelling keeps it.
+        (Some(x), None) if w.is_lost(x) => c.known_losses += 1,
         (Some(x), None) => c.losses.push((x, None)),
         (None, Some(_)) => c.losses.push((e, Some("caption".into()))),
         (None, None) => {}

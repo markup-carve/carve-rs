@@ -5,10 +5,10 @@ use super::super::node::{N, children, for_each_slot, id, text};
 use super::super::{SavedGroup, state::Writer};
 use super::{StageB, collapsed_reference_texts};
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::Arr;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
-use std::collections::HashSet;
 
 /// Rounds that can each expose one more opener of the text before the label.
 const MAX_ROUNDS: usize = 4;
@@ -25,7 +25,7 @@ impl<'t> StageB<'_, 't, '_> {
         let failed = SavedGroup::new(self.w, self.group);
         let parsed = (self.round.last, self.round.source);
         let losses = self.w.sp.losses.len();
-        let label_ids: HashSet<_> = labels.iter().map(|n| id(*n)).collect();
+        let label_ids: AddrSet<_> = labels.iter().map(|n| id(*n)).collect();
         let beside = label_block_nodes(self.group, &label_ids);
         if self.settle_note_rounds(MAX_ROUNDS) {
             return true;
@@ -115,7 +115,7 @@ impl<'t> StageB<'_, 't, '_> {
         &mut self,
         (bare, losses): (&SavedGroup<'t>, usize),
         asked: &[(N<'t>, usize)],
-        labels: &HashSet<usize>,
+        labels: &AddrSet<usize>,
         every: bool,
     ) -> Option<Check<'t>> {
         bare.clone().restore(self.w, losses, self.group);
@@ -151,7 +151,7 @@ fn caret_labels(group: Arr<'_>) -> Vec<N<'_>> {
 /// C2-W-125 case eight: behind the escaped closers of a note a collapsed label that is a lone caret forms as it is,
 /// and a backslash would change its key.
 pub(super) fn keep_label_carets(group: Arr<'_>, check: &mut Check<'_>) {
-    let lone: HashSet<_> = caret_labels(group)
+    let lone: AddrSet<_> = caret_labels(group)
         .into_iter()
         .filter(|label| text(*label).len() == ch::CARET.len_utf8())
         .map(id)
@@ -161,7 +161,7 @@ pub(super) fn keep_label_carets(group: Arr<'_>, check: &mut Check<'_>) {
 
 /// The bare carets of the links `check` misses. A leaf block it finds wrong only elsewhere gives all of its links.
 fn caret_links<'t>(w: &Writer<'_>, group: Arr<'t>, check: &Check<'t>) -> Vec<(N<'t>, usize)> {
-    let lost: HashSet<_> = check.losses.iter().map(|(node, _)| id(*node)).collect();
+    let lost: AddrSet<_> = check.losses.iter().map(|(node, _)| id(*node)).collect();
     let mut wrong = lost.clone();
     wrong.extend(check.escapes.iter().map(|(node, _)| id(*node)));
     let mut found = Vec::new();
@@ -184,7 +184,7 @@ fn caret_links<'t>(w: &Writer<'_>, group: Arr<'t>, check: &Check<'t>) -> Vec<(N<
     found
 }
 
-fn holds_any(node: N<'_>, ids: &HashSet<usize>) -> bool {
+fn holds_any(node: N<'_>, ids: &AddrSet<usize>) -> bool {
     let mut pending = vec![node];
     while let Some(node) = pending.pop() {
         if ids.contains(&id(node)) {
@@ -217,8 +217,8 @@ fn caret_link_nodes(node: N<'_>) -> Vec<(N<'_>, N<'_>)> {
 }
 
 /// The nodes of the leaf blocks that hold one of `labels`.
-fn label_block_nodes(group: Arr<'_>, labels: &HashSet<usize>) -> HashSet<usize> {
-    let mut found = HashSet::new();
+fn label_block_nodes(group: Arr<'_>, labels: &AddrSet<usize>) -> AddrSet<usize> {
+    let mut found = AddrSet::default();
     let mut leaves: Vec<_> = group.iter().collect();
     while let Some(leaf) = leaves.pop() {
         if !super::super::node::is_inline_parent(leaf) {
@@ -243,7 +243,7 @@ fn label_block_nodes(group: Arr<'_>, labels: &HashSet<usize>) -> HashSet<usize> 
 fn add_note_openers<'t>(
     w: &Writer<'_>,
     check: &Check<'t>,
-    (labels, beside): (&HashSet<usize>, &HashSet<usize>),
+    (labels, beside): (&AddrSet<usize>, &AddrSet<usize>),
     asked: &mut Vec<(N<'t>, usize)>,
 ) -> bool {
     let before = asked.len();
@@ -265,7 +265,7 @@ fn add_note_openers<'t>(
 fn pending_note_closers<'t>(
     w: &Writer<'_>,
     group: Arr<'t>,
-    labels: &HashSet<usize>,
+    labels: &AddrSet<usize>,
     every: bool,
 ) -> Vec<(N<'t>, usize)> {
     let mut found = Vec::new();
@@ -298,7 +298,7 @@ impl<'t> NoteScan<'t> {
         mut self,
         w: &Writer<'_>,
         nodes: Arr<'t>,
-        labels: &HashSet<usize>,
+        labels: &AddrSet<usize>,
         found: &mut Vec<(N<'t>, usize)>,
     ) {
         let mut pending: Vec<_> = nodes.iter().collect();

@@ -16,6 +16,7 @@ mod html_import_alt_list_marker_7523;
 mod html_import_cell_text_join_7723;
 mod html_import_checkbox_case_7099;
 mod html_import_close_ranges_5523;
+mod html_import_code_line_break_9018;
 mod html_import_content_lines_8727;
 mod html_import_content_space_7243;
 mod html_import_edge_delimiter_8499;
@@ -51,6 +52,7 @@ mod paste_adapters_6273;
 
 mod docs_style_8233;
 mod html_implied_range_7119;
+mod html_import_lost_and_kept_spans_8994;
 mod html_import_name_before_mark_8981;
 mod import_alignment_classes_7609;
 mod import_cell_align_style_8195;

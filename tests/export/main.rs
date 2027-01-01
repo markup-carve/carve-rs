@@ -28,6 +28,7 @@ mod export_markdown_invisible_paragraph;
 mod export_markdown_list_separator;
 mod export_markdown_list_table_blocked_span_9012;
 mod export_markdown_list_table_captions_8809;
+mod export_markdown_list_table_keys_6507;
 mod export_markdown_list_table_references;
 mod export_markdown_list_table_span_7178;
 mod export_markdown_note_labels_8894;

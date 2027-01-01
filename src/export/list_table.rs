@@ -3,12 +3,13 @@
 
 use super::common::{Exporter, children, list, slot, sv, ty};
 use super::places::NodeId;
+use crate::api::extensions::list_table_count;
+use crate::ast::TableColumnAlign;
+use crate::tree::table::column_list;
 use crate::view::JsonTree;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-
-const MAX_COUNT: usize = 10_000;
 
 fn value<'v>(attrs: Option<&'v Value>, key: &str) -> Option<&'v str> {
     attrs?
@@ -25,21 +26,7 @@ fn value<'v>(attrs: Option<&'v Value>, key: &str) -> Option<&'v str> {
 }
 
 fn count(attrs: Option<&Value>, key: &str) -> usize {
-    match value(attrs, key) {
-        Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => {
-            v.parse::<usize>().map_or(MAX_COUNT, |n| n.min(MAX_COUNT))
-        }
-        _ => 0,
-    }
-}
-
-fn alignment(written: &str) -> Option<&'static str> {
-    match written.trim().to_lowercase().as_str() {
-        "left" => Some("left"),
-        "right" => Some("right"),
-        "center" => Some("center"),
-        _ => None,
-    }
+    list_table_count(value(attrs, key))
 }
 
 /// A node of `kind` with `fields`; built by moving, as `json!` would copy embedded values.
@@ -471,16 +458,14 @@ fn grid_table<'a>(
         width,
         sources,
     } = rows_of(outer, attrs)?;
-    let aligns: Vec<&str> = value(attrs, "aligns")
-        .map(|a| a.split(',').collect())
+    let aligns = value(attrs, "aligns")
+        .and_then(|written| column_list(written, TableColumnAlign::from_name))
         .unwrap_or_default();
     let columns: Vec<Value> = (0..width)
-        .map(
-            |index| match aligns.get(index).copied().and_then(alignment) {
-                Some(align) => node("table_column", vec![("align", align.into())]),
-                None => node("table_column", Vec::new()),
-            },
-        )
+        .map(|index| match aligns.get(index) {
+            Some(align) => node("table_column", vec![("align", align.as_str().into())]),
+            None => node("table_column", Vec::new()),
+        })
         .collect();
     let mut fields = vec![
         ("columns", Value::Array(columns)),
