@@ -206,7 +206,8 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
     }
 }
 
-/// Whether `nodes[at]` is the colon of a line that only the bare candidate writes as a leaf extension.
+/// Whether `nodes[at]` is the colon of a line that only the bare candidate writes as a leaf extension. No line stands
+/// behind the last one, so that one keeps its backslash.
 fn stays_bare(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Place) -> bool {
     let is_bare = w.sources.leaf_lines != LeafLines::Escaped
         && matches!(place.before, None | Some('\n'))
@@ -214,7 +215,7 @@ fn stays_bare(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Place) -> b
         && nodes
             .get(at + 1)
             .is_some_and(|node| kind(*node) == NodeKind::InlineExtension)
-        && nodes.get(at + 2).is_none_or(|node| is_break(Some(*node)));
+        && nodes.get(at + 2).is_some_and(|node| is_break(Some(*node)));
     if is_bare {
         w.sources.leaf_lines = LeafLines::Written;
     }
