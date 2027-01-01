@@ -1,7 +1,7 @@
 //! Node slots that the owned tree keeps as JSON: metadata, extension slots and a citation locator.
 //! Their paths are the dotted rows of `data/node-slots.json`.
 
-use super::transform_list;
+use super::transform_lists;
 use crate::api::extensions::QuoteCharacters;
 use crate::ast::owned::{Children, Node};
 use serde_json::{Map, Value};
@@ -105,11 +105,11 @@ fn metadata_value(field: &mut Value, quotes: &QuoteCharacters) {
 fn visit_nodes(value: &mut Value, quotes: &QuoteCharacters) {
     if value.is_object() {
         if let Ok(mut node) = <Node as crate::ast::owned::Wire>::de(&*value) {
-            transform_list(std::slice::from_mut(&mut node), quotes);
+            transform_lists(std::slice::from_mut(&mut node), quotes);
             write_back(value, &node);
         }
     } else if let Ok(mut children) = <Children as crate::ast::owned::Wire>::de(&*value) {
-        transform_list(&mut children, quotes);
+        transform_lists(&mut children, quotes);
         write_back(value, &children);
     }
 }

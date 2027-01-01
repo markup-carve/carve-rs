@@ -1,6 +1,7 @@
 //! Both sides in the form their profile writes them (C2-H-219, C2-H-165).
 
 use super::{Carve, Error, HashMap, RenderOptions, Tree, Value};
+use crate::ast::preorder::reverse_from;
 use crate::export::profile;
 use crate::resolve::fragment::Facts;
 use crate::view::JsonTree;
@@ -104,7 +105,7 @@ impl Carve {
             label: &|xref| labels.text(xref),
         });
         let targets = profile::Targets { hidden, defined };
-        let tasks = holds(tree, is_task, 0);
+        let tasks = holds(tree, is_task);
         let lost =
             profile::apply(tree, opts.profile, text, &opts.url_policy, scope, &&targets).lost;
         let hidden = Some(Rc::new(targets.hidden));
@@ -152,10 +153,11 @@ pub(super) struct OldTasks {
 
 impl OldTasks {
     pub(super) fn new(labels: TaskLabels, tree: &Value) -> Self {
-        let mut first = HashMap::new();
-        if !labels.0.is_empty() {
-            index_tasks(tree, &mut first, &mut 0, 0);
-        }
+        let first = if labels.0.is_empty() {
+            HashMap::new()
+        } else {
+            index_tasks(tree)
+        };
         Self { labels, first }
     }
 
@@ -224,34 +226,32 @@ fn replace_labels(html: &str, mut label: impl FnMut(&str) -> Option<String>) -> 
         .into_owned()
 }
 
-fn index_tasks(
-    node: &Value,
-    first: &mut HashMap<*const Value, usize>,
-    seen: &mut usize,
-    depth: usize,
-) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    match node {
-        Value::Array(items) => {
-            for item in items {
-                index_tasks(item, first, seen, depth + 1);
-            }
+/// Each object of `tree`, with the number of task items in front of it.
+fn index_tasks(tree: &Value) -> HashMap<*const Value, usize> {
+    let mut first = HashMap::new();
+    let mut seen = 0;
+    let mut pending = vec![tree];
+    while let Some(node) = pending.pop() {
+        if node.is_object() {
+            first.insert(std::ptr::from_ref(node), seen);
+            seen += usize::from(is_task(node));
         }
-        Value::Object(map) => {
-            first.insert(std::ptr::from_ref(node), *seen);
-            if is_task(node) {
-                *seen += 1;
-            }
-            for (key, value) in map {
-                if key != "pos" {
-                    index_tasks(value, first, seen, depth + 1);
-                }
-            }
-        }
-        _ => {}
+        push_below(node, &mut pending);
     }
+    first
+}
+
+/// Puts what `node` holds on `pending` so that the first value comes off first.
+fn push_below<'r, T: JsonTree>(node: &'r T, pending: &mut Vec<&'r T>) {
+    let at = pending.len();
+    pending.extend(node.items().unwrap_or_default());
+    let entries = node.entries().into_iter().flatten();
+    pending.extend(
+        entries
+            .filter(|(key, _)| *key != "pos")
+            .map(|(_, value)| value),
+    );
+    reverse_from(pending, at);
 }
 
 /// A diff region opening or closing, or a task box and its label.
@@ -277,15 +277,14 @@ fn is_task<T: JsonTree>(node: &T) -> bool {
             .is_some_and(|task| !task.view().is_null())
 }
 
-/// Whether `node` or a node below it satisfies `found`.
-fn holds<T: JsonTree>(node: &T, found: fn(&T) -> bool, depth: usize) -> bool {
-    if depth > crate::resolve::WALK_CAP {
-        return false;
+/// Whether an object at or below `node` satisfies `found`.
+fn holds<T: JsonTree>(node: &T, found: fn(&T) -> bool) -> bool {
+    let mut pending = vec![node];
+    while let Some(node) = pending.pop() {
+        if found(node) {
+            return true;
+        }
+        push_below(node, &mut pending);
     }
-    if let Some(items) = node.items() {
-        return items.iter().any(|item| holds(item, found, depth + 1));
-    }
-    node.entries().is_some_and(|mut entries| {
-        found(node) || entries.any(|(key, value)| key != "pos" && holds(value, found, depth + 1))
-    })
+    false
 }

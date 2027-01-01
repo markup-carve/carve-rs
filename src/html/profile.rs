@@ -183,21 +183,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    /// The children that render: visible, and not degraded to nothing.
-    pub(super) fn shown(&self, children: &'r [Node<'a>]) -> Vec<&'r Node<'a>> {
-        let mut out = Vec::new();
-        self.shown_into(children, &mut out);
-        out
-    }
-
-    /// `shown`, appended to `out`.
-    pub(super) fn shown_into(&self, children: &'r [Node<'a>], out: &mut Vec<&'r Node<'a>>) {
+    /// Whether a block renders: visible, and not degraded to nothing.
+    pub(super) fn shown(&self, n: &Node<'a>) -> bool {
         // Without a profile row `visible` decides alone.
         if self.profile.is_none() {
-            out.extend(children.iter().filter(|c| visible(c)));
-            return;
+            visible(n)
+        } else {
+            self.paragraphs(n) != Some(0)
         }
-        out.extend(children.iter().filter(|c| self.paragraphs(c) != Some(0)));
     }
 
     /// The paragraphs a block leaves under the profile: 0 when it writes

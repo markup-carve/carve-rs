@@ -41,48 +41,67 @@ type Below<'f, 'a> = dyn FnMut(At, Option<&Node<'a>>, usize) -> At + 'f;
 
 /// Visits every node in document order.
 pub(super) fn each_node<'a>(nodes: &[Node<'a>], f: &mut dyn FnMut(&Node<'a>)) {
-    each_place(nodes, &mut |at, _, _| at, (At::default(), None), &mut |n, _| f(n));
+    each_place(nodes, &mut |at, _, _| at, &mut |n, _| f(n));
 }
 
-/// Visits every node in document order with its place. `parent` is the place of the
-/// parent and the parent, whose slots hold `nodes`.
+/// A node that [`each_place`] has not reached: its parent and the place of it, its index there and its group.
+struct Waiting<'r, 'a> {
+    node: &'r Node<'a>,
+    parent: Option<&'r Node<'a>>,
+    outer: At,
+    index: usize,
+    group: Group,
+}
+
+/// Visits every node in document order with its place.
 fn each_place<'a>(
     nodes: &[Node<'a>],
     below: &mut Below<'_, 'a>,
-    parent: (At, Option<&Node<'a>>),
     f: &mut dyn FnMut(&Node<'a>, At),
 ) {
-    for (i, n) in nodes.iter().enumerate() {
-        let at = below(parent.0, parent.1, i);
-        walk_place(n, at, below, f);
-    }
-}
-
-fn walk_place<'a>(
-    n: &Node<'a>,
-    at: At,
-    below: &mut Below<'_, 'a>,
-    f: &mut dyn FnMut(&Node<'a>, At),
-) {
-    f(n, at);
-    if let Node::Include(inc) = n {
-        let children = inc.children.as_deref().unwrap_or(&[]);
-        each_place(children, below, (at, Some(n)), f);
-        return;
-    }
-    let (fallback, list) = (spare_fallback(n), generated_list(n));
-    for (i, c) in crate::resolve::order::all_slots(n).enumerate() {
-        let mut inner = below(at, Some(n), i);
-        inner.group = if at.group != Group::Main {
-            at.group
-        } else if fallback.contains(&std::ptr::from_ref(c)) {
-            Group::Spare(at.number)
-        } else if list.contains(&std::ptr::from_ref(c)) {
-            Group::Generated
-        } else {
-            Group::Main
+    let top = nodes.iter().enumerate().rev();
+    let mut open: Vec<Waiting<'_, 'a>> = top
+        .map(|(index, node)| Waiting {
+            node,
+            parent: None,
+            outer: At::default(),
+            index,
+            group: Group::Main,
+        })
+        .collect();
+    while let Some(next) = open.pop() {
+        let n = next.node;
+        let mut at = below(next.outer, next.parent, next.index);
+        at.group = next.group;
+        f(n, at);
+        let first = open.len();
+        let (fallback, list) = (spare_fallback(n), generated_list(n));
+        let mut wait = |(index, node): (usize, _)| {
+            let group = if at.group != Group::Main {
+                at.group
+            } else if fallback.contains(&std::ptr::from_ref(node)) {
+                Group::Spare(at.number)
+            } else if list.contains(&std::ptr::from_ref(node)) {
+                Group::Generated
+            } else {
+                Group::Main
+            };
+            open.push(Waiting {
+                node,
+                parent: Some(n),
+                outer: at,
+                index,
+                group,
+            });
         };
-        walk_place(c, inner, below, f);
+        if let Node::Include(inc) = n {
+            let children = inc.children.as_deref().unwrap_or_default();
+            children.iter().enumerate().for_each(wait);
+        } else {
+            let slots = crate::resolve::order::all_slots(n);
+            slots.enumerate().for_each(&mut wait);
+        }
+        crate::ast::preorder::reverse_from(&mut open, first);
     }
 }
 
@@ -136,7 +155,7 @@ pub(super) fn each_seen<'a>(
             group: at.group,
         }
     };
-    each_place(nodes, below, (At::default(), None), &mut |n, at| {
+    each_place(nodes, below, &mut |n, at| {
         // A node without a fingerprint equals no other.
         let print = prints.get(n).unwrap_or_else(|| state.hash_one((at.number, at.place)));
         let kind = n.type_name();

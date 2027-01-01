@@ -83,7 +83,9 @@ pub use transforms::{
 };
 pub use wikilinks::{UrlFn, UrlGenerator, WikilinkRequest, WikilinksOptions, wikilinks};
 
+use super::json_payload::{copy_fields, copy_tree};
 use super::{Entry, Error, Extension, ExtensionDeclaration};
+use crate::ast::preorder::{View, WalkMut};
 use crate::write::{ClaimLines, Definition, SourceScope};
 use claim_chain::{Chain, Halt, HostClaim, JsonNode};
 use serde_json::{Map, Value, json};
@@ -321,9 +323,7 @@ impl Matchers {
             lines: ClaimLines::default(),
             chain: Chain::default(),
         };
-        for node in &mut doc.children {
-            owned_walk(node, &mut pass, 0).map_err(halted)?;
-        }
+        owned_walk(&mut doc.children, &mut pass, 0).map_err(halted)?;
         let (used, entries) = (pass.used, pass.entries);
         if let Some(extensions) = declarations::merge(&used, doc.extensions.as_deref()) {
             doc.extensions = Some(extensions);
@@ -342,55 +342,6 @@ impl Matchers {
         opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
         declared: &dyn Fn(&str) -> Option<ExtensionDeclaration>,
     ) -> Result<(Vec<Entry>, bool), Error> {
-        use crate::ast::Node;
-        fn walk<'a>(
-            node: &mut Node<'a>,
-            arena: &'a crate::Arena,
-            pass: &mut Pass<'_>,
-            depth: usize,
-        ) -> Result<(), Halt> {
-            if depth > crate::resolve::WALK_CAP {
-                return Ok(());
-            }
-            let slots = match node {
-                Node::BlockExtension(ext) => ext.slots.is_some(),
-                Node::InlineExtension(ext) => ext.slots.is_some(),
-                _ => false,
-            };
-            let candidate = !slots && pass.may_claim(node);
-            let authored = node.payload_addr();
-            let typed = if candidate {
-                pass.claim_typed(node, arena, depth)?
-            } else {
-                None
-            };
-            match typed {
-                Some(true) => {
-                    crate::snippet::expand::keep_mark(authored, node);
-                    return Ok(());
-                }
-                None if slots || candidate => {
-                    let mut owned = node.owned_in(arena);
-                    owned_walk(&mut owned, pass, depth)?;
-                    *node = owned.in_arena(arena);
-                    crate::snippet::expand::keep_mark(authored, node);
-                    return Ok(());
-                }
-                _ => {}
-            }
-            let mut failure = None;
-            let mut visit = |child: &mut Node<'a>| {
-                if failure.is_none() {
-                    failure = walk(child, arena, pass, depth + 1).err();
-                }
-            };
-            match node {
-                Node::BlockExtension(ext) => ext.children.iter_mut().for_each(&mut visit),
-                Node::InlineExtension(ext) => ext.children.iter_mut().for_each(&mut visit),
-                _ => node.for_each_child_mut(&mut visit),
-            }
-            failure.map_or(Ok(()), Err)
-        }
         let scope = SourceScope::new(doc.children.iter().filter_map(Definition::of_arena))
             .with_divs(self.div_names());
         let mut pass = Pass {
@@ -403,9 +354,7 @@ impl Matchers {
             lines: ClaimLines::default(),
             chain: Chain::default(),
         };
-        for node in doc.children.iter_mut() {
-            walk(node, arena, &mut pass, 0).map_err(halted)?;
-        }
+        pass.claim_arena(doc.children, arena).map_err(halted)?;
         let (used, entries) = (pass.used, pass.entries);
         // Every claim declares the extension it used.
         let changed = !used.is_empty();
@@ -559,76 +508,74 @@ fn claim_candidate(
     if !fits {
         return Ok(None);
     }
-    let value = crate::ast::owned::to_value(&*node)
+    let value = crate::ast::owned::node_to_value(node)
         .map_err(|e| Error::option("extensions", e.to_string()))?;
     let Some((next, host)) = pass.claim_owned(&value, node)? else {
         return Ok(None);
     };
-    let next = crate::ast::owned::from_value(Value::Object(next))
+    let next = crate::ast::owned::node_from_value(Value::Object(next))
         .map_err(|e| Error::option("extensions", e.to_string()))?;
     let core = std::mem::replace(node, next);
     Ok(host.map(|host| (core, value, host)))
 }
 
-/// The claim walk of the owned tree: a candidate is claimed first, then the
+/// The place of a node in a claim walk of a tree: its level, counted again from
+/// each include (C2-N-015), and the scope of its file.
+type ClaimPlace = (usize, std::rc::Rc<SourceScope>);
+
+/// The claim walk of an owned tree: a candidate is claimed first, then the
 /// walk enters the node that stands in its place.
-fn owned_walk(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Result<(), Halt> {
-    if depth > crate::resolve::WALK_CAP {
-        return pass.chain.too_deep();
-    }
-    if let Some((core, Value::Object(map), host)) = claim_candidate(node, pass)? {
-        let at = pass.chain.len();
-        let read = pass
-            .enter(map, host)
-            .and_then(|()| owned_children(node, pass, depth));
-        if pass.leave(at, read)?.is_none() {
-            return Ok(());
-        }
-        *node = core;
-    }
-    if let OwnedNode::Include(include) = node {
-        let inner = pass.scope.with(
-            include
-                .children
-                .iter()
-                .flatten()
-                .filter_map(Definition::of_owned),
-        );
-        let outer = std::mem::replace(&mut pass.scope, inner);
-        let walked = owned_children(node, pass, depth);
-        pass.scope = outer;
-        return walked;
-    }
-    owned_children(node, pass, depth)
+fn owned_walk(nodes: &mut [OwnedNode], pass: &mut Pass<'_>, depth: usize) -> Result<(), Halt> {
+    let place = (depth, std::rc::Rc::new(pass.scope.clone()));
+    owned_places(WalkMut::new(nodes, place), pass)
 }
 
-fn owned_children(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Result<(), Halt> {
-    match node {
-        OwnedNode::BlockExtension(ext) => {
-            for child in &mut ext.children {
-                owned_walk(child, pass, depth + 1)?;
-            }
-            walk_slots(ext.slots.as_mut(), pass, depth + 1)?;
+/// The claims at and below the nodes of `walk`. Only the result of a host
+/// claim is walked in a call of its own: the chain decides what stands there.
+fn owned_places(
+    mut walk: WalkMut<'_, OwnedNode, ClaimPlace>,
+    pass: &mut Pass<'_>,
+) -> Result<(), Halt> {
+    let outer = pass.scope.clone();
+    while let Some((node, place)) = walk.next() {
+        let (depth, scope) = &place;
+        if *depth > crate::resolve::WALK_CAP {
+            pass.chain.too_deep()?;
+            continue;
         }
-        OwnedNode::InlineExtension(ext) => {
-            for child in &mut ext.children {
-                owned_walk(child, pass, depth + 1)?;
-            }
-            walk_slots(ext.slots.as_mut(), pass, depth + 1)?;
-        }
-        _ => {
-            let mut failure = None;
-            node.for_each_child_mut(&mut |child| {
-                if failure.is_none() {
-                    failure = owned_walk(child, pass, depth + 1).err();
-                }
+        pass.scope.clone_from(scope);
+        if let Some((core, Value::Object(map), host)) = claim_candidate(node, pass)? {
+            let at = pass.chain.len();
+            let read = pass.enter(map, host).and_then(|()| {
+                let mut inner = WalkMut::new(&mut [], place.clone());
+                enter_claimed(&mut inner, node, &place);
+                owned_places(inner, pass)
             });
-            if let Some(error) = failure {
-                return Err(error);
+            if pass.leave(at, read)?.is_none() {
+                continue;
             }
+            *node = core;
         }
+        enter_claimed(&mut walk, node, &place);
     }
+    pass.scope = outer;
     Ok(())
+}
+
+/// Walks what `node` holds next, without a fallback.
+fn enter_claimed<'r>(
+    walk: &mut WalkMut<'r, OwnedNode, ClaimPlace>,
+    node: &'r mut OwnedNode,
+    (depth, scope): &ClaimPlace,
+) {
+    let place = if let OwnedNode::Include(include) = node {
+        let children = include.children.iter().flatten();
+        let inner = scope.with(children.filter_map(Definition::of_owned));
+        (1, std::rc::Rc::new(inner))
+    } else {
+        (depth + 1, scope.clone())
+    };
+    walk.enter(node, View::Shown, &place);
 }
 
 /// The claims inside the slots of an extension node.
@@ -641,9 +588,7 @@ fn walk_slots(
         .into_iter()
         .flat_map(crate::ast::owned::ExtensionSlots::iter_mut)
     {
-        for child in &mut slot.nodes {
-            owned_walk(child, pass, depth)?;
-        }
+        owned_walk(&mut slot.nodes, pass, depth)?;
     }
     Ok(())
 }
@@ -718,10 +663,13 @@ impl Pass<'_> {
                         }
                     }
                     let extension = is_extension(map);
+                    // Counted again from each include (C2-N-015).
+                    let includes = map.get("type").is_some_and(|ty| ty == "include");
+                    let below = if includes { 1 } else { depth + 1 };
                     pending.extend(
                         map.iter_mut()
                             .filter(|(key, _)| descends(key, extension))
-                            .map(|(_, child)| (child, scope.clone(), depth + 1)),
+                            .map(|(_, child)| (child, scope.clone(), below)),
                     );
                 }
                 _ => {}
@@ -787,6 +735,51 @@ impl Pass<'_> {
             Node::LeafExtension(ext) => self.names(Form::Leaf, Some(ext.name)),
             _ => false,
         }
+    }
+
+    /// The claims at and below `nodes`, outer nodes first.
+    fn claim_arena<'a>(
+        &mut self,
+        nodes: &mut [crate::ast::Node<'a>],
+        arena: &'a crate::Arena,
+    ) -> Result<(), Halt> {
+        use crate::ast::Node;
+        let mut walk = WalkMut::new(nodes, 0);
+        while let Some((node, depth)) = walk.next() {
+            // Counted again from each include (C2-N-015).
+            if depth > crate::resolve::WALK_CAP {
+                continue;
+            }
+            let slots = match node {
+                Node::BlockExtension(ext) => ext.slots.is_some(),
+                Node::InlineExtension(ext) => ext.slots.is_some(),
+                _ => false,
+            };
+            let candidate = !slots && self.may_claim(node);
+            let authored = node.payload_addr();
+            let typed = if candidate {
+                self.claim_typed(node, arena, depth)?
+            } else {
+                None
+            };
+            let owned = typed.is_none() && (slots || candidate);
+            if owned {
+                let mut owned = node.owned_deep(arena);
+                owned_walk(std::slice::from_mut(&mut owned), self, depth)?;
+                *node = owned.in_arena_deep(arena);
+            }
+            if owned || typed == Some(true) {
+                crate::snippet::expand::keep_mark(authored, node);
+                continue;
+            }
+            let below = if matches!(node, Node::Include(_)) {
+                1
+            } else {
+                depth + 1
+            };
+            walk.enter(node, View::Children, &below);
+        }
+        Ok(())
     }
 
     /// The claim of a candidate by a typed engine claimer: `None` when its
@@ -924,7 +917,7 @@ impl Pass<'_> {
             }
             let node: &Value = match whole {
                 Some(whole) => whole,
-                None => copy.get_or_insert_with(|| Value::Object(map.clone())),
+                None => copy.get_or_insert_with(|| copy_fields(map)),
             };
             let typed: &OwnedNode = match typed {
                 Some(typed) => typed,
@@ -932,7 +925,7 @@ impl Pass<'_> {
                 None if m.claimer.engine() => &PLACEHOLDER,
                 None => match decoded {
                     Some(ref decoded) => decoded,
-                    None => match crate::ast::owned::from_value(node.clone()) {
+                    None => match crate::ast::owned::node_from_value(copy_tree(node)) {
                         Ok(owned) => decoded.insert(owned),
                         Err(e) => {
                             self.fail(
@@ -1159,16 +1152,19 @@ pub(crate) fn core_fallbacks(node: &mut JsonNode) {
 
 /// Gives each claimed node below `value` as its own fallback: the tabs of a claimed body are claimed after their content.
 pub(crate) fn unclaim(value: &mut Value) {
-    match value {
-        Value::Array(items) => {
-            if items.iter().any(is_claimed) {
-                let nodes = std::mem::take(items).into_iter();
-                *items = nodes.flat_map(own_fallback).collect();
+    let mut open = vec![value];
+    while let Some(value) = open.pop() {
+        match value {
+            Value::Array(items) => {
+                if items.iter().any(is_claimed) {
+                    let nodes = std::mem::take(items).into_iter();
+                    *items = nodes.flat_map(own_fallback).collect();
+                }
+                open.extend(items);
             }
-            items.iter_mut().for_each(unclaim);
+            Value::Object(map) => open.extend(map.values_mut()),
+            _ => {}
         }
-        Value::Object(map) => map.values_mut().for_each(unclaim),
-        _ => {}
     }
 }
 
@@ -1222,59 +1218,67 @@ fn core_extension(map: &JsonNode) -> bool {
 }
 
 pub(crate) fn holds_core_extension(value: &Value) -> bool {
-    match value {
-        Value::Array(items) => items.iter().any(holds_core_extension),
-        Value::Object(map) => {
-            core_extension(map) || {
+    let mut open = vec![value];
+    while let Some(value) = open.pop() {
+        match value {
+            Value::Array(items) => open.extend(items),
+            Value::Object(map) if core_extension(map) => return true,
+            Value::Object(map) => {
                 let extension = is_extension(map);
-                map.iter()
-                    .any(|(key, child)| descends(key, extension) && holds_core_extension(child))
+                let inner = map.iter().filter(|(key, _)| descends(key, extension));
+                open.extend(inner.map(|(_, child)| child));
             }
+            _ => {}
         }
-        _ => false,
     }
+    false
 }
 
 /// The unqualified inline extensions of `value` as the spans that the renderer writes for them (C2-A-124).
 pub(crate) fn lower_core_extensions(value: &mut Value) {
-    match value {
-        Value::Array(items) => items.iter_mut().for_each(lower_core_extensions),
-        Value::Object(map) if core_extension(map) => {
-            let mut children = map.remove("children").unwrap_or_else(|| json!([]));
-            lower_core_extensions(&mut children);
-            let name = map.get("name").and_then(Value::as_str).unwrap_or_default();
-            let attrs = map.get("attrs");
-            let mut span_attrs = Map::new();
-            if let Some(id) = attrs.and_then(|a| a.get("id")) {
-                span_attrs.insert("id".into(), id.clone());
-            }
-            let mut cls = vec![Value::from(format!("ext-{name}"))];
-            cls.extend(classes(attrs));
-            span_attrs.insert("classes".into(), Value::Array(cls));
-            if let Some(key_values) = attrs.and_then(|a| a.get("keyValues")) {
-                span_attrs.insert("keyValues".into(), key_values.clone());
-            }
-            let mut span = Map::new();
-            span.insert("type".into(), "span".into());
-            span.insert("attrs".into(), Value::Object(span_attrs));
-            span.insert("children".into(), children);
-            for key in ["pos", "lang", "dir"] {
-                if let Some(value) = map.remove(key) {
-                    span.insert(key.into(), value);
+    let mut open = vec![value];
+    while let Some(value) = open.pop() {
+        match value {
+            Value::Array(items) => open.extend(items),
+            Value::Object(map) => {
+                if core_extension(map) {
+                    *map = core_span(map);
                 }
+                let extension = is_extension(map);
+                let inner = map.iter_mut();
+                let inner = inner.filter(|(key, _)| descends(key, extension));
+                open.extend(inner.map(|(_, child)| child));
             }
-            *map = span;
+            _ => {}
         }
-        Value::Object(map) => {
-            let extension = is_extension(map);
-            for (key, child) in map.iter_mut() {
-                if descends(key, extension) {
-                    lower_core_extensions(child);
-                }
-            }
-        }
-        _ => {}
     }
+}
+
+/// The span of an unqualified inline extension, with the children as they are.
+fn core_span(map: &mut JsonNode) -> JsonNode {
+    let name = map.get("name").and_then(Value::as_str).unwrap_or_default();
+    let attrs = map.get("attrs");
+    let mut span_attrs = Map::new();
+    if let Some(id) = attrs.and_then(|a| a.get("id")) {
+        span_attrs.insert("id".into(), id.clone());
+    }
+    let mut cls = vec![Value::from(format!("ext-{name}"))];
+    cls.extend(classes(attrs));
+    span_attrs.insert("classes".into(), Value::Array(cls));
+    if let Some(key_values) = attrs.and_then(|a| a.get("keyValues")) {
+        span_attrs.insert("keyValues".into(), key_values.clone());
+    }
+    let children = map.remove("children").unwrap_or_else(|| json!([]));
+    let mut span = Map::new();
+    span.insert("type".into(), "span".into());
+    span.insert("attrs".into(), Value::Object(span_attrs));
+    span.insert("children".into(), children);
+    for key in ["pos", "lang", "dir"] {
+        if let Some(value) = map.remove(key) {
+            span.insert(key.into(), value);
+        }
+    }
+    span
 }
 
 /// C2-X-031: the claimed node passes the reader checks in a document that

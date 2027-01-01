@@ -67,9 +67,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     true
                 });
                 stack.push(h.level);
-                self.level += 1;
                 self.heading(c, stack.len(), false);
-                self.level -= 1;
                 i += 1;
                 continue;
             }

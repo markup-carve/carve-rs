@@ -3,6 +3,7 @@
 
 use crate::ast::{ExtensionForm, Node, owned};
 use crate::diagnostic::Diagnostic;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -18,7 +19,7 @@ pub(crate) struct IncludePaths {
 impl IncludePaths {
     pub(crate) fn for_owned(nodes: &[owned::Node]) -> Self {
         let mut paths = Self::default();
-        paths.list(nodes, "children", 0);
+        paths.list(nodes);
         paths
     }
 
@@ -39,7 +40,7 @@ impl IncludePaths {
             }
             let index = paths.get_or_init(|| {
                 let mut index = Self::default();
-                index.list(nodes, "children", 0);
+                index.list(nodes);
                 index
             });
             let sites = entry
@@ -69,35 +70,67 @@ impl IncludePaths {
         self.paths.get(&chain).map(|(_, path)| path.clone())
     }
 
-    fn list<N: Branch>(&mut self, nodes: &[N], field: &str, depth: usize) {
+    /// Reads the sites in `nodes` and below. The open lists wait in a `Vec`, as a chain of includes nests past the
+    /// depth of one file.
+    fn list<N: Branch>(&mut self, nodes: &[N]) {
         use std::fmt::Write as _;
-        let len = self.path.len();
-        for (i, node) in nodes.iter().enumerate() {
-            let _ = write!(self.path, "/{field}/{i}");
-            let site = node.site();
-            if let Some(range) = site.clone() {
+        let mut open = vec![Level {
+            nodes: nodes.iter().enumerate(),
+            field: Cow::Borrowed("children"),
+            depth: 0,
+            path: 0,
+            chain: 0,
+        }];
+        while let Some(level) = open.last_mut() {
+            self.path.truncate(level.path);
+            self.chain.truncate(level.chain);
+            let depth = level.depth;
+            let Some((i, node)) = level.nodes.next() else {
+                open.pop();
+                continue;
+            };
+            let _ = write!(self.path, "/{}/{i}", level.field);
+            if let Some(range) = node.site() {
                 self.chain.push(range);
-                if self
-                    .paths
-                    .get(&self.chain)
-                    .is_none_or(|(best, _)| depth < *best)
-                {
-                    self.paths
-                        .insert(self.chain.clone(), (depth, self.path.clone()));
-                }
+                self.site(depth);
             }
-            node.descend(self, depth);
-            if site.is_some() {
-                self.chain.pop();
-            }
-            self.path.truncate(len);
+            let first = open.len();
+            node.lists(&mut |field, nodes, deeper| {
+                open.push(Level {
+                    nodes: nodes.iter().enumerate(),
+                    field,
+                    depth: depth + deeper,
+                    path: self.path.len(),
+                    chain: self.chain.len(),
+                });
+            });
+            crate::ast::preorder::reverse_from(&mut open, first);
         }
     }
 
-    fn slot<N: Branch>(&mut self, name: &str, nodes: &[N], depth: usize) {
-        let escaped = name.replace('~', "~0").replace('/', "~1");
-        self.list(nodes, &format!("slots/{escaped}"), depth);
+    /// Keeps the path of the include at the end of the chain, unless one outside a fallback is known.
+    fn site(&mut self, depth: usize) {
+        let known = self.paths.get(&self.chain);
+        if known.is_none_or(|(best, _)| depth < *best) {
+            self.paths
+                .insert(self.chain.clone(), (depth, self.path.clone()));
+        }
     }
+}
+
+/// A list that is being read: its field, how many fallbacks it stands in, and the lengths of the path and the chain
+/// of the node that holds it.
+struct Level<'r, N> {
+    nodes: std::iter::Enumerate<std::slice::Iter<'r, N>>,
+    field: Cow<'r, str>,
+    depth: usize,
+    path: usize,
+    chain: usize,
+}
+
+fn slot_field(name: &str) -> Cow<'_, str> {
+    let escaped = name.replace('~', "~0").replace('/', "~1");
+    Cow::Owned(format!("slots/{escaped}"))
 }
 
 /// The named lists that preserve a core node's children in order. Code
@@ -237,7 +270,8 @@ trait Branch: Sized {
     fn core_title(&self) -> Option<&[Self]>;
     fn caption(&self) -> Option<&Self>;
     fn site(&self) -> Option<Range<usize>>;
-    fn descend(&self, paths: &mut IncludePaths, depth: usize);
+    /// Gives each list with its field and the number of fallbacks it adds.
+    fn lists<'r>(&'r self, f: &mut dyn FnMut(Cow<'r, str>, &'r [Self], usize));
 
     fn title(&self) -> Option<(Field, &[Self])> {
         if self.form() == Some(ExtensionForm::Div) {
@@ -341,14 +375,14 @@ impl Branch for Node<'_> {
         Some(pos.start()..pos.end())
     }
 
-    fn descend(&self, paths: &mut IncludePaths, depth: usize) {
+    fn lists<'r>(&'r self, f: &mut dyn FnMut(Cow<'r, str>, &'r [Self], usize)) {
         if let Some(children) = self.children() {
-            paths.list(children, "children", depth);
+            f("children".into(), children, 0);
         }
         if let Self::BlockExtension(ext) = self {
-            paths.list(ext.fallback, "fallback", depth + 1);
+            f("fallback".into(), ext.fallback, 1);
             for slot in ext.slots.as_deref().into_iter().flatten() {
-                paths.slot(slot.name, slot.nodes, depth);
+                f(slot_field(slot.name), slot.nodes, 0);
             }
         }
     }
@@ -422,14 +456,14 @@ impl Branch for owned::Node {
         Some(pos.start()..pos.end())
     }
 
-    fn descend(&self, paths: &mut IncludePaths, depth: usize) {
+    fn lists<'r>(&'r self, f: &mut dyn FnMut(Cow<'r, str>, &'r [Self], usize)) {
         if let Some(children) = self.children() {
-            paths.list(children.as_slice(), "children", depth);
+            f("children".into(), children.as_slice(), 0);
         }
         if let Self::BlockExtension(ext) = self {
-            paths.list(ext.fallback.as_slice(), "fallback", depth + 1);
+            f("fallback".into(), ext.fallback.as_slice(), 1);
             for slot in ext.slots.iter().flatten() {
-                paths.slot(slot.name(), slot.nodes.as_slice(), depth);
+                f(slot_field(slot.name()), slot.nodes.as_slice(), 0);
             }
         }
     }

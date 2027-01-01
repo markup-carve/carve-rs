@@ -405,8 +405,7 @@ pub(crate) struct Renderer<'r, 'a> {
     in_abbr: usize,
     /// Writing a line of a line block; `true` while its leading text is next (C2-H-043).
     verse: Option<bool>,
-    level: usize,
-    /// List, quote, and div levels for C2-H-166, separate from walk depth.
+    /// List, quote, and div levels for C2-H-166.
     profile_depth: usize,
     caption_inner: Option<usize>,
     /// The table inside the figure a renderer writes, which carries its caption and identity.
@@ -442,8 +441,10 @@ pub(crate) struct Renderer<'r, 'a> {
     shift_override: Option<crate::heading_shift::Found>,
     /// The block depth of a nested body: no sections, every line at it.
     body_depth: Option<usize>,
-    /// Spare node lists, reused across list items.
-    node_lists: Vec<Vec<&'r Node<'a>>>,
+    /// What the open blocks still have to write, the innermost last.
+    steps: Vec<block::Step<'r, 'a>>,
+    /// The tables that are open, the innermost last.
+    tables: Vec<table::Open<'r, 'a>>,
     /// Reused between leaves, empty outside an inline walk.
     inline_steps: Vec<inline::Step<'r, 'a>>,
 }
@@ -602,7 +603,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
             slot_mark: None,
             in_abbr: 0,
             verse: None,
-            level: 0,
             profile_depth: 0,
             caption_inner: None,
             bare_table: None,
@@ -627,7 +627,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             fallback_file: None,
             shift_override: None,
             body_depth: None,
-            node_lists: Vec::new(),
+            steps: Vec::new(),
+            tables: Vec::new(),
             inline_steps: Vec::new(),
         }
     }
