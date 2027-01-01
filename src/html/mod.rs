@@ -29,7 +29,6 @@ pub(crate) mod profile;
 mod table;
 mod task;
 pub(crate) use task::blocks_text;
-pub(crate) use table::percent;
 pub mod url;
 pub(crate) use inline::CORE_SEMANTIC_KEYS;
 pub(crate) use inline::{bare_or_quoted, block_text};

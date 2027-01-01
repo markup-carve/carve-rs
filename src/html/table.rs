@@ -5,6 +5,7 @@ use super::attrs::El;
 use super::block::{CaptionTag, Step};
 use crate::ast::{Node, Table, TableCell, TableCellScope};
 use crate::hash::AddrMap;
+use crate::percentage::percentage_text;
 use crate::resolve::order::addr;
 use crate::resolve::table::layout;
 
@@ -144,7 +145,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             match w {
                 Some(w) => self.line(
                     depth + 1,
-                    &format!("<col style=\"width: {}%;\">", percent(w)),
+                    &format!("<col style=\"width: {}%;\">", percentage_text(w)),
                 ),
                 None => self.line(depth + 1, "<col>"),
             }
@@ -363,9 +364,4 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
 const fn close_tag(header: bool) -> &'static str {
     if header { "</th>" } else { "</td>" }
-}
-
-/// A width as a percentage without trailing zeros (C2-H-152).
-pub(crate) fn percent(w: f64) -> String {
-    (w * 100.0).to_string()
 }
