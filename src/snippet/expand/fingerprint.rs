@@ -1,7 +1,8 @@
-//! A hash per node that is equal where the JSON of two nodes is equal. The child
-//! lists of a node keep their hash for the parent, so a whole tree takes one pass.
+//! A hash per node that is equal where the JSON of two nodes is equal, except for the `data` of an include, in which a
+//! transform numbers it. The child lists of a node keep their hash for the parent, so a whole tree takes one pass.
 
 use super::{AddrMap, Node};
+use crate::hash::AddrSet;
 use crate::resolve::order::{addr, all_slots};
 use serde::de::value::Error;
 use serde::ser::{self, Serialize};
@@ -15,6 +16,8 @@ pub(super) struct Fingerprints<'s> {
     nodes: AddrMap<usize, u64>,
     /// The hashes of the child lists, by the address of the list or of the field that holds it.
     lists: RefCell<AddrMap<usize, u64>>,
+    /// The addresses of the fields that no hash takes in.
+    unread: AddrSet<usize>,
 }
 
 impl<'s> Fingerprints<'s> {
@@ -24,6 +27,7 @@ impl<'s> Fingerprints<'s> {
             state,
             nodes: AddrMap::default(),
             lists: RefCell::default(),
+            unread: AddrSet::default(),
         };
         for n in nodes {
             prints.add(n);
@@ -37,6 +41,9 @@ impl<'s> Fingerprints<'s> {
 
     fn add(&mut self, n: &Node<'_>) {
         if let Node::Include(inc) = n {
+            if inc.data.is_some() {
+                self.unread.insert(std::ptr::from_ref(&inc.data).addr());
+            }
             let children = inc.children.as_deref().unwrap_or(&[]);
             for c in children {
                 self.add(c);
@@ -114,6 +121,10 @@ impl<'p, 's> Fold<'p, 's> {
         key: u64,
         value: &T,
     ) -> Result<(), Error> {
+        let at = std::ptr::from_ref(value).cast::<()>().addr();
+        if type_name::<T>() == type_name::<Option<&serde_json::Value>>() && self.print.0.unread.contains(&at) {
+            return Ok(());
+        }
         let entry = self.print.hash('e', (key, self.print.field(value)?));
         self.items = self.items.wrapping_add(entry);
         Ok(())
@@ -381,5 +392,26 @@ mod tests {
             assert!(whole * 10 < half * 23, "shape {at}: {half} and {whole}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn the_number_of_an_include_changes_no_hash() {
+        let state = RandomState::new();
+        let print = |data: Option<&serde_json::Value>, path| {
+            let arena = crate::Arena::new();
+            let include = crate::ast::Include {
+                children: Some(&mut []),
+                data,
+                path,
+                ..Default::default()
+            };
+            let nodes = arena.one(Node::Include(arena.alloc(include)));
+            let prints = Fingerprints::of(nodes, &state);
+            nodes.first().and_then(|n| prints.get(n))
+        };
+        let data = serde_json::json!({"carve.copyFile": {"include": 1}});
+        assert!(print(None, "a").is_some());
+        assert_eq!(print(Some(&data), "a"), print(None, "a"));
+        assert_ne!(print(None, "b"), print(None, "a"));
     }
 }

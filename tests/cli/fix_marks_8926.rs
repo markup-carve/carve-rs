@@ -25,7 +25,7 @@ fn fix(input: &str, rules: &str) -> (String, String) {
     )
 }
 
-/// `fixes` and `left` are the findings of `rule` that a run output and that it reports again.
+/// `fixes` and `left` are the findings of `rule` that a run fixed and that it reports again.
 #[track_caller]
 fn check(rule: &str, source: &str, expected: &str, fixes: usize, left: usize) {
     let rules = format!("{{\"{rule}\":\"on\"}}");
@@ -149,6 +149,21 @@ fn underscores_become_slashes_that_open_and_close() {
         ("_\u{301}a_ _b_\n", "_\u{301}a_ /b/\n", 1, 1),
     ] {
         check(EMPHASIS, source, expected, fixes, left);
+    }
+}
+
+#[test]
+fn a_span_ends_where_the_fix_closed_it() {
+    for (source, expected) in [
+        (
+            "_src/_**lib/util**s path/\n",
+            "{/src//}{*lib/util*}s path/\n",
+        ),
+        ("_a/_{*b*} c/{.x}\n", "{/a//}{*b*} c/{.x}\n"),
+        ("_a b/_{.x}{#i} c/\n", "{/a b//}{.x}{#i} c/\n"),
+        ("_a b_{.x}{#i} c/\n", "/a b/{.x}{#i} c/\n"),
+    ] {
+        check(EMPHASIS, source, expected, 1, 0);
     }
 }
 

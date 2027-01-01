@@ -5,7 +5,7 @@ use super::references::{frozen_xref, marked_data};
 use super::tree;
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Node, from_value, to_value};
-use crate::resolve::files::{CONTENT, COPY_FILE, OWN};
+use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, OWN, copy_number};
 use crate::snippet::expand::{copy_files, has_copies};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 #[derive(Clone, Default)]
 pub(super) struct Title {
     pub(super) nodes: Vec<Node>,
-    /// The include whose file the title is read in, 0 for the document; `None` in a view of one file.
+    /// The number of the include whose file the title is read in, 0 for the document; `None` in a view of one file.
     pub(super) file: Option<usize>,
 }
 
@@ -40,13 +40,6 @@ fn name_file(data: &mut Option<Box<Value>>, field: &str, file: usize) {
     }
 }
 
-/// C2-X-054: declares the data of the copies of `headings`.
-pub(super) fn declare(doc: &mut owned::Document, headings: &[Heading]) {
-    if headings.iter().any(|heading| heading.title.file.is_some()) {
-        tree::declare(doc, COPY_FILE, &[]);
-    }
-}
-
 pub(super) struct Heading {
     pub(super) level: u8,
     pub(super) id: Option<String>,
@@ -55,20 +48,29 @@ pub(super) struct Heading {
     pub(super) title: Title,
 }
 
-/// The headings outside of fallbacks in document order, or only the top-level ones.
-pub(super) fn headings(doc: &owned::Document, only_top: bool) -> Vec<Heading> {
-    let scoped = doc.children.iter().any(holds_include);
-    let copies = if scoped && has_copies() {
+/// The headings outside of fallbacks in document order, or only the top-level ones. Numbers the includes that their
+/// titles name, so that a later transform can move them.
+pub(super) fn headings(doc: &mut owned::Document, only_top: bool) -> Vec<Heading> {
+    let includes = number_includes(&mut doc.children);
+    if includes.is_some() {
+        tree::declare(doc, COPY_FILE, &[]);
+    }
+    let mut copies = if includes.is_some() && has_copies() {
         copy_files(doc)
     } else {
         HashMap::new()
     };
+    for file in copies.values_mut() {
+        let number = file
+            .checked_sub(1)
+            .and_then(|at| includes.as_ref()?.get(at));
+        *file = number.copied().unwrap_or(0);
+    }
     let mut reader = Reader {
         only_top,
-        scoped,
+        scoped: includes.is_some(),
         copies,
         place: 0,
-        includes: 0,
         found: Vec::new(),
     };
     for node in &doc.children {
@@ -77,12 +79,71 @@ pub(super) fn headings(doc: &owned::Document, only_top: bool) -> Vec<Heading> {
     reader.found
 }
 
-fn holds_include(node: &Node) -> bool {
-    let mut found = matches!(node, Node::Include(_));
-    if !found {
-        node.for_each_child(&mut |child| found = found || holds_include(child));
+/// Numbers the includes that have no number yet. Returns the numbers in the order in which [`copy_files`] counts the
+/// includes, `None` for a view without one.
+fn number_includes(nodes: &mut owned::Children) -> Option<Vec<usize>> {
+    let mut last = None;
+    let mut find = |node: &mut Node| {
+        if let Node::Include(include) = node {
+            last = last.max(Some(
+                copy_number(include.data.as_deref(), INCLUDE).unwrap_or(0),
+            ));
+        }
+        true
+    };
+    tree::walk(nodes, true, &mut find);
+    let mut numbering = Numbering {
+        last: last?,
+        counted: Vec::new(),
+    };
+    for node in nodes {
+        numbering.node(node, true);
     }
-    found
+    Some(numbering.counted)
+}
+
+struct Numbering {
+    last: usize,
+    counted: Vec<usize>,
+}
+
+impl Numbering {
+    fn node(&mut self, node: &mut Node, counted: bool) {
+        if let Node::Include(include) = node {
+            let number = copy_number(include.data.as_deref(), INCLUDE).unwrap_or_else(|| {
+                self.last += 1;
+                name_file(&mut include.data, INCLUDE, self.last);
+                self.last
+            });
+            if counted {
+                self.counted.push(number);
+            }
+        }
+        let before = self.last;
+        tree::each_child(node, false, &mut |child| self.node(child, counted));
+        tree::each_slot_node(node, &mut |child| self.node(child, false));
+        let fallback = match node {
+            Node::BlockExtension(e) => Some(&mut e.fallback),
+            Node::InlineExtension(e) => e.fallback.as_mut(),
+            _ => None,
+        };
+        // A fallback holds the same includes as the slots, in the same order.
+        if let Some(fallback) = fallback {
+            let after = std::mem::replace(&mut self.last, before);
+            fallback
+                .iter_mut()
+                .for_each(|child| self.node(child, false));
+            self.last = self.last.max(after);
+        }
+    }
+}
+
+/// The number of the include, or `file` for another node.
+fn file_inside(node: &Node, file: usize) -> usize {
+    match node {
+        Node::Include(include) => copy_number(include.data.as_deref(), INCLUDE).unwrap_or(file),
+        _ => file,
+    }
 }
 
 /// The top-level headings, in the order of [`headings`].
@@ -100,13 +161,12 @@ pub(super) fn each_top(nodes: &mut owned::Children, f: &mut dyn FnMut(&mut owned
     }
 }
 
-/// A pre-order walk that counts the nodes and the includes as [`copy_files`] does: without extension slots.
+/// A pre-order walk that counts the nodes as [`copy_files`] does: without extension slots.
 struct Reader {
     only_top: bool,
     scoped: bool,
     copies: HashMap<usize, usize>,
     place: usize,
-    includes: usize,
     found: Vec<Heading>,
 }
 
@@ -119,13 +179,8 @@ impl Reader {
                 .then(|| marked_copies(&heading.children, self.place, &self.copies));
             self.heading(heading, title.as_deref(), file, top);
         }
-        let (inside, top) = match node {
-            Node::Include(include) => {
-                self.includes += 1;
-                (self.includes, top && include.children.is_some())
-            }
-            _ => (file, false),
-        };
+        let inside = file_inside(node, file);
+        let top = top && matches!(node, Node::Include(include) if include.children.is_some());
         match node {
             Node::BlockExtension(e) => e.children.iter().for_each(|c| self.node(c, inside, top)),
             Node::InlineExtension(e) => e.children.iter().for_each(|c| self.node(c, inside, top)),
@@ -149,6 +204,7 @@ impl Reader {
         if let Node::Heading(heading) = node {
             self.heading(heading, None, file, false);
         }
+        let file = file_inside(node, file);
         match node {
             Node::BlockExtension(e) => e.children.iter().for_each(|c| self.slot_node(c, file)),
             Node::InlineExtension(e) => e.children.iter().for_each(|c| self.slot_node(c, file)),

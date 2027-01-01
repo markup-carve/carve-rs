@@ -158,17 +158,6 @@ pub(crate) fn copy_files(view: &owned::Document) -> HashMap<usize, usize> {
         .collect()
 }
 
-/// The includes of a view by their numbers in [`copy_files`], as [`Node::payload_addr`].
-pub(crate) fn numbered_includes(nodes: &[Node<'_>]) -> Vec<usize> {
-    let mut places = Places::default();
-    for n in nodes {
-        places.walk(n);
-    }
-    let mut numbered: Vec<_> = places.includes.into_iter().collect();
-    numbered.sort_unstable_by_key(|(_, number)| *number);
-    numbered.into_iter().map(|(include, _)| include).collect()
-}
-
 /// The places of the copies and the numbers of the includes in a pre-order walk.
 #[derive(Default)]
 struct Places {

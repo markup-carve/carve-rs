@@ -334,8 +334,7 @@ impl DocumentTransform for HeadingPermalinks {
         let top = view.top.clone();
         let mut doc = view.into_document();
         references::freeze(&mut doc, "carve.headingPermalinks");
-        let headings = titles::headings(&doc, false);
-        titles::declare(&mut doc, &headings);
+        let headings = titles::headings(&mut doc, false);
         tree::declare(&mut doc, "carve.headingPermalinks", &[]);
         let mut titles = titles::Titles::new(headings);
         edit(&Tree::lazy_view(doc, top), |doc| {
@@ -471,7 +470,6 @@ impl EngineTransform for HeadingNumbers {
     fn transform_owned(&self, doc: &mut crate::ast::owned::Document) {
         references::freeze(doc, "carve.headingNumbers");
         let headings = titles::headings(doc, false);
-        titles::declare(doc, &headings);
         tree::declare(doc, "carve.headingNumbers", &[]);
         let labels = tree::number_headings(doc, self.0.min_level, &headings);
         let mut titles = titles::Titles::new(headings);

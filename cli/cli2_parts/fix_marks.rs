@@ -80,8 +80,8 @@ fn always_holds(source: &str, range: &Range<usize>, marks: Marks, braced: bool) 
 
 /// What a source makes of the marks in it.
 struct Spans {
-    /// Where the spans that a bare mark can write end, by the mark and where they start.
-    ends: HashMap<(char, usize), usize>,
+    /// The ends of each span that a bare mark can write and of its content, by the mark and where the span starts.
+    ends: HashMap<(char, usize), (usize, usize)>,
     /// The titles of its code blocks, which hold no spans: there the mark is only text. In source order.
     titles: Vec<Range<usize>>,
 }
@@ -92,9 +92,9 @@ impl Spans {
         let (mut ends, mut titles) = (HashMap::new(), Vec::new());
         for node in &tree.document().children {
             visit(node, &mut |node| {
-                let mark = match node {
-                    Node::Strong(_) => '*',
-                    Node::Emphasis(_) => '/',
+                let (mark, content) = match node {
+                    Node::Strong(span) => ('*', &span.children),
+                    Node::Emphasis(span) => ('/', &span.children),
                     Node::CodeBlock(code) => {
                         let title = code.title.iter().flatten();
                         titles.extend(title.filter_map(|text| region(text.pos())));
@@ -103,7 +103,9 @@ impl Spans {
                     _ => return,
                 };
                 if let Some(own) = region(node.pos()) {
-                    ends.insert((mark, own.start), own.end);
+                    let last = region(content.last().and_then(Node::pos));
+                    let inner = last.map_or(own.start, |last| last.end);
+                    ends.insert((mark, own.start), (own.end, inner));
                 }
             });
         }
@@ -118,12 +120,12 @@ impl Spans {
             .is_some_and(|title| at < title.end)
     }
 
-    /// A span starts and ends where the fix wrote its marks. Its range takes in the attributes behind the last mark.
-    fn holds(&self, mark: char, range: &Range<usize>, fixed: &str) -> bool {
-        self.ends.get(&(mark, range.start)).is_some_and(|end| {
-            *end == range.end
-                || (*end > range.end && fixed.as_bytes().get(range.end) == Some(&b'{'))
-        })
+    /// A span starts and ends where the fix wrote its marks. Its range takes in the attributes behind the last mark, but
+    /// its content ends before that mark.
+    fn holds(&self, own: &Unsure, place: &Range<usize>) -> bool {
+        let mark = if own.braced { 2 } else { 1 };
+        let ends = self.ends.get(&(own.marks.new, place.start));
+        ends.is_some_and(|(end, inner)| *end == place.end || *inner + mark <= place.end)
     }
 }
 
@@ -176,7 +178,7 @@ fn read_spans(fixed: &str, map: &EditMap, unsure: &[Unsure]) -> Option<Vec<(bool
         let holds = if title {
             !own.braced
         } else {
-            spans.holds(own.marks.new, &place, fixed)
+            spans.holds(own, &place)
         };
         (holds, title)
     });

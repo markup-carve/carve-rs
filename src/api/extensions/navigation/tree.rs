@@ -311,7 +311,6 @@ pub(super) struct Entry {
 /// The top-level headings with an id, those of an expanded include in its place (C2-X-077).
 pub(super) fn entries(doc: &mut owned::Document) -> Vec<Entry> {
     let headings = titles::headings(doc, true);
-    titles::declare(doc, &headings);
     headings
         .into_iter()
         .filter_map(|heading| {

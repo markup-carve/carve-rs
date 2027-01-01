@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 pub type Files = &'static [(&'static str, &'static str)];
 
-const PART: Files = &[("part.crv", "= Hi ![A][r]\n\n[r]: /local\n")];
+const PAGE: (&str, &str) = ("part.crv", "= Hi ![A][r]\n\n[r]: /local\n");
+const PART: Files = &[PAGE];
 const INCLUDE: &str = "{{ part.crv }}\n";
 const PLACED: &str = "::: toc\n:::\n\n";
 const REFERRED: &str = "See </#Hi-A>.\n\n";
@@ -46,6 +47,14 @@ fn placement() -> Bundle {
 
 fn numbers() -> Bundle {
     ext::heading_numbers(ext::HeadingNumbersOptions::default())
+}
+
+fn details() -> Bundle {
+    ext::details(ext::DetailsOptions::default())
+}
+
+fn spoiler() -> Bundle {
+    ext::spoiler(ext::SpoilerOptions::default())
 }
 
 /// Each extension that copies a title, with what stands before the heading.
@@ -152,6 +161,66 @@ fn a_title_in_the_body_of_a_placed_table_resolves_in_its_file() {
     let source = "[r]: /outer\n\n::: toc\nSee </#Hi-A>.\n:::\n\n{{ part.crv }}\n";
     let html = rendered(&host(vec![numbers(), placement()]), source, PART);
     assert_eq!(images(&html), ["/local"; 3], "{html}");
+}
+
+#[test]
+fn an_include_that_a_transform_moves_keeps_its_place_in_the_count() {
+    let files: Files = &[PAGE, ("x", "Text ![B][r]\n\n[r]: /x\n")];
+    for lead in [
+        "::: toc\n{{ x }}\n:::\n\n",
+        "::: toc\n::: toc\n{{ x }}\n:::\n\n{{ x }}\n:::\n\n",
+        "::: details [T]\n{{ x }}\n:::\n\n",
+        "::: spoiler [T]\n{{ x }}\n:::\n\n",
+    ] {
+        let source = format!("[r]: /outer\n\n{lead}{REFERRED}{INCLUDE}");
+        let orders = [
+            [placement(), numbers(), toc(), details(), spoiler()],
+            [spoiler(), details(), toc(), numbers(), placement()],
+        ];
+        for bundles in orders {
+            let html = rendered(&host(bundles.into()), &source, files);
+            let images = images(&html);
+            assert!(
+                images.iter().filter(|src| *src == "/local").count() >= 3,
+                "{html}"
+            );
+            assert!(!images.iter().any(|src| src == "/outer"), "{html}");
+        }
+    }
+}
+
+/// Removes the first include.
+struct Drop;
+
+impl DocumentTransform for Drop {
+    fn transform(&self, view: Tree) -> Result<Tree, Error> {
+        let mut view: Value = serde_json::from_str(&encode_tree(&view)).unwrap();
+        let children = view["children"].as_array_mut().unwrap();
+        let first = children.iter().position(|node| node["type"] == "include");
+        children.remove(first.unwrap());
+        decode_tree(&view.to_string(), &TreeReadOptions::default())
+    }
+}
+
+#[test]
+fn a_copy_keeps_its_file_when_another_include_goes() {
+    let files: Files = &[PAGE, ("x", "[r]: /x\n")];
+    for (lead, mut host) in copies() {
+        host.register_extension(
+            Extension::new(ExtensionDeclaration::new("x.drop", "1")).with_transform(Drop),
+        )
+        .unwrap();
+        let source = format!("[r]: /outer\n\n{lead}{{{{ x }}}}\n\n{INCLUDE}");
+        let html = rendered(&host, &source, files);
+        assert_eq!(images(&html), ["/local", "/local"], "{html}");
+    }
+}
+
+#[test]
+fn a_title_in_an_include_of_a_claimed_body_resolves_in_its_file() {
+    let source = "[r]: /outer\n\n::: details [T]\n{{ part.crv }}\n:::\n\nSee </#Hi-A>.\n";
+    let html = rendered(&host(vec![details(), numbers()]), source, PART);
+    assert_eq!(images(&html), ["/local", "/local"], "{html}");
 }
 
 #[test]
