@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct PairForms {
     /// Whether the pair is braced, for each that does not take the form of C2-W-069.
     pub(super) braces: AddrMap<usize, bool>,
-    /// The last write of each pair of the group that holds its own mark.
+    /// The last write of each pair of the group that holds its own mark, and in a trial of every pair.
     written: AddrMap<usize, Pair>,
     /// Every pair of the group in the order of the writes, a pair behind those it holds.
     log: Vec<usize>,
@@ -32,6 +32,7 @@ pub(super) struct Pair {
     /// How many pairs it holds.
     inner: usize,
     is_braced: bool,
+    holds_mark: bool,
 }
 
 /// How a pair reads back.
@@ -40,6 +41,8 @@ pub(super) struct Fit {
     /// Whether the parse holds it from its opener to its closer, with no pair in it that the tree lacks.
     pub(super) is_whole: bool,
     pub(super) is_braced: bool,
+    /// Whether the pair holds its own mark, so that its form can be at fault.
+    pub(super) holds_mark: bool,
 }
 
 impl PairForms {
@@ -71,12 +74,14 @@ impl PairForms {
         let is_braced = spelling.starts_with(ch::LBRACE);
         let opener = if is_braced { 2 } else { 1 };
         let content = spelling.get(opener..spelling.len() - opener);
-        if content.is_some_and(|content| content.contains(mark)) {
+        let holds_mark = content.is_some_and(|content| content.contains(mark));
+        if holds_mark || self.is_trial {
             let held: AddrSet<_> = self.log.iter().skip(from).copied().collect();
             let pair = Pair {
                 spelling: (self.is_trial || losses > self.reported).then(|| spelling.to_string()),
                 inner: held.len(),
                 is_braced,
+                holds_mark,
             };
             self.written.insert(id(node), pair);
         }
@@ -175,6 +180,7 @@ pub(super) fn fits(
         Fit {
             is_whole: pair.spelling.is_some() && places.any(|left| left.count == 0),
             is_braced: pair.is_braced,
+            holds_mark: pair.holds_mark,
         }
     };
     (keys.iter())

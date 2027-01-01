@@ -338,3 +338,20 @@ fn a_strong_that_reads_back_keeps_its_form() -> Result<(), Error> {
         &[(NODE, "/0/4/0")],
     )
 }
+
+/// The braced form of the second strong would end the emphasis in it early, and that one holds no mark of its own.
+#[test]
+fn a_form_that_costs_an_emphasis_is_not_taken() -> Result<(), Error> {
+    let inner = block("strong", &json!([soft()]));
+    let emphasis = block("emphasis", &json!([cited("*}"), code("*a*b*")]));
+    let nodes = json!([
+        block("strong", &json!([cited("x**} "), inner])),
+        block("strong", &json!([emphasis])),
+        cited("/"),
+    ]);
+    check(
+        &[block("paragraph", &nodes)],
+        "{*x**} {*\n*}*}*/*}`*a*b*`/*/\n",
+        &[(NODE, "/0/0/0"), (NODE, "/0/1/0/0"), (NODE, "/0/2")],
+    )
+}

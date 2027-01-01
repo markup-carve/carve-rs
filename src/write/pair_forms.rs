@@ -50,7 +50,6 @@ struct Spelled<'t> {
     saved: SavedGroup<'t>,
     losses: Vec<Loss>,
     braces: AddrMap<usize, bool>,
-    /// The pairs with their own mark in their content.
     fits: AddrMap<usize, Fit>,
     /// Whether no value can stand in for a pair in `fits`.
     is_proven: bool,
@@ -301,14 +300,18 @@ impl<'t> Place<'t, '_> {
         })
     }
 
-    /// The untried pairs that misread and stand in no other such pair. Inside one that no form mends nothing is switched,
+    /// The untried pairs with their own mark that misread and stand in no other such pair. Inside one that no form mends nothing is switched,
     /// as the tree does not read back there.
     fn outermost_wrong(self, spelled: &Spelled<'t>, tried: &AddrSet<usize>) -> Vec<usize> {
         let mut wrong = Vec::new();
         let mut pending: Vec<_> = self.group.iter().collect();
         while let Some(node) = pending.pop() {
             let pair = id(node);
-            if spelled.fits.get(&pair).is_some_and(|fit| !fit.is_whole) {
+            if spelled
+                .fits
+                .get(&pair)
+                .is_some_and(|fit| fit.holds_mark && !fit.is_whole)
+            {
                 wrong.extend((!tried.contains(&pair)).then_some(pair));
                 continue;
             }
