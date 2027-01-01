@@ -72,7 +72,7 @@ fn missing_position(node: &Node, depth: usize) -> bool {
     missing
 }
 
-fn extension_slots(node: &Node) -> Option<&ExtensionSlots> {
+pub(super) fn extension_slots(node: &Node) -> Option<&ExtensionSlots> {
     match node {
         Node::BlockExtension(ext) => ext.slots.as_ref(),
         Node::InlineExtension(ext) => ext.slots.as_ref(),
@@ -80,7 +80,7 @@ fn extension_slots(node: &Node) -> Option<&ExtensionSlots> {
     }
 }
 
-fn extension_slots_mut(node: &mut Node) -> Option<&mut ExtensionSlots> {
+pub(super) fn extension_slots_mut(node: &mut Node) -> Option<&mut ExtensionSlots> {
     match node {
         Node::BlockExtension(ext) => ext.slots.as_mut(),
         Node::InlineExtension(ext) => ext.slots.as_mut(),

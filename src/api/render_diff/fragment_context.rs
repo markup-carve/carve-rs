@@ -1,15 +1,17 @@
 //! Definitions needed to render one diff fragment.
 
+use super::copies::Includes;
 use super::{Value, children, kind};
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct FragmentContext {
     base: Value,
     notes: HashMap<String, Value>,
+    includes: Includes,
 }
 
 impl FragmentContext {
-    pub(super) fn new(mut base: Value) -> Self {
+    pub(super) fn new(mut base: Value, includes: Includes) -> Self {
         let mut notes = HashMap::new();
         if children(&base)
             .iter()
@@ -26,7 +28,11 @@ impl FragmentContext {
                 }
             }
         }
-        Self { base, notes }
+        Self {
+            base,
+            notes,
+            includes,
+        }
     }
 
     pub(super) fn for_node(&self, node: &Value) -> Value {
@@ -36,6 +42,7 @@ impl FragmentContext {
             .and_then(|value| value.as_array_mut())
         {
             kept.insert(0, node.clone());
+            kept.extend(self.includes.named_in(node).cloned());
             if !self.notes.is_empty() {
                 let mut names = NoteNames::default();
                 names.collect(node);

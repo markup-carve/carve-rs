@@ -5,9 +5,9 @@ use super::references::{frozen_xref, marked_data};
 use super::tree;
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Node, from_value, to_value};
-use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, OWN, copy_number};
+use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, OWN, copy_number, name_file};
 use crate::snippet::expand::{copy_files, has_copies};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
 /// The title of a heading as its copies show it.
@@ -24,19 +24,6 @@ impl Title {
         if let Some(file) = self.file {
             name_file(holder, CONTENT, file);
         }
-    }
-}
-
-fn name_file(data: &mut Option<Box<Value>>, field: &str, file: usize) {
-    let data = data.get_or_insert_with(|| Box::new(Value::Object(Map::new())));
-    let named = data.as_object_mut().and_then(|data| {
-        let named = data
-            .entry(COPY_FILE)
-            .or_insert_with(|| Value::Object(Map::new()));
-        named.as_object_mut()
-    });
-    if let Some(named) = named {
-        named.insert(field.into(), file.into());
     }
 }
 

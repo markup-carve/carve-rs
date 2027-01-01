@@ -162,6 +162,8 @@ fn a_span_ends_where_the_fix_closed_it() {
         ("_a/_{*b*} c/{.x}\n", "{/a//}{*b*} c/{.x}\n"),
         ("_a b/_{.x}{#i} c/\n", "{/a b//}{.x}{#i} c/\n"),
         ("_a b_{.x}{#i} c/\n", "/a b/{.x}{#i} c/\n"),
+        ("_a/ b_\n", "{/a/ b/}\n"),
+        ("_a b/ c_ d/\n", "{/a b/ c/} d/\n"),
     ] {
         check(EMPHASIS, source, expected, 1, 0);
     }

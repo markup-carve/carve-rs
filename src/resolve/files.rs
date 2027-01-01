@@ -73,6 +73,20 @@ pub(crate) fn copy_number(data: Option<&serde_json::Value>, field: &str) -> Opti
     usize::try_from(number).ok()
 }
 
+/// Writes the number of a file into a field of [`COPY_FILE`].
+pub(crate) fn name_file(data: &mut Option<Box<serde_json::Value>>, field: &str, file: usize) {
+    let data = data.get_or_insert_with(|| Box::new(serde_json::Map::new().into()));
+    let named = data.as_object_mut().and_then(|data| {
+        let named = data
+            .entry(COPY_FILE)
+            .or_insert_with(|| serde_json::Map::new().into());
+        named.as_object_mut()
+    });
+    if let Some(named) = named {
+        named.insert(field.into(), file.into());
+    }
+}
+
 /// What tells the include of a copy: its [`Node::payload_addr`], or its number in the view. 0 is the document.
 #[derive(Clone, Copy)]
 enum Source {

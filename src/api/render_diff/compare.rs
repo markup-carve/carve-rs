@@ -2,6 +2,7 @@
 //! a reference link whose definition changed stays the same only while its renders agree.
 
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
+use crate::resolve::files::COPY_FILE;
 use crate::view::JsonTree;
 use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
@@ -16,8 +17,20 @@ pub(super) enum Compared {
     Resolved,
 }
 
+/// Whether `data` holds only the numbers of files, which count the includes of one side.
+fn only_files<T: JsonTree>(data: &T) -> bool {
+    let mut keys = data.entries().into_iter().flatten().map(|(key, _)| key);
+    keys.next() == Some(COPY_FILE) && keys.next().is_none()
+}
+
 fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
-    if matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId") {
+    if matches!(
+        key,
+        "pos" | "segments" | "srcByteLength" | "generatedId" | COPY_FILE
+    ) {
+        return false;
+    }
+    if key == "data" && node.field(key).is_some_and(only_files) {
         return false;
     }
     let view = node.view();

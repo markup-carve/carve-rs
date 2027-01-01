@@ -254,6 +254,76 @@ fn a_tree_and_a_diff_resolve_it_too() {
     }
 }
 
+#[test]
+fn an_include_before_another_changes_only_itself_in_a_diff() {
+    let files: Files = &[
+        PAGE,
+        ("x", "para x ![B][r]\n\n[r]: /x\n"),
+        ("q", "plain ![Q][r]\n\n[r]: /q\n"),
+    ];
+    let permalinks = || ext::heading_permalinks(ext::HeadingPermalinksOptions::default());
+    for bundle in [toc, placement, numbers, permalinks] {
+        let host = host(vec![bundle()]);
+        let mut parse = ParseOptions::default();
+        parse.includes = Some(includes(files));
+        for (rest, sources) in [
+            ("{{ q }}\n\nend\n", vec!["/q"]),
+            ("{{ part.crv }}\n", vec!["/local"]),
+            ("::: toc\n:::\n\n{{ part.crv }}\n", vec!["/local"]),
+            ("See </#Hi-A>.\n\n{{ part.crv }}\n", vec!["/local"]),
+        ] {
+            let side = |lead: &str| {
+                let source = format!("[r]: /outer\n\n{lead}{rest}");
+                host.parse(source.as_str(), &parse).unwrap()
+            };
+            let (short, long) = (side(""), side("{{ x }}\n\n"));
+            let options = RenderOptions::default();
+            let same = images(&host.render_tree(&short, &options).unwrap());
+            assert!(same.iter().all(|src| *src == sources[0]), "{same:?}");
+            for (before, after, mark) in [(&short, &long, "ins"), (&long, &short, "del")] {
+                let html = host.render_diff(before, after, &options).unwrap();
+                let marks = html.matches("<ins").count() + html.matches("<del").count();
+                assert_eq!(marks, 1, "{html}");
+                assert!(
+                    html.contains(&format!("<{mark} class=\"carve-diff\">\n  <p>para x")),
+                    "{html}"
+                );
+                let images = images(&html);
+                assert_eq!(images.len(), same.len() + 1, "{html}");
+                let others = images.iter().filter(|src| *src != "/x");
+                assert!(others.eq(&same), "{html}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_changed_title_keeps_the_files_of_its_copies_in_a_diff() {
+    let old: Files = &[
+        ("mid", "{{ deep }}\n\n[s]: /mid\n"),
+        ("deep", "{#h}\n= Hi *b ![A][r]* ![A][s]\n\n[r]: /local\n"),
+    ];
+    let next: Files = &[
+        ("mid", "{{ deep }}\n\n[s]: /mid\n"),
+        ("deep", "{#h}\n= Hello *c ![A][r]* ![A][s]\n\n[r]: /local\n"),
+    ];
+    for (lead, host) in copies() {
+        let lead = lead.replace("Hi-A", "h");
+        let side = |files: Files| {
+            let mut parse = ParseOptions::default();
+            parse.includes = Some(includes(files));
+            let source = format!("[r]: /outer\n[s]: /outer\n\n{lead}{{{{ mid }}}}\n");
+            host.parse(source.as_str(), &parse).unwrap()
+        };
+        let html = host
+            .render_diff(&side(old), &side(next), &RenderOptions::default())
+            .unwrap();
+        let images = images(&html);
+        assert!(images.len() >= 6, "{html}");
+        assert!(!images.iter().any(|src| src == "/outer"), "{html}");
+    }
+}
+
 /// Builds the view again from its JSON and adds a paragraph.
 struct Rebuild;
 

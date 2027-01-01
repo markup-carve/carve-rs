@@ -5,6 +5,7 @@
 
 mod blocks;
 mod compare;
+mod copies;
 mod fragment_context;
 mod identity;
 mod inlines;
@@ -115,6 +116,10 @@ impl Carve {
         let after_view = self.diff_view(after, opts)?;
         let (before_tree, old_internal_positions) = stable_fragment_positions(before_view);
         let (after_tree, next_internal_positions) = stable_fragment_positions(after_view);
+        let (before_tree, after_tree) = (
+            copies::name_files(before_tree),
+            copies::name_files(after_tree),
+        );
         let (before_json, after_json) = (
             super::encode_tree(&before_tree),
             super::encode_tree(&after_tree),
@@ -174,8 +179,8 @@ impl Carve {
             changed: compare::ChangedDefinitions::between(&old_base, &next_base),
             old_admonition_ranks: old_identity::admonition_ranks(&old),
             next_admonition_ranks: old_identity::admonition_ranks(&next),
-            old_base: FragmentContext::new(old_base),
-            next_base: FragmentContext::new(next_base),
+            old_base: FragmentContext::new(old_base, copies::Includes::of(&before_tree)),
+            next_base: FragmentContext::new(next_base, copies::Includes::of(&after_tree)),
             opts: &compared_opts,
             live_opts: opts,
             old_tasks: profile::OldTasks::new(old_view.labels, &old),

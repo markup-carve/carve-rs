@@ -125,7 +125,9 @@ impl Spans {
     fn holds(&self, own: &Unsure, place: &Range<usize>) -> bool {
         let mark = if own.braced { 2 } else { 1 };
         let ends = self.ends.get(&(own.marks.new, place.start));
-        ends.is_some_and(|(end, inner)| *end == place.end || *inner + mark <= place.end)
+        ends.is_some_and(|(end, inner)| {
+            *end == place.end || (*end > place.end && *inner + mark <= place.end)
+        })
     }
 }
 
