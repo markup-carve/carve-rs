@@ -284,8 +284,7 @@ fn export_heading_ids(
     {
         return (HeadingIds::KeepCase, None);
     }
-    let mut headings = Vec::new();
-    collect_headings(doc.children, &mut headings, 1);
+    let mut headings = collect_headings(doc.children);
     headings.retain(|(_, h)| h.attrs.and_then(|a| a.id).is_none());
     let mut unreached: AddrSet<usize> = headings
         .iter()
@@ -383,20 +382,16 @@ fn carries_slug(id: &str, slug: &str) -> bool {
 /// Every heading of the tree with its address, in walk order.
 fn collect_headings<'r, 'a>(
     nodes: &'r [crate::ast::Node<'a>],
-    out: &mut Vec<(usize, &'r crate::ast::Heading<'a>)>,
-    depth: usize,
-) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    for n in nodes {
-        if let crate::ast::Node::Heading(h) = n {
-            out.push((crate::resolve::order::addr(n), h));
+) -> Vec<(usize, &'r crate::ast::Heading<'a>)> {
+    let mut found = Vec::new();
+    let mut walk = crate::resolve::walk::Slots::new(nodes, ());
+    while let Some((node, ())) = walk.next() {
+        if let crate::ast::Node::Heading(h) = node {
+            found.push((crate::resolve::order::addr(node), &**h));
         }
-        for child in crate::resolve::order::slots(n) {
-            collect_headings(std::slice::from_ref(child), out, depth + 1);
-        }
+        walk.structural(node, ());
     }
+    found
 }
 
 /// The export of `tree` for `target`, with the count of the losses past

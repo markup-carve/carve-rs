@@ -76,6 +76,25 @@ pub(crate) fn owned_to_value(doc: &Document) -> serde_json::Result<serde_json::V
     }
 }
 
+/// The JSON form of a node that may hold a chain of includes.
+pub(crate) fn node_to_value(node: &Node) -> serde_json::Result<serde_json::Value> {
+    if IN_PARTS {
+        node_in_parts(node)
+    } else {
+        to_value(node)
+    }
+}
+
+pub(in crate::ast) fn node_in_parts(node: &Node) -> serde_json::Result<serde_json::Value> {
+    let lists = lists(std::slice::from_ref(node));
+    if lists.is_empty() {
+        return to_value(node);
+    }
+    let _leaving = Leaving::over(&lists);
+    let mut list = list_in_parts(&lists, to_value)?;
+    Ok(list.get_mut(0).map(serde_json::Value::take).unwrap_or_default())
+}
+
 pub(in crate::ast) fn in_parts<N: Lists>(
     children: &[N],
     list: impl Fn(&[N]) -> serde_json::Result<serde_json::Value>,
@@ -86,8 +105,21 @@ pub(in crate::ast) fn in_parts<N: Lists>(
         return document();
     }
     let _leaving = Leaving::over(&lists);
+    let children = list_in_parts(&lists, list)?;
+    let mut document = document()?;
+    if let Some(place) = document.get_mut("children") {
+        *place = children;
+    }
+    Ok(document)
+}
+
+/// The value of the first list with all it holds. Runs while the parts are left out of the values around them.
+fn list_in_parts<N>(
+    lists: &[List<'_, N>],
+    list: impl Fn(&[N]) -> serde_json::Result<serde_json::Value>,
+) -> serde_json::Result<serde_json::Value> {
     let mut values: Vec<serde_json::Value> = Vec::with_capacity(lists.len());
-    for part in &lists {
+    for part in lists {
         values.push(if part.is_part() {
             list(part.nodes)?
         } else {
@@ -97,16 +129,12 @@ pub(in crate::ast) fn in_parts<N: Lists>(
     for number in (1..lists.len()).rev() {
         if lists.get(number).is_some_and(List::is_part)
             && let Some(value) = values.get_mut(number).map(serde_json::Value::take)
-            && let Some(place) = place(&lists, &mut values, number)
+            && let Some(place) = place(lists, &mut values, number)
         {
             *place = value;
         }
     }
-    let mut document = document()?;
-    if let (Some(place), Some(value)) = (document.get_mut("children"), values.first_mut()) {
-        *place = value.take();
-    }
-    Ok(document)
+    Ok(values.first_mut().map(serde_json::Value::take).unwrap_or_default())
 }
 
 /// Where the list `number` stands in the value of the part around it.
@@ -138,6 +166,11 @@ pub(crate) fn document_from_value(mut v: serde_json::Value) -> Result<Document, 
         document.children = nodes_from(children)?;
     }
     Ok(document)
+}
+
+/// A node that may hold a chain of includes.
+pub(crate) fn node_from_value(v: serde_json::Value) -> Result<Node, serde_json::Error> {
+    nodes_from(vec![v])?.pop().ok_or_else(|| serde::de::Error::custom("no node"))
 }
 
 /// A node list of a node that is read apart from the other fields.
@@ -182,7 +215,8 @@ impl Reading {
     }
 }
 
-fn nodes_from(values: Vec<serde_json::Value>) -> Result<Children, serde_json::Error> {
+/// A node list that may hold a chain of includes.
+pub(crate) fn nodes_from(values: Vec<serde_json::Value>) -> Result<Children, serde_json::Error> {
     let mut list = Reading::new(values);
     let mut open = Vec::new();
     loop {

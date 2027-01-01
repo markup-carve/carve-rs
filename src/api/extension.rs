@@ -4,6 +4,7 @@
 
 use super::deep_view::{is_away, on_caller};
 use super::{Entry, Error, RenderOptions, Tree};
+use crate::ast::preorder::{self, View};
 use crate::html::Hooked;
 use crate::options::Mode;
 use crate::snippet::expand::Kept;
@@ -564,54 +565,21 @@ fn failure_entry(code: &str, message: &str) -> Entry {
 
 /// The authored ids of a view that a preceding node already holds.
 fn duplicate_ids(tree: &Tree) -> usize {
-    fn visit(
-        node: &crate::ast::owned::Node,
-        seen: &mut HashSet<String>,
-        duplicates: &mut usize,
-        depth: usize,
-    ) {
-        if depth > crate::resolve::WALK_CAP {
-            return;
-        }
-        if let Some(id) = node.attrs().and_then(|a| a.id.as_ref())
-            && !seen.insert(id.clone())
-        {
-            *duplicates += 1;
-        }
-        // A claimed node's fallback is an inert record of the authored source.
-        // Its ids coexist with those in the rendered slot, by design.
-        match node {
-            crate::ast::owned::Node::BlockExtension(ext) => {
-                for child in &ext.children {
-                    visit(child, seen, duplicates, depth + 1);
-                }
-            }
-            crate::ast::owned::Node::InlineExtension(ext) => {
-                for child in &ext.children {
-                    visit(child, seen, duplicates, depth + 1);
-                }
-            }
-            _ => node.for_each_child(&mut |child| visit(child, seen, duplicates, depth + 1)),
-        }
-        let slots = match node {
-            crate::ast::owned::Node::BlockExtension(ext) => ext.slots.as_ref(),
-            crate::ast::owned::Node::InlineExtension(ext) => ext.slots.as_ref(),
-            _ => None,
-        };
-        for slot in slots.into_iter().flatten() {
-            for child in &slot.nodes {
-                visit(child, seen, duplicates, depth + 1);
-            }
-        }
-    }
     let mut seen: HashSet<String> = HashSet::new();
     let mut duplicates = 0;
     if let Some(id) = tree.document().attrs.as_ref().and_then(|a| a.id.as_ref()) {
         seen.insert(id.clone());
     }
-    for node in &tree.document().children {
-        visit(node, &mut seen, &mut duplicates, 0);
-    }
+    // A claimed node's fallback is an inert record of the authored source.
+    // Its ids coexist with those in the rendered slot, by design.
+    preorder::visit(&tree.document().children, View::Shown, |node| {
+        if let Some(id) = node.attrs().and_then(|a| a.id.as_ref())
+            && !seen.insert(id.clone())
+        {
+            duplicates += 1;
+        }
+        true
+    });
     duplicates
 }
 
@@ -662,7 +630,7 @@ impl<'a> Host<'a> {
         let arena = crate::Arena::new();
         let mut doc = crate::ast::Document {
             ast_version: "3.0",
-            children: arena.nodes_from(children),
+            children: crate::ast::deep::nodes_in_arena(children, &arena),
             extensions: self.declared,
             ..Default::default()
         };

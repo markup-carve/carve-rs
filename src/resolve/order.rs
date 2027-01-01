@@ -66,32 +66,35 @@ impl<'r, 'a> Defs<'r, 'a, '_> {
 /// Every footnote definition of a tree whose includes were expanded, by its
 /// [`super::files::inner`] address; they stand where the includes stood.
 fn all_defs<'r, 'a>(nodes: &'r [Node<'a>], out: &mut AddrMap<usize, &'r Node<'a>>) {
-    for n in nodes {
-        match n {
+    let mut open = vec![nodes.iter()];
+    while let Some(list) = open.last_mut() {
+        let Some(n) = list.next() else {
+            open.pop();
+            continue;
+        };
+        let children = match n {
             Node::Footnote(f) => {
                 out.insert(super::files::inner(n), n);
                 // C2-N-053: an include in a note brings the notes of its file.
-                all_defs(&*f.children, out);
+                &*f.children
             }
-            Node::Include(i) => all_defs(i.children.as_deref().unwrap_or_default(), out),
-            Node::List(l) => l
-                .children
-                .iter()
-                .for_each(|c| all_defs(std::slice::from_ref(c), out)),
-            Node::DefinitionList(d) => d
-                .children
-                .iter()
-                .for_each(|c| all_defs(std::slice::from_ref(c), out)),
+            Node::Include(i) => i.children.as_deref().unwrap_or_default(),
+            Node::List(l) => &*l.children,
+            Node::DefinitionList(d) => &*d.children,
             Node::BlockExtension(_) => {
                 // Use the same view as reference resolution and file lookup.
-                all_defs(main_list(n), out);
-                for slot in super::view::rendered_slots(n) {
-                    all_defs(slot.nodes, out);
+                let first = open.len();
+                open.push(main_list(n).iter());
+                open.extend(super::view::rendered_slots(n).iter().map(|slot| slot.nodes.iter()));
+                if let Some(added) = open.get_mut(first..) {
+                    added.reverse();
                 }
+                continue;
             }
-            _ if crate::include::holds_blocks(n) => all_defs(n.children().unwrap_or_default(), out),
-            _ => {}
-        }
+            _ if crate::include::holds_blocks(n) => n.children().unwrap_or_default(),
+            _ => continue,
+        };
+        open.push(children.iter());
     }
 }
 
@@ -155,7 +158,6 @@ impl<'r, 'a> Order<'r, 'a> {
             in_marked_figure: false,
             note: 0,
             region: Region::Body,
-            block_depth: 0,
         };
         let mut walk = super::walk::Slots::new(&[], top);
         for c in doc.children.iter() {
@@ -180,7 +182,6 @@ impl<'r, 'a> Order<'r, 'a> {
                 panel: false,
                 in_marked_figure: false,
                 note: i,
-                block_depth: 1,
                 ..top
             };
             walk.push(content, ctx);
@@ -191,9 +192,6 @@ impl<'r, 'a> Order<'r, 'a> {
 
     fn walk(&mut self, walk: &mut super::walk::Slots<'r, 'a, Ctx>, defs: &Defs<'r, 'a, '_>) {
         while let Some((n, ctx)) = walk.next() {
-            let Some(block_depth) = ctx.child_level(n) else {
-                continue;
-            };
             self.gather(n, ctx.note);
             if ctx.region == Region::Columns || !self.visit(n, defs, ctx) {
                 continue;
@@ -224,7 +222,6 @@ impl<'r, 'a> Order<'r, 'a> {
                 Ctx {
                     panel: matches!(n, Node::FigureGroup(_)),
                     in_marked_figure: marked,
-                    block_depth,
                     region: if matches!(n, Node::SnippetDefinition(_)) {
                         Region::Definition
                     } else {
@@ -331,38 +328,6 @@ struct Ctx {
     in_marked_figure: bool,
     note: usize,
     region: Region,
-    block_depth: u16,
-}
-
-impl Ctx {
-    /// Follow the HTML block entry points. Captions, inline wrappers and
-    /// expanded includes preserve their surrounding level. A description is
-    /// emitted after its paragraph, at the paragraph's own level.
-    fn child_level(self, node: &Node<'_>) -> Option<u16> {
-        let level = self.block_depth;
-        match node {
-            Node::ListItem(_) | Node::DefinitionDescription(_) | Node::TableCell(_) => {
-                Some(level + 1)
-            }
-            _ if self.panel && is_panel(node) => Some(level + 1),
-            Node::BlockQuote(_) | Node::BlockExtension(_) | Node::CodeBlock(_)
-                if caption_of(node).is_some() =>
-            {
-                Some(level)
-            }
-            Node::Table(_)
-            | Node::Heading(_)
-            | Node::LineBlock(_)
-            | Node::CodeBlock(_)
-            | Node::LeafExtension(_) => self.bounded_level(),
-            _ if crate::include::holds_blocks(node) => self.bounded_level(),
-            _ => Some(level),
-        }
-    }
-
-    fn bounded_level(self) -> Option<u16> {
-        (usize::from(self.block_depth) <= super::WALK_CAP).then_some(self.block_depth + 1)
-    }
 }
 
 /// True when the caption of a figure, figure group or table holds a mark.

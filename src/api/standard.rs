@@ -6,12 +6,15 @@ use super::Error;
 pub(crate) mod tabs_output;
 use super::extension::ExtensionDeclaration;
 use super::extensions::{declaration, included_scope};
+use super::json_payload::{block_extension, copy_nodes, copy_tree};
 use crate::ast::owned;
+use crate::ast::preorder::{self, View};
 use crate::view::V;
 use crate::write::{ClaimLines, Definition, SourceScope, Spelled};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// The standard extensions a host enables, and whether their standard
 /// renderers are registered.
@@ -320,39 +323,45 @@ impl Claim<'_> {
             })
     }
 
-    /// Claims in every block list below `v`; true when a claim was made.
+    /// Claims in every block list below `v`; true when a claim was made. The open values wait in a `Vec`: a chain of
+    /// includes nests past the depth of one file.
     fn visit(&self, v: &mut Value, scope: &SourceScope) -> bool {
         let mut claimed = false;
-        match v {
-            Value::Array(items) => {
-                for item in items.iter_mut() {
-                    let name = self.name(item);
-                    if name.as_deref().is_some_and(self.outer) {
-                        continue;
-                    }
-                    if name.as_deref() == Some("tabs")
-                        && let Some(next) = self.tabs(item, scope)
-                    {
-                        *item = next;
-                        claimed = true;
-                    }
-                    claimed |= self.visit(item, scope);
+        let mut open = vec![(v, Rc::new(scope.clone()), false)];
+        while let Some((v, scope, is_item)) = open.pop() {
+            if is_item {
+                let name = self.name(v);
+                if name.as_deref().is_some_and(self.outer) {
+                    continue;
+                }
+                if name.as_deref() == Some("tabs")
+                    && let Some(next) = self.tabs(v, &scope)
+                {
+                    *v = next;
+                    claimed = true;
                 }
             }
-            Value::Object(map) => {
-                let scope = included_scope(map, scope);
-                let extension = matches!(
-                    map.get("type").and_then(Value::as_str),
-                    Some("block_extension" | "inline_extension")
-                );
-                for (key, child) in map.iter_mut() {
-                    if (extension && key == "fallback") || key == "source" || key == "pos" {
-                        continue;
-                    }
-                    claimed |= self.visit(child, &scope);
+            let first = open.len();
+            match v {
+                Value::Array(items) => {
+                    open.extend(items.iter_mut().map(|item| (item, Rc::clone(&scope), true)));
                 }
+                Value::Object(map) => {
+                    let ty = map.get("type").and_then(Value::as_str);
+                    let extension = matches!(ty, Some("block_extension" | "inline_extension"));
+                    let scope = if ty == Some("include") {
+                        Rc::new(included_scope(map, &scope))
+                    } else {
+                        scope
+                    };
+                    let inner = map.iter_mut().filter(|(key, _)| {
+                        !((extension && *key == "fallback") || *key == "source" || *key == "pos")
+                    });
+                    open.extend(inner.map(|(_, child)| (child, Rc::clone(&scope), false)));
+                }
+                _ => {}
             }
-            _ => {}
+            preorder::reverse_from(&mut open, first);
         }
         claimed
     }
@@ -377,15 +386,10 @@ impl Claim<'_> {
         }
         let fallback: Vec<Value> = tabs
             .iter()
-            .flat_map(|t| at(t, "/fallback").as_array().cloned().unwrap_or_default())
+            .flat_map(|t| at(t, "/fallback").as_array().into_iter().flatten())
+            .map(copy_tree)
             .collect();
-        let mut out = Map::new();
-        out.insert("type".into(), "block_extension".into());
-        out.insert("name".into(), "carve.tabs".into());
-        out.insert("version".into(), "1".into());
-        out.insert("children".into(), json!([]));
-        out.insert("slots".into(), json!({ "tabs": tabs }));
-        out.insert("fallback".into(), Value::Array(fallback));
+        let mut out = block_extension("carve.tabs", [("tabs", tabs)], fallback);
         out.insert("source".into(), source);
         finish(&mut out, node);
         super::extensions::core_fallbacks(&mut out);
@@ -420,7 +424,7 @@ pub(crate) fn div_source(
     lines: &mut ClaimLines,
 ) -> Option<Value> {
     let text = lines.of(V::Json(node), scope, || {
-        write_claimed(node.clone(), &scope.for_claim(V::Json(node), opener))
+        write_claimed(copy_tree(node), &scope.for_claim(V::Json(node), opener))
     })?;
     crate::write::div_record(&text, V::Json(node), name)
 }
@@ -434,14 +438,14 @@ pub(crate) fn div_source_typed(
     opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
     lines: &mut ClaimLines,
 ) -> Option<Value> {
-    let children = std::iter::once(node.owned()).collect();
+    let children = std::iter::once(node.owned_deep_without_files()).collect();
     let arena = crate::Arena::new();
     let doc = crate::ast::owned::Document {
         ast_version: "3.0".into(),
         children,
         ..Default::default()
     }
-    .in_arena(&arena);
+    .in_arena_deep(&arena);
     let doc = arena.alloc(doc);
     let node = V::Node(doc.children.first()?);
     let doc = V::Doc(doc);
@@ -488,24 +492,20 @@ pub(crate) fn leaf_body(
 
 fn tab_node(node: &Value, source: Value) -> Value {
     let title = at(node, "/title").as_array().cloned().unwrap_or_default();
-    let children = at(node, "/children")
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+    let children = at(node, "/children").as_array().into_iter().flatten();
+    let children: Vec<Value> = children.map(copy_tree).collect();
     let mut fallback = Vec::new();
     if !title.is_empty() {
         fallback.push(
             json!({"type": "paragraph", "children": [{"type": "strong", "children": title}]}),
         );
     }
-    fallback.extend(children.iter().cloned());
-    let mut out = Map::new();
-    out.insert("type".into(), "block_extension".into());
-    out.insert("name".into(), "carve.tab".into());
-    out.insert("version".into(), "1".into());
-    out.insert("children".into(), json!([]));
-    out.insert("slots".into(), json!({ "title": title, "body": children }));
-    out.insert("fallback".into(), Value::Array(fallback));
+    fallback.extend(copy_nodes(&children));
+    let mut out = block_extension(
+        "carve.tab",
+        [("title", title), ("body", children)],
+        fallback,
+    );
     out.insert("source".into(), source);
     finish(&mut out, node);
     Value::Object(out)
@@ -709,35 +709,18 @@ pub(crate) struct UsedIds {
 impl UsedIds {
     /// The ids of a resolved render view in an arena.
     pub(crate) fn of_arena(view: &crate::ast::Document<'_>) -> Self {
-        fn walk(node: &crate::ast::Node<'_>, used: &mut UsedIds, depth: usize) {
-            if depth > crate::resolve::WALK_CAP {
-                return;
-            }
-            if let Some(id) = node.attrs().and_then(|attrs| attrs.id) {
-                used.ids.insert(id.to_string());
-            }
-            if let crate::ast::Node::Heading(heading) = node
-                && let Some(id) = heading.generated_id
-            {
-                used.ids.insert(id.to_string());
-            }
-            node.for_each_child(&mut |child| walk(child, used, depth + 1));
-            let slots = match node {
-                crate::ast::Node::BlockExtension(ext) => ext.slots.as_deref(),
-                crate::ast::Node::InlineExtension(ext) => ext.slots.as_deref(),
-                _ => None,
-            };
-            for child in slots.into_iter().flatten().flat_map(|slot| &*slot.nodes) {
-                walk(child, used, depth + 1);
-            }
-        }
         let mut used = Self::default();
         if let Some(id) = view.attrs.and_then(|attrs| attrs.id) {
             used.ids.insert(id.to_string());
         }
-        for node in &*view.children {
-            walk(node, &mut used, 0);
-        }
+        preorder::visit(view.children, View::All, |node| {
+            used.ids
+                .extend(node.attrs().and_then(|a| a.id).map(str::to_string));
+            if let crate::ast::Node::Heading(heading) = node {
+                used.ids.extend(heading.generated_id.map(str::to_string));
+            }
+            true
+        });
         used
     }
 

@@ -3,7 +3,10 @@
 
 mod captioned;
 mod extension;
+mod figure;
 mod image_run;
+mod list;
+mod walk;
 
 use super::Renderer;
 use super::attrs::El;
@@ -12,6 +15,7 @@ use crate::ast::{self, Attrs, ListSpacing, Node, ParagraphRole};
 use crate::resolve::order::{addr, caption_of, captioned_fence};
 use crate::tables::TASK_STATES;
 use std::borrow::Cow;
+pub(super) use walk::{CaptionTag, Step};
 
 /// True when a block writes something (C2-H-008, C2-H-019, C2-H-070, C2-H-071).
 pub(super) fn visible(n: &Node) -> bool {
@@ -74,17 +78,9 @@ fn has_attrs(attrs: Option<&Attrs<'_>>, lang: Option<&str>) -> bool {
     attrs.is_some_and(|a| !a.is_empty()) || lang.is_some()
 }
 
-/// The children of a list item behind its first visible one. The unwritten
-/// ones still report in source order (C2-H-205).
-#[derive(Clone, Copy)]
-struct ItemRest<'s, 'r, 'a> {
-    shown: &'s [&'r Node<'a>],
-    all: &'r [Node<'a>],
-}
-
 impl<'r, 'a> Renderer<'r, 'a> {
-    /// Renders one block at `depth`.
-    pub(super) fn block(&mut self, n: &'r Node<'a>, depth: usize) {
+    /// Writes the start of one block at `depth`, or all of it where it holds no blocks.
+    pub(super) fn open_block(&mut self, n: &'r Node<'a>, depth: usize) {
         // C2-H-178: an abbreviation definition is never degraded nor reported.
         if matches!(n, Node::AbbreviationDef(_)) {
             return;
@@ -97,42 +93,25 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
             return;
         }
+        let base = self.steps.len();
+        let mut levels = 0;
         if super::profile::captioned(n) {
             if self.figure_outside() {
                 self.degrade_captioned(n, depth);
             } else {
                 self.figure(n, depth, false);
             }
-            self.long_descriptions(depth);
-            return;
-        }
-        if matches!(n, Node::Paragraph(_)) {
+        } else if matches!(n, Node::Paragraph(_)) {
             self.line_with(depth, |r, out| r.paragraph_into(n, false, out));
-            self.long_descriptions(depth);
-            return;
-        }
-        if !self.profile_allows(n, true) {
+        } else if self.profile_allows(n, true) {
+            levels = usize::from(super::profile::profile_container(n));
+            self.profile_depth += levels;
+            self.block_inner(n, depth);
+        } else {
             self.degrade_block(n, depth);
             return;
         }
-        if self.level > crate::resolve::WALK_CAP {
-            return;
-        }
-        self.level += 1;
-        self.profile_depth += usize::from(super::profile::profile_container(n));
-        self.block_inner(n, depth);
-        self.profile_depth -= usize::from(super::profile::profile_container(n));
-        self.level -= 1;
-        self.long_descriptions(depth);
-    }
-
-    /// C2-H-080: the long descriptions of the images of a block, after it.
-    fn long_descriptions(&mut self, depth: usize) {
-        for d in std::mem::take(&mut self.long_desc) {
-            for b in d {
-                self.block(b, depth);
-            }
-        }
+        self.after(base, Step::Leave { levels, depth });
     }
 
     fn block_inner(&mut self, n: &'r Node<'a>, depth: usize) {
@@ -159,7 +138,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 let s = format!("<hr{}>", el.write(self.filter()));
                 self.line(depth, &s);
             }
-            Node::Table(_) => self.table(n, depth, false),
+            Node::Table(_) => self.table(n, depth),
             Node::FigureGroup(_) => self.figure_group(n, depth),
             Node::LeafExtension(x) => {
                 let mut el = self.el(x.attrs, x.lang, n);
@@ -272,10 +251,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
             return true;
         }
-        self.level += 1;
-        let s = self.paragraph_inner(n, bare, out);
-        self.level -= 1;
-        s
+        self.paragraph_inner(n, bare, out)
     }
 
     fn paragraph_inner(&mut self, n: &'r Node<'a>, bare: bool, out: &mut String) -> bool {
@@ -428,7 +404,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn container(
         &mut self,
         open: &str,
-        close: &str,
+        close: &'static str,
         first: Vec<String>,
         children: &'r [Node<'a>],
         depth: usize,
@@ -439,23 +415,17 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     fn container_children(
         &mut self,
-        close: &str,
+        line: &'static str,
         first: Vec<String>,
         children: &'r [Node<'a>],
         depth: usize,
     ) {
-        let before = self.out.len();
+        let body = self.out.len();
         for f in first {
             self.line(depth + 1, &f);
         }
-        for c in children {
-            self.block(c, depth + 1);
-        }
-        // C2-H-008: judged on the output, as a raw block of another format writes nothing.
-        if self.out.len() == before {
-            self.blank();
-        }
-        self.line(depth, close);
+        self.steps.push(Step::Close { line, body, depth });
+        self.steps.push(Step::Blocks(children, depth + 1));
     }
 
     /// C2-H-006, C2-H-041.
@@ -536,338 +506,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    /// C2-H-029 to C2-H-037.
-    fn list(&mut self, n: &'r Node<'a>, depth: usize) {
-        let Node::List(l) = n else { return };
-        let ordered = l.marker.kind == "ordered";
-        let mut el = self.el(l.attrs, l.lang, n);
-        if ordered {
-            if let Some(t) = l.marker.style.and_then(html_type) {
-                el.structural.push(("type", Some(t.into())));
-            }
-            if let Some(s) = l.marker.start.filter(|s| *s != 1) {
-                el.structural.push(("start", Some(s.to_string().into())));
-            }
-            if l.marker.delimiter == Some(")") {
-                el.structural.push(("data-delim", Some(")".into())));
-            }
-        }
-        if self.opts.roundtrip {
-            if let (false, Some(c)) = (ordered, l.marker.bullet.filter(|c| *c != "-")) {
-                el.carriers.push(("data-marker", Some(c.into())));
-            }
-            if l.spacing == ListSpacing::Tight {
-                el.carriers.push(("data-carve-tight", None));
-            } else if l.children.len() > 1 {
-                // C2-H-138: a one-item list reads as tight (C2-B-062).
-                el.carriers.push(("data-carve-loose", None));
-            }
-        }
-        if l.children
-            .iter()
-            .any(|i| matches!(i, Node::ListItem(i) if i.task.is_some()))
-        {
-            el.base.push("task-list".into());
-        }
-        let tag = if ordered { "ol" } else { "ul" };
-        let f = self.filter();
-        self.line_with(depth, |_, out| {
-            out.push('<');
-            out.push_str(tag);
-            el.write_into(f, out);
-            out.push('>');
-            true
-        });
-        let tight = l.spacing == ListSpacing::Tight;
-        for item in l.children.iter() {
-            self.list_item_at_depth(item, depth, tight, ordered);
-        }
-        self.line(depth, if ordered { "</ol>" } else { "</ul>" });
-    }
-
-    fn list_item_at_depth(&mut self, item: &'r Node<'a>, depth: usize, tight: bool, ordered: bool) {
-        if !self.show_item(item) {
-            if let Node::ListItem(i) = item {
-                let outside = !self.profile_allows(item, true);
-                self.level += 1;
-                self.degrading += usize::from(outside);
-                self.report_suppressed(i.children);
-                self.degrading -= usize::from(outside);
-                self.level -= 1;
-            }
-            return;
-        }
-        if self.profile_allows(item, true) {
-            self.level += 1;
-            self.item(item, depth + 1, tight, ordered);
-            self.level -= 1;
-        } else {
-            // Gap HTML-007: an item past the bound keeps its `<li>` and degrades its blocks.
-            self.degrading += 1;
-            self.item(item, depth + 1, tight, ordered);
-            self.degrading -= 1;
-        }
-    }
-
-    fn show_item(&self, n: &'r Node<'a>) -> bool {
-        if self.profile_allows(n, true) {
-            return true;
-        }
-        let Node::ListItem(i) = n else { return true };
-        i.task.is_some() || !self.shown(i.children).is_empty()
-    }
-
-    /// C2-H-007, C2-H-032 to C2-H-035.
-    fn item(&mut self, n: &'r Node<'a>, depth: usize, tight: bool, ordered: bool) {
-        let Node::ListItem(i) = n else { return };
-        let open: Cow<'static, str> = if i.task.is_none() && self.bare_el(i.attrs, i.lang, n) {
-            Cow::Borrowed("<li>")
-        } else {
-            let mut el = self.el(i.attrs, i.lang, n);
-            let head = self.item_task(i, ordered, &mut el);
-            let mut open = String::from("<li");
-            el.write_into(self.filter(), &mut open);
-            open.push('>');
-            open.push_str(&head);
-            Cow::Owned(open)
-        };
-        let mut vis = self.node_lists.pop().unwrap_or_default();
-        self.shown_into(i.children, &mut vis);
-        if let Some((first, shown)) = vis.split_first() {
-            let at = i.children.iter().position(|c| std::ptr::eq(c, *first));
-            let (head, tail) = i.children.split_at(at.unwrap_or(0));
-            self.report_suppressed(head);
-            let rest = ItemRest {
-                shown,
-                all: tail.get(1..).unwrap_or_default(),
-            };
-            self.item_visible(first, rest, &open, depth, tight);
-        } else {
-            self.report_suppressed(i.children);
-            self.line_with(depth, |_, out| {
-                out.push_str(&open);
-                out.push_str("</li>");
-                true
-            });
-        }
-        vis.clear();
-        self.node_lists.push(vis);
-    }
-
-    fn item_visible(
-        &mut self,
-        first: &'r Node<'a>,
-        rest: ItemRest<'_, 'r, 'a>,
-        open: &str,
-        depth: usize,
-        tight: bool,
-    ) {
-        // C2-H-165 with C2-H-007: a block a profile degrades is paragraphs.
-        if self.degrades(first) {
-            // Before its text, whose labels may exhaust the budget (C2-H-205).
-            self.profile_loss(first, true);
-            let paras = self.degraded_written(first).unwrap_or_default();
-            let mut it = paras.iter();
-            let head = it.next().map_or_else(String::new, |p| {
-                if tight {
-                    p.clone()
-                } else {
-                    format!("<p>{p}</p>")
-                }
-            });
-            if rest.shown.is_empty() && paras.len() < 2 {
-                self.line(depth, &format!("{open}{head}</li>"));
-                self.report_suppressed(rest.all);
-                return;
-            }
-            self.line(depth, &format!("{open}{head}"));
-            for p in it {
-                self.line(depth + 1, &format!("<p>{p}</p>"));
-            }
-        } else if self.item_captioned_include(first, rest, open, depth, tight) {
-            return;
-        } else if let Node::Include(i) = first {
-            if self.item_include(i, open, depth, tight, rest.shown.is_empty()) {
-                self.report_suppressed(rest.all);
-                return;
-            }
-        // Gap G-016: a bare block image keeps its own line (C2-H-020).
-        } else if matches!(first, Node::Paragraph(p) if crate::resolve::order::caption_of(first).is_none() && !self.bare_image(p))
-        {
-            let last = rest.shown.is_empty();
-            let bare = self.lead_bare(first, rest.shown.first().copied(), tight);
-            self.line_with(depth, |r, out| {
-                out.push_str(open);
-                r.paragraph_into(first, bare, out);
-                if last {
-                    out.push_str("</li>");
-                }
-                true
-            });
-            if last {
-                self.report_suppressed(rest.all);
-                return;
-            }
-        } else {
-            self.line(depth, open);
-            self.block(first, depth + 1);
-        }
-        self.item_rest(rest, depth);
-    }
-
-    fn item_rest(&mut self, rest: ItemRest<'_, 'r, 'a>, depth: usize) {
-        let mut shown = rest.shown.iter().copied().peekable();
-        for child in rest.all {
-            if shown.next_if(|c| std::ptr::eq(*c, child)).is_some() {
-                self.block(child, depth + 1);
-            } else {
-                self.report_suppressed(std::slice::from_ref(child));
-            }
-        }
-        self.line(depth, "</li>");
-    }
-
-    fn item_captioned_include(
-        &mut self,
-        first: &'r Node<'a>,
-        rest: ItemRest<'_, 'r, 'a>,
-        open: &str,
-        depth: usize,
-        tight: bool,
-    ) -> bool {
-        let Node::Include(include) = first else {
-            return false;
-        };
-        if include.children.is_some() || include.caption.is_none() {
-            return false;
-        }
-        self.item_include(include, open, depth, tight, false);
-        self.item_rest(rest, depth);
-        true
-    }
-
-    fn item_include(
-        &mut self,
-        include: &'r ast::Include<'a>,
-        open: &str,
-        depth: usize,
-        tight: bool,
-        only: bool,
-    ) -> bool {
-        self.report_include(include);
-        let body = esc::text_str(&include_text(include));
-        if let Some(caption) = include.caption.as_deref() {
-            self.line(depth, open);
-            self.line(depth + 1, &format!("<p>{body}</p>"));
-            self.degraded_caption(caption, depth + 1);
-            return false;
-        }
-        let head = if tight && include.caption.is_none() {
-            body
-        } else {
-            format!("<p>{body}</p>")
-        };
-        if only && include.caption.is_none() {
-            self.line(depth, &format!("{open}{head}</li>"));
-            return true;
-        }
-        self.line(depth, &format!("{open}{head}"));
-        false
-    }
-
-    fn item_task(&self, i: &ast::ListItem, ordered: bool, el: &mut El<'_>) -> String {
-        let Some(task) = &i.task else {
-            return String::new();
-        };
-        let state = TASK_STATES.iter().find(|s| s.1.to_string() == task.mark);
-        if let Some(v) = state.and_then(|s| s.2) {
-            el.structural
-                .push(("data-task-state", Some(v.to_string().into())));
-        }
-        el.base.push("task".into());
-        if !ordered {
-            el.style_before = Some("list-style: none".into());
-        }
-        self.task_box(&*i.children, state.is_some_and(|s| s.3))
-    }
-
-    /// The checkbox of a task item (C2-H-032, C2-H-174).
-    fn task_box(&self, children: &[Node], checked: bool) -> String {
-        let label = self.task_label(children);
-        if label == "Task" {
-            return if checked {
-                "<input type=\"checkbox\" checked disabled aria-label=\"Task\"> "
-            } else {
-                "<input type=\"checkbox\" disabled aria-label=\"Task\"> "
-            }
-            .to_string();
-        }
-        let mut s = String::from("<input type=\"checkbox\"");
-        if checked {
-            s.push_str(" checked");
-        }
-        s.push_str(" disabled");
-        s.push_str(" aria-label=\"");
-        esc::attr(&label, &mut s);
-        s.push('"');
-        s.push_str("> ");
-        s
-    }
-
-    /// C2-H-038 to C2-H-040.
-    fn definition_list(&mut self, n: &'r Node<'a>, depth: usize) {
-        let Node::DefinitionList(d) = n else { return };
-        let el = self.el(d.attrs, d.lang, n);
-        let open = format!("<dl{}>", el.write(self.filter()));
-        self.line(depth, &open);
-        for c in d.children.iter() {
-            self.level += 1;
-            match c {
-                Node::DefinitionTerm(t) => {
-                    let el = self.el(t.attrs, t.lang, c);
-                    let inner = self.leaf(t.children);
-                    let s = format!("<dt{}>{inner}</dt>", el.write(self.filter()));
-                    self.line(depth + 1, &s);
-                }
-                Node::DefinitionDescription(x) => self.description(c, &*x.children, depth + 1),
-                _ => {}
-            }
-            self.level -= 1;
-        }
-        self.line(depth, "</dl>");
-    }
-
-    fn description(&mut self, n: &'r Node<'a>, children: &'r [Node<'a>], depth: usize) {
-        let Node::DefinitionDescription(x) = n else {
-            return;
-        };
-        let el = self.el(x.attrs, x.lang, n);
-        let open = format!("<dd{}>", el.write(self.filter()));
-        let vis: Vec<&'r Node<'a>> = children.iter().filter(|c| visible(c)).collect();
-        match vis.as_slice() {
-            [] => self.line(depth, &format!("{open}</dd>")),
-            [p @ Node::Paragraph(x)]
-                if crate::resolve::order::caption_of(p).is_none() && !self.bare_image(x) =>
-            {
-                let bare = self.bare_reads_back(x, None);
-                let s = self.paragraph(p, bare).unwrap_or_default();
-                self.line(depth, &format!("{open}{s}</dd>"));
-            }
-            [Node::Include(i)] if i.caption.is_none() => {
-                self.report_include(i);
-                let text = esc::text_str(&include_text(i));
-                self.line(depth, &format!("{open}{text}</dd>"));
-            }
-            _ => {
-                self.line(depth, &open);
-                for c in children {
-                    self.block(c, depth + 1);
-                }
-                self.line(depth, "</dd>");
-            }
-        }
-    }
-
     /// Divs, admonitions and directives (C2-H-042, C2-H-154 to C2-H-158).
     fn div_like(&mut self, n: &'r Node<'a>, depth: usize) {
         if self.placing == Some(addr(n)) {
@@ -876,7 +514,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         let (attrs, lang, children, title, label) = div_parts(n);
         let mut el = self.el(attrs, lang, n);
-        let tag = match n {
+        let (tag, close) = match n {
             Node::Admonition(a) => {
                 el.base = vec!["admonition".into(), a.kind.as_str().into()];
                 if !super::authored_name(attrs) {
@@ -892,11 +530,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
                         None => {}
                     }
                 }
-                "aside"
+                ("aside", "</aside>")
             }
             Node::Directive(d) => {
                 el.base = vec![d.kind.as_str().into()];
-                "div"
+                ("div", "</div>")
             }
             _ => {
                 el.align_style = true;
@@ -906,12 +544,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 {
                     el.carriers.push(("data-carve-div", None));
                 }
-                "div"
+                ("div", "</div>")
             }
         };
         let first = self.title_lines(title, label, self.adm_ids.get(&addr(n)).cloned());
         let open = format!("<{tag}{}>", el.write(self.filter()));
-        self.container(&open, &format!("</{tag}>"), first, children, depth);
+        self.container(&open, close, first, children, depth);
     }
 
     /// The title and label paragraphs of a div (C2-H-154).
@@ -1087,120 +725,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.line(depth, &s);
     }
 
-    /// C2-H-062 to C2-H-064.
-    pub(super) fn figure(&mut self, n: &'r Node<'a>, depth: usize, panel: bool) {
-        let Some(c) = caption_of(n) else {
-            return;
-        };
-        let lang = match n {
-            Node::Paragraph(p) => p.lang,
-            Node::CodeBlock(c) => c.lang,
-            Node::BlockQuote(q) => q.lang,
-            Node::BlockExtension(e) => e.lang,
-            _ => None,
-        };
-        // C2-X-082: only a successful renderer consumes image options.
-        let rendered = self.captioned_extension_html(n, depth + 1);
-        let (classes, keys) = match (n, n.attrs()) {
-            (Node::BlockExtension(_), Some(a)) if rendered.is_some() => extension_options(a, false),
-            (Node::CodeBlock(_) | Node::BlockExtension(_), Some(a)) => line_options(a, false),
-            _ => (Vec::new(), Vec::new()),
-        };
-        let outer = n.attrs().map(|a| Attrs {
-            id: a.id,
-            classes: &classes,
-            key_values: &keys,
-        });
-        let attrs = match n {
-            Node::CodeBlock(_) | Node::BlockExtension(_) => {
-                outer.as_ref().filter(|a| !a.is_empty())
-            }
-            _ => n.attrs(),
-        };
-        let mut el = self.el(attrs, lang, n);
-        if panel {
-            el.base.push("carve-figure-panel".into());
-        }
-        let open = format!("<figure{}>", el.write(self.filter()));
-        self.line(depth, &open);
-        self.caption_inner = Some(crate::resolve::order::addr(n));
-        if let Some(html) = rendered {
-            self.line(depth + 1, &html);
-        } else if matches!(n, Node::BlockExtension(_)) {
-            self.captioned_fallback(n, depth + 1);
-        } else if matches!(n, Node::Paragraph(_)) {
-            self.line_with(depth + 1, |r, out| r.paragraph_into(n, false, out));
-        } else {
-            self.block_inner(n, depth + 1);
-        }
-        self.caption_inner = None;
-        self.caption(c, "figcaption", depth + 1);
-        self.line(depth, "</figure>");
-    }
-
-    fn figure_group(&mut self, n: &'r Node<'a>, depth: usize) {
-        let Node::FigureGroup(g) = n else { return };
-        let mut el = self.el(g.attrs, g.lang, n);
-        el.base.push("carve-figure-group".into());
-        let open = format!("<figure{}>", el.write(self.filter()));
-        self.line(depth, &open);
-        let any = g.children.iter().any(visible) || g.caption.is_some();
-        for c in g.children.iter() {
-            if matches!(
-                c,
-                Node::Paragraph(_)
-                    | Node::CodeBlock(_)
-                    | Node::BlockQuote(_)
-                    | Node::BlockExtension(_)
-            ) && caption_of(c).is_some()
-                && self.profile_allows(c, true)
-            {
-                self.level += 1;
-                self.figure(c, depth + 1, true);
-                self.level -= 1;
-                continue;
-            }
-            if let Node::Table(_) = c
-                && self.profile_allows(c, true)
-            {
-                self.level += 1;
-                let mut panel = self.el(None, None, c);
-                panel.base.push("carve-figure-panel".into());
-                self.line(
-                    depth + 1,
-                    &format!("<figure{}>", panel.write(self.filter())),
-                );
-                self.table(c, depth + 2, false);
-                self.line(depth + 1, "</figure>");
-                self.level -= 1;
-                continue;
-            }
-            self.block(c, depth + 1);
-        }
-        if let Some(c) = &g.caption {
-            self.caption(c, "figcaption", depth + 1);
-        }
-        if !any {
-            self.blank();
-        }
-        self.line(depth, "</figure>");
-    }
-
-    /// C2-H-065: one paragraph is written bare inside the caption element.
-    pub(super) fn caption(&mut self, c: &'r Node<'a>, tag: &str, depth: usize) {
-        let Node::Caption(cap) = c else { return };
-        let vis: Vec<&'r Node<'a>> = cap.children.iter().filter(|x| visible(x)).collect();
-        if let [p @ Node::Paragraph(_)] = vis.as_slice() {
-            let s = self.paragraph(p, true).unwrap_or_default();
-            self.line(depth, &format!("<{tag}>{s}</{tag}>"));
-            return;
-        }
-        self.line(depth, &format!("<{tag}>"));
-        for b in cap.children.iter() {
-            self.block(b, depth + 1);
-        }
-        self.line(depth, &format!("</{tag}>"));
-    }
 }
 
 /// C2-H-063, C2-H-211: the line options of a captioned code block, which
