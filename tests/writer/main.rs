@@ -40,6 +40,7 @@ mod writer_brace_lines_before_comment_6731;
 mod writer_brace_report_5811;
 mod writer_braced_comment_line_break_7902;
 mod writer_braced_edge_mark_6469;
+mod writer_braced_reading_on_9005;
 mod writer_braced_sibling_6420;
 mod writer_bracket_rounds_4899_4801_4793;
 mod writer_bracket_run_6681;

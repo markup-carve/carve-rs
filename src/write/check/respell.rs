@@ -7,8 +7,9 @@ use super::super::inline::{
 use super::super::node::{N, children, has, id, text, written_inlines};
 use super::super::state::{Attempt, Writer};
 use super::{
-    CONTENT_OPENER_STEP, Check, RESPELL_STEPS, RepairProcedure, closing_mark, escape_at,
-    escape_mark, is_escaped, refs, respell_step, sign_runs, stage_b_table,
+    CONTENT_OPENER_STEP, Check, RESPELL_STEPS, RepairProcedure, change_form, closing_mark,
+    escape_at, escape_content_line, escape_mark, has_other_form, is_escaped, refs, respell_step,
+    sign_runs, stage_b_table,
 };
 use crate::ast::NodeKind;
 use crate::view::V;
@@ -23,13 +24,22 @@ pub(super) fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
     prior.unwrap_or_default()
 }
 
-pub(super) fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
+/// `beside`: the parse holds another construct from the place of the node on.
+pub(super) fn respell<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    i: usize,
+    beside: bool,
+) -> bool {
     let ordered = c.procedure == RepairProcedure::StageB;
     if ordered && let Some(asked) = sign_runs::settled_run(w, c, es, i) {
         return asked;
     }
-    // C2-W-125 rows apply to emphasis and strong too; their other form is left to the candidate steps.
     if ordered && !candidates_beside_note(w, c, es, i) {
+        let braceable = es.get(i).copied().filter(|e| {
+            matches!(kind(*e), NodeKind::Emphasis | NodeKind::Strong) && has_other_form(w, c, *e)
+        });
         if stage_b_table::repair(w, c, es, i) {
             return true;
         }
@@ -40,6 +50,19 @@ pub(super) fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i
         // A code span the tree lacks is a reported construct; its kind escapes replace the trial chain.
         if c.inline_context.unheld_code {
             return false;
+        }
+        // C2-W-088: braces do not hold a pair over a line that opens a block.
+        if es.get(i).is_some_and(|e| w.form(*e) > 0) && escape_opened_lines(w, c, es, i) {
+            return true;
+        }
+        // C2-W-069, C2-W-088: no row repairs the pair, so its content reads on past it and it takes the braced form.
+        if let Some(pair) = braceable
+            && !beside
+            && c.constructs.is_empty()
+            && !holds_escaped_bracket(c, pair)
+        {
+            change_form(c, pair);
+            return true;
         }
         let before = c.trials.len();
         let respelled = respell_iterative(w, c, es, i);
@@ -54,6 +77,26 @@ pub(super) fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i
         return respelled;
     }
     respell_iterative(w, c, es, i)
+}
+
+/// Escapes the line openers in the content of `es[i]` as reported ones (C2-W-088), not as trials.
+fn escape_opened_lines<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
+    let before = c.escapes.len();
+    if !escape_content_line(w, c, es, i) {
+        return false;
+    }
+    let lines = c.escapes.get(before..).unwrap_or_default();
+    (c.line_escapes).extend(lines.iter().map(|(line, at)| (id(*line), *at)));
+    true
+}
+
+/// Whether the comparison asks for a backslash before a `[` in the content of `pair`, which can restore the bare form.
+fn holds_escaped_bracket(c: &Check<'_>, pair: N<'_>) -> bool {
+    texts_below(pair).into_iter().any(|node| {
+        let is_bracket = |at: &usize| text(node).as_bytes().get(*at) == Some(&byte::LBRACKET);
+        (c.marks.get(&id(node)))
+            .is_some_and(|marks| marks.iter().any(|(at, escaped)| *escaped && is_bracket(at)))
+    })
 }
 
 /// Whether the candidate steps repair the node instead of the rows: beside a text `^[`, in the last pass of a group
