@@ -4,7 +4,7 @@
 use super::groups::{group_source, node_differences, write_group_rounds};
 use super::node::{N, children, for_each_slot, id};
 use super::pair_losses::KnownLosses;
-use super::pair_spans::{Fit, Pair, doubt_twins, fits};
+use super::pair_spans::{Fit, Pair, fits, has_twin};
 use super::repair::SavedGroup;
 use super::source_places::opens_all_sources;
 use super::state::{Loss, Settlement, Writer};
@@ -22,6 +22,8 @@ const MAX_STEPS: usize = 3;
 /// C2-W-133: the part of the document's repair budget that these trials may spend. It is theirs alone, so they leave
 /// no later group without a repair.
 const WORK_SHARE: usize = 4;
+/// The characters that stand for escapes in a second write of the document, whose parse therefore proves nothing.
+const STAND_INS: std::ops::RangeInclusive<char> = '\u{E100}'..='\u{F8FF}';
 /// A trial parses its group at least this often.
 const TRIAL_READS: usize = 4;
 
@@ -50,6 +52,8 @@ struct Spelled<'t> {
     braces: AddrMap<usize, bool>,
     /// The pairs with their own mark in their content.
     fits: AddrMap<usize, Fit>,
+    /// Whether no value can stand in for a pair in `fits`.
+    is_proven: bool,
     /// The nodes that the parse misses, or adds below zero, by [`node_differences`].
     differences: HashMap<u64, i64>,
     settlement: Settlement,
@@ -60,6 +64,7 @@ impl Spelled<'_> {
     fn keeps_all_of(&self, other: &Self) -> bool {
         let refused = self.losses.iter().any(|loss| loss.code == "writer-refused");
         !refused
+            && self.is_proven
             && self.losses.len() <= other.losses.len()
             && self.changes() <= other.changes()
             && (self.differences.iter())
@@ -71,6 +76,18 @@ impl Spelled<'_> {
         (self.differences.values())
             .map(|count| count.unsigned_abs())
             .sum()
+    }
+
+    /// Whether the parse holds the node `id` of the key `key`.
+    fn holds(&self, id: usize, key: u64) -> bool {
+        self.fits.get(&id).map_or_else(
+            || {
+                self.differences
+                    .get(&key)
+                    .is_none_or(|missing| *missing <= 0)
+            },
+            |fit| fit.is_whole,
+        )
     }
 
     fn is_whole(&self, pair: usize) -> bool {
@@ -104,7 +121,9 @@ pub(super) fn settle_pair_forms<'t>(
     let before = (limit - limit / WORK_SHARE).saturating_add(w.pair_forms.work);
     w.work_chars = before;
     let source = place.source(w);
-    if stage_b::budget_covers(w, source.len()) && !place.reads_back(w, &pairs, source) {
+    let is_read = !source.contains(|sign| STAND_INS.contains(&sign))
+        && stage_b::budget_covers(w, source.len());
+    if is_read && !place.reads_back(w, &pairs, source) {
         place.settle(w);
     }
     w.pair_forms.work += w.work_chars.saturating_sub(before);
@@ -137,7 +156,7 @@ impl<'t> Place<'t, '_> {
                 switched.retain(|pair| trial.is_whole(*pair));
                 is_settled = switched.len() == asked
                     && trial.keeps_all_of(&best)
-                    && known.cover(&trial.losses)
+                    && known.allow(&trial.losses, |node, key| trial.holds(node, key))
                     && self.opens_sources(w);
                 if is_settled {
                     best = trial;
@@ -212,10 +231,9 @@ impl<'t> Place<'t, '_> {
         let blocks: Vec<_> = self.group.iter().map(V::to_value).collect();
         let tree = json!({"type": "document", "children": blocks});
         let source = without_live_text(V::Json(&tree), source, &self.entries(&losses));
-        let mut fits = self.fits(w, &pairs, source.clone());
-        doubt_twins(&mut fits, &pairs, self.group, source.len());
         Some(Spelled {
-            fits,
+            is_proven: !has_twin(&pairs, self.group, source.len()),
+            fits: self.fits(w, &pairs, source.clone()),
             differences: node_differences(w, self.group, source, self.reads),
             settlement: w.settlement,
             braces: w.pair_forms.braces.clone(),

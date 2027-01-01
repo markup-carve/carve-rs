@@ -305,3 +305,36 @@ fn a_raw_value_that_spells_the_strong_proves_nothing() -> Result<(), Error> {
         ],
     )
 }
+
+/// The braces of the first strong would hide the loss of the second one from the last steps of the write.
+#[test]
+fn a_form_that_hides_a_loss_is_not_taken() -> Result<(), Error> {
+    let nodes = json!([
+        text("`"),
+        block("strong", &json!([cited("{*a"), text("a*b")])),
+        block("strong", &json!([text("`"), text(" ")])),
+        block("strong", &json!([cited("a*b*}"), code("x")])),
+    ]);
+    check(
+        &[block("paragraph", &nodes)],
+        "\\`{*{*aa*b*}{*\\` *}*a*b*}`x`*\n",
+        &[(NODE, "/0/1/0"), (NODE, "/0/2"), (NODE, "/0/3/0")],
+    )
+}
+
+/// The value of the code span spells the braced form of a strong that reads back, so that one stays bare.
+#[test]
+fn a_strong_that_reads_back_keeps_its_form() -> Result<(), Error> {
+    let nodes = json!([
+        block("strong", &json!([code("*")])),
+        text(" m "),
+        code("*`*`*"),
+        text(" k "),
+        block("strong", &json!([cited("x* *}"), text("*b")])),
+    ]);
+    check(
+        &[block("paragraph", &nodes)],
+        "*`*`* m ``*`*`*`` k *x* \\*}\\*b*\n",
+        &[(NODE, "/0/4/0")],
+    )
+}

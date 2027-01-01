@@ -92,20 +92,15 @@ impl PairForms {
 /// How many characters the search for twins may read for each of the source.
 const TWIN_WORK: usize = 8;
 
-/// Takes the pairs as lost whose spelling stands in a value of `group` too: the parse of that value can take the place
-/// of the pair in the count. With too much to search none is whole.
-pub(super) fn doubt_twins(
-    fits: &mut AddrMap<usize, Fit>,
-    pairs: &AddrMap<usize, Pair>,
-    group: Arr<'_>,
-    source_len: usize,
-) {
+/// Whether a value of `group` holds the spelling of one of its `pairs` too: the parse of that value can take the place of
+/// the pair in the count of [`fits`]. So it is with too much to search.
+pub(super) fn has_twin(pairs: &AddrMap<usize, Pair>, group: Arr<'_>, source_len: usize) -> bool {
     let plain = |text: &str| unprefixed(text).replace('\\', "");
-    let keys: HashMap<_, _> = (pairs.iter())
-        .map(|(id, pair)| (*id, plain(pair.spelling.as_deref().unwrap_or_default())))
+    let spellings: HashSet<_> = (pairs.values())
+        .map(|pair| plain(pair.spelling.as_deref().unwrap_or_default()))
         .collect();
-    let Some(shortest) = keys.values().map(String::len).min() else {
-        return;
+    let Some(shortest) = spellings.iter().map(String::len).min() else {
+        return false;
     };
     let mut values = String::new();
     let mut pending: Vec<_> = group.iter().collect();
@@ -116,22 +111,16 @@ pub(super) fn doubt_twins(
         } else if let Some(items) = value.as_array() {
             pending.extend(items.iter());
         } else if value.is_object() {
-            value.each(&mut |name, field| pending.extend((name != "pos").then_some(field)));
+            value.each(&mut |name, field| {
+                pending.extend((!matches!(name, "pos" | "type")).then_some(field));
+            });
         }
     }
     if values.is_empty() {
-        return;
+        return false;
     }
-    let spellings: HashSet<&str> = keys.values().map(String::as_str).collect();
-    let is_too_much = spellings.len().saturating_mul(values.len()) > TWIN_WORK * source_len;
-    let twins: HashSet<&str> = (spellings.into_iter())
-        .filter(|spelling| is_too_much || values.contains(spelling))
-        .collect();
-    for (id, fit) in fits {
-        fit.is_whole &= keys
-            .get(id)
-            .is_some_and(|key| !twins.contains(key.as_str()));
-    }
+    spellings.len().saturating_mul(values.len()) > TWIN_WORK * source_len
+        || (spellings.iter()).any(|spelling| values.contains(spelling.as_str()))
 }
 
 /// The pairs of one spelling that the parse still has to show, and how many pairs each holds.
