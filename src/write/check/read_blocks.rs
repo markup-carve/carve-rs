@@ -10,11 +10,9 @@ use super::super::read_form::{
     leading_comments,
 };
 use super::super::state::Writer;
-use super::compare::{
-    compare_block, compare_block_lines, compare_leaf_content, missing_block, written_leaf,
-};
+use super::blank_paragraphs::{lose_blank_paragraph, takes_no_block};
+use super::compare::{compare_block, compare_block_lines, compare_leaf_content, written_leaf};
 use super::line_ends::lose_unwritten_end;
-use super::unheld::disappears_at_lf;
 use super::{Check, RepairProcedure, escape_line_start};
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
@@ -186,29 +184,22 @@ fn is_blank_paragraph(node: V<'_>) -> bool {
         && is_blank_content(children(node))
 }
 
-/// Reports `node` where the parse holds no block for it. False where it holds one.
-fn lose_unread_block<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>) -> bool {
-    if disappears_at_lf(node) {
-        missing_block(w, c, node);
-        return true;
-    }
-    let is_blank = is_blank_paragraph(node);
-    if is_blank {
-        c.losses.push((node, None));
-    }
-    is_blank
-}
-
 fn compare_read<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, blocks: &[ReadBlock<'t>], as_: Arr<'_>) {
-    let mut read = as_.iter();
+    let mut read = as_.iter().peekable();
     let (mut skipped, mut split) = (0, 0);
     for block in blocks {
-        if let ReadBlock::Whole(e) = block
-            && blocks.len() > as_.len() + skipped
-            && lose_unread_block(w, c, *e)
-        {
-            skipped += 1;
-            continue;
+        if let ReadBlock::Whole(e) = block {
+            let is_short = blocks.len() > as_.len() + skipped;
+            if takes_no_block(*e, read.peek().copied(), is_short) {
+                lose_blank_paragraph(w, c, *e);
+                skipped += 1;
+                continue;
+            }
+            if is_short && is_blank_paragraph(*e) {
+                c.losses.push((*e, None));
+                skipped += 1;
+                continue;
+            }
         }
         let Some(a) = read.next() else { break };
         let is_aligned = match block {

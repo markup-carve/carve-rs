@@ -2,16 +2,16 @@
 //! "No placement waits for a later round": the line is written with its proposed line escape and parsed alone.
 
 use super::super::inline::write_inlines;
-use super::super::node::{N, children, id, is_break};
+use super::super::node::{N, children, id, is_break, text};
 use super::super::state::Writer;
 use super::probe::probe_spelling;
 use super::probe_chain::add_probe_escape;
 use super::{
     Check, Chunk, RepairProcedure, RoundKind, compare::is_leaf_block, compare_inlines, escape_at,
-    escape_line_start, pos_field,
+    escape_line_start, pos_field, refs,
 };
 use crate::ast::NodeKind;
-use crate::view::V;
+use crate::view::{Arr, V};
 use crate::write::node::kind;
 
 /// The escape a line that opened a block asks for, and whether it reports its kind.
@@ -154,4 +154,26 @@ fn line_leaf(opened: V<'_>) -> Option<V<'_>> {
         node = children(n).first();
     }
     None
+}
+
+/// C2-B-123, C2-W-092: the first of `lines` ends its line block, and so would every later line that is a bare colon
+/// run. One round escapes all of them.
+pub(super) fn escape_closers<'t>(w: &Writer<'t>, c: &mut Check<'t>, lines: Arr<'t>) {
+    for (at, line) in lines.iter().enumerate() {
+        let closes = |text_node: N<'t>| is_bare_div_line(text_node) && !w.has_escapes(text_node);
+        if at == 0 || children(line).single().is_some_and(closes) {
+            escape_line_start(w, c, &refs(children(line)), 0, line);
+        }
+    }
+}
+
+/// Whether `node` is a text of three or more colons, with blanks behind them at most.
+fn is_bare_div_line(node: V<'_>) -> bool {
+    let value = if kind(node) == NodeKind::Text {
+        text(node)
+    } else {
+        ""
+    };
+    let run = value.trim_end_matches([' ', '\t']);
+    run.len() >= 3 && run.bytes().all(|b| b == b':')
 }

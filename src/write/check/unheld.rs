@@ -4,7 +4,8 @@ use super::super::node::{N, caption, children, has, id, is_break, is_inline_pare
 use super::super::raw_text;
 use super::super::state::{PLACE_COLUMNS, Writer};
 use super::across::interrupts_paragraph;
-use super::opened_line::repair_opened_line;
+use super::blank_paragraphs::{lose_blank_paragraph, takes_no_block};
+use super::opened_line::{escape_closers, repair_opened_line};
 use super::opener_shape::{has_opener_shape, is_pending, nested_opener};
 use super::placed_lines::{lose_split_nodes, splits};
 use super::resume::{resume_ended_leaf, resume_leaf_line};
@@ -670,19 +671,6 @@ pub fn escape_openers<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, parsed: V<'_>, 
     }
 }
 
-/// A paragraph made solely of a CR joins the line ending (C2-W-016).
-/// Its successor still owns the next actual block.
-pub(super) fn disappears_at_lf(node: V<'_>) -> bool {
-    if kind(node) != NodeKind::Paragraph {
-        return false;
-    }
-    let kids = children(node);
-    kids.len() == 1
-        && kids
-            .first()
-            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
-}
-
 /// Compares `es` where they do not read back in their own blocks. False where they do.
 fn compare_unlike<'t>(
     w: &mut Writer<'t>,
@@ -736,13 +724,13 @@ fn compare_aligned<'t>(
             skipped += 1;
             continue;
         }
-        let Some(a) = as_.get(at) else { break };
-        let losses = c.losses.len();
-        if es.len() > as_.len() + skipped && disappears_at_lf(e) {
-            missing_block(w, c, e);
+        if takes_no_block(e, as_.get(at), es.len() > as_.len() + skipped) {
+            lose_blank_paragraph(w, c, e);
             skipped += 1;
             continue;
         }
+        let Some(a) = as_.get(at) else { break };
+        let losses = c.losses.len();
         if !compare_block(w, c, e, a) {
             if kind(a) != NodeKind::Paragraph {
                 repair_opened_line(w, c, &refs(children(e)), e, Some(a), None);
@@ -779,8 +767,8 @@ fn lose_unaligned<'t>(
     (owner, skipped): (N<'t>, usize),
 ) {
     let missing = es.get(as_.len() + skipped);
-    if let (true, Some(m)) = (kind(owner) == NodeKind::LineBlock, missing) {
-        escape_line_start(w, c, &refs(children(m)), 0, m);
+    if kind(owner) == NodeKind::LineBlock && missing.is_some() {
+        escape_closers(w, c, es.from(as_.len() + skipped));
     } else if let (true, Some(m)) = (es.len() > as_.len(), missing) {
         missing_block(w, c, m);
     } else if kind(owner) == NodeKind::ListItem
