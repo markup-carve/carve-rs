@@ -182,7 +182,9 @@ impl LabelContent {
         let label = self.cut(comment).map_or(line, |cut| cut.inner - 1);
         // No other comment asks for the text in front of such an atom: each line ends those above it.
         let atom = self.atom_ends().first_over(&self.text, &self.barred, comment.start).unwrap_or(line);
-        let from = line.min(comment.start.saturating_sub(NEAR)).min(label).min(atom);
+        // An image may take a comment above as text, and with it the `[` of a label in it.
+        let first = self.atom_ends().open_brackets(comment.start).first().copied().unwrap_or(line);
+        let from = line.min(comment.start.saturating_sub(NEAR)).min(label).min(atom).min(first);
         let mut window = self.openers.last_space(from).max(window.start)..window.end;
         let runs_on = window.end > comment.end;
         let open = self.openers.reopen(&mut window, true);
@@ -202,7 +204,7 @@ impl LabelContent {
                 excerpt.window.end = self.line_end(end + NEAR);
                 if !take(&mut self.atom_budget, excerpt.window.len()) {
                     // Rather a report too many than a comment that cuts a label without one.
-                    return read.holds || is_open;
+                    return read.holds || is_open && self.may_hold(comment);
                 }
                 continue;
             }
@@ -221,6 +223,15 @@ impl LabelContent {
                 return read.holds;
             }
         }
+    }
+
+    /// Whether a label may open in front of the comment: at a `[^`, or at a `[` behind a `]`.
+    fn may_hold(&self, comment: &Range<usize>) -> bool {
+        let text = self.text.as_bytes();
+        let mut openers = self.atom_ends().open_brackets(comment.start).iter();
+        openers.any(|&at| {
+            text.get(at + 1) == Some(&b'^') || at.checked_sub(1).and_then(|last| text.get(last)) == Some(&b']')
+        })
     }
 
     /// The next `]` from `at` on, or `at` where none follows.

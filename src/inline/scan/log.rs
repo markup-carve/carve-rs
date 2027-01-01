@@ -60,6 +60,10 @@ const MOST_TEXTS: usize = 8;
 /// The opener of something that is text in the last pass, and its place.
 type TextOpener = (usize, &'static str);
 
+/// Opens a note that closes again while the caret pair in it opens, and stays open as soon as that is a
+/// bracket. It takes two more entries for that.
+const CLOSED_AT_FIRST: &str = "^[[^a[b]]a ";
+
 /// Opens a label that a comment cuts. The `]` in the other one closes it where an image takes the
 /// comment as alt text.
 const CUT_CARET: &str = "[^a %%\na ";
@@ -201,9 +205,16 @@ impl Scanner<'_, '_, '_> {
                 if caret.is_some_and(|at| !escaped(self.t, at)) { "^[a " } else { "[a " }
             }
             BKind::Image { .. } => "![a ",
+            BKind::Footnote { .. } if self.closed_at_first(bracket.start) => CLOSED_AT_FIRST,
             BKind::Footnote { .. } | BKind::TextNote => "^[a ",
             BKind::Ext => ":x[a ",
         }
+    }
+
+    /// Whether the note at `start` closed in front while its caret pairs opened.
+    fn closed_at_first(&self, start: usize) -> bool {
+        let closed = self.notes.first_end(start).is_some_and(|end| end <= self.i);
+        closed && self.depth() + 2 <= self.env.depth_cap
     }
 
     /// Opens again what takes no entry in the last pass, as far as there is room: the notes that are
@@ -219,7 +230,7 @@ impl Scanner<'_, '_, '_> {
         let mut texts: Vec<TextOpener> = notes
             .into_iter()
             .filter(|note| has_room || note.1 > self.i)
-            .map(|(start, end)| (start, if end > self.i { "^[a " } else { "^[[^a[b]]a " }))
+            .map(|(start, end)| (start, if end > self.i { "^[a " } else { CLOSED_AT_FIRST }))
             .collect();
         let first_text = texts.first().map(|text| text.0);
         let first = self.brackets.first().map(|bracket| bracket.start).into_iter().chain(first_text).min();

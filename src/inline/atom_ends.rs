@@ -4,13 +4,15 @@ use super::atoms::comment_start;
 use super::label_comments::closers;
 use super::text_memo::comment_only_starts;
 use crate::chars::is_joining;
+use crate::pair_marks::escaped;
 use std::ops::Range;
 
 pub(super) struct AtomEnds {
     percents: Vec<usize>,
     hashes: Vec<usize>,
-    /// The `]` that no backslash escapes.
+    /// The `]` that no backslash escapes, and such `[`.
     brackets: Vec<usize>,
+    openers: Vec<usize>,
     /// The length and the start of each run of backticks, sorted.
     ticks: Vec<(usize, usize)>,
     /// The first `%%` of each line that may start a comment.
@@ -28,6 +30,7 @@ impl AtomEnds {
             percents: starts("%}"),
             hashes: starts("#}"),
             brackets: closers(text).collect(),
+            openers: text.match_indices('[').map(|(at, _)| at).filter(|&at| !escaped(text, at)).collect(),
             ticks: tick_runs(text),
             comments: line_comments(text),
             barriers,
@@ -72,6 +75,15 @@ impl AtomEnds {
     pub(super) fn bracket(&self, at: usize) -> Option<usize> {
         let next = self.brackets.partition_point(|&bracket| bracket < at);
         self.brackets.get(next).copied()
+    }
+
+    /// The `[` in front of `at` with no `]` between: a label may open at each.
+    pub(super) fn open_brackets(&self, at: usize) -> &[usize] {
+        let closer = self.brackets.partition_point(|&bracket| bracket < at);
+        let last = closer.checked_sub(1).and_then(|last| self.brackets.get(last));
+        let from = self.openers.partition_point(|opener| Some(opener) < last);
+        let to = self.openers.partition_point(|&opener| opener < at);
+        self.openers.get(from..to).unwrap_or(&[])
     }
 
     /// The `]` of the label that opens at `at`, unless a line comment starts in front (C2-I-077).

@@ -238,6 +238,12 @@ fn a_comment_is_reported_once_the_reads_of_its_atoms_run_out() {
 }
 
 #[test]
+fn a_comment_behind_no_label_opener_is_not_reported_once_the_reads_run_out() {
+    let many = "\\[^a %% b] {% x\n".repeat(60);
+    assert_eq!(starts(&format!("^[ {many}%}}")), [0; 0]);
+}
+
+#[test]
 fn atoms_that_follow_each_other_do_not_use_up_the_reads() {
     // The backticks of each line close those of the line above.
     for ticks in ["`", "``"] {
@@ -358,6 +364,10 @@ fn a_short_read_opens_again_what_a_second_read_may_see() {
         (format!("{{% {long}{long}[^a\n%% b]%}}\n"), 0),
         (format!("{{# {long}{long}[^a\n%% b]#}}\n"), 0),
         (format!("` {long}{long}[^a\n%% b]`\n"), 0),
+        // The note closed in front of the label while its caret pair opened.
+        (format!("^[[^a[b]] {long}{long}[^a %% ![a[b]\n]]\n"), 1),
+        // As alt text the first comment opens the label that holds the second one.
+        (format!("![x %%][k\n{long}{long}[^a %% b] [\n]](u)\n"), 1),
         // At the depth cap one entry is left for the note.
         (
             format!("^[ {}\n{long}[^a %% b]\n]\n", "{=q ".repeat(197)),
