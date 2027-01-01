@@ -1,13 +1,15 @@
 //! C2-A-029, C2-X-054: the view a host transform receives declares what the transforms before it added.
 use carve::RenderOptions;
 use carve::api::extensions::{
-    Bundle, HeadingNumbersOptions, HeadingPermalinksOptions, Position, TableOfContentsOptions,
-    heading_numbers, heading_permalinks, table_of_contents,
+    Bundle, HeadingNumbersOptions, HeadingPermalinksOptions, HeadingReferenceOptions, Position,
+    TableOfContentsOptions, heading_numbers, heading_permalinks, heading_reference,
+    table_of_contents,
 };
 use carve::api::{
     self, Carve, DocumentTransform, Error, Extension, ExtensionDeclaration, StandardExtension,
     Tree, TreeReadOptions,
 };
+use carve::options::Profile;
 use std::sync::{Arc, Mutex};
 
 const STANDARD: [&str; 14] = [
@@ -42,20 +44,35 @@ impl DocumentTransform for Reread {
     }
 }
 
-/// The render with a host transform after the transforms of `host`, and the declarations it saw.
-fn reread(host: &Carve, source: &str) -> (String, Vec<ExtensionDeclaration>) {
-    let seen = Arc::new(Mutex::new(Vec::new()));
+/// `host` with the host transform, which stores the declarations it saw in `seen`.
+fn with_reread(host: &Carve, seen: &Arc<Mutex<Vec<ExtensionDeclaration>>>) -> Carve {
     let mut with = host.clone();
     let declaration = ExtensionDeclaration::new("host.transform", "1");
-    with.register_extension(Extension::new(declaration).with_transform(Reread(Arc::clone(&seen))))
+    let transform = Reread(Arc::clone(seen));
+    with.register_extension(Extension::new(declaration).with_transform(transform))
         .unwrap();
-    let opts = RenderOptions::default();
-    let plain = host.render_with_diagnostics(source, &opts).unwrap();
-    let out = with.render_with_diagnostics(source, &opts).unwrap();
+    with
+}
+
+/// The render with a host transform after the transforms of `host`, and the declarations it saw.
+fn reread_with(
+    host: &Carve,
+    source: &str,
+    opts: &RenderOptions,
+) -> (String, Vec<ExtensionDeclaration>) {
+    let seen = Arc::default();
+    let plain = host.render_with_diagnostics(source, opts).unwrap();
+    let out = with_reread(host, &seen)
+        .render_with_diagnostics(source, opts)
+        .unwrap();
     assert_eq!(out.html, plain.html);
     assert_eq!(out.diagnostics, plain.diagnostics);
     let seen = seen.lock().unwrap().clone();
     (out.html, seen)
+}
+
+fn reread(host: &Carve, source: &str) -> (String, Vec<ExtensionDeclaration>) {
+    reread_with(host, source, &RenderOptions::default())
 }
 
 fn host(bundles: impl IntoIterator<Item = Bundle>) -> Carve {
@@ -147,6 +164,29 @@ fn a_title_with_an_extension_node_keeps_a_core_fallback() {
         enable(&mut carve, name);
     }
     reread(&carve, "= A :index[b]\n\n::: index\n:::\n");
+}
+
+/// C2-H-083, C2-H-177: a later transform and a profile still know the references the headings resolved.
+#[test]
+fn frozen_heading_references_survive_the_reader() {
+    for frozen in [numbers, permalinks] {
+        let carve = host([frozen()]);
+        let source = "= A\n\n== B\n\n[A][], [x][A], [A] and </#B>.\n";
+        let references = || heading_reference(HeadingReferenceOptions::default());
+        let mut before = carve.clone();
+        before.register(references()).unwrap();
+        let mut after = with_reread(&carve, &Arc::default());
+        after.register(references()).unwrap();
+        let opts = RenderOptions::default();
+        let html = before.render(source, &opts).unwrap();
+        assert!(html.contains("heading-ref"), "{html}");
+        assert_eq!(after.render(source, &opts).unwrap(), html);
+
+        let mut opts = RenderOptions::default();
+        opts.profile = Profile::Comment;
+        let (html, _) = reread_with(&carve, source, &opts);
+        assert!(html.contains("&lt;/#B&gt;"), "{html}");
+    }
 }
 
 #[test]

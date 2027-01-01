@@ -1,6 +1,7 @@
 //! Inline links, image references and roundtrip attributes.
 use super::{Attrs, El, Node, Renderer, Step, Work, ast, esc, url};
 use crate::ast::{ImageRefForm, LinkRefForm};
+use crate::html::frozen_use;
 use crate::options::Profile;
 use crate::tables::PROFILES;
 use std::fmt::Write as _;
@@ -101,13 +102,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let Some(marker) = l.data.and_then(|data| data.as_object()).and_then(|data| {
             data.values()
                 .filter_map(|v| v.as_str())
-                .find(|v| v.starts_with("heading-reference\0") || v.starts_with("heading-xref\0"))
+                .find(|v| v.starts_with(frozen_use::REFERENCE) || v.starts_with(frozen_use::XREF))
         }) else {
             return false;
         };
-        if let Some(key) = marker.strip_prefix("heading-xref\0") {
+        if let Some(key) = marker.strip_prefix(frozen_use::XREF) {
             esc::text(&format!("</#{key}>"), out);
-        } else if let Some(rest) = marker.strip_prefix("heading-reference\0") {
+        } else if let Some(rest) = marker.strip_prefix(frozen_use::REFERENCE) {
             let Some((form, key)) = rest.split_at_checked(1) else {
                 return false;
             };

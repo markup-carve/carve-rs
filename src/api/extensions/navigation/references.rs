@@ -5,6 +5,7 @@ use super::{Value, tree};
 use crate::ast::LinkRefForm;
 use crate::ast::owned::{self, Node};
 use crate::ast::preorder::{View, WalkMut};
+use crate::html::frozen_use;
 use crate::snippet::expand::{copy_files, has_copies};
 use std::collections::{HashMap, HashSet};
 
@@ -135,7 +136,7 @@ impl Targets {
                 || frozen.and_then(Value::as_object).is_some_and(|data| {
                     data.values().any(|v| {
                         v.as_str()
-                            .is_some_and(|s| s.starts_with("heading-reference\0"))
+                            .is_some_and(|s| s.starts_with(frozen_use::REFERENCE))
                     })
                 }))
     }
@@ -213,11 +214,11 @@ fn frozen_reference(key: &str, form: Option<LinkRefForm>) -> String {
         Some(LinkRefForm::Shortcut) => 's',
         _ => 'f',
     };
-    format!("heading-reference\0{form}{key}")
+    format!("{}{form}{key}", frozen_use::REFERENCE)
 }
 
 pub(super) fn frozen_xref(key: &str) -> String {
-    format!("heading-xref\0{key}")
+    format!("{}{key}", frozen_use::XREF)
 }
 
 pub(super) fn marked_data(data: Option<Box<Value>>, owner: &str, marker: String) -> Value {

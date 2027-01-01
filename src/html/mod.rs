@@ -17,6 +17,7 @@ pub(crate) use extension_loss::ExtensionLoss;
 pub(crate) use destination::{DestinationLoss, DestinationOrigin};
 pub mod esc;
 pub(crate) mod ext_output;
+pub(crate) mod frozen_use;
 pub(crate) use ext_output::{ExtensionHook, Hooked};
 mod index;
 mod inline;
