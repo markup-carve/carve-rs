@@ -19,7 +19,16 @@ pub(super) fn open_line_comment(w: &mut Writer<'_>, node: V<'_>, value: &str) ->
     if kept.len() != value.len() || value.contains('\n') {
         lose(w, node, Some("value"));
     }
-    let written = if ends_folded(text(node)) { value } else { kept };
+    spelled_line_comment(node, value)
+}
+
+/// The spelling of [`open_line_comment`] without its report.
+pub(super) fn spelled_line_comment(node: V<'_>, value: &str) -> String {
+    let written = if ends_folded(text(node)) {
+        value
+    } else {
+        trim_end(value)
+    };
     if written.is_empty() {
         LINE_COMMENT.into()
     } else {

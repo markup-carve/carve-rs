@@ -1,6 +1,6 @@
 //! C2-W-069 (carve-rs#6505): a form that a raw value opens can end in the spelling of a later node, so the pair around
 //! both takes the form in which the reader holds its whole content.
-use crate::tree_losses::{NODE, block, check, text};
+use crate::tree_losses::{FIELD, NODE, block, check, comment, soft, text};
 use carve::api::Error;
 use serde_json::{Value, json};
 
@@ -11,6 +11,10 @@ fn cited(raw: &str) -> Value {
 
 fn strong(nodes: &[Value]) -> Value {
     block("paragraph", &json!([block("strong", &json!(nodes))]))
+}
+
+fn code(value: &str) -> Value {
+    json!({"type": "code", "value": value})
 }
 
 /// C2-I-057: a run of marks before a brace is text in a bare pair and ends a braced one.
@@ -69,5 +73,54 @@ fn a_mark_behind_a_raw_bracket_keeps_the_braces() -> Result<(), Error> {
         ])],
         "{*[*{% *!`q`<https://a.b/*}>b*}\n",
         &[(NODE, "/0/0/0"), (NODE, "/0/0/1"), (NODE, "/0/0/3")],
+    )
+}
+
+/// A run of two backticks in a text ends no code span that one backtick opens.
+#[test]
+fn a_run_of_backticks_in_a_text_stays_a_run() -> Result<(), Error> {
+    let nodes = [cited("x`**} "), text("``"), soft(), text("*b")];
+    check(&[strong(&nodes)], "*x`**} ``\n\\*b*\n", &[(NODE, "/0/0/0")])
+}
+
+/// C2-W-112: two code spans side by side are written as one, so no run of backticks stands between them.
+#[test]
+fn code_spans_side_by_side_end_no_code_span() -> Result<(), Error> {
+    let nodes = [cited("x``**} "), code("a"), code("b"), text("*b")];
+    check(
+        &[strong(&nodes)],
+        "*x``**} `ab`\\*b*\n",
+        &[(NODE, "/0/0/0"), (NODE, "/0/0/2")],
+    )
+}
+
+/// C2-W-117: a line feed in a line comment is written as a space, so its second line stays in the comment.
+#[test]
+fn a_line_comment_keeps_its_second_line() -> Result<(), Error> {
+    let note = comment("line", "a\n`");
+    let nodes = [
+        text("x"),
+        note,
+        soft(),
+        cited("x**} "),
+        code("y"),
+        text("*b"),
+    ];
+    check(
+        &[strong(&nodes)],
+        "*x %% a `\nx**} `y`\\*b*\n",
+        &[(FIELD, "/0/0/1/value"), (NODE, "/0/0/3")],
+    )
+}
+
+/// C2-I-013: a destination with a space makes no link, so the repairs decide about the marks in its title.
+#[test]
+fn a_link_that_reads_as_text_leaves_the_braces() -> Result<(), Error> {
+    let link = json!({"type": "link", "href": "a b", "tooltip": "*}",
+        "children": [text("x*"), code("many")]});
+    check(
+        &[strong(&[cited("word *"), link])],
+        "{*word *[x\\*`many`](a b \"*}\")*}\n",
+        &[(NODE, "/0/0/0"), (NODE, "/0/0/1")],
     )
 }

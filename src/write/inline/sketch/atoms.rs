@@ -3,8 +3,21 @@
 use super::super::{
     AltForm, alt_source, code_span, has, label_text, plain_block, source_form, target,
 };
-use super::super::{NodeKind, V, grammar, kind, s, text};
+use super::super::{NO_HOSTS, NodeKind, V, grammar, kind, s, text};
+use crate::write::code_value::join_blank_lines;
 use std::borrow::Cow;
+
+/// Whether the reader takes the tail of `node` as one. Else its destination or title stands as text that the repairs
+/// change, which no sketch can show.
+pub(super) fn has_readable_tail(node: V<'_>) -> bool {
+    let href = match kind(node) {
+        NodeKind::Link => field(node, "href"),
+        NodeKind::Image => field(node, "src"),
+        _ => return true,
+    };
+    let tail = tail(node, href);
+    crate::inline::direct_link_tail_end(&tail, 0) == Some(tail.len())
+}
 
 pub(super) enum Spelling {
     Whole(Cow<'static, str>),
@@ -14,9 +27,7 @@ pub(super) enum Spelling {
 
 pub(super) fn spelling(node: V<'_>) -> Spelling {
     match around(node) {
-        Some((open, close)) => {
-            Spelling::Around(open, format!("{close}{}", plain_block(node)).into())
-        }
+        Some((open, close)) => Spelling::Around(open, format!("{close}{}", block(node)).into()),
         None => Spelling::Whole(whole(node)),
     }
 }
@@ -51,13 +62,35 @@ fn whole(node: V<'_>) -> Cow<'static, str> {
         NodeKind::InlineExtension => source_form(node).unwrap_or_default(),
         _ => name_spelling(node),
     };
-    (spelled + &plain_block(node)).into()
+    (spelled + &block(node)).into()
+}
+
+/// C2-W-117: an atom that hosts no attributes is written without them.
+fn block(node: V<'_>) -> String {
+    if NO_HOSTS.contains(&kind(node)) {
+        String::new()
+    } else {
+        plain_block(node)
+    }
+}
+
+/// Code spans that are written as one, with the attributes of the last.
+pub(super) fn code_run(nodes: &[V<'_>]) -> String {
+    let value: String = nodes.iter().map(|node| text(*node)).collect();
+    let block = nodes
+        .last()
+        .map_or(String::new(), |node| plain_block(*node));
+    code_span(&join_blank_lines(&value)) + &block
 }
 
 fn code_spelling(node: V<'_>) -> String {
-    let code = code_span(text(node));
+    let code = match kind(node) {
+        NodeKind::Code => code_span(&join_blank_lines(text(node))),
+        _ => code_span(text(node)),
+    };
     match kind(node) {
         NodeKind::LiteralInline => format!("!{code}"),
+        NodeKind::Math if crate::write::node::flag(node, "display") => format!("$${code}"),
         NodeKind::Math => format!("${code}"),
         NodeKind::RawInline => format!("{code}{{={}}}", field(node, "format")),
         _ => code,
@@ -74,6 +107,8 @@ fn name_spelling(node: V<'_>) -> String {
         NodeKind::Abbreviation => field(node, "key").to_string(),
         NodeKind::Mention => format!("@{}", field(node, "target")),
         NodeKind::Tag => format!("#{}", field(node, "name")),
+        NodeKind::SnippetUse => crate::snippet::spelling(field(node, "name")),
+        NodeKind::CaptionNumber => "#".to_string(),
         NodeKind::Symbol => format!(":{}:", field(node, "name")),
         _ => ".".to_string(),
     }

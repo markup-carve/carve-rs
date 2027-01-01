@@ -27,14 +27,16 @@ pub(super) fn settled_braces(
     braces: bool,
 ) -> bool {
     let braces_win = !braces && pairing == PairingText::Direct;
-    let mut is_other_certain = |openers| {
-        let content = content_sketch(w, nodes, (mark, pairing), openers);
+    let mut is_other_certain = |repairs| {
+        let Some(content) = content_sketch(w, nodes, (mark, pairing), repairs) else {
+            return false;
+        };
         // Without such a mark both forms hold the content.
         content.contains(mark)
             && is_whole(&content, mark, !braces)
             && (braces_win || !is_whole(&content, mark, braces))
     };
-    let gives_way = is_other_certain(Openers::Live) && is_other_certain(Openers::Escaped);
+    let gives_way = is_other_certain(Repairs::Open) && is_other_certain(Repairs::Done);
     braces != gives_way
 }
 
@@ -48,36 +50,40 @@ fn is_whole(content: &str, mark: char, braces: bool) -> bool {
     leading_pair_is_whole(&pair) == Some(true)
 }
 
-/// How a raw value is written that holds no closer for its braced opener or its bracket. A repair can escape the opener.
+/// Whether the repairs have escaped what they can: an opener of a raw value that holds no closer for it, and each
+/// backtick of a text.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Openers {
-    Live,
-    Escaped,
+enum Repairs {
+    Open,
+    Done,
 }
 
+/// `None` where the reader takes the tail of a link or an image for text.
 fn content_sketch(
     w: &mut super::Writer<'_>,
     nodes: Arr<'_>,
     (mark, pairing): (char, PairingText),
-    openers: Openers,
-) -> String {
+    repairs: Repairs,
+) -> Option<String> {
     let mut sketch = Sketch {
         out: String::new(),
         pending: Vec::new(),
         mark,
         is_live: pairing == PairingText::Bare,
-        openers,
+        repairs,
         has_raw_backtick: false,
         end: End::Other,
     };
     sketch.queue(nodes.iter(), false);
     while let Some(step) = sketch.pending.pop() {
         match step {
+            Step::Node(node, _) if !atoms::has_readable_tail(node) => return None,
             Step::Node(node, is_bare) => sketch.add(w, node, is_bare),
-            Step::Close(close) => sketch.add_spelled(&close),
+            Step::Close(spelling) => sketch.add_spelled(&spelling),
+            Step::Code(spelling) => sketch.add_spelled(&spelling),
         }
     }
-    sketch.out
+    Some(sketch.out)
 }
 
 enum Step<'t> {
@@ -85,6 +91,8 @@ enum Step<'t> {
     Node(V<'t>, bool),
     /// What stands behind the content of a node.
     Close(Cow<'static, str>),
+    /// C2-W-112: code spans with nothing between them, which are written as one.
+    Code(String),
 }
 
 /// What the sketch ends in.
@@ -105,16 +113,31 @@ struct Sketch<'t> {
     mark: char,
     /// Whether the mark stays as it is in the text of a ruby or a fallback.
     is_live: bool,
-    openers: Openers,
+    repairs: Repairs,
     /// Whether a raw value can have opened a code span.
     has_raw_backtick: bool,
     end: End,
 }
 
 impl<'t> Sketch<'t> {
-    fn queue(&mut self, nodes: impl DoubleEndedIterator<Item = V<'t>>, is_bare: bool) {
-        let steps = nodes.rev().map(|node| Step::Node(node, is_bare));
-        self.pending.extend(steps);
+    fn queue(&mut self, nodes: impl Iterator<Item = V<'t>>, is_bare: bool) {
+        let nodes: Vec<_> = nodes.collect();
+        let first = self.pending.len();
+        let mut at = 0;
+        while let Some(&node) = nodes.get(at) {
+            let mut end = at + 1;
+            while super::joins_next_code(&nodes, end - 1) {
+                end += 1;
+            }
+            self.pending.push(match nodes.get(at..end) {
+                Some(run @ [_, _, ..]) => Step::Code(atoms::code_run(run)),
+                _ => Step::Node(node, is_bare),
+            });
+            at = end;
+        }
+        if let Some(steps) = self.pending.get_mut(first..) {
+            steps.reverse();
+        }
     }
 
     fn add(&mut self, w: &mut super::Writer<'_>, node: V<'t>, is_bare: bool) {
@@ -156,14 +179,14 @@ impl<'t> Sketch<'t> {
 
     fn add_comment(&mut self, node: V<'t>) {
         let value = s(node, "value").unwrap_or_default();
-        let (open, close) = if super::edges::braced_comment(node) {
-            ("{% ", " %}")
+        if super::edges::braced_comment(node) {
+            self.add_spelled("{% ");
+            self.add_raw(value);
+            self.add_spelled(" %}");
         } else {
-            (" %% ", "")
-        };
-        self.add_spelled(open);
-        self.add_raw(value);
-        self.add_spelled(close);
+            self.add_spelled(" ");
+            self.add_raw(&super::line_comment::spelled_line_comment(node, value));
+        }
     }
 
     /// A node with delimiters of its own. They stand as written, since a raw value can open a form that they close.
@@ -197,7 +220,7 @@ impl<'t> Sketch<'t> {
             self.out.extend(std::iter::repeat_n(self.mark, count));
         }
         self.has_raw_backtick |= value.contains(ch::TICK);
-        if self.openers == Openers::Escaped {
+        if self.repairs == Repairs::Done {
             self.add_escaped_openers(value);
         } else {
             self.out.push_str(value);
@@ -264,6 +287,7 @@ impl<'t> Sketch<'t> {
             _ => End::Other,
         };
         match c {
+            ch::TICK if self.has_raw_backtick && self.repairs == Repairs::Open => self.out.push(c),
             ch::TICK => self.out.push_str("\\`"),
             c if c.is_ascii_punctuation() && c != ch::RBRACE => self.out.push('.'),
             c => self.out.push(c),
