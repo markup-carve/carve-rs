@@ -168,10 +168,43 @@ impl Document<'_> {
     fn owned_in_parts(&self, texts: Texts<'_>) -> owned::Document {
         let done = Converted::default();
         let texts = texts.with_converted(&done);
-        for list in lists(self.children).iter().rev().filter(|l| l.is_part()) {
-            let nodes = owned_nodes(list.nodes, &texts);
-            done.borrow_mut().insert(list.addr(), nodes);
+        convert_parts(&lists(self.children), &done, &texts);
+        self.owned_with(&texts)
+    }
+}
+
+/// Converts the lists that are parts, the innermost first.
+fn convert_parts(lists: &[List<'_, Node<'_>>], done: &Converted, texts: &Texts<'_>) {
+    for list in lists.iter().rev().filter(|l| l.is_part()) {
+        let nodes = owned_nodes(list.nodes, texts);
+        done.borrow_mut().insert(list.addr(), nodes);
+    }
+}
+
+impl Node<'_> {
+    /// The owned copy of the node with the files `a` keeps for its positions.
+    pub(crate) fn owned_deep(&self, a: &Arena) -> owned::Node {
+        self.owned_deep_with(Texts::of_arena(a))
+    }
+
+    /// The owned copy of the node; its positions name no files.
+    pub(crate) fn owned_deep_without_files(&self) -> owned::Node {
+        self.owned_deep_with(Texts::NONE)
+    }
+
+    fn owned_deep_with(&self, texts: Texts<'_>) -> owned::Node {
+        if IN_PARTS {
+            self.owned_in_parts(texts)
+        } else {
+            self.owned_with(&texts)
         }
+    }
+
+    fn owned_in_parts(&self, texts: Texts<'_>) -> owned::Node {
+        let done = Converted::default();
+        let texts = texts.with_converted(&done);
+        // The first list is the node itself.
+        convert_parts(lists(std::slice::from_ref(self)).get(1..).unwrap_or_default(), &done, &texts);
         self.owned_with(&texts)
     }
 }
@@ -192,29 +225,67 @@ impl owned::Document {
             return self.in_arena(a);
         }
         let leaving = Leaving::over(&lists);
-        let mut copies: Vec<&'a mut [Node<'a>]> = Vec::with_capacity(lists.len());
-        for part in &lists {
-            copies.push(if part.is_part() {
-                a.copies(part.nodes)
-            } else {
-                &mut []
-            });
-        }
-        for number in (1..lists.len()).rev() {
-            if lists.get(number).is_some_and(List::is_part)
-                && let Some(copy) = copies.get_mut(number).map(std::mem::take)
-                && let Some(node) = arena_place(&lists, &mut copies, number)
-            {
-                node.set_children(copy);
-            }
-        }
+        let children = arena_parts(&lists, a);
         let mut document = self.in_arena(a);
         drop(leaving);
-        if let Some(copy) = copies.first_mut() {
-            document.children = std::mem::take(copy);
-        }
+        document.children = children;
         document
     }
+}
+
+/// A node list copied into an arena.
+pub(crate) fn nodes_in_arena<'a>(nodes: &[owned::Node], a: &'a Arena) -> &'a mut [Node<'a>] {
+    if !IN_PARTS {
+        return a.nodes_from(nodes);
+    }
+    let lists = lists(nodes);
+    if lists.is_empty() {
+        return a.nodes_from(nodes);
+    }
+    let _leaving = Leaving::over(&lists);
+    arena_parts(&lists, a)
+}
+
+impl owned::Node {
+    /// The node copied into an arena.
+    pub(crate) fn in_arena_deep<'a>(&self, a: &'a Arena) -> Node<'a> {
+        if IN_PARTS {
+            self.in_arena_in_parts(a)
+        } else {
+            self.in_arena(a)
+        }
+    }
+
+    fn in_arena_in_parts<'a>(&self, a: &'a Arena) -> Node<'a> {
+        let lists = lists(std::slice::from_ref(self));
+        let leaving = Leaving::over(&lists);
+        let copy = arena_parts(&lists, a).first_mut();
+        let copy = copy.map(|node| std::mem::replace(node, Node::Text(a.alloc(super::Text::default()))));
+        drop(leaving);
+        // One copy holds the whole node.
+        copy.unwrap_or_else(|| self.in_arena(a))
+    }
+}
+
+/// The copy of the first list with all it holds. Runs while the parts are left out of the copies around them.
+fn arena_parts<'a>(lists: &[List<'_, owned::Node>], a: &'a Arena) -> &'a mut [Node<'a>] {
+    let mut copies: Vec<&'a mut [Node<'a>]> = Vec::with_capacity(lists.len());
+    for part in lists {
+        copies.push(if part.is_part() {
+            a.copies(part.nodes)
+        } else {
+            &mut []
+        });
+    }
+    for number in (1..lists.len()).rev() {
+        if lists.get(number).is_some_and(List::is_part)
+            && let Some(copy) = copies.get_mut(number).map(std::mem::take)
+            && let Some(node) = arena_place(lists, &mut copies, number)
+        {
+            node.set_children(copy);
+        }
+    }
+    copies.first_mut().map(std::mem::take).unwrap_or_default()
 }
 
 /// The copy of a child list. The outermost call copies the parts from the inside out; the copy of the list around a
@@ -344,9 +415,9 @@ fn arena_slot<'v, 'a>(slots: &'v mut [super::ExtensionSlot<'a>], name: &str) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{CLONED, LEVELS, Texts, clone_in_parts, lists, owned};
+    use super::{CLONED, Document, LEVELS, Texts, clone_in_parts, lists, owned};
     use crate::hash::AddrMap;
-    use crate::ast::owned::wire::{arena_to_value, in_parts};
+    use crate::ast::owned::wire::{arena_to_value, in_parts, node_from_value, node_in_parts};
     use crate::{Arena, RenderOptions};
 
     /// Nested nodes that hold lists in every place a part can stand in, with nodes on both sides.
@@ -366,6 +437,37 @@ mod tests {
         )
     }
 
+    /// Puts the tree into an include in quotes, past the limits of one file.
+    fn include_in_quotes<'a>(doc: &mut Document<'a>, arena: &'a Arena) {
+        let children = std::mem::take(&mut doc.children);
+        let include = crate::ast::Include {
+            file: Some("f.crv"),
+            children: Some(children),
+            ..Default::default()
+        };
+        let mut nodes = arena.one(crate::ast::Node::Include(arena.alloc(include)));
+        for _ in 0..30 {
+            let quote = crate::ast::BlockQuote {
+                children: nodes,
+                ..Default::default()
+            };
+            nodes = arena.one(crate::ast::Node::BlockQuote(arena.alloc(quote)));
+        }
+        doc.children = nodes;
+    }
+
+    fn nodes_in_parts_are_the_same(doc: &Document<'_>, copy: &owned::Document, arena: &Arena) -> serde_json::Result<()> {
+        let back = Arena::new();
+        for (node, owned) in doc.children.iter().zip(&copy.children) {
+            assert_eq!(&node.owned_in_parts(Texts::of_arena(arena)), owned);
+            assert_eq!(owned.in_arena_in_parts(&back), owned.in_arena(&back));
+            let whole = owned::to_value(owned)?;
+            assert_eq!(node_in_parts(owned)?, whole);
+            assert_eq!(&node_from_value(whole)?, owned);
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_conversion_in_parts_gives_the_same_tree() -> serde_json::Result<()> {
         for levels in [1, LEVELS - 2, LEVELS - 1, LEVELS, LEVELS + 1, 2 * LEVELS, 150] {
@@ -374,23 +476,8 @@ mod tests {
             let Ok(mut doc) = crate::parse_resolved_in(&source, &RenderOptions::default(), &arena) else {
                 return Err(serde::ser::Error::custom("the source does not parse"));
             };
-            // Past the limits of one file.
             for _ in 0..levels / 20 {
-                let children = std::mem::take(&mut doc.children);
-                let include = crate::ast::Include {
-                    file: Some("f.crv"),
-                    children: Some(children),
-                    ..Default::default()
-                };
-                let mut nodes = arena.one(crate::ast::Node::Include(arena.alloc(include)));
-                for _ in 0..30 {
-                    let quote = crate::ast::BlockQuote {
-                        children: nodes,
-                        ..Default::default()
-                    };
-                    nodes = arena.one(crate::ast::Node::BlockQuote(arena.alloc(quote)));
-                }
-                doc.children = nodes;
+                include_in_quotes(&mut doc, &arena);
             }
             assert!(lists(doc.children).iter().filter(|l| l.is_part()).count() > usize::from(levels >= LEVELS));
             let whole = serde_json::to_value(&doc)?;
@@ -406,6 +493,7 @@ mod tests {
             assert_eq!(parts, whole);
             let back = Arena::new();
             assert_eq!(copy.in_arena_in_parts(&back), copy.in_arena(&back));
+            nodes_in_parts_are_the_same(&doc, &copy, &arena)?;
         }
         Ok(())
     }

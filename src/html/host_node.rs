@@ -26,7 +26,7 @@ impl NodeOrigin<'_, '_> {
     pub(crate) fn node(&self, node: &Node<'_>) -> owned::Node {
         let mut out = self
             .arena
-            .map_or_else(|| node.owned(), |arena| node.owned_in(arena));
+            .map_or_else(|| node.owned_deep_without_files(), |arena| node.owned_deep(arena));
         if let Some(files) = self.files {
             let found = included_files(files, node);
             let enclosing = self.enclosing.map(owned::Str::from);

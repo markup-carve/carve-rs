@@ -332,6 +332,45 @@ for (const [kind, block] of [
     }
   }
 }
+// An item whose nested list stands behind its paragraph, and a directive that holds the rest of the chain.
+for (const [kind, extension, tag, count, source] of [
+  [
+    "items",
+    null,
+    "<li>",
+    17 * 50,
+    (inner) => {
+      const levels = Array.from({ length: 50 }, (_, i) => `${"  ".repeat(i)}- p\n`);
+      return [...levels, `${"  ".repeat(50)}${inner}`, ""].join("\n");
+    },
+  ],
+  [
+    "toc",
+    "carve.tocPlacement",
+    "<blockquote>",
+    16 * 199,
+    (inner, i) => (i === 5 ? `::: toc\n${inner}\n:::\n` : `${"> ".repeat(199)}${inner}\n`),
+  ],
+]) {
+  const files = 17;
+  const text = (i) => source(i + 1 < files ? `{{ hold-${kind}-${i + 1}.crv }}` : "INNERMOST", i);
+  for (let i = 1; i < files; i++) await writeFile(join(root, `hold-${kind}-${i}.crv`), text(i));
+  const options = {
+    includes: { root: "/carve-root", file: "main.crv" },
+    ...(extension && { extensions: [extension], renderers: { [extension]: "standard" } }),
+  };
+  let got;
+  try {
+    got = (await call({ call: "render", source: `= Title\n\n${text(0)}`, options }, { "/carve-root": root })).response;
+  } catch (e) {
+    got = { trap: String(e) };
+  }
+  const html = got.ok?.html ?? "";
+  if (html.split(tag).length !== count + 1 || !html.includes("INNERMOST")) {
+    failed++;
+    console.error("FAIL chain held by", kind, got.trap ?? JSON.stringify(got.error) ?? "wrong result");
+  }
+}
 const outside = await call(
   { call: "render", source: "{{ ../x.crv }}", options: { includes: { root: "/carve-root" } } },
   { "/carve-root": root },

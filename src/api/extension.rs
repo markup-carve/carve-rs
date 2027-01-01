@@ -630,7 +630,7 @@ impl<'a> Host<'a> {
         let arena = crate::Arena::new();
         let mut doc = crate::ast::Document {
             ast_version: "3.0",
-            children: arena.nodes_from(children),
+            children: crate::ast::deep::nodes_in_arena(children, &arena),
             extensions: self.declared,
             ..Default::default()
         };

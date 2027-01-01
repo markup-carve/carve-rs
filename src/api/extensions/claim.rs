@@ -131,7 +131,8 @@ impl Claimed {
             discard(node);
             return Ok(Value::Null);
         }
-        crate::ast::owned::to_value(&node).map_err(|e| Error::option("extensions", e.to_string()))
+        crate::ast::owned::node_to_value(&node)
+            .map_err(|e| Error::option("extensions", e.to_string()))
     }
 }
 

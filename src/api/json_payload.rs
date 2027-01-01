@@ -42,6 +42,52 @@ impl Drop for JsonPayload {
     }
 }
 
+/// Copy the JSON of a node that may hold a chain of includes: the host sizes the stack on WASM.
+pub(crate) fn copy_tree(root: &serde_json::Value) -> serde_json::Value {
+    if cfg!(target_family = "wasm") {
+        clone_value_iteratively(root)
+    } else {
+        root.clone()
+    }
+}
+
+/// [`copy_tree`] of each node of a list.
+pub(crate) fn copy_nodes(nodes: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    nodes.iter().map(copy_tree).collect()
+}
+
+/// [`copy_tree`] of the fields of a node.
+pub(crate) fn copy_fields(
+    fields: &serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Value {
+    let copied = |(key, value): (&String, &serde_json::Value)| (key.clone(), copy_tree(value));
+    serde_json::Value::Object(fields.iter().map(copied).collect())
+}
+
+/// A block extension node with its lists moved in: `json!` copies what it is given, a level of it per stack frame.
+pub(crate) fn block_extension<const N: usize>(
+    name: &str,
+    slots: [(&str, Vec<serde_json::Value>); N],
+    fallback: Vec<serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let slots: serde_json::Map<_, _> = slots
+        .into_iter()
+        .map(|(name, nodes)| (name.to_string(), nodes.into()))
+        .collect();
+    let fields: [(&str, serde_json::Value); 6] = [
+        ("type", "block_extension".into()),
+        ("name", name.into()),
+        ("version", "1".into()),
+        ("children", Vec::<serde_json::Value>::new().into()),
+        ("slots", slots.into()),
+        ("fallback", fallback.into()),
+    ];
+    fields
+        .map(|(key, value)| (key.to_string(), value))
+        .into_iter()
+        .collect()
+}
+
 /// Copy a JSON value without recursing through opaque host data.
 pub(crate) fn clone_value_iteratively(root: &serde_json::Value) -> serde_json::Value {
     use serde_json::{Map, Value};

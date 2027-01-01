@@ -1,11 +1,12 @@
 //! Shared document-view operations for glossary, index and citations.
 
 use crate::api::extension::places::{PlaceRenderer, Places, needs_block, slot};
+use crate::api::json_payload::{block_extension, copy_nodes};
 use crate::api::{Error, RenderContext, Tree};
 use crate::ast::extension::DeclaredSlots;
 use crate::ast::owned;
 use crate::ast::preorder::reverse_from;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::collections::HashSet;
 
 #[path = "apparatus_output_attrs.rs"]
@@ -193,17 +194,13 @@ pub(super) fn attr<'a>(node: &'a Value, key: &str) -> Option<&'a str> {
 /// C2-X-022: a copy of `nodes` with each extension in its core form.
 pub(super) fn core_nodes(nodes: &[Value]) -> Vec<Value> {
     if !nodes.iter().any(holds_extension) {
-        return nodes.to_vec();
+        return copy_nodes(nodes);
     }
-    let typed = owned::from_value::<owned::Children>(nodes.into());
-    let core = typed.and_then(|mut nodes| {
+    let core = owned::nodes_from(copy_nodes(nodes)).and_then(|mut nodes| {
         super::core_fallback::lower(&mut nodes);
-        owned::to_value(&nodes)
+        nodes.iter().map(owned::node_to_value).collect()
     });
-    match core {
-        Ok(Value::Array(core)) => core,
-        _ => nodes.to_vec(),
-    }
+    core.unwrap_or_else(|_| copy_nodes(nodes))
 }
 
 fn holds_extension(value: &Value) -> bool {
@@ -244,15 +241,13 @@ pub(super) fn without_ids(mut nodes: Vec<Value>) -> Vec<Value> {
     nodes
 }
 
-pub(super) fn claim_directive(name: &str, authored: &Value, body: &[Value]) -> Value {
-    let mut node = json!({"type": "block_extension", "name": name, "version": "1",
-        "children": [], "slots": {"body": body}, "fallback": core_nodes(std::slice::from_ref(authored))});
-    if let Some(pos) = authored.get("pos")
-        && let Some(map) = node.as_object_mut()
-    {
-        map.insert("pos".into(), pos.clone());
+pub(super) fn claim_directive(name: &str, authored: &Value, body: Value) -> Value {
+    let fallback = core_nodes(std::slice::from_ref(authored));
+    let mut node = block_extension(name, [("body", vec![body])], fallback);
+    if let Some(pos) = authored.get("pos") {
+        node.insert("pos".into(), pos.clone());
     }
-    node
+    node.into()
 }
 
 pub(super) fn view(view: &Tree) -> Result<Value, Error> {

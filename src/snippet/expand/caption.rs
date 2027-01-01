@@ -75,7 +75,7 @@ impl<'a> Pass<'a, '_> {
         };
         let mut fallback = Vec::with_capacity(nodes.len());
         for node in &nodes {
-            let mut copy = node.owned_in(self.arena).in_arena(self.arena);
+            let mut copy = node.owned_deep(self.arena).in_arena_deep(self.arena);
             if self.admitted == admitted {
                 if let Some(pos) = copy.pos_slot() {
                     *pos = source.pos;

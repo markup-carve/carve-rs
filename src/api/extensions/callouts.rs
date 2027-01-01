@@ -389,10 +389,10 @@ mod arena {
         if !any_marker(std::slice::from_ref(node)) {
             return;
         }
-        let mut one = vec![node.owned_in(arena)];
+        let mut one = vec![node.owned_deep(arena)];
         super::bind_tree(&mut one);
         if let Some(bound) = one.first() {
-            *node = bound.in_arena(arena);
+            *node = bound.in_arena_deep(arena);
         }
     }
 }

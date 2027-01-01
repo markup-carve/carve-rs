@@ -144,7 +144,7 @@ pub(crate) fn copy_files(view: &owned::Document) -> HashMap<usize, usize> {
     let mut kept = TRANSFORMING.with_borrow(Clone::clone);
     kept.nodes.retain(|(_, carried)| carried.scope.is_some());
     let arena = Arena::new();
-    let doc = view.in_arena(&arena);
+    let doc = view.in_arena_deep(&arena);
     let _guard = restore(doc.children, kept);
     let Places {
         copies, includes, ..

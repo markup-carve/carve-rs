@@ -237,7 +237,7 @@ pub mod owned {
     pub mod wire;
     #[cfg(not(carve_internal))]
     pub(crate) mod wire;
-    pub(crate) use wire::{
+    pub(crate) use wire::{node_from_value, node_to_value, nodes_from,
         arena_to_value, owned_to_value,
         Ser, Wire, WireSer, document_from_value, from_value, to_value, typed_from, typed_to_arena_json,
         with_typed_json_mut,

@@ -3,6 +3,7 @@
 
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::extension::places::{InPlace, PlaceRenderer, Places, node_fallback, slot};
+use crate::api::json_payload::{block_extension, copy_nodes, copy_tree};
 use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
 use crate::ast::{self, Attrs, Node};
 use crate::html::NodeOrigin;
@@ -75,22 +76,16 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
     let title = claim
         .json
         .get("title")
+        .and_then(Value::as_array)
         .cloned()
-        .unwrap_or_else(|| json!([]));
-    let mut node = json!({
-        "type": "block_extension",
-        "name": "carve.listTable",
-        "version": "1",
-        "children": [],
-        "slots": {"rows": [list], "caption": title},
-        "fallback": body,
-    });
-    if let Some(label) = claim.json.get("groupLabel")
-        && let Some(map) = node.as_object_mut()
-    {
-        map.insert("props".into(), json!({ "label": label }));
+        .unwrap_or_default();
+    let slots = [("rows", vec![copy_tree(list)]), ("caption", title)];
+    let fallback = copy_nodes(body);
+    let mut node = block_extension("carve.listTable", slots, fallback);
+    if let Some(label) = claim.json.get("groupLabel") {
+        node.insert("props".into(), json!({ "label": label }));
     }
-    Some(node)
+    Some(node.into())
 }
 
 /// `Number(value)` for the decimal forms a count is written in.

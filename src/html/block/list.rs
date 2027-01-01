@@ -207,18 +207,17 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
         } else {
             self.line(depth, open);
-            self.steps.push(Step::Line("</li>", depth));
-            self.steps.push(Step::ItemRest(rest, depth + 1));
+            self.close_item(rest, depth);
             self.steps.push(Step::Blocks(std::slice::from_ref(first), depth + 1));
             return;
         }
         self.close_item(rest, depth);
     }
 
+    /// As steps: the rest may hold the next list.
     fn close_item(&mut self, rest: &'r [Node<'a>], depth: usize) {
-        let base = self.steps.len();
-        self.item_rest(rest, depth + 1);
-        self.after(base, Step::Line("</li>", depth));
+        self.steps.push(Step::Line("</li>", depth));
+        self.steps.push(Step::ItemRest(rest, depth + 1));
     }
 
     /// The unwritten children report in source order (C2-H-205).

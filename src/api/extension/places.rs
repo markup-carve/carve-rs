@@ -148,7 +148,7 @@ pub(super) fn owned_output(
         arena: Some(&arena),
         ..Default::default()
     };
-    let node = node.in_arena(&arena);
+    let node = node.in_arena_deep(&arena);
     let places = Places::default();
     let mut output = render(&node, &origin, &places)?;
     own(&mut output, &places.into_inner(), &origin);

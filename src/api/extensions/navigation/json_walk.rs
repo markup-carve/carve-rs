@@ -173,12 +173,12 @@ mod tests {
         let mut doc = tree();
         let mut read = Vec::new();
         visit_read(&doc, &mut |map| {
-            read.extend(map.get("n").and_then(Value::as_u64))
+            read.extend(map.get("n").and_then(Value::as_u64));
         });
         assert_eq!(read, [1, 3, 4, 6]);
         let mut changed = Vec::new();
         visit(&mut doc, &mut |map| {
-            changed.extend(map.remove("n").and_then(|n| n.as_u64()))
+            changed.extend(map.remove("n").and_then(|n| n.as_u64()));
         });
         assert_eq!(changed, read);
     }

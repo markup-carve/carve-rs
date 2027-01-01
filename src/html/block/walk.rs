@@ -247,7 +247,20 @@ mod tests {
                     }))
                 }
             };
-            children = arena.one(node);
+            // Every other list stands behind a paragraph.
+            children = if level % 10 == 3 {
+                let text = Node::Text(arena.alloc(Text {
+                    value: "lead",
+                    ..Default::default()
+                }));
+                let lead = Paragraph {
+                    children: arena.one(text),
+                    ..Default::default()
+                };
+                arena.fill([Node::Paragraph(arena.alloc(lead)), node].into_iter())
+            } else {
+                arena.one(node)
+            };
         }
         Document {
             children,

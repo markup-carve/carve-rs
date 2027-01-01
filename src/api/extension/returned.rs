@@ -144,13 +144,22 @@ enum Below<'t> {
     Node(V<'t>, Option<Arr<'t>>),
 }
 
-/// Calls `visit` for each node list below `node` and each node in it, with its part and its path.
-fn each_below<'t>(
-    node: V<'t>,
-    path: &mut String,
+/// A node list on the way of [`each_below`].
+struct Slot<'t> {
+    nodes: Arr<'t>,
+    step: String,
+    /// The length of the path of the node that holds the list.
+    at: usize,
+    part: usize,
     fallback: bool,
-    visit: &mut dyn FnMut(usize, &str, Below<'t>),
-) {
+    single: bool,
+    /// The next node in the list.
+    next: usize,
+}
+
+/// The lists of a node with the path `path`, the last one first.
+fn slots_of<'t>(node: V<'t>, path: &str, fallback: bool) -> Vec<Slot<'t>> {
+    let mut slots = Vec::new();
     for_each_slot(node, false, &mut |nodes, step, single| {
         let fallback = fallback || step == "fallback";
         let part = match (path.is_empty(), step.starts_with("slots/")) {
@@ -159,23 +168,46 @@ fn each_below<'t>(
             (_, true) => 1,
             _ => 2,
         };
-        let slot = path.len();
-        path.push('/');
-        path.push_str(step);
-        visit(part, path, Below::List(nodes));
-        for (i, child) in nodes.into_iter().enumerate() {
-            let list = path.len();
-            if !single {
-                path.push('/');
-                path.push_str(&i.to_string());
-            }
-            let alone = (nodes.len() > 1).then(|| nodes.slice(i, i + 1)).flatten();
-            visit(part, path, Below::Node(child, alone));
-            each_below(child, path, fallback, visit);
-            path.truncate(list);
-        }
-        path.truncate(slot);
+        slots.push(Slot {
+            nodes,
+            step: step.to_string(),
+            at: path.len(),
+            part,
+            fallback,
+            single,
+            next: 0,
+        });
     });
+    slots.reverse();
+    slots
+}
+
+/// Calls `visit` for each node list below `node` and each node in it, with its part and its path. The open lists wait
+/// in a `Vec`: a chain of includes nests past the depth of one file.
+fn each_below<'t>(node: V<'t>, visit: &mut dyn FnMut(usize, &str, Below<'t>)) {
+    let mut path = String::new();
+    let mut open = slots_of(node, &path, false);
+    while let Some(slot) = open.last_mut() {
+        path.truncate(slot.at);
+        path.push('/');
+        path.push_str(&slot.step);
+        let (nodes, i, part, fallback) = (slot.nodes, slot.next, slot.part, slot.fallback);
+        slot.next += 1;
+        if i == 0 {
+            visit(part, &path, Below::List(nodes));
+        }
+        let Some(child) = nodes.get(i) else {
+            open.pop();
+            continue;
+        };
+        if !slot.single {
+            path.push('/');
+            path.push_str(&i.to_string());
+        }
+        let alone = (nodes.len() > 1).then(|| nodes.slice(i, i + 1)).flatten();
+        visit(part, &path, Below::Node(child, alone));
+        open.extend(slots_of(child, &path, fallback));
+    }
 }
 
 impl<'t> Returned<'t> {
@@ -183,25 +215,18 @@ impl<'t> Returned<'t> {
     pub(crate) fn new(copy: &'t [Node<'t>]) -> Self {
         let mut lists = Places::new();
         for node in copy {
-            each_below(
-                V::Node(node),
-                &mut String::new(),
-                false,
-                &mut |part, path, below| match below {
-                    Below::List(nodes) => {
-                        if let Some(first) = nodes.iter().next() {
-                            lists.push(part, (nodes.len(), key(first)), path.to_string(), nodes);
-                        }
+            each_below(V::Node(node), &mut |part, path, below| match below {
+                Below::List(nodes) => {
+                    if let Some(first) = nodes.iter().next() {
+                        lists.push(part, (nodes.len(), key(first)), path.to_string(), nodes);
                     }
-                    // A position already tells equal nodes apart.
-                    Below::Node(node, Some(alone))
-                        if part <= CONTENT && node.offsets().is_none() =>
-                    {
-                        lists.push_single((1, key(node)), path.to_string(), alone);
-                    }
-                    Below::Node(..) => {}
-                },
-            );
+                }
+                // A position already tells equal nodes apart.
+                Below::Node(node, Some(alone)) if part <= CONTENT && node.offsets().is_none() => {
+                    lists.push_single((1, key(node)), path.to_string(), alone);
+                }
+                Below::Node(..) => {}
+            });
         }
         Self {
             copy,
@@ -213,16 +238,11 @@ impl<'t> Returned<'t> {
     fn nodes(copy: &'t [Node<'t>]) -> Places<Key<'t>, V<'t>, 2> {
         let mut found = Places::new();
         for node in copy {
-            each_below(
-                V::Node(node),
-                &mut String::new(),
-                false,
-                &mut |part, path, below| {
-                    if let Below::Node(node, _) = below {
-                        found.push(part / 3, key(node), path.to_string(), node);
-                    }
-                },
-            );
+            each_below(V::Node(node), &mut |part, path, below| {
+                if let Below::Node(node, _) = below {
+                    found.push(part / 3, key(node), path.to_string(), node);
+                }
+            });
         }
         found
     }
@@ -309,19 +329,34 @@ impl<'t> Returned<'t> {
 /// Whether a path below one of two equal nodes names the same node below the other: equal trees can
 /// split their text into different nodes.
 fn same_indices(a: V<'_>, b: V<'_>) -> bool {
-    let (mut left, mut right) = (Vec::new(), Vec::new());
-    for_each_slot(a, false, &mut |nodes, _, _| left.push(nodes));
-    for_each_slot(b, false, &mut |nodes, _, _| right.push(nodes));
-    left.len() == right.len()
-        && left
-            .into_iter()
-            .zip(right)
-            .all(|(a, b)| all_same_indices(a, b))
+    lists_of(a, b).is_some_and(same_indices_in)
 }
 
 fn all_same_indices(a: Arr<'_>, b: Arr<'_>) -> bool {
-    let same = |(a, b): (V<'_>, V<'_>)| a.ty().as_str() == b.ty().as_str() && same_indices(a, b);
-    a.len() == b.len() && a.into_iter().zip(b).all(same)
+    same_indices_in(vec![(a, b)])
+}
+
+fn same_indices_in(mut open: Vec<(Arr<'_>, Arr<'_>)>) -> bool {
+    while let Some((a, b)) = open.pop() {
+        if a.len() != b.len() {
+            return false;
+        }
+        for (a, b) in a.into_iter().zip(b) {
+            let Some(lists) = lists_of(a, b).filter(|_| a.ty().as_str() == b.ty().as_str()) else {
+                return false;
+            };
+            open.extend(lists);
+        }
+    }
+    true
+}
+
+/// The lists of two nodes in pairs, if they hold the same number.
+fn lists_of<'a, 'b>(a: V<'a>, b: V<'b>) -> Option<Vec<(Arr<'a>, Arr<'b>)>> {
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    for_each_slot(a, false, &mut |nodes, _, _| left.push(nodes));
+    for_each_slot(b, false, &mut |nodes, _, _| right.push(nodes));
+    (left.len() == right.len()).then(|| left.into_iter().zip(right).collect())
 }
 
 /// A path step in tree order: an index by its number.

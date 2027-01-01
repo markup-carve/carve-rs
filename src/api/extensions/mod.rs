@@ -82,6 +82,7 @@ pub use transforms::{
 };
 pub use wikilinks::{UrlFn, UrlGenerator, WikilinkRequest, WikilinksOptions, wikilinks};
 
+use super::json_payload::{copy_fields, copy_tree};
 use super::{Entry, Error, Extension, ExtensionDeclaration};
 use crate::ast::preorder::{View, WalkMut};
 use crate::write::{ClaimLines, Definition, SourceScope};
@@ -506,12 +507,12 @@ fn claim_candidate(
     if !fits {
         return Ok(None);
     }
-    let value = crate::ast::owned::to_value(&*node)
+    let value = crate::ast::owned::node_to_value(node)
         .map_err(|e| Error::option("extensions", e.to_string()))?;
     let Some((next, host)) = pass.claim_owned(&value, node)? else {
         return Ok(None);
     };
-    let next = crate::ast::owned::from_value(Value::Object(next))
+    let next = crate::ast::owned::node_from_value(Value::Object(next))
         .map_err(|e| Error::option("extensions", e.to_string()))?;
     let core = std::mem::replace(node, next);
     Ok(host.map(|host| (core, value, host)))
@@ -661,10 +662,13 @@ impl Pass<'_> {
                         }
                     }
                     let extension = is_extension(map);
+                    // Counted again from each include (C2-N-015).
+                    let includes = map.get("type").is_some_and(|ty| ty == "include");
+                    let below = if includes { 1 } else { depth + 1 };
                     pending.extend(
                         map.iter_mut()
                             .filter(|(key, _)| descends(key, extension))
-                            .map(|(_, child)| (child, scope.clone(), depth + 1)),
+                            .map(|(_, child)| (child, scope.clone(), below)),
                     );
                 }
                 _ => {}
@@ -759,9 +763,9 @@ impl Pass<'_> {
             };
             let owned = typed.is_none() && (slots || candidate);
             if owned {
-                let mut owned = node.owned_in(arena);
+                let mut owned = node.owned_deep(arena);
                 owned_walk(std::slice::from_mut(&mut owned), self, depth)?;
-                *node = owned.in_arena(arena);
+                *node = owned.in_arena_deep(arena);
             }
             if owned || typed == Some(true) {
                 crate::snippet::expand::keep_mark(authored, node);
@@ -912,7 +916,7 @@ impl Pass<'_> {
             }
             let node: &Value = match whole {
                 Some(whole) => whole,
-                None => copy.get_or_insert_with(|| Value::Object(map.clone())),
+                None => copy.get_or_insert_with(|| copy_fields(map)),
             };
             let typed: &OwnedNode = match typed {
                 Some(typed) => typed,
@@ -920,7 +924,7 @@ impl Pass<'_> {
                 None if m.claimer.engine() => &PLACEHOLDER,
                 None => match decoded {
                     Some(ref decoded) => decoded,
-                    None => match crate::ast::owned::from_value(node.clone()) {
+                    None => match crate::ast::owned::node_from_value(copy_tree(node)) {
                         Ok(owned) => decoded.insert(owned),
                         Err(e) => {
                             self.fail(
