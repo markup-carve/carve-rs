@@ -585,9 +585,14 @@ pub fn run(arguments: &[String]) -> i32 {
     {
         return fail("output-unwritable", format!("{path}: {e}"));
     }
+    finish_run(&args, ran, &reports)
+}
+
+/// Writes what a run says behind its results: its reports, then the note of C2-H-052.
+fn finish_run(args: &Args, ran: Result<i32, i32>, reports: &RunReports) -> i32 {
     let code = match ran {
         Ok(status) => finish_run_output(
-            &args,
+            args,
             status,
             &reports.losses,
             &reports.includes,
