@@ -18,30 +18,6 @@ const HELD: &[(&str, &str)] = &[
     ("CC-9700", "carve#9003: a report over a file the run reads"),
     ("CC-9706", "carve#8933: text beside the code of a pre"),
     ("CC-9707", "carve#8933: text beside the code of a pre"),
-    (
-        "CC-9819",
-        "carve#9042: a definition of a file included in a container",
-    ),
-    (
-        "CC-9820",
-        "carve#9042: a definition of a file included in a container",
-    ),
-    (
-        "CC-9821",
-        "carve#9042: a definition of a file included in a container",
-    ),
-    (
-        "CC-9823",
-        "carve#9042: a definition of a file included in a container",
-    ),
-    (
-        "CC-9824",
-        "carve#9042: a definition of a file included in a container",
-    ),
-    (
-        "CC-9825",
-        "carve#9042: a definition of a file included in a container",
-    ),
 ];
 
 fn dir(id: &str) -> PathBuf {
