@@ -39,6 +39,14 @@ fn call_serving(request: &Value, files: &Value) -> Value {
     ))
 }
 
+/// A call with the files of `case`, where it has some.
+fn call_case(request: &Value, case: &Value) -> Value {
+    match case.get("files") {
+        Some(files) => call_serving(request, files),
+        None => call(request),
+    }
+}
+
 fn without_pos(v: &mut Value) {
     match v {
         Value::Object(m) => {
@@ -68,10 +76,7 @@ fn check(case: &Value) -> Option<String> {
         } else {
             request["source"] = input.into();
         }
-        let out = match case.get("files") {
-            Some(files) => call_serving(&request, files),
-            None => call(&request),
-        };
+        let out = call_case(&request, case);
         let got = out["ok"]["html"].as_str().unwrap_or("");
         if let Some(html) = expected["html"].as_str().filter(|html| got != *html) {
             failures.push(format!(
@@ -104,7 +109,8 @@ fn check(case: &Value) -> Option<String> {
     if let Some(children) = expected.get("children") {
         let mut options = case["options"].clone();
         options.as_object_mut().map(|o| o.remove("renderers"));
-        let out = call(&json!({"call": "parse", "source": input, "options": options}));
+        let request = json!({"call": "parse", "source": input, "options": options});
+        let out = call_case(&request, case);
         let mut got = out["ok"]["tree"]["children"].clone();
         without_pos(&mut got);
         let (want, got) = (sorted(children), sorted(&got));
