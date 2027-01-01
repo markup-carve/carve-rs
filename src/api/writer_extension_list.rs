@@ -1,7 +1,10 @@
 //! C2-W-167: whether the written source gives the extension list of its tree back.
 
 use super::{Tree, WriteOptions, WriterResult};
-use crate::api::{Carve, ExtensionDeclaration, Input, ParseOptions, WriterExtension};
+use crate::api::{
+    Carve, ExtensionDeclaration, Input, ParseOptions, StandardExtension, WriterExtension,
+    extensions,
+};
 use crate::write::lost_declarations::{reportable, written_names};
 use std::collections::HashSet;
 
@@ -47,14 +50,38 @@ pub(super) fn is_lost(tree: &Tree, opts: &WriteOptions, written: &WriterResult) 
 fn reader(opts: &WriteOptions) -> Carve {
     let mut host = opts.host.as_deref().cloned().unwrap_or_default();
     for name in &opts.extensions {
-        if let WriterExtension::Standard(name) = name
-            && !host.has_standard(name.as_str())
-        {
-            // A host with a matcher of its own for the source name reads with that one (C2-X-014).
-            let _ = host.enable_standard(*name, false);
+        if let WriterExtension::Standard(name) = name {
+            claim_standard(&mut host, *name);
         }
     }
     host
+}
+
+/// Gives `host` the matchers of the standard extension `name`, also where it has registered the extension without one.
+fn claim_standard(host: &mut Carve, name: StandardExtension) {
+    let Some(bundle) = extensions::standard(name.as_str()) else {
+        // Each of these is a switch of the host, which no registration refuses.
+        let _ = host.enable_standard(name, false);
+        return;
+    };
+    let claims = |host: &Carve, name: &str| host.matchers.iter().any(|m| m.extension() == name);
+    let missing: HashSet<String> = bundle
+        .extensions
+        .iter()
+        .map(|member| member.declaration.name.clone())
+        .filter(|name| !claims(host, name))
+        .collect();
+    for member in bundle.extensions {
+        if missing.contains(&member.declaration.name) {
+            host.extensions.put(member);
+        }
+    }
+    for matcher in bundle.matchers {
+        // A matcher of the host for the same source name reads first (C2-X-014).
+        if missing.contains(matcher.extension()) && host.matchers.check(&matcher).is_ok() {
+            host.matchers.push(matcher);
+        }
+    }
 }
 
 /// What a parse with a host declares for the nodes it claims, and the source names of each extension.

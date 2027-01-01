@@ -1,8 +1,9 @@
 //! C2-W-167, carve#8935: the writer reports the extension list of a document that the written source does not give back.
 
 use carve::api::{
-    Carve, FormatOptions, IncludeAnswer, Input, ParseOptions, RenderOptions, StandardExtension,
-    Tree, TreeReadOptions, WriteOptions, decode_tree, encode_tree,
+    Carve, Extension, ExtensionDeclaration, FormatOptions, IncludeAnswer, Input, ParseOptions,
+    RenderOptions, StandardExtension, Tree, TreeReadOptions, WriteOptions, decode_tree,
+    encode_tree,
 };
 use carve::include::{Cause, Includes, Request};
 use serde_json::{Value, json};
@@ -205,6 +206,38 @@ fn a_tab_without_a_record_stands_in_the_source_of_its_tabs() {
     assert!(tab.expect("tab").remove("source").is_some());
     let expected = (format!(":{}:\n", TABS.trim_end()), Vec::new());
     assert_eq!(written(&tree, &WriteOptions::default()), expected);
+}
+
+#[test]
+fn another_node_without_a_record_is_not_taken_for_written() {
+    let mut tree = parsed("::: details\nt\n:::\n", StandardExtension::Details);
+    let mut math = parsed("``` math\nx\n```\n", StandardExtension::MathBlock);
+    let node = math["children"][0].take();
+    let declaration = math["extensions"][0].take();
+    let list = tree["extensions"].as_array_mut().expect("list");
+    list.push(declaration);
+    let body = tree["children"][0]["slots"]["body"].as_array_mut();
+    let body = body.expect("body");
+    body.push(node);
+    body[1].as_object_mut().expect("math").remove("source");
+    assert!(losses(&tree, &WriteOptions::default()).contains(&LIST.to_string()));
+}
+
+/// A registration alone claims nothing, so the matcher of the options still decides.
+#[test]
+fn an_extension_that_the_host_registered_without_a_matcher_is_read_with_that_of_the_call() {
+    let tree = parsed("::: details\nt\n:::\n", StandardExtension::Details);
+    let options = with(&[StandardExtension::Details]);
+    let mut declaration = ExtensionDeclaration::new("carve.details", "1");
+    declaration.slots = vec!["title".into(), "body".into()];
+    let mut host = Carve::new();
+    host.register_extension(Extension::new(declaration))
+        .expect("extension");
+    assert_eq!(written_by(&host, &tree, &options).1, Vec::<String>::new());
+    let mut changed = tree.clone();
+    let slots = changed["extensions"][0]["slots"].as_array_mut();
+    slots.expect("slots").push(json!("extra"));
+    assert_eq!(written_by(&host, &changed, &options).1, [LIST]);
 }
 
 #[test]

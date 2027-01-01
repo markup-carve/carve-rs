@@ -276,20 +276,14 @@ impl Carve {
 }
 
 fn format_has_extension(host: &Carve, name: &str) -> bool {
-    name == "carve.tab" || host.has_standard(name)
-}
-
-impl Carve {
-    /// Whether this host claims what the standard extension `name` claims.
-    pub(super) fn has_standard(&self, name: &str) -> bool {
-        self.brought.iter().any(|(_, via)| via == name)
-            || extensions::standard(name).is_some_and(|bundle| {
-                bundle
-                    .extensions
-                    .iter()
-                    .all(|member| self.has_extension(&member.declaration.name))
-            })
-    }
+    name == "carve.tab"
+        || host.brought.iter().any(|(_, via)| via == name)
+        || extensions::standard(name).is_some_and(|bundle| {
+            bundle
+                .extensions
+                .iter()
+                .all(|member| host.has_extension(&member.declaration.name))
+        })
 }
 
 /// `format` of a valid text input on the arena parse, where the owned tree would be the

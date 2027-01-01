@@ -59,12 +59,14 @@ pub(crate) fn written_names(
     names
 }
 
-/// The source name that `node` was written with. The body of the extension around a node without a record holds it too.
+/// The source name that `node` was written with. The body of tabs holds each of its tabs, also one without a record.
 fn source_name<'t>(node: V<'t>, step: &Step<'_, '_>) -> Option<&'t str> {
-    match node.get("source") {
-        Some(source) => Some(s(source, "name").unwrap_or("")),
-        None => is_extension(step.parent).then_some(""),
+    if let Some(source) = node.get("source") {
+        return Some(s(source, "name").unwrap_or(""));
     }
+    let is_tab =
+        s(node, "name") == Some("carve.tab") && s(step.parent, "name") == Some("carve.tabs");
+    (is_tab && step.parent.get("source").is_some()).then_some("")
 }
 
 /// Whether the written source holds the slot of `step`, in its own form or in the source form of an extension.
