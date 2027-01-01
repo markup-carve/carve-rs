@@ -318,3 +318,10 @@ fn an_extension_in_an_expanded_include_is_no_loss() {
         assert_eq!(result.expect("no loss"), source);
     }
 }
+
+/// A host can hold callbacks, which must not take these from the public options.
+#[test]
+fn the_options_stay_safe_to_use_across_a_caught_panic() {
+    fn is_safe<T: std::panic::UnwindSafe + std::panic::RefUnwindSafe + Send + Sync>() {}
+    is_safe::<WriteOptions>();
+}

@@ -15,6 +15,7 @@ use std::sync::Arc;
 mod code_value_repair;
 #[path = "writer_extension_list.rs"]
 mod extension_list;
+pub(crate) use extension_list::Host as WritingHost;
 
 /// The options of a supplied-tree writer.
 #[derive(Debug, Clone, Default)]
@@ -24,7 +25,7 @@ pub struct WriteOptions {
     pub align_tables: bool,
     pub(crate) div_matchers: Vec<String>,
     /// The host that writes, for a tree with an extension list (C2-W-167).
-    pub(crate) host: Option<std::sync::Arc<super::Carve>>,
+    pub(crate) host: Option<extension_list::Host>,
     /// The standard and child extensions the Carve writer enables.
     pub extensions: Vec<super::WriterExtension>,
     /// The sidecar returned with the tree (C2-L-004). The Carve writer reads

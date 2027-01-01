@@ -132,7 +132,7 @@ impl Carve {
         }
         let list = tree.document().extensions.as_deref();
         if !crate::write::lost_declarations::reportable(list).is_empty() {
-            options.to_mut().host = Some(std::sync::Arc::new(self.clone()));
+            options.to_mut().host = Some(writer::WritingHost::of(self));
         }
         // C2-X-049: the inline matchers matter only for a tree that holds their nodes.
         let declared = |name: &str| {

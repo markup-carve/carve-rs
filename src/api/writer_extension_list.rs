@@ -7,6 +7,20 @@ use crate::api::{
 };
 use crate::write::lost_declarations::{reportable, written_names};
 use std::collections::HashSet;
+use std::sync::Arc;
+
+/// The host of a write. Only a copy of it reads, so a panic leaves nothing half changed.
+#[derive(Debug, Clone)]
+pub(crate) struct Host(Arc<Carve>);
+
+impl std::panic::UnwindSafe for Host {}
+impl std::panic::RefUnwindSafe for Host {}
+
+impl Host {
+    pub(crate) fn of(host: &Carve) -> Self {
+        Self(Arc::new(host.clone()))
+    }
+}
 
 /// Whether `tree` declares an extension that the source in `written` does not give back.
 pub(super) fn is_lost(tree: &Tree, opts: &WriteOptions, written: &WriterResult) -> bool {
@@ -48,7 +62,10 @@ pub(super) fn is_lost(tree: &Tree, opts: &WriteOptions, written: &WriterResult) 
 
 /// The host that reads with the extensions of the call: the one that writes, and the extensions of `opts`.
 fn reader(opts: &WriteOptions) -> Carve {
-    let mut host = opts.host.as_deref().cloned().unwrap_or_default();
+    let mut host = opts
+        .host
+        .as_ref()
+        .map_or_else(Carve::new, |host| (*host.0).clone());
     for name in &opts.extensions {
         if let WriterExtension::Standard(name) = name {
             claim_standard(&mut host, *name);
