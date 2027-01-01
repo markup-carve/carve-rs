@@ -77,6 +77,7 @@ fn state<'x, 'v>(x: &'x mut Exporter<'v>, initial: Initial<'v>, roundtrip: bool)
         next_inline_note: 1,
         referenced,
         abbr_depth: 0,
+        used_expansions: HashSet::new(),
         inline_level: 0,
         underscore_pairs: None,
         open: Vec::new(),
@@ -107,6 +108,7 @@ pub fn export_markdown(x: &mut Exporter<'_>, roundtrip: bool) -> R {
         blocks(&mut m, children(document))?,
         footnote_section(&mut m, document)?
     );
+    m.x.drop_used_definitions(&m.used_expansions);
     let body = collapse_blank_lines(&written);
     let body = trim_end_line(body.trim_start_matches('\n'));
     let head = frontmatter(document);

@@ -1,0 +1,95 @@
+//! C2-T-084, carve#8934: the Markdown export leaves out abbreviation definitions (port of carve-js#7085).
+
+use super::export_markdown_list_table_blocked_span_9012::{core, export};
+use carve::export::{self, ExportOptions};
+
+const DROPPED: &str = "markdown-abbreviation-dropped";
+
+fn lost(source: &str) -> Vec<(String, String)> {
+    export(&core(source))
+        .diagnostics
+        .iter()
+        .map(|d| (d.code.to_string(), d.path.clone().unwrap_or_default()))
+        .collect()
+}
+
+fn dropped(path: &str) -> (String, String) {
+    (DROPPED.into(), path.into())
+}
+
+#[test]
+fn a_used_definition_is_left_out_without_a_loss() {
+    let cases = [
+        (
+            "*[CPU]: central processing unit\n\nCPU\n",
+            "<abbr title=\"central processing unit\">CPU</abbr>\n",
+        ),
+        (
+            "CPU\n\n*[CPU]: unit\n\nx\n",
+            "<abbr title=\"unit\">CPU</abbr>\n\nx\n",
+        ),
+        (
+            "a[^n]\n\n*[CPU]: unit\n\n[^n]: CPU\n",
+            "a[^n]\n\n[^n]: <abbr title=\"unit\">CPU</abbr>\n",
+        ),
+        (
+            "*[CPU]: unit\n\na^[CPU]\n",
+            "a[^1]\n\n[^1]: <abbr title=\"unit\">CPU</abbr>\n",
+        ),
+        (
+            "- A\n\n*[A]: one\n\n- b\n",
+            "- <abbr title=\"one\">A</abbr>\n\n* b\n",
+        ),
+    ];
+    let mut strict = ExportOptions::default();
+    strict.strict_losses = true;
+    for (source, output) in cases {
+        let result = export::to_markdown(&core(source), &strict).unwrap();
+        assert_eq!(result.output, output, "{source}");
+        assert!(result.diagnostics.is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn an_unused_definition_is_reported_with_its_range() {
+    let tree = core("Hello.\n\n*[CPU]: central processing unit\n");
+    let result = export(&tree);
+    assert_eq!(result.output, "Hello.\n");
+    let [entry] = result.diagnostics.as_slice() else {
+        panic!("{:?}", result.diagnostics);
+    };
+    assert_eq!(entry.code, DROPPED);
+    assert_eq!(entry.severity, "warning");
+    assert_eq!(entry.channel, "render-loss");
+    assert_eq!(entry.path.as_deref(), Some("/children/1"));
+    let range = entry.range.as_ref().unwrap();
+    assert_eq!((range.start_offset, range.end_offset), (8, 39));
+    let mut strict = ExportOptions::default();
+    strict.strict_losses = true;
+    assert!(export::to_markdown(&tree, &strict).is_err());
+}
+
+#[test]
+fn only_the_definitions_that_no_use_carries_are_reported() {
+    assert_eq!(export(&core("*[CPU]: unit\n")).output, "");
+    let cases = [
+        ("*[CPU]: unit\n", vec![dropped("/children/0")]),
+        ("*[A]: x\n*[A]: y\n\nA\n", vec![dropped("/children/1")]),
+        ("*[A]: x\n\n[B]{abbr=x}\n", vec![dropped("/children/0")]),
+        (
+            "*[A]: one\n\n[A]{abbr=\"other\"}\n",
+            vec![dropped("/children/0")],
+        ),
+        (
+            "*[A]: one\n\n*[B]: two\n\n::: x\nA\n:::\n\n*[C]: three\n",
+            vec![
+                dropped("/children/1"),
+                ("markdown-container-flattened".into(), "/children/2".into()),
+                dropped("/children/3"),
+            ],
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(lost(source), expected, "{source}");
+    }
+}
