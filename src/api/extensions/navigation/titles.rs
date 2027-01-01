@@ -100,7 +100,7 @@ fn number<'r>(node: &'r mut Node, last: &mut usize, open: &mut Vec<Step<'r>>) {
                 name_file(&mut include.data, INCLUDE, *last);
             }
             node.lists_mut(View::All, &mut |_, list| {
-                open.push(Step::Nodes(list.iter_mut()))
+                open.push(Step::Nodes(list.iter_mut()));
             });
             reverse_from(open, first);
             return;

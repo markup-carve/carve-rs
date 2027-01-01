@@ -45,8 +45,19 @@ impl Key {
 #[derive(Debug, Clone, Copy)]
 struct Spot {
     name: Option<usize>,
-    /// The hash of what the node holds without `data` and positions, and whether it has a position.
-    print: u64,
+    /// The hash of what the node holds without `data` and positions.
+    content: u64,
+    /// Whether it has a position, as what an author wrote does and a copy does not.
+    placed: bool,
+}
+
+/// What equal nodes share.
+type Print = (u64, bool);
+
+impl Spot {
+    const fn print(&self) -> Print {
+        (self.content, self.placed)
+    }
 }
 
 /// An included file that a node names, or that holds the include of one.
@@ -81,8 +92,8 @@ impl NamedFile {
 }
 
 /// What tells an expanded include from others, the closest first: its file, path, options and position with those of the
-/// includes around it, then its own, then its own without the position.
-type Identity = [u64; 3];
+/// includes around it, its own, those of all without the positions, its own without the position.
+type Identity = [u64; 4];
 
 /// An include with a number.
 #[derive(Debug)]
@@ -139,16 +150,12 @@ impl Named {
         visit(&view.children, View::All, |n| {
             if let Some(key) = Key::of(n).filter(|key| wanted(key)) {
                 let name = copy_number(n.data(), key.field());
-                let print = self.print(n);
-                spots.entry(key).or_default().push(Spot { name, print });
+                let (content, placed) = (self.content(n), n.pos().is_some());
+                spots.entry(key).or_default().push(Spot { name, content, placed });
             }
             true
         });
         spots
-    }
-
-    fn print(&self, n: &Node) -> u64 {
-        self.state.hash_one((n.pos().is_some(), self.content(n)))
     }
 
     /// The hash of `n` without `data` and positions.
@@ -192,7 +199,7 @@ impl Named {
     /// The expanded includes in the order of the walk, each with the number of the file around it.
     fn expanded<'n>(&self, nodes: &'n [Node]) -> Vec<(&'n Include, Identity, usize)> {
         let mut found = Vec::new();
-        let mut walk = Walk::new(nodes, (0, 0));
+        let mut walk = Walk::new(nodes, ([0; 2], 0));
         while let Some((n, (mut around, mut outer))) = walk.next() {
             if let Node::Include(include) = n
                 && include.children.is_some()
@@ -201,9 +208,10 @@ impl Named {
                 let own = self.state.hash_one((&*include.path, include.file.as_deref(), options.and_then(Result::ok)));
                 let pos = include.pos.as_ref().map(|pos| (pos.start_offset, pos.end_offset));
                 let placed = self.state.hash_one((own, pos));
-                let chain = self.state.hash_one((placed, around));
-                found.push((&**include, [chain, placed, own], outer));
-                around = chain;
+                let [chain, bare] = around;
+                around = [(placed, chain), (own, bare)].map(|own| self.state.hash_one(own));
+                let [chain, bare] = around;
+                found.push((&**include, [chain, placed, bare, own], outer));
                 outer = copy_number(include.data.as_deref(), INCLUDE).unwrap_or(outer);
             }
             walk.enter(n, View::All, &(around, outer));
@@ -250,7 +258,7 @@ impl Named {
         let mut left: Vec<_> = self.includes.iter().filter(|own| !held.contains(&own.number)).collect();
         let mut given = vec![None; found.len()];
         let mut open: Vec<_> = found.iter().enumerate().filter(|(_, (include, ..))| number(include).is_none()).collect();
-        for level in 0..3 {
+        for level in 0..4 {
             if left.is_empty() || open.is_empty() {
                 break;
             }
@@ -361,7 +369,7 @@ fn restored(before: &[Spot], after: &[Spot]) -> Vec<Option<usize>> {
         return names;
     }
     let mut pairs = before.iter().zip(after);
-    let in_place = pairs.all(|(old, own)| old.print == own.print && (own.name.is_none() || own.name == old.name));
+    let in_place = pairs.all(|(old, own)| old.content == own.content && (own.name.is_none() || own.name == old.name));
     if before.len() == after.len() && in_place {
         for (name, (old, own)) in names.iter_mut().zip(before.iter().zip(after)) {
             *name = old.name.filter(|_| own.name.is_none());
@@ -372,13 +380,13 @@ fn restored(before: &[Spot], after: &[Spot]) -> Vec<Option<usize>> {
     let mut open: Vec<usize> = (0..after.len())
         .filter(|at| after.get(*at).is_some_and(|own| own.name.is_none()))
         .collect();
-    let groups: [fn(&Spot) -> Option<u64>; 2] = [|own| Some(own.print), |_| None];
+    let groups: [fn(&Spot) -> Option<Print>; 2] = [|own| Some(own.print()), |_| None];
     for group in groups {
-        let mut old: HashMap<Option<u64>, Vec<Option<usize>>> = HashMap::new();
+        let mut old: HashMap<Option<Print>, Vec<Option<usize>>> = HashMap::new();
         for own in &left {
             old.entry(group(own)).or_default().push(own.name);
         }
-        let mut places: HashMap<Option<u64>, Vec<usize>> = HashMap::new();
+        let mut places: HashMap<Option<Print>, Vec<usize>> = HashMap::new();
         for at in &open {
             let own = after.get(*at).and_then(group);
             places.entry(own).or_default().push(*at);
@@ -412,12 +420,14 @@ fn assigned(old: &[Option<usize>], count: usize) -> Vec<Option<usize>> {
     names.take(count).collect()
 }
 
+/// The name of a node, and its [`Print`] where that counts.
+type Part = (Option<usize>, Option<Print>);
+
 /// The nodes of `before` without one for each node of `after` that kept its name.
 fn without_kept(before: &[Spot], after: &[Spot]) -> Vec<Spot> {
     let mut left = before.to_vec();
     let mut kept: Vec<Spot> = after.iter().filter(|own| own.name.is_some()).copied().collect();
-    let parts: [fn(&Spot) -> (Option<usize>, Option<u64>); 2] =
-        [|own| (own.name, Some(own.print)), |own| (own.name, None)];
+    let parts: [fn(&Spot) -> Part; 2] = [|own| (own.name, Some(own.print())), |own| (own.name, None)];
     for part in parts {
         let mut counts: HashMap<_, usize> = HashMap::new();
         for own in &kept {

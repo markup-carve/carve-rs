@@ -481,3 +481,31 @@ fn an_include_that_moved_into_a_removed_one_comes_back() {
     );
     assert_eq!(images(&html), ["/q"], "{html}");
 }
+
+fn strip_data_and_positions(view: &mut Value) {
+    each(view, &mut |fields| {
+        fields.remove("data");
+        fields.remove("pos");
+    });
+}
+
+fn drop_first_include_and_strip_all(view: &mut Value) {
+    drop_first_include_and_strip(view);
+    strip_data_and_positions(view);
+}
+
+#[test]
+fn files_stay_when_a_transform_removes_the_positions_too() {
+    let host_of = |edit| edited(host(vec![]), edit);
+    let source = "[r]: /outer\n\n{{ q }}\n\n![A][r]\n\n{{ $s }}\n";
+    let html = rendered(&host_of(strip_data_and_positions), source, &[Q]);
+    assert_eq!(images(&html), ["/outer", "/q"], "{html}");
+    let files: Files = &[
+        ("p1", "{{ q }}\n\n[t]: /p1\n"),
+        ("p2", "{{ q }}\n\n[t]: /p2\n"),
+        ("q", "{$s}: ![B][t]\n"),
+    ];
+    let source = "{{ p1 }}\n\n{{ p2 }}\n\n{{ $s }}\n";
+    let html = rendered(&host_of(drop_first_include_and_strip_all), source, files);
+    assert_eq!(images(&html), ["/p1"], "{html}");
+}

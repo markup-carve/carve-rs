@@ -585,7 +585,7 @@ fn is_restored(n: &Node<'_>) -> bool {
 
 /// Takes the includes out that were only there to resolve snippet copies (C2-N-092).
 pub(crate) fn drop_restored(doc: &mut Document<'_>) {
-    fn take<'a>(list: &mut &'a mut [Node<'a>]) {
+    fn others<'a>(list: &'a mut [Node<'a>]) -> &'a mut [Node<'a>] {
         let mut kept = list.len();
         for at in (0..list.len()).rev() {
             if list.get(at).is_some_and(is_restored)
@@ -595,13 +595,14 @@ pub(crate) fn drop_restored(doc: &mut Document<'_>) {
                 kept -= 1;
             }
         }
-        let (rest, _) = std::mem::take(list).split_at_mut(kept);
-        *list = rest;
+        list.split_at_mut(kept).0
     }
-    take(&mut doc.children);
+    doc.children = others(std::mem::take(&mut doc.children));
     preorder::visit_mut(doc.children, View::All, |n| {
-        if let Node::Include(crate::ast::Include { children: Some(children), .. }) = n {
-            take(children);
+        if let Node::Include(include) = n
+            && let Some(children) = include.children.take()
+        {
+            include.children = Some(others(children));
         }
         true
     });
