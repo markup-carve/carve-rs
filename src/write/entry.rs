@@ -19,6 +19,7 @@ use super::{
     replace_attribute_lines, spans, table, trim, write_document, written_estimate,
 };
 use crate::api::Entry;
+use crate::api::json_payload::copy_tree;
 use crate::ast::NodeKind;
 use crate::shared_value::Value as Imp;
 use crate::view::V;
@@ -38,7 +39,7 @@ pub(crate) fn write_value_with(
     facts: JsonFacts,
 ) -> (String, Vec<Entry>) {
     let pool = Pool::new();
-    let editable = || doc.clone();
+    let editable = || copy_tree(doc);
     let crs = settings.fills_crs();
     if facts.may_fill(crs) {
         return with_filled_bodies(V::Json(doc), crs, facts.may_pass_row_limit(), |bodies| {

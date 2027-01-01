@@ -511,7 +511,7 @@ pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>, actual: V<'_>) -> Option<V
         return None;
     }
     let mut result = None;
-    visit_sources(tree, &mut String::new(), &mut |node, path| {
+    visit_sources(tree, &mut |node, path| {
         let core = match kind(node) {
             // C2-A-175: written as its content alone, as small caps are.
             NodeKind::InlineExtension if super::check::has_no_spelling(w, node) => {
@@ -779,7 +779,7 @@ fn source_walk_keeps_opaque_properties_out_of_child_slots() {
         "props": {"sample": node}, "slots": {"a/b": [node]}
     });
     let mut visited = Vec::new();
-    visit_sources(V::Json(&tree), &mut String::new(), &mut |_, path| {
+    visit_sources(V::Json(&tree), &mut |_, path| {
         visited.push(path.to_owned());
         false
     });

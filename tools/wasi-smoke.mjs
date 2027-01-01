@@ -380,6 +380,46 @@ for (const [kind, extension, tag, count, source] of [
     console.error("FAIL chain held by", kind, got.trap ?? JSON.stringify(got.error) ?? "wrong result");
   }
 }
+// The formatter reads none of the content of an include, however deep the chain behind it is (carve-rs#6516).
+for (const [kind, block] of [
+  ["quotes", (inner) => `${"> ".repeat(199)}${inner}\n`],
+  [
+    "divs",
+    (inner) => {
+      const levels = Array.from({ length: 199 }, (_, i) => ":".repeat(201 - i));
+      return [...levels.map((fence) => `${fence} a`), inner, ...levels.toReversed(), ""].join("\n");
+    },
+  ],
+]) {
+  const files = 17;
+  const rich = '{#a k="a b"}\n= H *b*\n\n- a[^n]\n-\n\n|= h |= i |\n| c | < |\n\n[^n]: note\n\n';
+  const last = "::: details\nend\n:::\n";
+  for (let i = 1; i < files; i++) {
+    const text = rich + (i + 1 < files ? block(`{{ format-${kind}-${i + 1}.crv }}`) : last);
+    await writeFile(join(root, `format-${kind}-${i}.crv`), text);
+  }
+  const use = `{{ format-${kind}-1.crv }}`;
+  for (const [extension, source] of [
+    ["carve.details", `::: details [T]\n${use}\n:::\n`],
+    ["carve.tabs", `:::: tabs\n::: tab "A"\n${use}\n:::\n::::\n`],
+    ["carve.codeGroup", `::: code-group\n${use}\n:::\n`],
+    ["carve.listTable", `::: list-table\n- - ${use}\n:::\n`],
+    // Ten chains in one document.
+    ["carve.details", `::: details [T]\n${use}\n:::\n\n`.repeat(10).trimEnd() + "\n"],
+  ]) {
+    const options = { includes: { root: "/carve-root", file: "main.crv" }, extensions: [extension] };
+    let got;
+    try {
+      got = (await call({ call: "format", source, options }, { "/carve-root": root })).response;
+    } catch (e) {
+      got = { trap: String(e) };
+    }
+    if (got.ok?.source !== source) {
+      failed++;
+      console.error("FAIL format of a held chain", kind, extension, got.trap ?? JSON.stringify(got).slice(0, 300));
+    }
+  }
+}
 const outside = await call(
   { call: "render", source: "{{ ../x.crv }}", options: { includes: { root: "/carve-root" } } },
   { "/carve-root": root },
