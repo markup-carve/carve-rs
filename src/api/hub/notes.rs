@@ -76,11 +76,7 @@ pub(super) fn read_document<'a>(
         .flatten();
     let input = isolate.as_ref().map_or(input, |(text, _)| text.as_str());
     let pipes = reread::pipes::rewrite(input);
-    let pipe_split = if pipes.is_none() && reread::pipes::may_hold_even_run(input) {
-        PipeSplit::EvenRun
-    } else {
-        PipeSplit::Bare
-    };
+    let pipe_split = PipeSplit::of(input, pipes.is_some());
     let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
     let mut root = comrak::parse_document(arena, first, options);
     let same_note = gfm.then(|| nested_same_label_source(root, first)).flatten();

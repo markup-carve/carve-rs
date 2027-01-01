@@ -19,6 +19,15 @@ pub(super) enum PipeSplit {
 }
 
 impl PipeSplit {
+    /// The split of `input`, whose pipes behind an even run took keys where `keyed`.
+    pub(super) fn of(input: &str, keyed: bool) -> Self {
+        if !keyed && super::reread::pipes::may_hold_even_run(input) {
+            Self::EvenRun
+        } else {
+            Self::Bare
+        }
+    }
+
     fn ends_cell(self, before: &str) -> bool {
         let run = before.len() - before.trim_end_matches('\\').len();
         run == 0 || (self == Self::EvenRun && run.is_multiple_of(2))
@@ -33,9 +42,22 @@ pub(crate) struct Row {
     prefix: usize,
     /// The position in the table, whose header is row 1.
     number: usize,
-    /// The cells beyond the columns of the header.
-    excess: usize,
+    /// The columns of the header.
+    columns: usize,
+    /// The cells comrak read.
+    cells: usize,
+    /// The dropped ones of them.
+    dropped: String,
     split: PipeSplit,
+}
+
+impl Row {
+    /// Gives the dropped text its authored spelling.
+    pub(super) fn read_back(&mut self, back: impl Fn(&str) -> Option<String>) {
+        if let Some(text) = back(&self.dropped) {
+            self.dropped = text;
+        }
+    }
 }
 
 /// Such rows of the tables in `trees` in source order, with the lines of `read`, the text comrak read: a pipe that a
@@ -55,13 +77,16 @@ pub(super) fn rows(trees: &[Node<'_>], read: &str, split: PipeSplit) -> Vec<Row>
                     let start = row.data.borrow().sourcepos.start;
                     let prefix = start.column.saturating_sub(1);
                     let (_, source) = row_source(read, &starts, start.line, prefix)?;
-                    let cells = Cells::new(source, PipeSplit::EvenRun).count();
-                    let excess = cells.saturating_sub(table.alignments.len());
-                    (excess > 0).then_some(Row {
+                    let cells: Vec<_> = Cells::new(source, PipeSplit::EvenRun).collect();
+                    let columns = table.alignments.len();
+                    let dropped = cells.get(columns..).filter(|cells| !cells.is_empty())?;
+                    Some(Row {
                         line: start.line,
                         prefix,
                         number: index + 1,
-                        excess,
+                        columns,
+                        cells: cells.len(),
+                        dropped: dropped.join(" | "),
                         split,
                     })
                 }),
@@ -93,8 +118,12 @@ pub(crate) fn losses(input: &str, rows: &[Row]) -> Vec<Entry> {
         .filter_map(|row| {
             let (start, source) = row_source(input, &starts, row.line, row.prefix)?;
             let cells: Vec<_> = Cells::new(source, row.split).collect();
-            let dropped = cells[cells.len().saturating_sub(row.excess)..].join(" | ");
-            Some(entry(row, &dropped, start, start + source.len()))
+            // Another count means that a pipe was hidden, so the cells do not line up.
+            let dropped = match cells.get(row.columns..) {
+                Some(dropped) if cells.len() == row.cells => &dropped.join(" | "),
+                _ => &row.dropped,
+            };
+            Some(entry(row, dropped, start, start + source.len()))
         })
         .collect()
 }

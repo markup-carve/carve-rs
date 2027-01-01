@@ -311,6 +311,10 @@ fn collect_assessments<'a>(
         |noted| vec![noted],
     );
     sink.table_rows = super::excess_cells::rows(&trees, work.read, work.reread.pipe_split);
+    for row in &mut sink.table_rows {
+        row.read_back(|text| work.reread.read_back(text));
+        row.read_back(|text| work.reread.cell_notes.authored(text));
+    }
     sink.assessments = gfm_assessments(
         &trees,
         work.read,
@@ -402,6 +406,9 @@ fn restore_evidence(sink: &mut Sink, restore: &dyn Fn(&str) -> Option<String>) {
     sink.references.restore_decoded_hrefs(restore);
     for evidence in &mut sink.abbreviations {
         evidence.read_back(restore);
+    }
+    for row in &mut sink.table_rows {
+        row.read_back(restore);
     }
     for (_, value) in &mut sink.raw {
         if let Some(restored) = restore(value) {

@@ -232,16 +232,15 @@ fn a_pipe_in_a_note_label_that_was_read_whole_ends_no_cell() {
             "{input:?}: {codes:?}"
         );
     }
-    let cut = bare.replace("|b] |\n\n", "|b] | z |\n\n");
-    let imported = import(&cut, ImportFormat::Gfm);
-    let messages: Vec<_> = imported
-        .diagnostics
-        .iter()
-        .filter(|d| d.code == "import-structure-repaired")
-        .map(|d| d.message.as_str())
-        .collect();
-    assert_eq!(
-        messages,
-        ["Table row 2 has more cells than its header; dropped: z"]
-    );
+    for (row, dropped) in [
+        (r"| [^a\|b] \\| [^a|b] | z |", "z"),
+        (r"| [^a\|b] | q z [^a|b] |", "q z [^a|b]"),
+    ] {
+        let input = format!("| a |\n|---|\n{row}\n\n[^a|b]: N\n");
+        assert_eq!(
+            losses(&input, ImportFormat::Gfm),
+            [loss(row, 2, dropped)],
+            "{input:?}"
+        );
+    }
 }
