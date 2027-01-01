@@ -15,6 +15,8 @@ pub(super) struct Reread<'a> {
     keys: reread::Keys,
     pipe: Option<char>,
     bracket: Option<char>,
+    /// How the pipes of the table rows end a cell.
+    pub(super) pipe_split: PipeSplit,
     pub(super) cell_notes: cell_note_keys::Placeholders,
 }
 
@@ -42,15 +44,6 @@ impl Reread<'_> {
             value = value.replace(key, "\\]");
         }
         (value != text).then_some(value)
-    }
-
-    /// How the pipes of the table rows in this read end a cell.
-    pub(super) fn pipe_split(&self) -> PipeSplit {
-        if self.pipe.is_some() {
-            PipeSplit::Bare
-        } else {
-            PipeSplit::EvenRun
-        }
     }
 
     pub(super) fn email_keys(&self) -> [(&str, u8); 4] {
@@ -83,6 +76,11 @@ pub(super) fn read_document<'a>(
         .flatten();
     let input = isolate.as_ref().map_or(input, |(text, _)| text.as_str());
     let pipes = reread::pipes::rewrite(input);
+    let pipe_split = if pipes.is_none() && reread::pipes::may_hold_even_run(input) {
+        PipeSplit::EvenRun
+    } else {
+        PipeSplit::Bare
+    };
     let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
     let mut root = comrak::parse_document(arena, first, options);
     let same_note = gfm.then(|| nested_same_label_source(root, first)).flatten();
@@ -164,6 +162,7 @@ pub(super) fn read_document<'a>(
         keys,
         pipe,
         bracket,
+        pipe_split,
         cell_notes,
     }
 }

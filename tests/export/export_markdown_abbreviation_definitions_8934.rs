@@ -111,6 +111,8 @@ fn an_explicit_span_around_a_use_carries_the_definition() {
         "*[A]: x\n\n[A]{abbr=y}\n",
         "*[A]: x\n\n[the A]{abbr=x}\n",
         "*[A]: x\n\n[A A]{abbr=x}\n",
+        // The text of the note leaves the span.
+        "*[A]: x\n\n[*^[A]*]{abbr=x}\n",
     ] {
         assert_eq!(lost(source), [dropped("/children/0")], "{source}");
     }

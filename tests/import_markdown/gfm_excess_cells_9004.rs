@@ -185,13 +185,16 @@ fn a_row_that_keeps_its_first_cells_is_degraded() {
 
 #[test]
 fn a_pipe_behind_an_even_backslash_run_counts_as_it_was_read() {
-    let keys = "\n‖⁑⸗※\n";
+    let keys: String = ('\u{2016}'..='\u{2027}')
+        .chain('\u{2030}'..='\u{205e}')
+        .chain('\u{2e00}'..='\u{2e4f}')
+        .collect();
     for (row, dropped) in [
         (r"| x \\| y |", "y"),
         (r"| x \\\\| y | z |", "y | z"),
         (r"| x \\\| y | z |", "z"),
     ] {
-        let input = format!("| a |\n|---|\n{row}\n{keys}");
+        let input = format!("| a |\n|---|\n{row}\n\n{keys}\n");
         assert_eq!(
             losses(&input, ImportFormat::Gfm),
             [loss(row, 2, dropped)],
@@ -199,8 +202,25 @@ fn a_pipe_behind_an_even_backslash_run_counts_as_it_was_read() {
         );
     }
     // With a free placeholder the pipe stays in its cell.
-    assert_eq!(
-        losses("| a |\n|---|\n| x \\\\| y |\n", ImportFormat::Gfm),
-        []
+    for input in [
+        "| a |\n|---|\n| x \\\\| y |\n",
+        "| a |\n|---|\n| x \\\\| y |\n\n‖⁑⸗※\n",
+    ] {
+        assert_eq!(losses(input, ImportFormat::Gfm), [], "{input:?}");
+        let source = import(input, ImportFormat::Gfm).source;
+        assert!(source.contains('y'), "{source}");
+    }
+}
+
+#[test]
+fn a_pipe_in_a_note_label_that_was_read_whole_ends_no_cell() {
+    let input = "| [^a\\\\\\|b] |\n|---|\n| x |\n\n| [^a\\\\|b] |\n|---|\n| [^a\\\\|b] |\n\n[^a\\\\|b]: Note.\n";
+    let imported = import(input, ImportFormat::Gfm);
+    let codes: Vec<_> = imported.diagnostics.iter().map(|d| &d.code).collect();
+    assert!(
+        codes
+            .iter()
+            .all(|code| **code != "import-structure-repaired"),
+        "{codes:?}"
     );
 }

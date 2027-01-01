@@ -10,13 +10,33 @@ use comrak::nodes::{AstNode, NodeValue};
 
 /// Punctuation that stands in for the pipe; the first one the input lacks.
 const KEYS: [char; 4] = ['\u{2016}', '\u{2051}', '\u{2E17}', '\u{203B}'];
+/// More of it, for an input that holds all of [`KEYS`].
+const MORE_KEYS: [std::ops::RangeInclusive<char>; 3] = [
+    '\u{2020}'..='\u{2027}',
+    '\u{2030}'..='\u{2043}',
+    '\u{2E00}'..='\u{2E2E}',
+];
+
+fn free_key(input: &str) -> Option<char> {
+    KEYS.into_iter().find(|&k| !input.contains(k)).or_else(|| {
+        let held: std::collections::HashSet<char> =
+            input.chars().filter(|c| !c.is_ascii()).collect();
+        let mut more = MORE_KEYS.into_iter().flatten();
+        more.find(|key| !held.contains(key))
+    })
+}
+
+/// Whether `input` holds a pipe behind at least two backslashes, so that one may stand behind an even run.
+pub(in crate::api::hub) fn may_hold_even_run(input: &str) -> bool {
+    input.contains("\\\\|")
+}
 
 /// The input with each such pipe swapped for the key, or `None`.
 pub(in crate::api::hub) fn rewrite(input: &str) -> Option<(String, char)> {
-    if !input.contains("\\\\|") {
+    if !may_hold_even_run(input) {
         return None;
     }
-    let key = KEYS.into_iter().find(|&k| !input.contains(k))?;
+    let key = free_key(input)?;
     let mut out = String::with_capacity(input.len() + 16);
     let mut run = 0usize;
     for ch in input.chars() {
