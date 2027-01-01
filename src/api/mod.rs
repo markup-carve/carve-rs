@@ -57,7 +57,7 @@ mod import;
 pub mod incremental;
 mod info;
 pub mod json;
-mod json_payload;
+pub(crate) mod json_payload;
 mod json_text;
 pub(crate) mod layout;
 mod merge;

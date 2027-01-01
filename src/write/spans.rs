@@ -463,25 +463,26 @@ pub(crate) fn table_slots(table: V<'_>) -> (Vec<PlacedRow>, Vec<String>) {
 /// Whether a table of the tree gets a mark or has a row span without one: what [`mark_tables`]
 /// decides, read off the tree without copying it. A parsed tree holds its marks, so its copy would
 /// change nothing (carve#6485).
-fn needs_marks(node: V<'_>) -> bool {
-    if kind(node) == NodeKind::Table && has_counts(node) && table_needs_marks(node) {
-        return true;
+fn needs_marks(root: V<'_>) -> bool {
+    let mut open = vec![root];
+    while let Some(node) = open.pop() {
+        if kind(node) == NodeKind::Table && has_counts(node) && table_needs_marks(node) {
+            return true;
+        }
+        if let Some(items) = node.as_array() {
+            open.extend(items.iter().filter(|item| item.is_container()));
+        } else if node.is_object() && !is_slot(node) {
+            // A typed node's other views (positions, attrs, markers, scalars) hold no node.
+            let typed = matches!(node, V::Node(_));
+            node.each(&mut |_, value| {
+                let holds = !typed || matches!(value, V::Node(_) | V::Nodes(_) | V::Json(_));
+                if holds && value.is_container() {
+                    open.push(value);
+                }
+            });
+        }
     }
-    if let Some(items) = node.as_array() {
-        return items.iter().any(needs_marks);
-    }
-    if !node.is_object() || is_slot(node) {
-        return false;
-    }
-    // A typed node's other views (positions, attrs, markers, scalars) hold no node.
-    let typed = matches!(node, V::Node(_));
-    let mut found = false;
-    node.each(&mut |_, value| {
-        found = found
-            || ((!typed || matches!(value, V::Node(_) | V::Nodes(_) | V::Json(_)))
-                && needs_marks(value));
-    });
-    found
+    false
 }
 
 fn table_needs_marks(table: V<'_>) -> bool {

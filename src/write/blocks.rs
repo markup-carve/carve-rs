@@ -77,23 +77,42 @@ fn extension_run(node: V<'_>) -> usize {
         })
 }
 
-fn runs_below(w: &mut Writer<'_>, node: V<'_>) -> usize {
-    if let Some(&k) = w.colon_runs.get(&id(node)) {
-        return k;
+/// The longest colon run written below `root`, kept for each node on the way. The open nodes wait in a `Vec`: the
+/// tree of a chain of includes nests past the depth of one file.
+pub(super) fn runs_below(w: &mut Writer<'_>, root: V<'_>) -> usize {
+    if let Some(&known) = w.colon_runs.get(&id(root)) {
+        return known;
     }
-    let mut longest = 0;
-    for c in children(node) {
-        longest = longest.max(if kind(c) == NodeKind::BlockExtension {
-            extension_run(c)
-        } else {
-            runs_below(w, c) + usize::from(has_colon_run(w, c))
-        });
+    // A node, its children that are left, and the longest run in the others.
+    let mut around = Vec::new();
+    let mut level = (root, children(root).iter(), 0);
+    loop {
+        let (node, left, longest) = &mut level;
+        if let Some(child) = left.next() {
+            let run = if kind(child) == NodeKind::BlockExtension {
+                extension_run(child)
+            } else if let Some(&known) = w.colon_runs.get(&id(child)) {
+                known + usize::from(has_colon_run(w, child))
+            } else {
+                let inner = (child, children(child).iter(), 0);
+                around.push(std::mem::replace(&mut level, inner));
+                continue;
+            };
+            *longest = run.max(*longest);
+            continue;
+        }
+        let run = match *longest {
+            0 => 0,
+            run => run.max(grammar::DIV_FENCE.prefix.len()),
+        };
+        let done = *node;
+        w.colon_runs.insert(id(done), run);
+        let Some(outer) = around.pop() else {
+            return run;
+        };
+        level = outer;
+        level.2 = level.2.max(run + usize::from(has_colon_run(w, done)));
     }
-    if longest > 0 && longest < grammar::DIV_FENCE.prefix.len() {
-        longest = grammar::DIV_FENCE.prefix.len();
-    }
-    w.colon_runs.insert(id(node), longest);
-    longest
 }
 
 /// C2-W-039: the shortest colon run of at least three that is longer than the run of every div inside.
