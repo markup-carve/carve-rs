@@ -528,8 +528,22 @@ pub(super) fn inline_span<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
         if abbr.is_empty() || !m.x.draw_derived(node, abbr) {
             return Ok(inner);
         }
+        if let Some(key) = sole_abbreviation(children(node)) {
+            m.used_expansions.insert((key, abbr.to_string()));
+        }
         format!("<abbr title=\"{}\">{inner}</abbr>", escape_attribute(abbr))
     })
+}
+
+/// The key of the abbreviation that is all of `nodes`, also inside other inlines.
+fn sole_abbreviation(mut nodes: &[Value]) -> Option<&str> {
+    while let [node] = nodes {
+        if ty(node) == "abbreviation" {
+            return sv(node, "key");
+        }
+        nodes = children(node);
+    }
+    None
 }
 
 pub(super) fn inline_code<'v>(_m: &mut State<'_, 'v>, node: &'v Value) -> R {

@@ -1,6 +1,7 @@
 //! C2-T-084, carve#8934: the Markdown export leaves out abbreviation definitions (port of carve-js#7085).
 
 use super::export_markdown_list_table_blocked_span_9012::{core, export};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 use carve::export::{self, ExportOptions};
 
 const DROPPED: &str = "markdown-abbreviation-dropped";
@@ -91,5 +92,63 @@ fn only_the_definitions_that_no_use_carries_are_reported() {
     ];
     for (source, expected) in cases {
         assert_eq!(lost(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn an_explicit_span_around_a_use_carries_the_definition() {
+    for (source, output) in [
+        ("*[A]: x\n\n[A]{abbr=x}\n", "<abbr title=\"x\">A</abbr>\n"),
+        (
+            "[*A*]{abbr=x}\n\n*[A]: x\n",
+            "<abbr title=\"x\">**A**</abbr>\n",
+        ),
+    ] {
+        assert_eq!(export(&core(source)).output, output, "{source}");
+        assert_eq!(lost(source), [], "{source}");
+    }
+    for source in [
+        "*[A]: x\n\n[A]{abbr=y}\n",
+        "*[A]: x\n\n[the A]{abbr=x}\n",
+        "*[A]: x\n\n[A A]{abbr=x}\n",
+    ] {
+        assert_eq!(lost(source), [dropped("/children/0")], "{source}");
+    }
+}
+
+#[test]
+fn the_start_of_the_body_does_not_read_as_frontmatter() {
+    let cases = [
+        (
+            "*[A]: x\n\n***\n\nk: A\n\n***\n",
+            "***\n\nk: <abbr title=\"x\">A</abbr>\n\n---\n",
+        ),
+        ("***\n\nk: b\n\n***\n", "***\n\nk: b\n\n---\n"),
+        (
+            "*[A]: x\n\n+++\nk = A\n+++\n",
+            "\\+++\nk = <abbr title=\"x\">A</abbr>\n+++\n",
+        ),
+        // Nothing here is frontmatter, so the break keeps its spelling.
+        ("***\n\nk b\n\n***\n", "---\n\nk b\n\n---\n"),
+        ("***\n\nk: b\n", "---\n\nk: b\n"),
+        (
+            "---\na: 1\n---\n\n***\n\nk: b\n\n***\n",
+            "---\na: 1\n---\n\n---\n\nk: b\n\n---\n",
+        ),
+    ];
+    for (source, expected) in cases {
+        let output = export(&core(source)).output;
+        assert_eq!(output, expected, "{source}");
+        let back = Carve::new()
+            .import_document(&output, &ImportOptions::new(ImportFormat::Gfm))
+            .unwrap();
+        assert!(back.source.contains('k'), "{source}: {}", back.source);
+        assert_eq!(
+            back.source.starts_with("---\na: 1\n---\n"),
+            source.starts_with("---"),
+            "{source}: {}",
+            back.source
+        );
+        assert!(!back.source.starts_with("---toml"), "{source}");
     }
 }

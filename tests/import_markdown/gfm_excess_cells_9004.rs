@@ -1,6 +1,6 @@
 //! C2-T-085, carve#9004: a GFM body row with more cells than its header is a loss (port of carve-js#7084).
 
-use carve::api::{Carve, DiagnosticCode, Error, ImportFormat, ImportOptions, Imported};
+use carve::api::{Carve, DiagnosticCode, Error, Fidelity, ImportFormat, ImportOptions, Imported};
 
 const HEAD: &str = "| a | b |\n|---|---|\n";
 
@@ -149,4 +149,58 @@ fn strict_losses_refuses_the_import() {
         .import_document(&input, &options)
         .expect("allowed");
     assert_eq!(allowed.source, "|= a |= b |\n| 1 | 2 |\n");
+}
+
+#[test]
+fn a_lone_cr_does_not_move_the_row_behind_a_reopened_block() {
+    let repaired = "[r]: /a\n---\n    code\n\n";
+    for table in [
+        "| a |\r|---|\n| x | y |\n",
+        "| a |\n|---|\r| x | y |\r",
+        "| a |\r\n|---|\r\n| x | y |\r\n",
+    ] {
+        for before in [repaired.to_string(), repaired.replace('\n', "\r")] {
+            let input = format!("{before}{table}");
+            assert_eq!(
+                losses(&input, ImportFormat::Gfm),
+                [loss("| x | y |", 2, "y")],
+                "{input:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_row_that_keeps_its_first_cells_is_degraded() {
+    let imported = import("| a |\n|---|\n| x | y |\n", ImportFormat::Gfm);
+    let entry = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-structure-repaired")
+        .expect("loss");
+    let assessment = entry.assessment.as_ref().expect("assessment");
+    assert_eq!(assessment.fidelity, Fidelity::Degraded);
+    assert_eq!(assessment.source_line, 3);
+}
+
+#[test]
+fn a_pipe_behind_an_even_backslash_run_counts_as_it_was_read() {
+    let keys = "\n‖⁑⸗※\n";
+    for (row, dropped) in [
+        (r"| x \\| y |", "y"),
+        (r"| x \\\\| y | z |", "y | z"),
+        (r"| x \\\| y | z |", "z"),
+    ] {
+        let input = format!("| a |\n|---|\n{row}\n{keys}");
+        assert_eq!(
+            losses(&input, ImportFormat::Gfm),
+            [loss(row, 2, dropped)],
+            "{input:?}"
+        );
+    }
+    // With a free placeholder the pipe stays in its cell.
+    assert_eq!(
+        losses("| a |\n|---|\n| x \\\\| y |\n", ImportFormat::Gfm),
+        []
+    );
 }

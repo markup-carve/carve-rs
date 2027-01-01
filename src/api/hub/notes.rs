@@ -1,6 +1,7 @@
 //! Rereading the imported document, and the image, cell and repeated notes it
 //! holds.
 
+use super::excess_cells::PipeSplit;
 use super::{
     assess, backticks, cell_note_keys, control_url, enclosing, escaped_note_brackets, is_image,
     math_pairing, reread, tildes,
@@ -41,6 +42,15 @@ impl Reread<'_> {
             value = value.replace(key, "\\]");
         }
         (value != text).then_some(value)
+    }
+
+    /// How the pipes of the table rows in this read end a cell.
+    pub(super) fn pipe_split(&self) -> PipeSplit {
+        if self.pipe.is_some() {
+            PipeSplit::Bare
+        } else {
+            PipeSplit::EvenRun
+        }
     }
 
     pub(super) fn email_keys(&self) -> [(&str, u8); 4] {

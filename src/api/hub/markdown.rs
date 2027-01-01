@@ -75,13 +75,13 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     // The lines the frontmatter took, for the source lines of the assessments.
     let base = frontmatter_lines(whole, input);
     sink.fence_line_base = base;
+    let input = ended_lines(input);
     let repaired = gfm
-        .then(|| super::indented_setext::rewrite(input))
+        .then(|| super::indented_setext::rewrite(&input))
         .flatten();
     let input = repaired
         .as_ref()
-        .map_or(input, |repair| repair.text.as_str());
-    let input = ended_lines(input);
+        .map_or(input, |repair| repair.text.as_str().into());
     let (input, mut fences) = dialect::mask_fences(input, &mut options, sink);
     let input =
         gfm_directives::escape_invalid_titles(&input).map_or(input, std::borrow::Cow::Owned);
@@ -310,7 +310,7 @@ fn collect_assessments<'a>(
         },
         |noted| vec![noted],
     );
-    sink.table_rows = super::excess_cells::rows(&trees);
+    sink.table_rows = super::excess_cells::rows(&trees, work.reread.pipe_split());
     sink.assessments = gfm_assessments(
         &trees,
         work.read,

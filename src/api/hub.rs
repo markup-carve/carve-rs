@@ -82,6 +82,7 @@ use djot_refs::{
 };
 pub(super) use finish::import_notes;
 pub(crate) use finish::{finish, resolve_abbreviations};
+pub(crate) use frontmatter::opens_frontmatter;
 use frontmatter::{
     lf_endings, mapped_shields, mark_tight, rewrite_math, split_frontmatter, yaml_mapping_shape,
 };

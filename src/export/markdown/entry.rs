@@ -119,5 +119,24 @@ pub fn export_markdown(x: &mut Exporter<'_>, roundtrip: bool) -> R {
             format!("{}\n", head.trim_end())
         });
     }
-    Ok(strip_bidi(&format!("{head}{body}\n")))
+    let written = strip_bidi(&format!("{head}{body}\n"));
+    Ok(if head.is_empty() {
+        guard_start(written)
+    } else {
+        written
+    })
+}
+
+/// `written` with a start that does not read as frontmatter: a break as `***`, a text line behind a backslash.
+fn guard_start(mut written: String) -> String {
+    if !crate::api::opens_frontmatter(&written) {
+        return written;
+    }
+    let start = written.len() - written.trim_start_matches('\u{feff}').len();
+    if written[start..].starts_with("---\n") {
+        written.replace_range(start..start + 3, "***");
+    } else {
+        written.insert(start, '\\');
+    }
+    written
 }
