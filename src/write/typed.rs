@@ -152,6 +152,12 @@ pub(crate) fn write_owned_normalized(
     let result = super::entry::write_sized(view, &pool, &moved, None, Some(&facts));
     let source = result.source;
     let mut written = result.entries;
+    let is_changed = !coalesced.is_empty()
+        || !losses.is_empty()
+        || trimmed.as_ref().is_some_and(|paths| paths.is_changed);
+    if is_changed {
+        super::entry::drop_flattened(&mut written);
+    }
     if let Some(paths) = &trimmed {
         for entry in &mut written {
             if let Some(path) = &entry.path {
