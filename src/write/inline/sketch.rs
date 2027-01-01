@@ -51,7 +51,7 @@ struct Sketch<'t> {
     out: String,
     /// What is left to add, the next step last.
     pending: Vec<Step<'t>>,
-    /// The mark that stays as it is in the text of a ruby or a fallback.
+    /// The mark that stays as it is in the text of a ruby or a fallback, as do the backticks and backslashes there.
     live: Option<char>,
 }
 
@@ -128,6 +128,7 @@ impl<'t> Sketch<'t> {
         for c in value.chars() {
             match c {
                 c if Some(c) == live => self.out.push(c),
+                ch::TICK | '\\' if live.is_some() => self.out.push(c),
                 ch::TICK => self.out.push_str("\\`"),
                 ch::RBRACE => self.out.push(c),
                 c if c.is_ascii_punctuation() => self.out.push('.'),

@@ -157,3 +157,11 @@ fn a_brace_before_a_mark_in_a_ruby_keeps_the_pair_whole() {
         assert_eq!(import(&format!("<p>{html}</p>")).0, expected, "{html}");
     }
 }
+
+/// The ruby is lost, and its text between backticks ends no braces.
+#[test]
+fn a_mark_between_backticks_in_a_ruby_keeps_the_braces() {
+    let html = "<p><b><ruby>a*b<rt>`*}`</rt></ruby></b>}</p>";
+    let imported = api::import_document(html, &ImportOptions::default()).unwrap();
+    assert_eq!(imported.source, "{*a*b(\\`\\*}`)*}}\n");
+}
