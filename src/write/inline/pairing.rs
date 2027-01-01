@@ -38,6 +38,17 @@ enum Marks {
     Bare,
 }
 
+/// How a piece of the text below a pair is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Piece {
+    /// The read-back check can escape its marks.
+    Checked,
+    /// A text left bare. A mark before a brace there can still take a backslash.
+    Bare,
+    /// A raw value, which takes no backslash.
+    Raw,
+}
+
 /// A delimiter in the text of any nested span, as a deletion, can pair with this pair's bare closer.
 pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bool {
     let bare = visit_below(w, node, mark);
@@ -58,15 +69,17 @@ fn visit_below<'t>(w: &mut super::Writer<'_>, node: V<'t>, mark: char) -> BareTe
                 let value = text(child);
                 bare.checked_pairs |= marks == Marks::Checked && pairing_text(value, mark);
                 if marks == Marks::Bare {
-                    bare.push(value, mark, |_| false);
+                    bare.push((value, Piece::Bare), mark, |_| false);
                 } else {
-                    bare.behind.push((value, false));
+                    bare.behind.push((value, Piece::Checked));
                 }
                 bare.pass(mark, shielded);
             }
             NodeKind::CitationGroup => {
                 let raw = super::edges::raw_text(child).unwrap_or("[");
-                bare.push(raw, mark, |at| crate::pair_marks::escaped(raw, at));
+                bare.push((raw, Piece::Raw), mark, |at| {
+                    crate::pair_marks::escaped(raw, at)
+                });
                 bare.pass(mark, shielded);
             }
             // C2-A-175: the pairs of a ruby are written as its text.
@@ -89,8 +102,10 @@ fn visit_below<'t>(w: &mut super::Writer<'_>, node: V<'t>, mark: char) -> BareTe
             other => {
                 bare.end(mark);
                 // C2-W-059: a comment whose value holds its own closer leaves the rest of it as text.
-                bare.closes_braces |= super::edges::behind_comment(child)
+                let leaves_closer = super::edges::behind_comment(child)
                     .is_some_and(|rest| rest.contains(&format!("{mark}}}")));
+                bare.closes_braces |= leaves_closer;
+                bare.raw_closes_braces |= leaves_closer;
                 if !grammar::bracket_barrier(other) {
                     pending.extend(first_shielded(children(child), marks.below(), true));
                 }
@@ -136,14 +151,16 @@ struct BareText<'t> {
     checked_pairs: bool,
     /// C2-I-047: a mark before a brace would close the braced form of the outer pair early.
     closes_braces: bool,
-    /// The pieces that are written directly behind the next one, the last piece first; true for a piece left bare.
-    behind: Vec<(&'t str, bool)>,
+    /// The same for a mark that takes no backslash.
+    raw_closes_braces: bool,
+    /// The pieces that are written directly behind the next one, the last piece first.
+    behind: Vec<(&'t str, Piece)>,
 }
 
 impl<'t> BareText<'t> {
-    fn push(&mut self, value: &'t str, mark: char, escaped: impl Fn(usize) -> bool) {
-        self.pairs = self.pairs || bare_mark_pairs(value, mark, escaped);
-        self.behind.push((value, true));
+    fn push(&mut self, piece: (&'t str, Piece), mark: char, escaped: impl Fn(usize) -> bool) {
+        self.pairs = self.pairs || bare_mark_pairs(piece.0, mark, escaped);
+        self.behind.push(piece);
     }
 
     /// `shielded`: a mark of the parent stands between this text and what is written before it.
@@ -155,14 +172,22 @@ impl<'t> BareText<'t> {
 
     /// A character that belongs to no piece stands before the pieces read so far.
     fn end(&mut self, mark: char) {
-        self.closes_braces |= closes_before_brace(&self.behind, mark);
+        if closes_before_brace(&self.behind, mark, |piece| piece != Piece::Checked) {
+            self.closes_braces = true;
+            self.raw_closes_braces |=
+                closes_before_brace(&self.behind, mark, |piece| piece == Piece::Raw);
+        }
         self.behind.clear();
     }
 }
 
-/// Whether a bare mark of `pieces`, the last one first, stands before a `}` in their joined spelling, where a piece can
+/// Whether a mark of the `pieces` that `counts` names, the last one first, stands before a `}` in their joined spelling, where a piece can
 /// escape the first character of the next one or open a code span that ends in it.
-fn closes_before_brace(pieces: &[(&str, bool)], mark: char) -> bool {
+fn closes_before_brace(
+    pieces: &[(&str, Piece)],
+    mark: char,
+    counts: impl Fn(Piece) -> bool,
+) -> bool {
     let holds = |ch: char| pieces.iter().any(|(value, _)| value.contains(ch));
     if !holds(ch::RBRACE) || !holds(mark) {
         return false;
@@ -170,9 +195,9 @@ fn closes_before_brace(pieces: &[(&str, bool)], mark: char) -> bool {
     let joined: String = pieces.iter().rev().map(|(value, _)| *value).collect();
     let mut ends = Vec::with_capacity(pieces.len());
     let mut end = 0;
-    for (value, bare) in pieces.iter().rev() {
+    for (value, kind) in pieces.iter().rev() {
         end += value.len();
-        ends.push((end, *bare));
+        ends.push((end, *kind));
     }
     let mut piece = 0;
     let mut at = 0;
@@ -180,13 +205,16 @@ fn closes_before_brace(pieces: &[(&str, bool)], mark: char) -> bool {
         while ends.get(piece).is_some_and(|(end, _)| *end <= at) {
             piece += 1;
         }
-        let bare = ends.get(piece).is_some_and(|(_, bare)| *bare);
+        let kind = ends.get(piece).map(|(_, kind)| *kind);
+        let bare = kind.is_some_and(|kind| kind != Piece::Checked);
         let behind = at + ch.len_utf8();
         let rest = joined.get(behind..).unwrap_or_default();
         at = match ch {
             '\\' if bare => behind + rest.chars().next().map_or(0, char::len_utf8),
             ch::TICK if bare => super::edges::code_behind(&joined, at),
-            _ if ch == mark && bare && rest.starts_with(ch::RBRACE) => return true,
+            _ if ch == mark && kind.is_some_and(&counts) && rest.starts_with(ch::RBRACE) => {
+                return true;
+            }
             _ => behind,
         };
     }
@@ -284,7 +312,7 @@ fn pairs_behind_inline(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bo
         .enumerate()
         .filter(|(_, node)| kind(*node) == NodeKind::Text);
     texts.any(|(index, _)| starts_pair_after_inline(w, nodes, index, mark))
-        && !visit_below(w, node, mark).closes_braces
+        && !visit_below(w, node, mark).raw_closes_braces
 }
 
 /// C2-A-040, C2-W-069: a text that ends in the mark pairs with what a wrapper writes directly behind it, as it does

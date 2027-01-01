@@ -119,4 +119,7 @@ fn an_emphasis_whose_text_pairs_with_its_mark_is_braced() {
     }
     let (source, _) = import("<p><em>b <ruby>x<rt>y</rt></ruby>/ a</em></p>");
     assert_eq!(source, "{/b x(y)/ a/}\n");
+    // The mark before the brace takes a backslash in a ruby, so it does not end the braces.
+    let (source, _) = import("<p><strong>b<br>*a<ruby>x<rt>*}</rt></ruby></strong></p>");
+    assert_eq!(source, "{*b\\\n*ax(\\*})*}\n");
 }
