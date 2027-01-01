@@ -39,7 +39,8 @@ fn supplied_tree_refuses_an_unregistered_required_extension_for_both_commands() 
     let mut tree: Value = serde_json::from_str(&ast).unwrap();
     tree["extensions"][0]["required"] = json!(true);
     let supplied = tree.to_string();
-    for command in ["fmt", "render"] {
+    // C2-W-167: a reader of the source declares the extension as not required, so `fmt` reports the list.
+    for (command, accepted) in [("fmt", 1), ("render", 0)] {
         let (status, stdout, stderr) = run(&[command, "--from-ast", "-"], &supplied);
         assert_eq!((status, stdout.as_str()), (2, ""));
         assert!(
@@ -57,7 +58,12 @@ fn supplied_tree_refuses_an_unregistered_required_extension_for_both_commands() 
             ],
             &supplied,
         );
-        assert_eq!(status, 0, "{command}: {stderr}");
+        assert_eq!(status, accepted, "{command}: {stderr}");
+        assert_eq!(
+            stderr.contains("field-unspellable at /extensions"),
+            accepted == 1,
+            "{stderr}"
+        );
     }
 }
 

@@ -13,6 +13,8 @@ use carve::api::{
 use holds::{Gate, Holds};
 use serde_json::Value;
 
+const LIST: &str = "carve#8935: the record at this pin lacks `/extensions`";
+
 /// `(entry id, reason)` of the `write` and `format` clause cases.
 const HELD: Holds = &[
     ("CC-9367", "carve-rs#6263: a leading blank of a cell stays"),
@@ -41,6 +43,42 @@ const HELD: Holds = &[
         "CC-9539",
         "carve#8736: an empty text between two soft breaks has no report",
     ),
+    // carve#8935: the pinned spec states these records without the list of C2-W-167. The next pin corrects them.
+    ("CC-8368", LIST),
+    ("CC-8376", LIST),
+    ("CC-8419", LIST),
+    ("CC-8561", LIST),
+    ("CC-8562", LIST),
+    ("CC-8563", LIST),
+    ("CC-8566", LIST),
+    ("CC-8568", LIST),
+    ("CC-8604", LIST),
+    ("CC-8638", LIST),
+    ("CC-8639", LIST),
+    ("CC-8656", LIST),
+    ("CC-8659", LIST),
+    ("CC-8700", LIST),
+    ("CC-8701", LIST),
+    ("CC-8725", LIST),
+    ("CC-8726", LIST),
+    ("CC-8727", LIST),
+    ("CC-8780", LIST),
+    ("CC-8782", LIST),
+    ("CC-8854", LIST),
+    ("CC-8856", LIST),
+    ("CC-9275", LIST),
+    ("CC-9292", LIST),
+    ("CC-9320", LIST),
+    ("CC-9321", LIST),
+    ("CC-9322", LIST),
+    ("CC-9323", LIST),
+    ("CC-9324", LIST),
+    ("CC-9325", LIST),
+    ("CC-9326", LIST),
+    ("CC-9331", LIST),
+    ("CC-9339", LIST),
+    ("CC-9342", LIST),
+    ("CC-9437", LIST),
 ];
 
 /// `(example id, reason)` of the `write` examples.

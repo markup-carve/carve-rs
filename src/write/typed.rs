@@ -220,8 +220,11 @@ mod tests {
         let written =
             api::Carve::new().write_with_diagnostics(&tree, &api::WriteOptions::default())?;
         assert_eq!(written.source, expected.0, "{wire}");
+        // C2-W-167: the call reports the extension list, which the inner write leaves to it.
+        let mut losses = written.diagnostics;
+        losses.retain(|loss| loss.path.as_deref() != Some("/extensions"));
         assert_eq!(
-            serde_json::to_value(&written.diagnostics)?,
+            serde_json::to_value(&losses)?,
             serde_json::to_value(&expected.1)?,
             "{wire}"
         );

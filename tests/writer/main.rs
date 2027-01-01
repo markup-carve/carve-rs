@@ -100,6 +100,7 @@ mod writer_escapes_8435_8468;
 mod writer_escapes_beside_losses_8916;
 mod writer_extension_fields_6351;
 mod writer_extension_follow_4750;
+mod writer_extension_list_8935;
 mod writer_extension_source_8532;
 mod writer_fallback_hosts;
 mod writer_false_arrow_beside_lost_8967;

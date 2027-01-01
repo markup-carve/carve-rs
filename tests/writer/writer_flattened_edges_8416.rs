@@ -1,6 +1,7 @@
 //! A wrapper without source delimiters exposes its content to a surrounding pair.
 
 use crate::text_language::check_language;
+use crate::tree_losses::beside_the_list;
 use carve::api::{Carve, Error, RenderOptions, TreeReadOptions, WriteOptions, decode_tree};
 
 fn check(nodes: &str, expected: &str, paths: &[&str]) -> Result<(), Error> {
@@ -152,10 +153,11 @@ fn a_rejected_extension_source_exposes_its_fallback_to_the_closing_mark() -> Res
         );
         let tree = decode_tree(&wire, &TreeReadOptions::default())?;
         let result = Carve::new().write_with_diagnostics(&tree, &options)?;
+        let found = beside_the_list(&result.diagnostics);
         assert_eq!(result.source, expected);
-        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(found.len(), 1);
         assert_eq!(
-            result.diagnostics.first().and_then(|d| d.path.as_deref()),
+            found.first().and_then(|d| d.path.as_deref()),
             Some("/children/0/children/1/children/1")
         );
     }
@@ -256,9 +258,10 @@ fn a_pair_before_an_extension_sees_the_selected_spelling() -> Result<(), Error> 
     ] {
         let tree = decode_tree(&wire.replace("BODY", body), &TreeReadOptions::default())?;
         let result = Carve::new().write_with_diagnostics(&tree, &options)?;
+        let found = beside_the_list(&result.diagnostics);
         assert_eq!(result.source, expected);
-        assert_eq!(result.diagnostics.len(), paths.len());
-        for (entry, path) in result.diagnostics.iter().zip(paths) {
+        assert_eq!(found.len(), paths.len());
+        for (entry, path) in found.iter().zip(paths) {
             assert_eq!(entry.code, "structure-unspellable");
             assert_eq!(entry.path.as_deref(), Some(*path));
         }

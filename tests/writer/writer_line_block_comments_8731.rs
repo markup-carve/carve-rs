@@ -417,6 +417,7 @@ fn a_comment_leaves_the_fallback_of_a_source_that_does_not_read_back() -> Result
     assert_eq!(
         losses,
         [
+            "/extensions",
             "/children/0",
             "/children/0/fallback/0/children/0/children/1"
         ]

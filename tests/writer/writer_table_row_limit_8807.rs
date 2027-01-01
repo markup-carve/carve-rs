@@ -329,8 +329,8 @@ fn a_line_comment_before_joined_breaks_reports_the_texts_it_takes() {
     nodes.extend(breaks(200));
     let result = write(&wide(cell(&nodes)));
     assert_eq!(continuation_rows(&result.source), 0);
-    // The value of the comment, 201 breaks and 201 texts.
-    assert_eq!(result.diagnostics.len(), 403);
+    // The extension list, the value of the comment, 201 breaks and 201 texts.
+    assert_eq!(result.diagnostics.len(), 404);
 }
 
 #[test]
