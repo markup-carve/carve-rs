@@ -259,6 +259,8 @@ struct Pass<'a, 'p> {
     planning: Option<Vec<(ast::SnippetUse<'a>, bool)>>,
     /// Whether the walk is in the fallback of an extension.
     core: bool,
+    /// Whether an extension of the view has a fallback.
+    fallbacks: bool,
     declared: crate::ast::extension::DeclaredSlots,
     scopes: scopes::Scopes,
     ready: std::collections::VecDeque<work::Placement<'a>>,
@@ -654,6 +656,7 @@ pub(crate) fn expand<'a>(
         mirrors: caption::Mirrors::default(),
         planning: None,
         core: false,
+        fallbacks: false,
         declared: crate::ast::extension::DeclaredSlots::of(doc.extensions),
         scopes: scopes::Scopes::collect(doc.children),
         ready: std::collections::VecDeque::new(),
@@ -668,7 +671,7 @@ pub(crate) fn expand<'a>(
     let mut side = pass.side;
     side.budget = Some(pass.budget);
     side.included_defs = included_defs;
-    if side.scope.values().any(|include| *include != 0) {
+    if pass.fallbacks && side.scope.values().any(|include| *include != 0) {
         side.twins = twins::twins(doc.children);
     }
     install(Some(side))

@@ -242,7 +242,8 @@ impl<'a> Pass<'a, '_> {
     }
 
     /// The nodes of a fallback stand between the entry of the state and its return.
-    fn open_fallback<'r>(&self, fallback: &'r mut [Node<'a>], open: &mut Vec<Open<'r, 'a>>) {
+    fn open_fallback<'r>(&mut self, fallback: &'r mut [Node<'a>], open: &mut Vec<Open<'r, 'a>>) {
+        self.fallbacks |= !fallback.is_empty();
         open.push(Open::Core(true));
         open.push(Open::Nodes(fallback.iter_mut()));
         open.push(Open::Core(self.core));
