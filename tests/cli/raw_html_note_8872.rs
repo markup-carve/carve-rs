@@ -145,3 +145,61 @@ fn a_failure_stands_before_the_note() -> Result<()> {
     assert!(!err.contains("--raw-html"), "{err}");
     Ok(())
 }
+
+/// A consumer reads the report from the last line of standard error.
+#[test]
+fn a_report_on_standard_error_stands_behind_the_note() -> Result<()> {
+    let dir = files("report")?;
+    for (arguments, reports) in [
+        ("render --report-losses - block.crv", 1),
+        ("render --report-includes - includes.crv", 1),
+        ("render --report-losses - --report-includes - block.crv", 2),
+        ("render --report-losses - -o out.html block.crv", 1),
+    ] {
+        let (status, _, err) = carve(&dir, arguments, "")?;
+        assert_eq!(status, Some(0), "{arguments}: {err}");
+        let behind = err.strip_prefix(NOTE).unwrap_or_default();
+        assert_eq!(behind.lines().count(), reports, "{arguments}: {err}");
+        assert!(
+            behind.lines().all(|line| line.starts_with("{\"files\":")),
+            "{arguments}: {err}"
+        );
+    }
+    // C2-T-039: a report file that cannot be written is a failure, and its line stays first.
+    for arguments in [
+        "render --report-losses none-such/r.json block.crv",
+        "render --report-losses - --report-includes none-such/r.json block.crv",
+    ] {
+        let (status, _, err) = carve(&dir, arguments, "")?;
+        assert_eq!(status, Some(2), "{arguments}: {err}");
+        assert!(
+            err.starts_with("carve[output-unwritable]"),
+            "{arguments}: {err}"
+        );
+        assert!(err.ends_with(&format!("\n{NOTE}")), "{arguments}: {err}");
+    }
+    Ok(())
+}
+
+/// HTML that reaches no output file was not output, so the run has nothing to note.
+#[test]
+fn a_discarded_output_has_no_note() -> Result<()> {
+    let dir = files("discarded")?;
+    let last = "Last.\n";
+    std::fs::write(dir.join("last.crv"), last)?;
+    let arguments = "render -o last.crv block.crv none-such.crv last.crv";
+    let (status, _, err) = carve(&dir, arguments, "")?;
+    assert_eq!(status, Some(2));
+    assert_eq!(std::fs::read_to_string(dir.join("last.crv"))?, last);
+    assert!(err.starts_with("carve[input-unreadable]"), "{err}");
+    assert!(!err.contains("--raw-html"), "{err}");
+    let (status, _, err) = carve(&dir, "render -o none-such/out.html block.crv", "")?;
+    assert_eq!(status, Some(2));
+    assert!(err.starts_with("carve[output-unwritable]"), "{err}");
+    assert!(!err.contains("--raw-html"), "{err}");
+    // The results before a failure are written, so their note stays.
+    let (status, _, err) = carve(&dir, "render -o out.html block.crv none-such.crv", "")?;
+    assert_eq!(status, Some(2));
+    assert!(err.ends_with(&format!("\n{NOTE}")), "{err}");
+    Ok(())
+}

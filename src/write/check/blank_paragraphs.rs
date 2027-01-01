@@ -31,17 +31,27 @@ fn holds_only_breaks(node: V<'_>) -> bool {
         && children(node).iter().all(is_blank)
 }
 
-/// Whether every line of `node` holds one CR.
-fn holds_only_crs(node: V<'_>) -> bool {
-    let nodes = children(node);
-    let is_cr = |n| kind(n) == NodeKind::Text && text(n).trim_start_matches([' ', '\t']) == "\r";
-    kind(node) == NodeKind::Paragraph
-        && plain_block(node).is_empty()
-        && nodes.len() % 2 == 1
-        && nodes.iter().enumerate().all(|(at, n)| match at % 2 {
-            0 => is_cr(n),
-            _ => kind(n) == NodeKind::SoftBreak,
-        })
+/// Whether the text `n` is one CR behind blanks at most.
+fn is_cr(n: V<'_>) -> bool {
+    kind(n) == NodeKind::Text && text(n).trim_start_matches([' ', '\t']) == "\r"
+}
+
+/// Whether every line of `node` is empty or holds one CR, and a line holds one.
+pub(super) fn holds_cr_lines(node: V<'_>) -> bool {
+    if kind(node) != NodeKind::Paragraph || !plain_block(node).is_empty() {
+        return false;
+    }
+    let (mut found, mut line_has_cr) = (false, false);
+    for n in children(node) {
+        match kind(n) {
+            NodeKind::SoftBreak => line_has_cr = false,
+            NodeKind::Text if text(n).is_empty() => {}
+            // A second CR of a line is content in front of the line ending.
+            _ if line_has_cr || !is_cr(n) => return false,
+            _ => (found, line_has_cr) = (true, true),
+        }
+    }
+    found
 }
 
 /// Whether `read` can be the block of a paragraph of CRs: a paragraph whose first text is one CR.
@@ -56,19 +66,34 @@ fn starts_with_cr(read: V<'_>) -> bool {
 /// than the tree. It can hold more where a line block ends early, so the count alone does not decide.
 pub(super) fn takes_no_block(node: V<'_>, read: Option<V<'_>>, is_short: bool) -> bool {
     let is_other = is_short || !read.is_some_and(starts_with_cr);
-    holds_only_breaks(node) || is_other && holds_only_crs(node)
+    holds_only_breaks(node) || is_other && holds_cr_lines(node)
 }
 
-/// Reports such a paragraph: each break, each empty text and each CR.
+/// Reports such a paragraph: each CR, and each break or empty text that no CR stands for.
 pub(super) fn lose_blank_paragraph<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>) {
     let nodes = children(node);
-    if !holds_only_breaks(node) {
-        for cr in nodes.iter().filter(|n| kind(*n) == NodeKind::Text) {
-            lose_value(c, cr, past_blanks(text(cr), 0));
-        }
+    if holds_only_breaks(node) {
+        lose_nodes(w, c, nodes.iter());
         return;
     }
-    let lost = nodes.iter().filter(|n| !w.is_lost(*n));
+    let last_cr = nodes.iter().rposition(is_cr).unwrap_or_default();
+    let mut line_has_cr = false;
+    for (at, n) in nodes.iter().enumerate() {
+        if kind(n) == NodeKind::SoftBreak {
+            // The line ending between two lines of CRs goes with the CR in front of it.
+            if !line_has_cr || at > last_cr {
+                lose_nodes(w, c, std::iter::once(n));
+            }
+            line_has_cr = false;
+        } else if is_cr(n) {
+            lose_value(c, n, past_blanks(text(n), 0));
+            line_has_cr = true;
+        }
+    }
+}
+
+fn lose_nodes<'t>(w: &Writer<'t>, c: &mut Check<'t>, nodes: impl Iterator<Item = N<'t>>) {
+    let lost = nodes.filter(|n| !w.is_lost(*n));
     if c.procedure == RepairProcedure::StageB {
         c.inline_context.lost_blanks = true;
         c.unread.extend(lost.map(|n| (n, None)));

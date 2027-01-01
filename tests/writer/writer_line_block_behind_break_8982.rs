@@ -151,3 +151,68 @@ fn a_colon_line_behind_lines_of_cr_and_a_text_keeps_its_escape() -> Result<(), E
         &[(NODE, "/0/0/0"), (FIELD, "/0/1/0/value")],
     )
 }
+
+/// Lines of one CR and empty lines mix in a paragraph that takes no block, so the text behind it has no report.
+#[test]
+fn lines_of_one_cr_and_empty_lines_mix() -> Result<(), Error> {
+    let broken = paragraph(&json!([soft()]));
+    let after = paragraph(&json!([text("b")]));
+    let mixed = paragraph(&json!([text("\r"), soft()]));
+    check(
+        &[block("block_quote", &json!([mixed, broken, after]))],
+        "> \r\n>\n>\n>\n> b\n",
+        &[(FIELD, "/0/0/0/value"), (NODE, "/0/0/1"), (NODE, "/0/1/0")],
+    )
+}
+
+/// A break between two lines of CRs goes with the CR in front of it, and every other one is reported.
+#[test]
+fn a_colon_line_behind_mixed_blank_lines_keeps_its_escape() -> Result<(), Error> {
+    let poem = lines(&["a", ":::", "b"]);
+    let mixed = paragraph(&json!([text("\r"), soft(), soft(), text("\r")]));
+    check(
+        &[block("block_quote", &json!([mixed, poem]))],
+        "> \r\n>\n> \r\n>\n> ::: |\n> a\n> \\:::\n> b\n> :::\n",
+        &[
+            (FIELD, "/0/0/0/value"),
+            (NODE, "/0/0/2"),
+            (FIELD, "/0/0/3/value"),
+        ],
+    )?;
+    let mixed = paragraph(&json!([text("\r"), soft(), text(""), text("\r"), soft()]));
+    check(
+        &[block("block_quote", &json!([mixed, poem]))],
+        "> \r\n> \r\n>\n> ::: |\n> a\n> \\:::\n> b\n> :::\n",
+        &[
+            (FIELD, "/0/0/0/value"),
+            (FIELD, "/0/0/3/value"),
+            (NODE, "/0/0/4"),
+        ],
+    )
+}
+
+/// C2-W-117: a repair of a line block shifts the blocks behind it in an earlier parse only, so they have no report.
+#[test]
+fn a_block_behind_a_repaired_line_block_has_no_report() -> Result<(), Error> {
+    let cr = paragraph(&json!([text("\r")]));
+    let poem = lines(&["a", ":::", "b"]);
+    let heading = json!({"type": "heading", "level": 2, "children": [text("a")]});
+    let item = paragraph(&json!([text("- a")]));
+    let quote = block("block_quote", &json!([paragraph(&json!([text("a")]))]));
+    let written = "::: |\na\n\\:::\nb\n:::\n";
+    check(
+        &[block("div", &json!([cr, item, poem, quote]))],
+        &format!("::::\n\r\n\n\\- a\n\n{written}\n> a\n::::\n"),
+        &[(FIELD, "/0/0/0/value")],
+    )?;
+    check(
+        &[block("div", &json!([poem, cr, poem, heading]))],
+        &format!("::::\n{written}\n\r\n\n{written}\n== a\n::::\n"),
+        &[(FIELD, "/0/1/0/value")],
+    )?;
+    check(
+        &[block("div", &json!([poem, poem, cr, heading]))],
+        &format!("::::\n{written}\n{written}\n\r\n\n== a\n::::\n"),
+        &[(FIELD, "/0/2/0/value")],
+    )
+}

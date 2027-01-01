@@ -575,36 +575,20 @@ pub fn run(arguments: &[String]) -> i32 {
     let ran = run_files(&args, &standard, staged, &mut reports);
     // A run without a result leaves the file as it was. The results before a failure are written, as on stdout.
     let product = args.product.take().or_else(|| (ran == Ok(0)).then(String::new));
-    // In place: a renamed new file would lose links, the owner and the access list.
-    if let Some((path, text)) = str_value(&args, "output").zip(product)
+    if let Some((path, text)) = str_value(&args, "output").zip(product) {
         // C2-T-053: an input that the run has no result for stays.
-        && !args.files.iter().enumerate().any(|(at, input)| {
+        let keeps_input = args.files.iter().enumerate().any(|(at, input)| {
             input != "-" && !reports.results.get(at).is_some_and(|had| *had) && same_output_file(input, path)
-        })
-        && let Err(e) = std::fs::write(path, text)
-    {
-        return fail("output-unwritable", format!("{path}: {e}"));
+        });
+        if keeps_input {
+            // C2-H-052: the HTML of the run is discarded, so none was output.
+            reports.escaped_raw_html = false;
+        // In place: a renamed new file would lose links, the owner and the access list.
+        } else if let Err(e) = std::fs::write(path, text) {
+            return fail("output-unwritable", format!("{path}: {e}"));
+        }
     }
     finish_run(&args, ran, &reports)
-}
-
-/// Writes what a run says behind its results: its reports, then the note of C2-H-052.
-fn finish_run(args: &Args, ran: Result<i32, i32>, reports: &RunReports) -> i32 {
-    let code = match ran {
-        Ok(status) => finish_run_output(
-            args,
-            status,
-            &reports.losses,
-            &reports.includes,
-            &reports.diagnostics,
-            &reports.llms,
-        ),
-        Err(code) => code,
-    };
-    if reports.escaped_raw_html {
-        eprintln!("carve: raw HTML escaped; pass --raw-html to allow it");
-    }
-    code
 }
 
 /// The bytes of each input that is the output file too. An unreadable one ends the run before the results of the

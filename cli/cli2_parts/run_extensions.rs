@@ -9,36 +9,44 @@ fn run_directory(args: &Args, source: &str) -> i32 {
     }
 }
 
-fn finish_run_output(
-    args: &Args,
-    status: i32,
-    losses: &[Value],
-    includes: &[Value],
-    diagnostics: &[Value],
-    llms: &[lint_llms::Finding],
-) -> i32 {
-    if yes(args, "llms")
-        && let Err(code) = output(&format!("{}\n", lint_llms::summary(llms)))
-    {
-        return code;
+/// Writes what a run says behind its results: the findings on standard output, the report files, the note of C2-H-052
+/// and the reports on standard error. A failure line stands in front of the note (C2-T-039), and the JSON stands last.
+fn finish_run(args: &Args, ran: Result<i32, i32>, reports: &RunReports) -> i32 {
+    let code = ran.and_then(|status| {
+        write_findings(args, reports)?;
+        write_reports(args, reports, |path| path != "-")?;
+        Ok(status)
+    });
+    if reports.escaped_raw_html {
+        eprintln!("carve: raw HTML escaped; pass --raw-html to allow it");
+    }
+    let code = code.and_then(|status| {
+        write_reports(args, reports, |path| path == "-")?;
+        Ok(status)
+    });
+    code.unwrap_or_else(|failed| failed)
+}
+
+fn write_findings(args: &Args, reports: &RunReports) -> Result<(), i32> {
+    if yes(args, "llms") {
+        output(&format!("{}\n", lint_llms::summary(&reports.llms)))?;
     }
     if bool_value(args, "json", false)
         && matches!(args.command.as_str(), "lint" | "fix" | "diagnostics")
-        && let Err(code) = output(&format!("{}\n", json!({"files":diagnostics})))
     {
-        return code;
+        output(&format!("{}\n", json!({"files": reports.diagnostics})))?;
     }
-    if let Some(path) = str_value(args, "report-losses")
-        && let Err(code) = report(path, losses)
-    {
-        return code;
+    Ok(())
+}
+
+/// Writes the reports of the run whose path `goes_here` takes.
+fn write_reports(args: &Args, reports: &RunReports, goes_here: fn(&str) -> bool) -> Result<(), i32> {
+    for (flag, entries) in [("report-losses", &reports.losses), ("report-includes", &reports.includes)] {
+        if let Some(path) = str_value(args, flag).filter(|path| goes_here(path)) {
+            report(path, entries)?;
+        }
     }
-    if let Some(path) = str_value(args, "report-includes")
-        && let Err(code) = report(path, includes)
-    {
-        return code;
-    }
-    status
+    Ok(())
 }
 
 pub fn region_command(args: &[String]) -> i32 {

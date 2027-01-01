@@ -10,7 +10,7 @@ use super::super::read_form::{
     leading_comments,
 };
 use super::super::state::Writer;
-use super::blank_paragraphs::{lose_blank_paragraph, takes_no_block};
+use super::blank_paragraphs::{holds_cr_lines, lose_blank_paragraph, takes_no_block};
 use super::compare::{compare_block, compare_block_lines, compare_leaf_content, written_leaf};
 use super::line_ends::lose_unwritten_end;
 use super::{Check, RepairProcedure, escape_line_start};
@@ -110,7 +110,8 @@ fn blank_line_blocks<'t>(
     e: N<'t>,
 ) -> Option<Vec<ReadBlock<'t>>> {
     let is_leaf = matches!(kind(e), NodeKind::Paragraph | NodeKind::Heading);
-    if !is_leaf || c.procedure != RepairProcedure::StageB || caption(e).is_some() {
+    let is_split = is_leaf && caption(e).is_none() && !holds_cr_lines(e);
+    if !is_split || c.procedure != RepairProcedure::StageB {
         return None;
     }
     let nodes = written_leaf(w, e);
