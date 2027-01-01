@@ -1,0 +1,229 @@
+//! The output of a renderer whose lists stand in the tree, written as steps of the walk over blocks:
+//! extensions nest past the depth of one file in a chain of includes.
+
+use super::{Node, Renderer, Step};
+use crate::api::extension::places::Place;
+use crate::api::{Content, Output};
+use crate::html::esc;
+use crate::html::ext_output::{EnclosingGuard, Hooked, Tags, close};
+use crate::include::expanded_children;
+use crate::resolve::order::addr;
+
+/// What is left of an output. The last part runs first.
+enum Part {
+    Write(Output),
+    /// The end tag of an element.
+    Close(String),
+}
+
+/// An extension node whose output is not written to its end.
+pub(in crate::html) struct OpenOutput<'r, 'a> {
+    node: &'r Node<'a>,
+    rest: Vec<Part>,
+    places: Vec<Place<'r, 'a>>,
+    raw_as_text: bool,
+    /// Held until the output is written.
+    _enclosing: Option<EnclosingGuard<'r>>,
+}
+
+/// The state of the walk around a slot, which goes on behind it.
+pub(in crate::html) struct Around<'r, 'a> {
+    profile_depth: usize,
+    verse: Option<bool>,
+    bare_table: Option<usize>,
+    started: bool,
+    long_desc: Vec<&'r [Node<'a>]>,
+    body_depth: Option<usize>,
+}
+
+/// Whether every list of `output` stands in the tree.
+fn in_tree(output: &Output) -> bool {
+    match output {
+        Output::Content(content) => content.place.is_some(),
+        Output::Element(element) => element.children.iter().all(in_tree),
+        Output::Fragment(children) => children.iter().all(in_tree),
+        Output::Text(_) | Output::Raw(_) => true,
+    }
+}
+
+impl<'r, 'a> Renderer<'r, 'a> {
+    /// Starts the output of `n` on a line of its own.
+    pub(in crate::html) fn hooked_block(
+        &mut self,
+        n: &'r Node<'a>,
+        hooked: Hooked<'r, 'a>,
+        enclosing: Option<EnclosingGuard<'r>>,
+        depth: usize,
+    ) {
+        self.line(depth, "");
+        if !in_tree(&hooked.output) {
+            let mut out = std::mem::take(&mut self.out);
+            self.hooked_into(n, &hooked, &mut out);
+            self.out = out;
+            return;
+        }
+        self.outputs.push(OpenOutput {
+            node: n,
+            rest: vec![Part::Write(hooked.output)],
+            places: hooked.places,
+            raw_as_text: hooked.raw_as_text,
+            _enclosing: enclosing,
+        });
+        self.steps.push(Step::Output);
+    }
+
+    /// Writes the innermost open output up to its next list.
+    pub(super) fn output_step(&mut self) {
+        while let Some(open) = self.outputs.last_mut() {
+            let (node, raw_as_text) = (open.node, open.raw_as_text);
+            match open.rest.pop() {
+                None => {
+                    self.outputs.pop();
+                    return;
+                }
+                Some(Part::Close(name)) => close(&name, &mut self.out),
+                Some(Part::Write(Output::Text(text))) => esc::text(&text, &mut self.out),
+                Some(Part::Write(Output::Raw(html))) if raw_as_text => {
+                    esc::text(&html, &mut self.out);
+                }
+                Some(Part::Write(Output::Raw(html))) => self.out.push_str(&html),
+                Some(Part::Write(Output::Fragment(children))) => {
+                    open.rest.extend(children.into_iter().rev().map(Part::Write));
+                }
+                Some(Part::Write(Output::Element(element))) => {
+                    let mut out = std::mem::take(&mut self.out);
+                    let tags = &mut Tags { renderer: self, node };
+                    let filled = tags.open(&element, &mut out);
+                    self.out = out;
+                    if let Some(open) = self.outputs.last_mut().filter(|_| filled) {
+                        open.rest.push(Part::Close(element.name));
+                        open.rest.extend(element.children.into_iter().rev().map(Part::Write));
+                    }
+                }
+                Some(Part::Write(Output::Content(content))) => {
+                    let place = content.place.and_then(|at| open.places.get(at)).copied();
+                    self.steps.push(Step::Output);
+                    self.output_place(node, &content, place);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn output_place(&mut self, n: &Node<'a>, content: &Content, place: Option<Place<'r, 'a>>) {
+        let mut out = std::mem::take(&mut self.out);
+        self.reported_content(n, content, &mut out);
+        self.out = out;
+        if let Some(place) = place {
+            self.open_place(&place);
+        }
+    }
+
+    /// Writes an inline list, or leaves the steps of a block list.
+    pub(in crate::html) fn open_place(&mut self, place: &Place<'r, 'a>) {
+        let bare = place.bare.then(|| place.nodes.first().map(addr)).flatten();
+        // The bounds of a profile and the state of a verse line start again in a slot.
+        self.around.push(Around {
+            profile_depth: std::mem::take(&mut self.profile_depth),
+            verse: self.verse.take(),
+            bare_table: std::mem::replace(&mut self.bare_table, bare),
+            started: self.started,
+            long_desc: Vec::new(),
+            body_depth: self.body_depth,
+        });
+        if !place.block {
+            self.reserved_attributes(place.nodes);
+            let mut out = std::mem::take(&mut self.out);
+            self.inline_place(place, &mut out);
+            self.out = out;
+            self.leave_place(false);
+            return;
+        }
+        let segments = segments(place.nodes);
+        for nodes in &segments {
+            self.reserved_attributes(nodes);
+        }
+        // No block of a slot is a top-level block, so no heading of it opens a section (C2-H-026).
+        let depth = place.depth.unwrap_or(0);
+        self.started = false;
+        self.body_depth = Some(depth);
+        if let Some(around) = self.around.last_mut() {
+            around.long_desc = std::mem::take(&mut self.long_desc);
+        }
+        self.steps.push(Step::PlaceEnd);
+        let bodies = segments.into_iter().rev();
+        self.steps.extend(bodies.map(|nodes| Step::Body { nodes, at: 0, depth }));
+    }
+
+    /// Puts the state around a slot back; only a block list has a body and descriptions of its own.
+    pub(super) fn leave_place(&mut self, block: bool) {
+        let Some(around) = self.around.pop() else { return };
+        self.profile_depth = around.profile_depth;
+        self.verse = around.verse;
+        self.bare_table = around.bare_table;
+        if block {
+            self.started = around.started;
+            self.long_desc = around.long_desc;
+            self.body_depth = around.body_depth;
+        }
+    }
+
+    /// The blocks of a slot from `at` on.
+    pub(super) fn slot_body(&mut self, nodes: &'r [Node<'a>], mut at: usize, depth: usize) {
+        let base = self.steps.len();
+        while let Some(n) = nodes.get(at) {
+            if self.opts.roundtrip && matches!(n, Node::SnippetDefinition(_)) {
+                self.slot_snippets(nodes.get(at..).unwrap_or_default(), depth);
+                return;
+            }
+            if let Some(run) = self.template_run(nodes, at, depth) {
+                at += run;
+                continue;
+            }
+            at += 1;
+            self.open_block(n, depth);
+            if self.steps.len() > base {
+                self.steps.insert(base, Step::Body { nodes, at, depth });
+                return;
+            }
+        }
+    }
+
+    /// One template for a run of snippet definitions, which can go on in the file of an include.
+    fn slot_snippets(&mut self, nodes: &'r [Node<'a>], depth: usize) {
+        let mut run = Vec::new();
+        let mut rest = Some((nodes, 0));
+        while let Some((nodes, at)) = rest.take() {
+            let behind = nodes.get(at..).unwrap_or_default();
+            let held = behind.iter().take_while(|n| matches!(n, Node::SnippetDefinition(_)));
+            run.extend(held);
+            let at = nodes.len().min(at + run_length(behind));
+            if at < nodes.len() {
+                self.steps.push(Step::Body { nodes, at, depth });
+            } else if let Some(&Step::Body { nodes, at, .. }) = self.steps.last() {
+                self.steps.pop();
+                rest = Some((nodes, at));
+            }
+        }
+        self.snippet_template(&run, depth);
+    }
+}
+
+fn run_length(nodes: &[Node<'_>]) -> usize {
+    nodes.iter().take_while(|n| matches!(n, Node::SnippetDefinition(_))).count()
+}
+
+/// The nodes of a slot with the children of its expanded includes in their place (C2-N-075).
+fn segments<'r, 'a>(nodes: &'r [Node<'a>]) -> Vec<&'r [Node<'a>]> {
+    let mut out = Vec::new();
+    let mut rest = nodes;
+    while let Some(at) = rest.iter().position(|n| expanded_children(n).is_some()) {
+        let (head, tail) = rest.split_at(at);
+        out.push(head);
+        out.extend(tail.first().and_then(expanded_children));
+        rest = tail.get(1..).unwrap_or_default();
+    }
+    out.push(rest);
+    out.retain(|nodes| !nodes.is_empty());
+    out
+}

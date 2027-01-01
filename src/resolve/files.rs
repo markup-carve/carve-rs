@@ -129,6 +129,8 @@ pub struct Files<'a> {
     pub(crate) expanded: Vec<crate::include::Place>,
     /// Where the items of each list the include flattening built stand in the tree (C2-A-173).
     pub(crate) flat: crate::snippet::origin::Kept,
+    /// The extensions with their slots flattened below the lists that their renderers read.
+    pub(crate) placed: crate::hash::AddrSet<usize>,
 }
 
 impl<'a> Files<'a> {

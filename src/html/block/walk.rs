@@ -19,6 +19,15 @@ pub(in crate::html) enum Step<'r, 'a> {
     },
     /// A block that is written but for its long descriptions, and its profile levels.
     Leave { levels: usize, depth: usize },
+    /// The rest of the innermost open output.
+    Output,
+    /// The blocks of a slot from `at` on.
+    Body {
+        nodes: &'r [Node<'a>],
+        at: usize,
+        depth: usize,
+    },
+    PlaceEnd,
     Items(Items<'r, 'a>),
     /// The blocks of a list item behind the one on its marker line.
     ItemRest(&'r [Node<'a>], usize),
@@ -65,6 +74,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(in crate::html) fn block(&mut self, n: &'r Node<'a>, depth: usize) {
         let base = self.steps.len();
         self.open_block(n, depth);
+        self.drain(base);
+    }
+
+    /// Runs the steps above `base`.
+    pub(in crate::html) fn drain(&mut self, base: usize) {
         while self.steps.len() > base
             && let Some(step) = self.steps.pop()
         {
@@ -124,6 +138,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Step::ItemRest(nodes, depth) => self.item_rest(nodes, depth),
             Step::Degraded => self.degrading -= 1,
             Step::Definitions(nodes, depth) => self.definitions(nodes, depth),
+            Step::Output => self.output_step(),
+            Step::Body { nodes, at, depth } => self.slot_body(nodes, at, depth),
+            Step::PlaceEnd => self.leave_place(true),
             Step::Fallback(file) => self.fallback_file = file,
             Step::Endnotes(n, depth) => self.placed_endnotes(n, depth),
             step => self.figure_step(step),

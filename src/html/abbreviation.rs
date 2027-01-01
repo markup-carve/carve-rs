@@ -198,13 +198,19 @@ impl Renderer<'_, '_> {
             .iter()
             .take_while(|n| matches!(n, Node::SnippetDefinition(_)))
             .collect();
+        self.snippet_template(&run, depth);
+        run.len()
+    }
+
+    /// The template of the snippet definitions in `run`.
+    pub(super) fn snippet_template(&mut self, run: &[&Node], depth: usize) {
         let included = crate::snippet::expand::with_side(|side| {
             side.is_some_and(|s| {
                 run.iter()
                     .any(|n| s.included_defs.contains(&n.payload_addr()))
             })
         });
-        let spelling = self.speller.template_blocks(&run);
+        let spelling = self.speller.template_blocks(run);
         self.losses
             .extend(spelling.losses.into_iter().map(|loss| loss.code));
         let text = escape_template(
@@ -222,6 +228,5 @@ impl Renderer<'_, '_> {
             depth,
             &format!("<template data-carve-snippets{scope}>{text}</template>"),
         );
-        run.len()
     }
 }

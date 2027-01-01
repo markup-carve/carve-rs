@@ -1,0 +1,124 @@
+//! An include in a slot of a standard extension renders its blocks in its place, and no level of a
+//! chain takes a frame of the stack.
+
+use carve::api::{IncludeAnswer, json};
+use carve::include::{Cause, Includes, Request};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The HTML of `source` with the included `files`.
+fn render(extensions: &[&str], source: &str, files: HashMap<String, String>) -> String {
+    let resolver = move |request: &Request<'_>| {
+        let text = files.get(request.path).ok_or(Cause::NotFound)?;
+        Ok(IncludeAnswer::new(text.clone(), request.path.to_string()))
+    };
+    let mut extensions = extensions.to_vec();
+    extensions.dedup();
+    let renderers: HashMap<_, _> = extensions.iter().map(|name| (*name, "standard")).collect();
+    let options = json!({"extensions": extensions, "renderers": renderers});
+    let request = json!({"call": "render", "source": source, "options": options}).to_string();
+    let includes = Includes::new(Arc::new(resolver));
+    let reply = json::call_with_includes(&request, includes);
+    let reply: Value = serde_json::from_str(&reply).expect("reply");
+    let html = reply.pointer("/ok/html").and_then(Value::as_str);
+    html.unwrap_or_else(|| panic!("{reply}")).to_string()
+}
+
+/// A chain of `files` files, each with `blocks` nested blocks of `name` around the next file.
+fn chain(extension: &str, name: &str, blocks: usize, files: usize) -> String {
+    let text = |i: usize| {
+        let inner = if i + 1 < files {
+            format!("{{{{ {} }}}}", i + 1)
+        } else {
+            "end".to_string()
+        };
+        (0..blocks).fold(format!("{inner}\n"), |body, level| {
+            let fence = ":".repeat(level + 3);
+            format!("{fence} {name}\n{body}{fence}\n")
+        })
+    };
+    let included = (1..files).map(|i| (i.to_string(), text(i))).collect();
+    render(&[extension], &text(0), included)
+}
+
+const KINDS: [(&str, &str, &str); 3] = [
+    ("carve.tocPlacement", "toc", "<nav"),
+    ("carve.details", "details", "<details"),
+    ("carve.spoilerBlock", "spoiler", "<details"),
+];
+
+#[test]
+fn the_longest_chain_renders_on_a_small_stack() {
+    // The frames of a debug build are several times as large.
+    let stack = if cfg!(debug_assertions) {
+        8 << 20
+    } else {
+        1 << 20
+    };
+    for (extension, name, tag) in KINDS {
+        let run = move || chain(extension, name, 12, 17);
+        let thread = std::thread::Builder::new().stack_size(stack).spawn(run);
+        let html = thread.expect("a thread").join().expect("the render");
+        assert_eq!(
+            (html.matches(tag).count(), html.matches("end").count()),
+            (12 * 17, 1),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_include_in_a_slot_renders_its_blocks_in_its_place() {
+    let cases = [
+        (
+            "carve.details",
+            "::: details\nx\n\n{{ f }}\n\ny\n:::",
+            "<details>\n  <summary>Details</summary>\n  <p>x</p>\n  <p>a</p>\n  <p>b</p>\n  <details>\n    <summary>Details</summary>\n\n  </details>\n  <p>y</p>\n</details>",
+        ),
+        (
+            "carve.tabs",
+            ":::: tabs\n::: tab \"T\"\n{{ f }}\n:::\n::::",
+            "<div class=\"tabs\" role=\"group\" aria-label=\"Tabs\"><input type=\"radio\" name=\"tabs-1\" id=\"tabs-1-0\" checked><label for=\"tabs-1-0\">T</label><div class=\"tab-panel\" role=\"group\" aria-label=\"T\"><p>a</p>\n<p>b</p>\n<details>\n  <summary>Details</summary>\n\n</details></div></div>",
+        ),
+        (
+            "carve.listTable",
+            "::: list-table\n- - h\n  - {{ f }}\n:::",
+            "<table>\n  <tbody>\n    <tr><td>h</td><td><p>a</p>\n<p>b</p>\n<details>\n  <summary>Details</summary>\n\n</details></td></tr>\n  </tbody>\n</table>",
+        ),
+        (
+            "carve.listTable",
+            "::: list-table\n- - h\n  - {{ one }}\n:::",
+            "<table>\n  <tbody>\n    <tr><td>h</td><td><p>one</p></td></tr>\n  </tbody>\n</table>",
+        ),
+    ];
+    for (extension, source, expected) in cases {
+        let files = [
+            ("f", "a\n\nb\n\n::: details\n{{ empty }}\n:::"),
+            ("empty", ""),
+            ("one", "one"),
+        ];
+        let files = files.map(|(name, text)| (name.to_string(), text.to_string()));
+        let html = render(&[extension, "carve.details"], source, files.into());
+        assert_eq!(html, expected, "{source}");
+    }
+}
+
+#[test]
+fn a_duplicate_id_in_a_slot_names_its_first_node() {
+    // C2-N-075, C2-H-024: the included text reads as it would in the place of the directive.
+    let figure = "{#f}\n![a](a.png)\n^ Figure #: A\n\nSee </#f>.";
+    for (extension, open, close) in [
+        ("carve.details", "::: details\n", "\n:::"),
+        ("carve.spoilerBlock", "::: spoiler\n", "\n:::"),
+        ("carve.tabs", ":::: tabs\n::: tab \"T\"\n", "\n:::\n::::"),
+    ] {
+        let source = |body: &str| format!("{figure}\n\n{open}{body}{close}");
+        let files = HashMap::from([("f".to_string(), figure.to_string())]);
+        let included = render(&[extension], &source("{{ f }}"), files);
+        let written = render(&[extension], &source(figure), HashMap::new());
+        assert_eq!(included, written, "{extension}");
+        let links = included.matches("<a href=\"#f\">Figure 1</a>").count();
+        assert_eq!(links, 2, "{extension}: {included}");
+    }
+}

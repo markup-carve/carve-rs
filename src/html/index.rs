@@ -214,6 +214,7 @@ fn target_texts(
     // C2-H-024, C2-A-039: resolution visits a note behind the document body and a panel before its group.
     let mut ids = HashSet::new();
     if out.iter().any(|(_, target)| !ids.insert(target.0.as_str())) {
+        let _view = crate::resolve::view::scope();
         let nodes = nodes_where(doc.children, |n| {
             matches!(n, Node::Heading(_)) || n.attrs().is_some()
         });
