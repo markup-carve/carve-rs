@@ -1,9 +1,10 @@
 //! What a scan logs for the lint of comments in labels (C2-I-077).
-use super::super::atoms::Label;
-use super::super::label_comments::closers;
+use super::super::atoms::{Label, code_span};
 use super::{BKind, Bracket, Bufs, Scanner};
-use crate::hash::AddrMap;
+use crate::hash::{AddrMap, AddrSet};
 use crate::pair_marks::escaped;
+use std::borrow::Cow;
+use std::ops::Range;
 
 /// C2-I-118: the entries open at the start of a line.
 pub struct OpenStack {
@@ -37,8 +38,10 @@ pub struct ContentLog {
     ordinary: Vec<TextOpener>,
     /// Where the bracket at each `[` closed in the first pass over the notes.
     first_ends: AddrMap<usize, usize>,
-    /// The comment that cut the last one, and whether its text holds a `]`.
-    cutter: Option<(usize, bool)>,
+    /// The `[` of a `^[` that a caret makes one.
+    note_brackets: AddrSet<usize>,
+    /// The comment that cut the last label, and what opens such a label again.
+    cutter: Option<(usize, String)>,
 }
 
 /// What all passes over an excerpt found open at its end.
@@ -57,11 +60,17 @@ pub struct AtomLog {
 /// the log stays linear.
 const STACK_GAP: usize = 256;
 
-/// At most this many notes that are text, and as many such brackets, are opened again in a logged stack.
+/// At most this many notes that are text are opened again in a logged stack, and this many brackets that
+/// take an entry only in a second read.
 const MOST_TEXTS: usize = 8;
+const MOST_ORDINARY: usize = 32;
+
+/// How many brackets of a comment are replayed, and how far behind a label an atom in it is followed.
+const MOST_REPLAYED: usize = 16;
+const ATOM_REACH: usize = 256;
 
 /// The opener of something that is text in the last pass, and its place.
-type TextOpener = (usize, &'static str);
+type TextOpener = (usize, Cow<'static, str>);
 
 /// Opens a bracket that closes again while the caret pair in it opens, and stays open as soon as that is
 /// one too. It takes two more entries for that.
@@ -73,10 +82,13 @@ const CLOSED_EXTENSION: &str = ":x[[^a[b]]a ";
 /// Opens a label with a `[` in it: as brackets, one stays open.
 const LABEL: &str = "[^a[b]a ";
 
-/// Opens a label that a comment cuts. The `]` in the other one closes it where an image takes the
-/// comment as alt text.
+/// The same for a label whose `]` stands in an atom that opens in it: as a bracket it stays open.
+const LABEL_OVER_CODE: &str = "[^a` ]`a ";
+const LABEL_OVER_COMMENT: &str = "[^a{% ]%}a ";
+const LABEL_OVER_EDITORIAL: &str = "[^a{# ]#}a ";
+
+/// Opens a label that a comment cuts.
 const CUT_CARET: &str = "[^a %%\na ";
-const CUT_CARET_WITH_CLOSER: &str = "[^a %% ]\na ";
 
 impl ContentLog {
     /// The log for the next pass over the same content.
@@ -85,13 +97,18 @@ impl ContentLog {
         Self { first_ends, ..Self::default() }
     }
 
-    fn cut_opener(&mut self, text: &str, comment: usize) -> &'static str {
-        let known = self.cutter.filter(|cutter| cutter.0 == comment);
-        let (_, has_closer) = *self.cutter.insert(known.unwrap_or_else(|| {
-            let line = text.get(comment..).and_then(|rest| rest.lines().next());
-            (comment, line.is_some_and(|line| closers(line).next().is_some()))
-        }));
-        if has_closer { CUT_CARET_WITH_CLOSER } else { CUT_CARET }
+    /// Opens a label again that the comment cuts. Where an image takes the comment as alt text, its
+    /// brackets pair, so they stand in it here too.
+    fn cut_opener(&mut self, text: &str, comment: usize) -> String {
+        if let Some((_, opener)) = self.cutter.as_ref().filter(|cutter| cutter.0 == comment) {
+            return opener.clone();
+        }
+        let line = text.get(comment..).and_then(|rest| rest.lines().next()).unwrap_or("");
+        let brackets = line.match_indices(['[', ']']).filter(|&(at, _)| !escaped(line, at));
+        let brackets: String = brackets.take(MOST_REPLAYED).map(|(_, bracket)| bracket).collect();
+        let opener = format!("[^a %% {brackets}\na ");
+        self.cutter = Some((comment, opener.clone()));
+        opener
     }
 }
 
@@ -103,6 +120,35 @@ impl Bufs {
     pub fn with_atom_log() -> Self {
         Self { atoms: Some(AtomLog::default()), ..Self::default() }
     }
+}
+
+/// Opens a bracket that closed in front at first. The `[` of a caret pair `is_note`.
+const fn closed_opener(kind: BKind, is_note: bool) -> &'static str {
+    match kind {
+        BKind::Plain if is_note => CLOSED_NOTE,
+        BKind::Plain => CLOSED_PAIR,
+        BKind::Image { .. } => CLOSED_IMAGE,
+        BKind::Footnote { .. } | BKind::TextNote => CLOSED_NOTE,
+        BKind::Ext => CLOSED_EXTENSION,
+    }
+}
+
+/// The first atom that opens in `label` and runs over its `]`: what opens the label again, and where in
+/// the label the atom starts.
+fn atom_over(text: &str, label: Range<usize>) -> Option<(&'static str, usize)> {
+    let inner = text.get(label.clone())?;
+    let at = inner.find(['`', '{']).filter(|&at| !escaped(inner, at))?;
+    let reach = text.floor_char_boundary(label.end + ATOM_REACH);
+    let rest = text.get(label.start + at..reach)?;
+    let (end, opener) = if rest.starts_with('`') {
+        let span = code_span(rest, 0);
+        (span.closed.then_some(span.end)?, LABEL_OVER_CODE)
+    } else if let Some(comment) = rest.strip_prefix("{%") {
+        (comment.find("%}")? + 2, LABEL_OVER_COMMENT)
+    } else {
+        (rest.strip_prefix("{#")?.find("#}")? + 2, LABEL_OVER_EDITORIAL)
+    };
+    (label.start + at + end > label.end).then_some((opener, at))
 }
 
 impl Scanner<'_, '_, '_> {
@@ -155,17 +201,21 @@ impl Scanner<'_, '_, '_> {
                 log.cuts.push(CutLabel { comment, inner, of_image });
                 if is_caret {
                     let opener = log.cut_opener(self.t, comment);
-                    log.ordinary.push((inner - 2, opener));
+                    log.ordinary.push((inner - 2, opener.into()));
                 }
             }
             Label::Ok(close, _) if is_caret => {
-                log.ordinary.push((inner - 2, LABEL));
                 let text = self.t.get(inner..close).unwrap_or("");
+                let over = atom_over(self.t, inner..close);
+                let (opener, shown) = over.unwrap_or((LABEL, text.len()));
+                log.ordinary.push((inner - 2, opener.into()));
                 // Without a key the scan reads on behind the `[`.
                 if !text.trim().is_empty() {
-                    let openers = text.match_indices('[').filter(|&(at, _)| !escaped(text, at));
-                    log.ordinary.extend(openers.map(|(at, _)| (inner + at, CLOSED_PAIR)));
-                    log.ordinary.pop();
+                    let openers = text.match_indices('[').filter(|&(at, _)| at < shown && !escaped(text, at));
+                    log.ordinary.extend(openers.map(|(at, _)| (inner + at, CLOSED_PAIR.into())));
+                    if over.is_none() {
+                        log.ordinary.pop();
+                    }
                 }
             }
             _ => {}
@@ -177,9 +227,14 @@ impl Scanner<'_, '_, '_> {
         if kind == BKind::TextNote || self.log.is_none() {
             return;
         }
-        let opener = self.closed_opener(inner, kind);
+        let caret = inner.checked_sub(2).filter(|&at| self.at(at) == Some(b'^'));
+        let is_note = kind == BKind::Plain && caret.is_some_and(|at| !escaped(self.t, at));
+        let opener = closed_opener(kind, is_note);
         if let Some(log) = &mut self.log {
-            log.ordinary.push((inner - 1, opener));
+            if is_note {
+                log.note_brackets.insert(inner - 1);
+            }
+            log.ordinary.push((inner - 1, opener.into()));
         }
     }
 
@@ -223,7 +278,7 @@ impl Scanner<'_, '_, '_> {
         let mut in_note = false;
         for bracket in &self.brackets {
             while let Some((_, opener)) = texts.next_if(|text| text.0 < bracket.start) {
-                out.push_str(opener);
+                out.push_str(&opener);
             }
             let words = [("x*y ", bracket.last_star), ("x/y ", bracket.last_slash)];
             self.reopen_marks(from..bracket.delim_base, words, &mut out);
@@ -243,12 +298,13 @@ impl Scanner<'_, '_, '_> {
     fn opener(&self, bracket: &Bracket, is_plain: bool) -> &'static str {
         let log = self.log.as_ref();
         let first_end = log.and_then(|log| log.first_ends.get(&(bracket.inner - 1)));
+        let is_note = log.is_some_and(|log| log.note_brackets.contains(&(bracket.inner - 1)));
         let has_room = self.depth() + 2 <= self.env.depth_cap;
         if has_room && first_end.is_some_and(|&end| end <= self.i) {
-            return self.closed_opener(bracket.inner, bracket.kind);
+            return closed_opener(bracket.kind, is_note);
         }
         match bracket.kind {
-            BKind::Plain if self.is_note_at(bracket.inner) => "^[a ",
+            BKind::Plain if is_note => "^[a ",
             BKind::Plain if !is_plain && self.at(bracket.inner) == Some(b'^') => {
                 let comment = log.and_then(|log| log.last_comment);
                 if comment > Some(bracket.start) { CUT_CARET } else { "[^a " }
@@ -258,22 +314,6 @@ impl Scanner<'_, '_, '_> {
             BKind::Footnote { .. } | BKind::TextNote => "^[a ",
             BKind::Ext => ":x[a ",
         }
-    }
-
-    fn closed_opener(&self, inner: usize, kind: BKind) -> &'static str {
-        match kind {
-            BKind::Plain if self.is_note_at(inner) => CLOSED_NOTE,
-            BKind::Plain => CLOSED_PAIR,
-            BKind::Image { .. } => CLOSED_IMAGE,
-            BKind::Footnote { .. } | BKind::TextNote => CLOSED_NOTE,
-            BKind::Ext => CLOSED_EXTENSION,
-        }
-    }
-
-    /// Whether the `[` in front of `inner` belongs to a `^[`.
-    fn is_note_at(&self, inner: usize) -> bool {
-        let caret = inner.checked_sub(2).filter(|&at| self.at(at) == Some(b'^'));
-        caret.is_some_and(|at| !escaped(self.t, at))
     }
 
     /// Opens again what takes no entry in the last pass, as far as there is room: the notes that are
@@ -289,15 +329,15 @@ impl Scanner<'_, '_, '_> {
         let mut texts: Vec<TextOpener> = notes
             .into_iter()
             .filter(|note| has_room || note.1 > self.i)
-            .map(|(start, end)| (start, if end > self.i { "^[a " } else { CLOSED_NOTE }))
+            .map(|(start, end)| (start, if end > self.i { "^[a " } else { CLOSED_NOTE }.into()))
             .collect();
         let first_text = texts.first().map(|text| text.0);
         let first = self.brackets.first().map(|bracket| bracket.start).into_iter().chain(first_text).min();
         if let (Some(log), Some(first)) = (&self.log, first) {
-            let most = room.saturating_sub(texts.len() + 2).min(MOST_TEXTS);
+            let most = room.saturating_sub(texts.len() + 2).min(MOST_ORDINARY);
             let is_open = |at| self.brackets.binary_search_by_key(&at, |entry| entry.inner - 1).is_ok();
             let behind = log.ordinary.iter().rev().take_while(|opener| opener.0 > first);
-            texts.extend(behind.filter(|opener| !is_open(opener.0)).take(most));
+            texts.extend(behind.filter(|opener| !is_open(opener.0)).take(most).cloned());
             texts.sort_unstable();
         }
         (texts, around)

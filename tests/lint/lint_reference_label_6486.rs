@@ -376,6 +376,22 @@ fn a_short_read_opens_again_what_a_second_read_may_see() {
             format!("^[[^a[b]] see [q [^a[b]] {wide}\n{wide}\n[^a %% b]\n]\n"),
             1,
         ),
+        (
+            format!(
+                "^[[^a[b]] {}{long}{long}[^a %% b]{}\n",
+                "[^a[b] ".repeat(9),
+                "]".repeat(9)
+            ),
+            1,
+        ),
+        // As brackets the label stays open, since an atom hides its closer.
+        (format!("^[[^a[b]] [^c{{# ]#}} {long}{long}[^a %% b]]\n"), 1),
+        (format!("^[[^a[b]] [^c` ]` {long}{long}[^a %% b]]\n"), 1),
+        // The brackets of the first comment pair in alt text.
+        (
+            format!("^[ ![ [^c %% [b]\n{long}{long}[x][k %% b]](u)]\n"),
+            2,
+        ),
         // As alt text the first comment opens the label that holds the second one.
         (format!("![x %%][k\n{long}{long}[^a %% b] [\n]](u)\n"), 1),
         // At the depth cap one entry is left for the note.
