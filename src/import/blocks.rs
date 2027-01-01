@@ -403,7 +403,7 @@ impl Cx {
         }
         let mut value = String::new();
         for child in self.dom.children(id).to_vec() {
-            let text = self.code_value(child);
+            let text = self.code_value(child, super::code_text::CodeBreak::LineFeed);
             if code.is_none() || code == Some(child) {
                 value.push_str(&text);
             }
@@ -1072,9 +1072,9 @@ impl Cx {
         if !self.dom.plain(id).is_empty() {
             return false;
         }
-        // HTML code imports its text value, not its child elements.
+        // HTML code imports its text value, not its child elements, and a `<br>` in it is a space.
         if self.dom.is(id, "code") {
-            return true;
+            return !self.code_holds_break(id);
         }
         if self.is_reference_sup(id) {
             return false;
