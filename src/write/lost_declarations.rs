@@ -47,9 +47,9 @@ pub(crate) fn written_names(
         let is_lost = structures.contains(path);
         if is_extension(node)
             && !is_lost
-            && let Some(source) = node.get("source")
             && let Some(name) = s(node, "name")
-            && gives(name, s(source, "name").unwrap_or(""))
+            && let Some(source) = source_name(node, step)
+            && gives(name, source)
         {
             names.insert(name.to_string());
         }
@@ -57,6 +57,14 @@ pub(crate) fn written_names(
         !(is_lost && ty(node) == "include")
     });
     names
+}
+
+/// The source name that `node` was written with. The body of the extension around a node without a record holds it too.
+fn source_name<'t>(node: V<'t>, step: &Step<'_, '_>) -> Option<&'t str> {
+    match node.get("source") {
+        Some(source) => Some(s(source, "name").unwrap_or("")),
+        None => is_extension(step.parent).then_some(""),
+    }
 }
 
 /// Whether the written source holds the slot of `step`, in its own form or in the source form of an extension.

@@ -130,6 +130,10 @@ impl Carve {
         for name in self.matchers.names(extensions::Form::Div) {
             options.to_mut().div_matchers.push(name.to_owned());
         }
+        let list = tree.document().extensions.as_deref();
+        if !crate::write::lost_declarations::reportable(list).is_empty() {
+            options.to_mut().host = Some(std::sync::Arc::new(self.clone()));
+        }
         // C2-X-049: the inline matchers matter only for a tree that holds their nodes.
         let declared = |name: &str| {
             let extensions = tree.document().extensions.as_deref();
@@ -272,14 +276,20 @@ impl Carve {
 }
 
 fn format_has_extension(host: &Carve, name: &str) -> bool {
-    name == "carve.tab"
-        || host.brought.iter().any(|(_, via)| via == name)
-        || extensions::standard(name).is_some_and(|bundle| {
-            bundle
-                .extensions
-                .iter()
-                .all(|member| host.has_extension(&member.declaration.name))
-        })
+    name == "carve.tab" || host.has_standard(name)
+}
+
+impl Carve {
+    /// Whether this host claims what the standard extension `name` claims.
+    pub(super) fn has_standard(&self, name: &str) -> bool {
+        self.brought.iter().any(|(_, via)| via == name)
+            || extensions::standard(name).is_some_and(|bundle| {
+                bundle
+                    .extensions
+                    .iter()
+                    .all(|member| self.has_extension(&member.declaration.name))
+            })
+    }
 }
 
 /// `format` of a valid text input on the arena parse, where the owned tree would be the

@@ -38,7 +38,11 @@ fn with(names: &[StandardExtension]) -> WriteOptions {
 
 /// The written source, and the code and path of each entry.
 fn written(tree: &Value, options: &WriteOptions) -> (String, Vec<String>) {
-    let result = Carve::new()
+    written_by(&Carve::new(), tree, options)
+}
+
+fn written_by(host: &Carve, tree: &Value, options: &WriteOptions) -> (String, Vec<String>) {
+    let result = host
         .write_with_diagnostics(&read(tree), options)
         .expect("write");
     let losses = result.diagnostics.iter();
@@ -162,6 +166,45 @@ fn a_source_name_that_no_matcher_of_the_call_takes_gives_no_declaration_back() {
         let plain = written(&tree, &WriteOptions::default());
         assert_eq!(plain, (renamed.into(), vec![]));
     }
+}
+
+/// The command line and the JSON calls enable the extensions on the host, not in the options of the write.
+#[test]
+fn the_extensions_of_the_host_read_the_source_too() {
+    let plain = WriteOptions::default();
+    for (source, name) in [
+        ("::: details\nt\n:::\n", StandardExtension::Details),
+        ("::: spoiler\nt\n:::\n", StandardExtension::Spoiler),
+        (TABS, StandardExtension::Tabs),
+        ("``` math\nx\n```\n", StandardExtension::MathBlock),
+    ] {
+        let mut host = Carve::new();
+        host.enable_standard(name, false).expect("extension");
+        let tree = parsed(source, name);
+        assert_eq!(written_by(&host, &tree, &plain).1, Vec::<String>::new());
+        // The reader declares the extension without this slot.
+        let mut changed = tree.clone();
+        let slots = changed["extensions"][0]["slots"].as_array_mut();
+        slots.expect("slots").push(json!("extra"));
+        assert_eq!(written_by(&host, &changed, &plain).1, [LIST], "{source}");
+        // A core fence is claimed on the next read. A core div is written so that no matcher takes it.
+        let core = Carve::new().parse(Input::Text(source), &ParseOptions::default());
+        let core: Value = serde_json::from_str(&encode_tree(&core.expect("parse"))).expect("json");
+        let core = document(&tree["extensions"], &core["children"]);
+        let (text, losses) = written_by(&host, &core, &plain);
+        let given = parsed(&text, name)["extensions"] == tree["extensions"];
+        assert_eq!(given, name == StandardExtension::MathBlock);
+        assert_eq!(losses.is_empty(), given, "{source}");
+    }
+}
+
+#[test]
+fn a_tab_without_a_record_stands_in_the_source_of_its_tabs() {
+    let mut tree = parsed(TABS, StandardExtension::Tabs);
+    let tab = tree["children"][0]["slots"]["tabs"][0].as_object_mut();
+    assert!(tab.expect("tab").remove("source").is_some());
+    let expected = (format!(":{}:\n", TABS.trim_end()), Vec::new());
+    assert_eq!(written(&tree, &WriteOptions::default()), expected);
 }
 
 #[test]
