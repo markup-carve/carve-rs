@@ -191,30 +191,21 @@ pub(super) fn freeze(doc: &mut owned::Document, owner: &str) {
         Reference::Link(link) if link.key.is_some() => {
             let key = link.key.as_deref().unwrap_or_default();
             let form = link.ref_form.unwrap_or(LinkRefForm::Full);
-            let marker = FrozenUse::Reference { form, key }.mark();
-            let mut data = link
-                .data
-                .take()
-                .and_then(|v| v.as_object().cloned())
-                .unwrap_or_default();
-            data.insert(owner.into(), marker.into());
+            let mark = FrozenUse::Reference { form, key };
+            let data = marked_data(link.data.take(), owner, mark);
             link.key = None;
             link.namespace = None;
             link.ref_form = None;
-            link.data = Some(Box::new(Value::Object(data)));
+            link.data = Some(Box::new(data));
         }
         Reference::Link(_) => {}
     });
 }
 
-pub(super) fn frozen_xref(key: &str) -> String {
-    FrozenUse::Xref { key }.mark()
-}
-
-pub(super) fn marked_data(data: Option<Box<Value>>, owner: &str, marker: String) -> Value {
+pub(super) fn marked_data(data: Option<Box<Value>>, owner: &str, mark: FrozenUse<'_>) -> Value {
     let mut data = data
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    data.insert(owner.into(), marker.into());
+    mark.store(owner, &mut data);
     Value::Object(data)
 }

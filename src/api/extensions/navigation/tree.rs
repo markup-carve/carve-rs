@@ -2,13 +2,14 @@
 //! The walks visit what the JSON `visit` and `rewrite` of the parent module
 //! visit, extension slots included.
 
-use super::references::{frozen_xref, marked_data};
+use super::references::marked_data;
 use super::{CrossrefStyle, HeadingNumbersOptions, count_heading, nest};
 use crate::api::extensions::{core_fallback, declarations::declare};
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Attrs, Node};
 use crate::ast::preorder::{View, Walk, WalkMut, visit_mut};
 use crate::ast::{DirectiveKind, XrefDisplay, XrefNamespace};
+use crate::html::frozen_use::{FrozenUse, HEADING_NUMBERS};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
@@ -103,7 +104,7 @@ pub(super) fn number_headings(
                 h.attrs.get_or_insert_with(Box::default).id = Some(id);
             }
         }
-        let chrome = || Some(json!({"carve.headingNumbers":"chrome"}));
+        let chrome = || Some(json!({HEADING_NUMBERS:"chrome"}));
         h.children.insert(0, text(" ".into(), chrome()));
         h.children.insert(
             0,
@@ -165,7 +166,7 @@ impl Numbering<'_> {
                     let titles = &mut *self.titles;
                     self.copies
                         .entry(x.key.to_string())
-                        .or_insert_with(|| titles.copy(title, "carve.headingNumbers"))
+                        .or_insert_with(|| titles.copy(title, HEADING_NUMBERS))
                         .as_slice()
                 }
                 _ => &[],
@@ -199,8 +200,10 @@ pub(super) fn numbered(
         attrs: x.attrs.take(),
         data: Some(Box::new(marked_data(
             x.data.take(),
-            "carve.headingNumbers",
-            frozen_xref(x.key.as_str()),
+            HEADING_NUMBERS,
+            FrozenUse::Xref {
+                key: x.key.as_str(),
+            },
         ))),
         dir: x.dir.take(),
         href: x.href.take(),
@@ -280,7 +283,9 @@ impl Titles {
                 data: Some(Box::new(marked_data(
                     x.data.clone(),
                     owner,
-                    frozen_xref(x.key.as_str()),
+                    FrozenUse::Xref {
+                        key: x.key.as_str(),
+                    },
                 ))),
                 children: std::iter::once(text(plain, None)).collect(),
                 ..Default::default()
@@ -334,7 +339,7 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner
             data: Some(Box::new(marked_data(
                 x.data.clone(),
                 owner,
-                frozen_xref(&key),
+                FrozenUse::Xref { key: &key },
             ))),
             children: children.iter().cloned().collect(),
             ..Default::default()

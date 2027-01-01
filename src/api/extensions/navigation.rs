@@ -5,9 +5,10 @@ use super::{Bundle, core_fallback, declaration};
 use crate::api::extension::{ArenaRenderer, EngineTransform, engine_transform, places::InPlace};
 use crate::api::{Channel, DocumentTransform, Error, Extension, Tree};
 use crate::ast::owned;
+use crate::html::frozen_use::{FrozenUse, HEADING_NUMBERS, HEADING_PERMALINKS};
 use json_walk::{rewrite, visit, visit_read};
 pub(super) use references::unplace_copied_marks;
-use references::{Reference, frozen_xref, marked_data};
+use references::{Reference, marked_data};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -101,7 +102,7 @@ fn frozen_xref_link(node: &Value, key: &str, children: Vec<Value>, owner: &str) 
         marked_data(
             node.get("data").cloned().map(Box::new),
             owner,
-            frozen_xref(key),
+            FrozenUse::Xref { key },
         ),
     );
     Value::Object(link)
@@ -292,10 +293,10 @@ impl DocumentTransform for HeadingPermalinks {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         let top = view.top.clone();
         let mut doc = view.into_document();
-        declare(&mut doc, "carve.headingPermalinks", &[]);
-        references::freeze(&mut doc, "carve.headingPermalinks");
+        declare(&mut doc, HEADING_PERMALINKS, &[]);
+        references::freeze(&mut doc, HEADING_PERMALINKS);
         edit(&Tree::lazy_view(doc, top), |doc| {
-            freeze_xrefs(doc, "carve.headingPermalinks");
+            freeze_xrefs(doc, HEADING_PERMALINKS);
             if self.0.lowercase_ids {
                 retarget_lowered_ids(doc, &self.0.levels);
             }
@@ -325,20 +326,25 @@ impl DocumentTransform for HeadingPermalinks {
                 if self.0.copy_to_clipboard {
                     keys.push(json!(["data-permalink-copy", ""]));
                 }
-                let anchor = json!({"type":"link", "href":format!("#{id}"), "data":{"carve.headingPermalinks":"chrome"},
+                let anchor = json!({"type":"link", "href":format!("#{id}"), "data":{HEADING_PERMALINKS:"chrome"},
                 "attrs":{"classes":[self.0.css_class],"keyValues":keys},
                 "children":[{"type":"text","value":self.0.symbol}]});
                 let anchor = if self.0.show_on_hover {
-                    json!({"type":"span","data":{"carve.headingPermalinks":"chrome"},"attrs":{"classes":["permalink-wrapper","permalink-hover"]},"children":[anchor]})
+                    json!({"type":"span","data":{HEADING_PERMALINKS:"chrome"},"attrs":{"classes":["permalink-wrapper","permalink-hover"]},"children":[anchor]})
                 } else {
                     anchor
                 };
                 if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
                     if self.0.prepend {
-                        children.insert(0, json!({"type":"text","value":" ","data":{"carve.headingPermalinks":"chrome"}}));
+                        children.insert(
+                            0,
+                            json!({"type":"text","value":" ","data":{HEADING_PERMALINKS:"chrome"}}),
+                        );
                         children.insert(0, anchor);
                     } else {
-                        children.push(json!({"type":"text","value":" ","data":{"carve.headingPermalinks":"chrome"}}));
+                        children.push(
+                            json!({"type":"text","value":" ","data":{HEADING_PERMALINKS:"chrome"}}),
+                        );
                         children.push(anchor);
                     }
                 }
@@ -351,7 +357,7 @@ impl EngineTransform for HeadingPermalinks {}
 /// Creates the `heading_permalinks` extension bundle.
 #[must_use]
 pub fn heading_permalinks(options: HeadingPermalinksOptions) -> Bundle {
-    bundle("carve.headingPermalinks", HeadingPermalinks(options))
+    bundle(HEADING_PERMALINKS, HeadingPermalinks(options))
 }
 
 /// The display form of a heading cross reference.
@@ -425,18 +431,18 @@ impl EngineTransform for HeadingNumbers {
     }
 
     fn transform_owned(&self, doc: &mut crate::ast::owned::Document) {
-        declare(doc, "carve.headingNumbers", &[]);
-        references::freeze(doc, "carve.headingNumbers");
+        declare(doc, HEADING_NUMBERS, &[]);
+        references::freeze(doc, HEADING_NUMBERS);
         let mut titles = tree::heading_texts(doc);
         let labels = tree::number_headings(doc, self.0.min_level);
         tree::number_xrefs(doc, &labels, &mut titles, &self.0);
-        tree::freeze_xrefs(doc, &mut titles, "carve.headingNumbers");
+        tree::freeze_xrefs(doc, &mut titles, HEADING_NUMBERS);
     }
 }
 /// Creates the `heading_numbers` extension bundle.
 #[must_use]
 pub fn heading_numbers(options: HeadingNumbersOptions) -> Bundle {
-    bundle("carve.headingNumbers", HeadingNumbers(options))
+    bundle(HEADING_NUMBERS, HeadingNumbers(options))
 }
 
 /// The list element for the table of contents.
@@ -1117,13 +1123,13 @@ mod tests {
             &xref,
             "Foo",
             vec![json!({"type": "text", "value": "Foo"})],
-            "carve.headingPermalinks",
+            HEADING_PERMALINKS,
         );
         assert_eq!(link.get("attrs"), xref.get("attrs"));
         assert_eq!(link.pointer("/data/host"), Some(&json!("annotation")));
         assert_eq!(
             link.pointer("/data/carve.headingPermalinks"),
-            Some(&json!(frozen_xref("Foo")))
+            Some(&json!("heading-xref\u{1f}Foo"))
         );
 
         let mut slot = match crate::ast::owned::from_value(xref.clone()) {
