@@ -4,6 +4,7 @@
 //! are not compared).
 
 use crate::ast::NodeKind;
+use crate::ast::preorder::reverse_from;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, JsonTree, V};
 use serde_json::Value;
@@ -364,14 +365,24 @@ fn known(name: &str) -> Option<usize> {
     (k != NodeKind::Unknown).then_some(k as usize)
 }
 
-/// Every node below `n` in its slots, depth first.
+/// Every node below `n` in its slots, depth first. The open lists wait in a `Vec`: the tree of a chain of includes
+/// nests past the depth of one file.
 pub fn descendants<'t>(n: V<'t>, out: &mut Vec<V<'t>>) {
-    for_each_slot(n, false, &mut |nodes, _, _| {
-        for c in nodes {
-            out.push(c);
-            descendants(c, out);
+    let mut open = Vec::new();
+    let enter = |node, open: &mut Vec<_>| {
+        let at = open.len();
+        for_each_slot(node, false, &mut |nodes, _, _| open.push(nodes.iter()));
+        reverse_from(open, at);
+    };
+    enter(n, &mut open);
+    while let Some(nodes) = open.last_mut() {
+        if let Some(node) = nodes.next() {
+            out.push(node);
+            enter(node, &mut open);
+        } else {
+            open.pop();
         }
-    });
+    }
 }
 
 pub type Fields = Vec<(String, Option<String>)>;
@@ -452,31 +463,51 @@ pub(super) fn declares_identity(doc: V<'_>) -> bool {
 
 /// Whether [`without_standard_data`] changes `n`: an object below it holds a `data` object that is empty or
 /// holds a standard namespace.
-pub fn holds_standard_data(n: V<'_>, identity_v1: bool) -> bool {
-    if let Some(items) = n.as_array() {
-        return items
-            .iter()
-            .any(|item| holds_standard_data(item, identity_v1));
-    }
-    if !n.is_object() {
-        return false;
-    }
-    if n.get("id").is_some() {
-        return true;
-    }
-    if let Some(d) = n.get("data").filter(|d| d.is_object()) {
-        let mut empty = true;
-        d.each(&mut |_, _| empty = false);
-        if empty
-            || STANDARD_DATA.iter().any(|k| d.get(k).is_some())
-            || (identity_v1 && d.get(IDENTITY).is_some())
-        {
+pub fn holds_standard_data(root: V<'_>, identity_v1: bool) -> bool {
+    let mut open = vec![root];
+    while let Some(n) = open.pop() {
+        if let Some(items) = n.as_array() {
+            open.extend(items.iter().filter(|item| item.is_container()));
+            continue;
+        }
+        if !n.is_object() {
+            continue;
+        }
+        if n.get("id").is_some() {
             return true;
         }
+        if let Some(d) = n.get("data").filter(|d| d.is_object()) {
+            let mut empty = true;
+            d.each(&mut |_, _| empty = false);
+            if empty
+                || STANDARD_DATA.iter().any(|k| d.get(k).is_some())
+                || (identity_v1 && d.get(IDENTITY).is_some())
+            {
+                return true;
+            }
+        }
+        n.each(&mut |_, value| {
+            if value.is_container() {
+                open.push(value);
+            }
+        });
     }
-    let mut found = false;
-    n.each(&mut |_, value| found = found || holds_standard_data(value, identity_v1));
-    found
+    false
+}
+
+/// Calls `f` with the fields of each object at or below `root`, an object before the ones in it.
+fn for_each_object(root: &mut Value, mut f: impl FnMut(&mut serde_json::Map<String, Value>)) {
+    let mut open = vec![root];
+    while let Some(value) = open.pop() {
+        match value {
+            Value::Object(fields) => {
+                f(fields);
+                open.extend(fields.values_mut());
+            }
+            Value::Array(items) => open.extend(items),
+            _ => {}
+        }
+    }
 }
 
 /// `n` without the standard data namespaces (C2-A-193).
@@ -509,21 +540,16 @@ pub fn without_atom_attributes(n: V<'_>) -> Value {
 }
 
 fn strip_atom_attributes(v: &mut Value) {
-    match v {
-        Value::Object(m) => {
-            if m.get("type")
-                .and_then(Value::as_str)
-                .is_some_and(|t| super::inline::NO_HOSTS.contains(&NodeKind::from_name(t)))
-            {
-                for field in ["attrs", "lang", "dir"] {
-                    m.remove(field);
-                }
+    for_each_object(v, |m| {
+        if m.get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| super::inline::NO_HOSTS.contains(&NodeKind::from_name(t)))
+        {
+            for field in ["attrs", "lang", "dir"] {
+                m.remove(field);
             }
-            m.values_mut().for_each(strip_atom_attributes);
         }
-        Value::Array(a) => a.iter_mut().for_each(strip_atom_attributes),
-        _ => {}
-    }
+    });
 }
 
 pub fn without_standard_data(n: V<'_>, identity_v1: bool) -> Value {
@@ -533,25 +559,17 @@ pub fn without_standard_data(n: V<'_>, identity_v1: bool) -> Value {
 }
 
 fn strip_data(v: &mut Value, identity_v1: bool) {
-    match v {
-        Value::Object(m) => {
-            if m.get("type").is_some() {
-                m.remove("id");
-            }
-            if let Some(Value::Object(d)) = m.get_mut("data") {
-                d.retain(|k, _| !is_standard_data(k, identity_v1));
-                if d.is_empty() {
-                    m.remove("data");
-                }
-            }
-            m.values_mut()
-                .for_each(|value| strip_data(value, identity_v1));
+    for_each_object(v, |m| {
+        if m.get("type").is_some() {
+            m.remove("id");
         }
-        Value::Array(a) => a
-            .iter_mut()
-            .for_each(|value| strip_data(value, identity_v1)),
-        _ => {}
-    }
+        if let Some(Value::Object(d)) = m.get_mut("data") {
+            d.retain(|k, _| !is_standard_data(k, identity_v1));
+            if d.is_empty() {
+                m.remove("data");
+            }
+        }
+    });
 }
 
 /// The line endings an inline node spells: its breaks and the newlines of the values below it, as [`plain_text`]

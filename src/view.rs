@@ -3,12 +3,14 @@
 //! output (`build.rs` generates the node lookups), so a rule reads exactly what
 //! it read from `serde_json::to_value` of the tree, without building that copy.
 
+use crate::api::json_payload::copy_tree;
 use crate::ast::{
     Attrs, Document, ExtensionPayload, ExtensionSlot, ExtensionSource, Marker, Node, Pos, Task,
 };
 use crate::shared_value::Value as Imp;
 use serde_json::Value;
 
+mod build;
 mod values;
 use values::{attrs_field, pos_field};
 
@@ -496,29 +498,21 @@ impl<'a> V<'a> {
 
     /// The JSON value the view reads, built.
     pub(crate) fn to_value(self) -> Value {
-        if let Self::Json(json) = self {
-            return json.clone();
-        }
-        if let Self::Imp(value) = self {
-            return value.to_json();
-        }
-        if let Some(items) = self.as_array() {
-            return Value::Array(items.iter().map(Self::to_value).collect());
-        }
-        if self.is_object() {
-            let mut map = serde_json::Map::new();
-            self.each(&mut |key, child| {
-                map.insert(key.to_string(), child.to_value());
-            });
-            return Value::Object(map);
-        }
-        match self {
-            Self::Str(text) => Value::String(text.to_string()),
-            Self::Int(n) => Value::from(n),
-            Self::Num(n) => Value::from(n),
-            Self::Bool(b) => Value::Bool(b),
+        self.scalar_value().unwrap_or_else(|| build::value_of(self))
+    }
+
+    /// [`Self::to_value`] of a view without entries of its own, or of one that is JSON already.
+    fn scalar_value(self) -> Option<Value> {
+        Some(match self {
+            Self::Json(json) => copy_tree(json),
+            Self::Imp(value) => value.to_json(),
+            Self::Str(text) => text.into(),
+            Self::Int(n) => n.into(),
+            Self::Num(n) => n.into(),
+            Self::Bool(b) => b.into(),
+            _ if self.is_container() => return None,
             _ => Value::Null,
-        }
+        })
     }
 
     pub(crate) fn as_bool(self) -> Option<bool> {

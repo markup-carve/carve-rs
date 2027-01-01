@@ -87,31 +87,32 @@ pub(super) fn counted_at(kind: NodeKind) -> Option<usize> {
 }
 
 impl JsonFacts {
+    /// The open values wait in a `Vec`: the tree of a chain of includes nests past the depth of one file.
     pub(super) fn of(doc: &Value) -> Self {
         let mut facts = Self::of_parts();
-        facts.estimate = facts.visit(doc);
-        facts
-    }
-
-    fn visit(&mut self, value: &Value) -> usize {
-        match value {
-            Value::String(s) => s.len().saturating_mul(2).saturating_add(2),
-            Value::Array(items) => {
-                if !self.adjacent_plain_text {
-                    self.adjacent_plain_text =
-                        items.windows(2).any(|pair| pair.iter().all(is_plain_text));
+        let mut pending = vec![doc];
+        while let Some(value) = pending.pop() {
+            let size = match value {
+                Value::String(s) => s.len().saturating_mul(2).saturating_add(2),
+                _ => 2,
+            };
+            facts.estimate = facts.estimate.saturating_add(size);
+            match value {
+                Value::Array(items) => {
+                    if !facts.adjacent_plain_text {
+                        facts.adjacent_plain_text =
+                            items.windows(2).any(|pair| pair.iter().all(is_plain_text));
+                    }
+                    pending.extend(items.iter().rev());
                 }
-                items
-                    .iter()
-                    .fold(2, |sum: usize, item| sum.saturating_add(self.visit(item)))
+                Value::Object(map) => {
+                    facts.read(V::Json(value));
+                    pending.extend(map.values().rev());
+                }
+                _ => {}
             }
-            Value::Object(map) => {
-                self.read(V::Json(value));
-                map.values()
-                    .fold(2, |sum: usize, item| sum.saturating_add(self.visit(item)))
-            }
-            _ => 2,
         }
+        facts
     }
 
     /// [`JsonFacts::of`] in one pass without recursion, `None` where a path of `doc` holds more than `limit`
