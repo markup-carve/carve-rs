@@ -103,6 +103,23 @@ fn an_explicit_span_around_a_use_carries_the_definition() {
             "[*A*]{abbr=x}\n\n*[A]: x\n",
             "<abbr title=\"x\">**A**</abbr>\n",
         ),
+        (
+            "*[A]: x\n\n[[A](/u)]{abbr=x}\n",
+            "<abbr title=\"x\">[A](/u)</abbr>\n",
+        ),
+        (
+            "*[A]: x\n\n[:kbd[A]]{abbr=x}\n",
+            "<abbr title=\"x\">A</abbr>\n",
+        ),
+        // What writes nothing is no more than the term.
+        (
+            "*[A]: x\n\n[A{%% c %%}]{abbr=x}\n",
+            "<abbr title=\"x\">A</abbr>\n",
+        ),
+        (
+            "*[A]: x\n\n[{%% c %%}*{%% d %%}A*[]{#i}]{abbr=x}\n",
+            "<abbr title=\"x\">**A**</abbr>\n",
+        ),
     ] {
         assert_eq!(export(&core(source)).output, output, "{source}");
         assert_eq!(lost(source), [], "{source}");
@@ -113,6 +130,10 @@ fn an_explicit_span_around_a_use_carries_the_definition() {
         "*[A]: x\n\n[A A]{abbr=x}\n",
         // The text of the note leaves the span.
         "*[A]: x\n\n[*^[A]*]{abbr=x}\n",
+        // A reference without a definition shows its brackets and label.
+        "*[A]: x\n\n[[A][u]]{abbr=x}\n",
+        "*[A]: x\n\n[*[A][u]*{%% c %%}]{abbr=x}\n",
+        "*[A]: x\n\n[A{%% c %%}A]{abbr=x}\n",
     ] {
         assert_eq!(lost(source), [dropped("/children/0")], "{source}");
     }
@@ -152,5 +173,28 @@ fn the_start_of_the_body_does_not_read_as_frontmatter() {
             back.source
         );
         assert!(!back.source.starts_with("---toml"), "{source}");
+    }
+}
+
+#[test]
+fn a_text_line_behind_a_byte_order_mark_stays_text() {
+    let mark = '\u{feff}';
+    for (source, expected) in [
+        (
+            format!("{mark}{mark}\\-\\-\\-\nk: a\n\n***\n"),
+            format!("{mark}\\---\nk: a\n\n---\n"),
+        ),
+        (
+            "\u{202a}\\-\\-\\-\nk: a\n\n***\n".into(),
+            "\\---\nk: a\n\n---\n".into(),
+        ),
+    ] {
+        let output = export(&core(&source)).output;
+        assert_eq!(output, expected, "{source:?}");
+        let back = Carve::new()
+            .import_document(&output, &ImportOptions::new(ImportFormat::Gfm))
+            .unwrap()
+            .source;
+        assert!(back.contains("k: a") && back.contains("\\-"), "{back}");
     }
 }

@@ -1,7 +1,6 @@
 //! Rereading the imported document, and the image, cell and repeated notes it
 //! holds.
 
-use super::excess_cells::PipeSplit;
 use super::{
     assess, backticks, cell_note_keys, control_url, enclosing, escaped_note_brackets, is_image,
     math_pairing, reread, tildes,
@@ -15,8 +14,6 @@ pub(super) struct Reread<'a> {
     keys: reread::Keys,
     pipe: Option<char>,
     bracket: Option<char>,
-    /// How the pipes of the authored table rows end a cell.
-    pub(super) pipe_split: PipeSplit,
     pub(super) cell_notes: cell_note_keys::Placeholders,
 }
 
@@ -50,6 +47,14 @@ impl Reread<'_> {
         self.keys.email_keys()
     }
 
+    /// The number of pipes that the input has where comrak read `text`.
+    pub(super) fn input_pipes(&self, text: &str) -> usize {
+        let named = self.cell_notes.authored(text);
+        let text = named.as_deref().unwrap_or(text);
+        let keyed = self.pipe.map_or(0, |key| text.matches(key).count());
+        text.matches('|').count() + keyed + text.matches(self.keys.label()).count()
+    }
+
     /// The text that spells a pipe a table cell decoded in a label.
     pub(super) fn stand_in(&self) -> &str {
         self.keys.label()
@@ -76,7 +81,6 @@ pub(super) fn read_document<'a>(
         .flatten();
     let input = isolate.as_ref().map_or(input, |(text, _)| text.as_str());
     let pipes = reread::pipes::rewrite(input);
-    let pipe_split = PipeSplit::of(input, pipes.is_some());
     let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
     let mut root = comrak::parse_document(arena, first, options);
     let same_note = gfm.then(|| nested_same_label_source(root, first)).flatten();
@@ -158,7 +162,6 @@ pub(super) fn read_document<'a>(
         keys,
         pipe,
         bracket,
-        pipe_split,
         cell_notes,
     }
 }

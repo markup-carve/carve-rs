@@ -528,7 +528,7 @@ pub(super) fn inline_span<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
         if abbr.is_empty() || !m.x.draw_derived(node, abbr) {
             return Ok(inner);
         }
-        if let Some(key) = sole_abbreviation(children(node)) {
+        if let Shown::Term(key) = Shown::by(children(node)) {
             m.used_expansions.insert((key, abbr.to_string()));
         }
         format!("<abbr title=\"{}\">{inner}</abbr>", escape_attribute(abbr))

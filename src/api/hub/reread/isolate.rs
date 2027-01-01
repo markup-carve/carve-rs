@@ -3,6 +3,7 @@
 //! input, each U+2069 becomes an unused format character of the same UTF-8
 //! length, so no source position moves; [`settle`] reads it back.
 
+use super::super::numeric_refs::unheld;
 use comrak::nodes::AstNode;
 
 const ISOLATE: char = '\u{2069}';
@@ -17,7 +18,7 @@ pub(in crate::api::hub) fn rewrite(input: &str) -> Option<(String, char)> {
     if !input.contains(ISOLATE) {
         return None;
     }
-    let key = KEYS.into_iter().find(|&k| !input.contains(k))?;
+    let key = unheld(input, KEYS)?;
     Some((input.replace(ISOLATE, key.encode_utf8(&mut [0; 3])), key))
 }
 

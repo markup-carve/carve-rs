@@ -3,97 +3,101 @@
 use super::super::Entry;
 use super::super::record::{Assessment, ByteRange};
 use super::fence_meta::line_starts;
+use super::node_id;
 use comrak::nodes::{Node, NodeValue};
 
 const CODE: &str = "import-structure-repaired";
 const FOREIGN_TYPE: &str = "tableRow";
 const BLANK: [char; 2] = [' ', '\t'];
 
-/// Which pipes end a cell.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PipeSplit {
-    /// Those without a backslash in front, as in cmark-gfm.
-    Bare,
-    /// Those behind an even run of backslashes, none included, as in comrak.
-    EvenRun,
-}
-
-impl PipeSplit {
-    /// The split of `input`, whose pipes behind an even run took keys where `keyed`.
-    pub(super) fn of(input: &str, keyed: bool) -> Self {
-        if !keyed && super::reread::pipes::may_hold_even_run(input) {
-            Self::EvenRun
-        } else {
-            Self::Bare
-        }
-    }
-
-    fn ends_cell(self, before: &str) -> bool {
-        let run = before.len() - before.trim_end_matches('\\').len();
-        run == 0 || (self == Self::EvenRun && run.is_multiple_of(2))
-    }
-}
-
 /// A body row of a GFM table with more cells than its header.
 pub(crate) struct Row {
     /// The 1-based input line.
     pub(super) line: usize,
+    /// The node of its table.
+    pub(super) table: usize,
     /// The bytes of the container prefixes and the indent before the row.
     prefix: usize,
     /// The position in the table, whose header is row 1.
     number: usize,
-    /// The columns of the header.
-    columns: usize,
-    /// The cells comrak read.
-    cells: usize,
-    /// The dropped ones of them.
-    dropped: String,
-    split: PipeSplit,
-}
-
-impl Row {
-    /// Gives the dropped text its authored spelling.
-    pub(super) fn read_back(&mut self, back: impl Fn(&str) -> Option<String>) {
-        if let Some(text) = back(&self.dropped) {
-            self.dropped = text;
-        }
-    }
+    /// How many pipes of the input row stand before the end of the last kept cell and of each dropped one.
+    ends: Vec<usize>,
 }
 
 /// Such rows of the tables in `trees` in source order, with the lines of `read`, the text comrak read: a pipe that a
-/// placeholder hid from it ends no cell. comrak moves the notes to the end.
-pub(super) fn rows(trees: &[Node<'_>], read: &str, split: PipeSplit) -> Vec<Row> {
+/// placeholder hid from it ends no cell, but `input_pipes` counts it. comrak moves the notes to the end.
+pub(super) fn rows(
+    trees: &[Node<'_>],
+    read: &str,
+    input_pipes: impl Fn(&str) -> usize,
+) -> Vec<Row> {
     let starts = std::cell::LazyCell::new(|| line_starts(read));
     let mut rows = Vec::new();
     for node in trees.iter().flat_map(|root| root.descendants()) {
         let NodeValue::Table(table) = &node.data.borrow().value else {
             continue;
         };
-        rows.extend(
-            node.children()
-                .enumerate()
-                .skip(1)
-                .filter_map(|(index, row)| {
-                    let start = row.data.borrow().sourcepos.start;
-                    let prefix = start.column.saturating_sub(1);
-                    let (_, source) = row_source(read, &starts, start.line, prefix)?;
-                    let cells: Vec<_> = Cells::new(source, PipeSplit::EvenRun).collect();
-                    let columns = table.alignments.len();
-                    let dropped = cells.get(columns..).filter(|cells| !cells.is_empty())?;
-                    Some(Row {
-                        line: start.line,
-                        prefix,
-                        number: index + 1,
-                        columns,
-                        cells: cells.len(),
-                        dropped: dropped.join(" | "),
-                        split,
-                    })
-                }),
-        );
+        for (index, row) in node.children().enumerate().skip(1) {
+            let start = row.data.borrow().sourcepos.start;
+            let prefix = start.column.saturating_sub(1);
+            let Some((_, source)) = row_source(read, &starts, start.line, prefix) else {
+                continue;
+            };
+            let ends = cell_ends(source);
+            if ends.len() <= table.alignments.len() {
+                continue;
+            }
+            rows.push(Row {
+                line: start.line,
+                table: node_id(node),
+                prefix,
+                number: index + 1,
+                ends: pipe_counts(source, &ends, &input_pipes)
+                    .skip(table.alignments.len().saturating_sub(1))
+                    .collect(),
+            });
+        }
     }
     rows.sort_by_key(|row| row.line);
     rows
+}
+
+/// The number of input pipes before each of `ends`.
+fn pipe_counts(
+    source: &str,
+    ends: &[usize],
+    input_pipes: impl Fn(&str) -> usize,
+) -> impl Iterator<Item = usize> {
+    let mut from = 0;
+    let mut count = 0;
+    ends.iter().map(move |&end| {
+        count += input_pipes(source.get(from..end).unwrap_or_default());
+        from = end;
+        count
+    })
+}
+
+/// Where comrak ends each cell of `row`: at a pipe behind an even run of backslashes, none included, or at the row's end.
+fn cell_ends(row: &str) -> Vec<usize> {
+    let mut ends = Vec::new();
+    let mut from = usize::from(row.starts_with('|'));
+    for (at, _) in row.match_indices('|').skip(from) {
+        let before = row.get(from..at).unwrap_or_default();
+        let run = before.len() - before.trim_end_matches('\\').len();
+        if run.is_multiple_of(2) {
+            ends.push(at);
+            from = at + 1;
+        }
+    }
+    if !row
+        .get(from..)
+        .unwrap_or_default()
+        .trim_matches(BLANK)
+        .is_empty()
+    {
+        ends.push(row.len());
+    }
+    ends
 }
 
 /// The row behind `prefix` bytes of the 1-based `line` of `text` without its outer blanks, and its offset.
@@ -117,15 +121,30 @@ pub(crate) fn losses(input: &str, rows: &[Row]) -> Vec<Entry> {
     rows.iter()
         .filter_map(|row| {
             let (start, source) = row_source(input, &starts, row.line, row.prefix)?;
-            let cells: Vec<_> = Cells::new(source, row.split).collect();
-            // Another count means that a pipe was hidden, so the cells do not line up.
-            let dropped = match cells.get(row.columns..) {
-                Some(dropped) if cells.len() == row.cells => &dropped.join(" | "),
-                _ => &row.dropped,
-            };
-            Some(entry(row, dropped, start, start + source.len()))
+            Some(entry(
+                row,
+                &row.dropped(source),
+                start,
+                start + source.len(),
+            ))
         })
         .collect()
+}
+
+impl Row {
+    /// The dropped cells of the input row `source`.
+    fn dropped(&self, source: &str) -> String {
+        let pipes: Vec<usize> = source.match_indices('|').map(|(at, _)| at).collect();
+        let at = |count: &usize| pipes.get(*count).copied().unwrap_or(source.len());
+        let cells: Vec<&str> = self
+            .ends
+            .iter()
+            .zip(self.ends.iter().skip(1))
+            .map(|(before, end)| source.get(at(before) + 1..at(end)).unwrap_or_default())
+            .map(|cell| cell.trim_matches(BLANK))
+            .collect();
+        cells.join(" | ")
+    }
 }
 
 /// Whether `entry` is a loss of this module, the only one of the GFM importer that `strict_losses` refuses.
@@ -146,35 +165,4 @@ fn entry(row: &Row, dropped: &str, start_offset: usize, end_offset: usize) -> En
     entry.foreign_type = Some(FOREIGN_TYPE.into());
     entry.assessment = Some(Assessment::new(row.line, "degraded", "exact"));
     entry
-}
-
-/// The cells of a row without its leading pipe.
-struct Cells<'s> {
-    rest: &'s str,
-    split: PipeSplit,
-}
-
-impl<'s> Cells<'s> {
-    fn new(row: &'s str, split: PipeSplit) -> Self {
-        let rest = row.strip_prefix('|').unwrap_or(row);
-        Self { rest, split }
-    }
-}
-
-impl<'s> Iterator for Cells<'s> {
-    type Item = &'s str;
-
-    fn next(&mut self) -> Option<&'s str> {
-        let rest = self.rest.trim_start_matches(BLANK);
-        if rest.is_empty() {
-            return None;
-        }
-        let end = rest
-            .match_indices('|')
-            .map(|(at, _)| at)
-            .find(|&at| self.split.ends_cell(&rest[..at]));
-        let (cell, after) = end.map_or((rest, ""), |at| (&rest[..at], &rest[at + 1..]));
-        self.rest = after;
-        Some(cell.trim_end_matches(BLANK))
-    }
 }

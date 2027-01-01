@@ -114,8 +114,8 @@ use blocks::{
     write_block,
 };
 use blocks_more::{
-    code_block, each_owned_node, footnote_section, frontmatter, heading_slugs, holds_slug_heading,
-    list_block, quote, sole_abbreviation, visible_footnotes, with_marker,
+    Shown, code_block, each_owned_node, footnote_section, frontmatter, heading_slugs,
+    holds_slug_heading, list_block, quote, visible_footnotes, with_marker,
 };
 pub use entry::export_markdown;
 use escape::{

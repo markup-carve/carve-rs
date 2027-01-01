@@ -235,6 +235,8 @@ fn a_pipe_in_a_note_label_that_was_read_whole_ends_no_cell() {
     for (row, dropped) in [
         (r"| [^a\|b] \\| [^a|b] | z |", "z"),
         (r"| [^a\|b] | q z [^a|b] |", "q z [^a|b]"),
+        (r"| [^a\|b] | q z [^A|B] |", "q z [^A|B]"),
+        (r"| [^a\|b] | [^A|b] | \+ [^a|B] |", r"[^A|b] | \+ [^a|B]"),
     ] {
         let input = format!("| a |\n|---|\n{row}\n\n[^a|b]: N\n");
         assert_eq!(
@@ -242,5 +244,50 @@ fn a_pipe_in_a_note_label_that_was_read_whole_ends_no_cell() {
             [loss(row, 2, dropped)],
             "{input:?}"
         );
+    }
+}
+
+/// The fidelity and confidence of each table, by its line.
+fn tables(input: &str) -> Vec<(usize, Fidelity, String)> {
+    let mut options = ImportOptions::new(ImportFormat::Gfm);
+    options.allow_losses = vec![DiagnosticCode::ImportStructureRepaired];
+    let imported = Carve::new()
+        .import_document(input, &options)
+        .expect("import");
+    imported
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == "markdown-table")
+        .map(|entry| {
+            let assessment = entry.assessment.as_ref().expect("assessment");
+            (
+                assessment.source_line,
+                assessment.fidelity.clone(),
+                assessment.confidence.to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_table_that_lost_cells_is_degraded_also_where_the_loss_is_allowed() {
+    let full = "| a |\n|---|\n| 1 |\n\n";
+    let short = "| a |\n|---|\n| 1 | 2 |\n";
+    let noted = "x[^n]\n\n[^n]: a\n\n    | a |\n    |---|\n    | 1 | 2 |\n";
+    let kept = |line| (line, Fidelity::Preserved, "exact".to_string());
+    let lost = |line| (line, Fidelity::Degraded, "inferred".to_string());
+    for (input, expected) in [
+        (short.to_string(), vec![lost(1)]),
+        (
+            format!("{full}{short}\n{full}"),
+            vec![kept(1), lost(5), kept(9)],
+        ),
+        (format!("{full}{noted}"), vec![kept(1), lost(9)]),
+        (
+            format!("{full}{}", noted.replacen("x[^n]", "x", 1)),
+            vec![kept(1), lost(9)],
+        ),
+    ] {
+        assert_eq!(tables(&input), expected, "{input:?}");
     }
 }

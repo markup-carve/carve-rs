@@ -1,5 +1,6 @@
 //! Keep escaped closing brackets inside GFM note labels through Comrak's read.
 
+use super::numeric_refs::unheld;
 use comrak::nodes::{AstNode, NodeValue};
 
 const KEYS: [char; 4] = ['§', '¶', '¤', '¿'];
@@ -8,7 +9,7 @@ pub(super) fn rewrite(input: &str) -> Option<(String, char)> {
     if !input.contains("[^") || !input.contains("\\]") {
         return None;
     }
-    let key = KEYS.into_iter().find(|&key| !input.contains(key))?;
+    let key = unheld(input, KEYS)?;
     let ranges = escaped_closing_ranges(input);
     if ranges.is_empty() {
         return None;
