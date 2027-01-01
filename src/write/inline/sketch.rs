@@ -1,38 +1,35 @@
 //! How the reader takes the content of a pair (C2-W-069), asked on a sketch of its spelling: what the writer cannot
 //! escape stands there as written, all else is neutral.
 use super::{Arr, NodeKind, V, ch, children, code_span, grammar, kind, text};
+use crate::inline::leading_pair_is_whole;
 use crate::write::node::{list, s};
 
-/// How the sketch writes a text in a ruby or a fallback, which the writer leaves bare at first.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum BareText {
-    AsWritten,
-    /// A mark before a brace there can still take a backslash.
-    Neutral,
-}
-
-/// Whether the reader keeps a braced pair around `nodes` whole.
+/// Whether no mark below `nodes` ends the braced form of a pair around them early.
 pub(super) fn braces_hold(w: &mut super::Writer<'_>, nodes: Arr<'_>, mark: char) -> bool {
-    holds_in_braces(&content_sketch(w, nodes, BareText::AsWritten), mark)
+    // The writer leaves the mark bare in a ruby or a fallback.
+    let content = content_sketch(w, nodes, Some(mark));
+    !content.contains(mark) || in_braces(&content, mark) != Some(false)
 }
 
 /// Whether braces keep a pair around `nodes` at least as whole as bare marks do. A raw mark before a brace ends the
 /// braced form early, and C2-I-057 reads a run of marks there as text in the bare form alone.
 pub(super) fn braces_hold_no_less(w: &mut super::Writer<'_>, nodes: Arr<'_>, mark: char) -> bool {
-    let content = content_sketch(w, nodes, BareText::Neutral);
-    holds_in_braces(&content, mark)
-        || !crate::inline::is_one_pair(&format!("{mark}{content}{mark}"))
+    // A mark before a brace in a ruby or a fallback can still take a backslash.
+    let content = content_sketch(w, nodes, None);
+    !content.contains(mark)
+        || in_braces(&content, mark) == Some(true)
+        || leading_pair_is_whole(&format!("{mark}{content}{mark}")) != Some(true)
 }
 
-fn holds_in_braces(content: &str, mark: char) -> bool {
-    !content.contains(mark) || crate::inline::is_one_pair(&format!("{{{mark}{content}{mark}}}"))
+fn in_braces(content: &str, mark: char) -> Option<bool> {
+    leading_pair_is_whole(&format!("{{{mark}{content}{mark}}}"))
 }
 
-fn content_sketch(w: &mut super::Writer<'_>, nodes: Arr<'_>, bare: BareText) -> String {
+fn content_sketch(w: &mut super::Writer<'_>, nodes: Arr<'_>, live: Option<char>) -> String {
     let mut sketch = Sketch {
         out: String::new(),
         pending: Vec::new(),
-        bare,
+        live,
     };
     sketch.queue(nodes.iter(), false);
     while let Some(step) = sketch.pending.pop() {
@@ -54,7 +51,8 @@ struct Sketch<'t> {
     out: String,
     /// What is left to add, the next step last.
     pending: Vec<Step<'t>>,
-    bare: BareText,
+    /// The mark that stays as it is in the text of a ruby or a fallback.
+    live: Option<char>,
 }
 
 impl<'t> Sketch<'t> {
@@ -65,10 +63,7 @@ impl<'t> Sketch<'t> {
 
     fn add(&mut self, w: &mut super::Writer<'_>, node: V<'t>, is_bare: bool) {
         match kind(node) {
-            NodeKind::Text if is_bare && self.bare == BareText::AsWritten => {
-                self.out.push_str(text(node));
-            }
-            NodeKind::Text => self.add_neutral(text(node)),
+            NodeKind::Text => self.add_text(text(node), self.live.filter(|_| is_bare)),
             NodeKind::SoftBreak => self.out.push('\n'),
             NodeKind::HardBreak => self.out.push_str("\\\n"),
             NodeKind::NonBreakingSpace => self.out.push_str("\\ "),
@@ -114,19 +109,25 @@ impl<'t> Sketch<'t> {
             self.out.extend([open, value, close]);
         } else if super::edges::empty_wrapper(node) {
             // It writes nothing.
-        } else if grammar::bracket_barrier(kind(node)) || children(node).is_empty() {
+        } else if children(node).is_empty() {
             self.out.push('.');
         } else {
-            self.out.push_str("{^");
-            self.pending.push(Step::Mark("^}"));
+            let (open, close) = if grammar::bracket_barrier(kind(node)) {
+                ("[", "](u)")
+            } else {
+                ("{^", "^}")
+            };
+            self.out.push_str(open);
+            self.pending.push(Step::Mark(close));
             self.queue(children(node).iter(), is_bare);
         }
     }
 
     /// A text that the read-back check can escape: it opens no form, but a backtick in it can end a code span.
-    fn add_neutral(&mut self, value: &str) {
+    fn add_text(&mut self, value: &str, live: Option<char>) {
         for c in value.chars() {
             match c {
+                c if Some(c) == live => self.out.push(c),
                 ch::TICK => self.out.push_str("\\`"),
                 ch::RBRACE => self.out.push(c),
                 c if c.is_ascii_punctuation() => self.out.push('.'),

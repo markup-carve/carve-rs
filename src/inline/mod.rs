@@ -130,13 +130,14 @@ fn line_pieces(source: &str) -> Vec<Piece> {
     lines.collect()
 }
 
-/// Whether the mark at the start of `source` opens a pair, bare or braced, that closes at its end.
-pub(crate) fn is_one_pair(source: &str) -> bool {
+/// Whether the pair, bare or braced, that the mark at the start of `source` opens runs to its end. `None` where it opens
+/// none.
+pub(crate) fn leading_pair_is_whole(source: &str) -> Option<bool> {
     with_resolved_tokens(source, &line_pieces(source), |toks, content| {
-        let Some(token::K::Open { close, .. }) = toks.first().map(|tok| &tok.k) else {
-            return false;
+        let token::K::Open { close, .. } = toks.first()?.k else {
+            return None;
         };
-        toks.get(*close).is_some_and(|end| end.v1 == content.text.len())
+        toks.get(close).map(|end| end.v1 == content.text.len())
     })
 }
 

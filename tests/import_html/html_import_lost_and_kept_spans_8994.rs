@@ -140,3 +140,20 @@ fn the_text_behind_a_braced_emphasis_keeps_no_needless_escape() {
         );
     }
 }
+
+/// The brace before a mark in a ruby takes a backslash, so it opens nothing in the braces around it.
+#[test]
+fn a_brace_before_a_mark_in_a_ruby_keeps_the_pair_whole() {
+    for (html, expected) in [
+        (
+            "<b><ruby>x*<rt>{*</rt></ruby></b> end",
+            "{*x*(\\{*)*} end\n",
+        ),
+        (
+            "see <em><ruby>km/h<rt>{/x</rt></ruby></em> end",
+            "see {/km/h(\\{/x)/} end\n",
+        ),
+    ] {
+        assert_eq!(import(&format!("<p>{html}</p>")).0, expected, "{html}");
+    }
+}

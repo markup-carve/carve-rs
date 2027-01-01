@@ -93,3 +93,22 @@ fn the_pair_takes_the_form_that_holds_its_content() -> Result<(), Error> {
     let losses = [(FIELD, "/0/0/1/value"), (NODE, "/0/0/2")];
     check(&[strong(&nodes)], "*b{% a%}x**}b %}\\*(t)*\n", &losses)
 }
+
+/// The code span of a link can end a span that a raw value opens.
+#[test]
+fn a_code_span_in_a_link_ends_the_span_of_a_raw_value() -> Result<(), Error> {
+    let link = json!({"type": "link", "href": "u", "children": [code("y")]});
+    let nodes = [cited("x**} `*"), link, text("*b")];
+    let losses = [(NODE, "/0/0/0"), (NODE, "/0/0/1")];
+    check(&[strong(&nodes)], "*x**} `*[`y`](u)\\*b*\n", &losses)
+}
+
+/// A raw opener that takes the closer of the pair ends no braces early.
+#[test]
+fn a_raw_opener_keeps_the_braces() -> Result<(), Error> {
+    check(
+        &[strong(&[cited("a*b {*c")])],
+        "{*a*b {*c*}\n",
+        &[(NODE, "/0/0/0")],
+    )
+}
