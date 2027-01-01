@@ -62,8 +62,9 @@ fn a_root_field_is_lost_at_its_path() -> Result<(), Failure> {
         (json!({"data": {"carve.style": {}}}), vec![]),
     ] {
         let (source, losses) = write(&blocks, &fields)?;
-        let paths: Vec<_> = paths
+        let paths: Vec<_> = ["/extensions"]
             .iter()
+            .chain(&paths)
             .map(|path| format!("field-unspellable {path}"))
             .collect();
         assert_eq!((source.as_str(), losses), ("a\n", paths), "{fields}");
@@ -91,7 +92,8 @@ fn a_field_of_a_joined_text_is_lost_at_the_field() -> Result<(), Failure> {
         second[field] = value;
         let blocks = json!([paragraph(&json!([text("a"), second]))]);
         let found = write(&blocks, &json!({}))?;
-        let losses: Vec<_> = losses.into_iter().map(str::to_string).collect();
+        let losses = ["field-unspellable /extensions"].into_iter().chain(losses);
+        let losses: Vec<_> = losses.map(str::to_string).collect();
         assert_eq!(found, ("ab\n".to_string(), losses), "{field}");
     }
     Ok(())

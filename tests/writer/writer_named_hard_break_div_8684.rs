@@ -145,7 +145,7 @@ fn a_record_is_compared_below_the_class_of_its_div() -> Checked {
     check(
         &write(&tree, &json!({})),
         "term\\\n: para\n",
-        &["structure-unspellable"],
+        &["field-unspellable", "structure-unspellable"],
     )
 }
 

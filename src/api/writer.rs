@@ -13,6 +13,8 @@ use std::sync::Arc;
 
 #[path = "code_value_repair.rs"]
 mod code_value_repair;
+#[path = "writer_extension_list.rs"]
+mod extension_list;
 
 /// The options of a supplied-tree writer.
 #[derive(Debug, Clone, Default)]
@@ -290,17 +292,21 @@ impl Writer for CarveWriter {
     }
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
-        let mut written = tree.on_its_stack(|| {
+        tree.on_its_stack(|| {
             if let Some(layout) = &opts.layout {
                 check_extensions(&opts.extensions)?;
                 let arena = crate::Arena::new();
                 let document = tree.document().in_arena(&arena);
                 read_layout(crate::view::V::Doc(&document), layout)?;
             }
-            Self::write_unwrapped(tree, opts)
-        })?;
-        written.diagnostics = without_marks(written.diagnostics);
-        Ok(written)
+            let mut written = Self::write_unwrapped(tree, opts)?;
+            written.diagnostics = without_marks(written.diagnostics);
+            if extension_list::is_lost(tree, opts, &written) {
+                let loss = crate::write::lost_declarations::list_loss();
+                written.diagnostics.insert(0, loss);
+            }
+            Ok(written)
+        })
     }
 }
 

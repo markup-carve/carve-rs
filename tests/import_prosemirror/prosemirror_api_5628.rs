@@ -42,10 +42,16 @@ fn a_save_reads_the_tree_with_the_host_extensions() {
     host.register_extension(Extension::new(declaration))
         .expect("register");
     let saved = from_prosemirror(&host, &doc, &options).expect("registered host");
+    // C2-W-167: no node uses the declaration, so the source does not give it back.
+    let written = host
+        .write_with_diagnostics(&saved.tree, &WriteOptions::default())
+        .expect("write");
+    let [loss] = written.diagnostics.as_slice() else {
+        panic!("{:?}", written.diagnostics)
+    };
     assert_eq!(
-        host.write(&saved.tree, &WriteOptions::default())
-            .expect("write"),
-        "a\n"
+        (written.source.as_str(), loss.path.as_deref()),
+        ("a\n", Some("/extensions"))
     );
 }
 
