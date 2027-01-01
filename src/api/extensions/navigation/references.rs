@@ -4,6 +4,7 @@
 use super::{Value, tree};
 use crate::ast::LinkRefForm;
 use crate::ast::owned::{self, Node};
+use crate::ast::preorder::{View, WalkMut};
 use crate::resolve::files::{CONTENT, INCLUDE, OWN, copy_number};
 use crate::snippet::expand::copy_places;
 use std::collections::{HashMap, HashSet};
@@ -38,22 +39,24 @@ impl Files {
         }
     }
 
-    fn walk(&mut self, node: &mut Node, file: usize, f: &mut dyn FnMut(&mut Node, usize)) {
-        let file = self.named(node, OWN).unwrap_or(file);
-        let content = self.named(node, CONTENT);
-        f(node, file);
-        let inside = if matches!(node, Node::Include(_)) {
-            self.outer.push(Some(file));
-            let inside = self.outer.len() - 1;
-            if let Some(number) = copy_number(node.data(), INCLUDE) {
-                self.numbers.entry(number).or_insert(inside);
-            }
-            inside
-        } else {
-            content.unwrap_or(file)
-        };
-        tree::each_child(node, false, &mut |child| self.walk(child, inside, f));
-        tree::each_slot_node(node, &mut |child| self.walk(child, inside, f));
+    fn walk(&mut self, nodes: &mut [Node], f: &mut dyn FnMut(&mut Node, usize)) {
+        let mut walk = WalkMut::new(nodes, 0);
+        while let Some((node, file)) = walk.next() {
+            let file = self.named(node, OWN).unwrap_or(file);
+            let content = self.named(node, CONTENT);
+            f(node, file);
+            let inside = if matches!(node, Node::Include(_)) {
+                self.outer.push(Some(file));
+                let inside = self.outer.len() - 1;
+                if let Some(number) = copy_number(node.data(), INCLUDE) {
+                    self.numbers.entry(number).or_insert(inside);
+                }
+                inside
+            } else {
+                content.unwrap_or(file)
+            };
+            walk.enter(node, View::Shown, &inside);
+        }
     }
 }
 
@@ -70,13 +73,11 @@ impl Targets {
     fn read(doc: &mut owned::Document) -> Self {
         let mut targets = Self::default();
         let mut files = Files::new(HashMap::new());
-        for node in &mut doc.children {
-            files.walk(node, 0, &mut |node, file| match node {
-                Node::Heading(h) => targets.ids.extend(tree::heading_id(h)),
-                Node::LinkReferenceDefinition(d) => targets.define(&d.key, file),
-                _ => {}
-            });
-        }
+        files.walk(&mut doc.children, &mut |node, file| match node {
+            Node::Heading(h) => targets.ids.extend(tree::heading_id(h)),
+            Node::LinkReferenceDefinition(d) => targets.define(&d.key, file),
+            _ => {}
+        });
         targets.outer = files.outer;
         targets.numbers = files.numbers;
         for files in targets.definitions.values_mut() {
@@ -127,22 +128,16 @@ impl Targets {
 
 /// Leaves a position only on the footnote marks outside every snippet copy, whatever a transform did to them.
 pub(in crate::api::extensions) fn unplace_copied_marks(doc: &mut owned::Document) {
-    fn walk(node: &mut Node, copied: bool, place: &mut usize, copies: &HashSet<usize>) {
-        let copied = copied || copies.contains(place);
-        *place += 1;
-        unplace(node, copied);
-        tree::each_child(node, false, &mut |child| walk(child, copied, place, copies));
-        tree::each_slot_node(node, &mut |child| walk(child, copied, place, copies));
-    }
-    fn unplace(node: &mut Node, copied: bool) {
+    let copies = copy_places(doc);
+    let mut place = 0;
+    let mut walk = WalkMut::new(&mut doc.children, false);
+    while let Some((node, copied)) = walk.next() {
+        let copied = copied || copies.contains(&place);
+        place += 1;
         if let Node::FootnoteRef(mark) = node {
             mark.pos = (!copied).then(owned::Pos::default);
         }
-    }
-    let copies = copy_places(doc);
-    let mut place = 0;
-    for node in &mut doc.children {
-        walk(node, false, &mut place, &copies);
+        walk.enter(node, View::Shown, &copied);
     }
 }
 
@@ -153,21 +148,19 @@ pub(super) fn heading_references(doc: &mut owned::Document, f: &mut dyn FnMut(Re
         return;
     }
     let mut files = Files::new(targets.numbers.clone());
-    for node in &mut doc.children {
-        files.walk(node, 0, &mut |node, file| {
-            let Node::Link(link) = node else {
-                return;
-            };
-            let parts = (
-                link.namespace.as_deref(),
-                link.key.as_deref(),
-                link.href.as_deref(),
-            );
-            if targets.heads(parts, link.data.as_deref(), file) {
-                f(Reference::Link(link));
-            }
-        });
-    }
+    files.walk(&mut doc.children, &mut |node, file| {
+        let Node::Link(link) = node else {
+            return;
+        };
+        let parts = (
+            link.namespace.as_deref(),
+            link.key.as_deref(),
+            link.href.as_deref(),
+        );
+        if targets.heads(parts, link.data.as_deref(), file) {
+            f(Reference::Link(link));
+        }
+    });
 }
 
 /// The render looks a reference up by heading text, so a transform that edits that text freezes the references first.

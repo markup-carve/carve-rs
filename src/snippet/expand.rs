@@ -489,7 +489,7 @@ impl<'a> Pass<'a, '_> {
                         .map(crate::ast::owned::from_value)
                         .collect();
                     if let Ok(parsed) = parsed {
-                        let nodes = parsed.into_iter().map(|n| n.in_arena(self.arena));
+                        let nodes = parsed.into_iter().map(|n| n.in_arena_deep(self.arena));
                         let mut slice = self.arena.fill(nodes);
                         self.walk_list(&mut slice);
                         if self.planning.is_some() {

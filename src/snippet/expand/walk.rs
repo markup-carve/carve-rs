@@ -78,7 +78,7 @@ impl<'a> Pass<'a, '_> {
         }
         if !own.is_empty() {
             let mut own = own.into_iter().peekable();
-            self.rebuild(list, |i, _| {
+            self.rebuild(list, None, |i, _| {
                 own.next_if(|(at, _)| *at == i).map(|(_, placed)| placed)
             });
         }
@@ -282,19 +282,20 @@ impl<'a> Pass<'a, '_> {
         let mut open = Vec::new();
         lists(node, &mut open);
         in_order(&mut open, 0);
-        while left > 0
-            && let Some(list) = open.pop()
-        {
-            let is_placed = |n: &Node<'a>| matches!(n, Node::SnippetUse(_)) && at(&uses, n).is_ok();
-            let copied = if list.iter().any(is_placed) {
-                self.rebuild(list, |_, n| {
-                    let placed = at(&uses, n).ok().and_then(|i| uses.get_mut(i)?.1.take());
-                    left -= usize::from(placed.is_some());
-                    placed
-                })
-            } else {
-                Vec::new()
-            };
+        while let Some(list) = open.pop() {
+            let is_placed = |n: &&Node<'a>| matches!(n, Node::SnippetUse(_)) && at(&uses, n).is_ok();
+            let here = list.iter().filter(is_placed).count();
+            left -= here;
+            let mut copied = Vec::new();
+            if here > 0 {
+                let copied = (left > 0).then_some(&mut copied);
+                self.rebuild(list, copied, |_, n| {
+                    at(&uses, n).ok().and_then(|i| uses.get_mut(i)?.1.take())
+                });
+            }
+            if left == 0 {
+                break;
+            }
             let at = open.len();
             for (i, n) in list.iter_mut().enumerate() {
                 // A copy is complete. Another walk of it would repeat for each definition around it.
@@ -307,17 +308,17 @@ impl<'a> Pass<'a, '_> {
         debug_assert_eq!(left, 0);
     }
 
-    /// Fills the list with the nodes for its uses. Returns for each node whether it stands for a use.
+    /// Fills the list with the nodes for its uses. `copied` gets for each node whether it stands for a use.
     #[allow(clippy::mut_mut)] // the expanded list replaces the arena slice
     fn rebuild(
         &mut self,
         list: &mut &'a mut [Node<'a>],
+        mut copied: Option<&mut Vec<bool>>,
         mut placed: impl FnMut(usize, &Node<'a>) -> Option<Placed<'a>>,
-    ) -> Vec<bool> {
+    ) {
         let mut origins = self.keeps_origins().then(|| Vec::with_capacity(list.len()));
         let before = origins.as_ref().and_then(|_| self.side.kept.take(list));
         let mut out = Vec::with_capacity(list.len());
-        let mut copied = Vec::with_capacity(list.len());
         for (i, n) in list.iter_mut().enumerate() {
             let placed = match n {
                 Node::SnippetUse(_) => placed(i, n),
@@ -333,19 +334,20 @@ impl<'a> Pass<'a, '_> {
                     None => origins.push(own),
                 }
             }
-            let Some(Placed { placement, .. }) = placed else {
-                out.push(take(self.arena, n));
-                copied.push(false);
-                continue;
-            };
-            copied.extend(placement.nodes.iter().map(|_| true));
-            out.extend(placement.nodes);
+            let from = out.len();
+            let is_copy = placed.is_some();
+            match placed {
+                Some(Placed { placement, .. }) => out.extend(placement.nodes),
+                None => out.push(take(self.arena, n)),
+            }
+            if let Some(copied) = copied.as_deref_mut() {
+                copied.extend((from..out.len()).map(|_| is_copy));
+            }
         }
         *list = self.arena.fill(out.into_iter());
         if let Some(origins) = origins {
             self.side.kept.set(list, origins);
         }
-        copied
     }
 
     /// A render view tracks its own provenance; only a render keeps the authored places.

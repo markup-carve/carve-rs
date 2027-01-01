@@ -10,6 +10,7 @@ use super::apparatus::{self as app, Body};
 use super::index_cost::{IndexCost, IndexFiles};
 use super::index_headings::IndexHeadings;
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
+use crate::api::json_payload::copy_tree;
 use crate::api::{
     Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, RenderOptions,
     Tree,
@@ -187,14 +188,14 @@ impl EngineTransform for Transform {
             else {
                 return false;
             };
-            let mut body = node.clone();
+            let mut body = copy_tree(node);
             if let Some(parts) = body
                 .get_mut("children")
                 .and_then(|parts| parts.as_array_mut())
             {
                 parts.push(list);
             }
-            *node = app::claim_directive(INDEX, node, &[body]);
+            *node = app::claim_directive(INDEX, node, body);
             claimed = true;
             false
         });

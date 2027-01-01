@@ -5,11 +5,10 @@ use crate::Arena;
 use crate::ast::{BlockExtension, Document, ExtensionSlot, Node, Paragraph};
 use crate::hash::AddrSet;
 use crate::include::{has_expanded, take};
-use crate::resolve::WALK_CAP;
 use crate::resolve::files::Files;
-use crate::resolve::order::{Order, addr, slots};
+use crate::resolve::order::{Order, addr};
 use crate::resolve::view::{LIST_TABLE, list_table_caption};
-use crate::resolve::walk::visit_mut;
+use crate::resolve::walk::{Slots, visit_mut};
 use std::collections::HashMap;
 
 /// Runs `resolve` with the captions in place, and puts each back into its slot.
@@ -43,9 +42,9 @@ pub(super) fn resolved_with<'a, T>(
 pub(super) fn refers_to_note(doc: &Document<'_>) -> bool {
     let is_note = |node: &Node<'_>| matches!(node, Node::FootnoteRef(_));
     declares_list_table(doc)
-        && any(doc.children, 1, &|node| {
+        && any(doc.children, |node| {
             matches!(node, Node::BlockExtension(x)
-                if any(list_table_caption(x), 1, &is_note))
+                if any(list_table_caption(x), is_note))
         })
 }
 
@@ -61,11 +60,15 @@ pub(super) fn reached_headings(doc: &Document<'_>) -> AddrSet<usize> {
 }
 
 /// Whether `test` holds for one of `nodes` or a node below them.
-fn any(nodes: &[Node<'_>], depth: usize, test: &dyn Fn(&Node<'_>) -> bool) -> bool {
-    depth <= WALK_CAP
-        && nodes.iter().any(|node| {
-            test(node) || slots(node).any(|child| any(std::slice::from_ref(child), depth + 1, test))
-        })
+fn any(nodes: &[Node<'_>], test: impl Fn(&Node<'_>) -> bool) -> bool {
+    let mut walk = Slots::new(nodes, ());
+    while let Some((node, ())) = walk.next() {
+        if test(node) {
+            return true;
+        }
+        walk.structural(node, ());
+    }
+    false
 }
 
 /// C2-A-017: the root names each extension that a node of the tree uses.

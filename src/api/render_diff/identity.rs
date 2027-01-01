@@ -1,112 +1,45 @@
 //! Stable identities for copies of positionless diff fragments.
 
 use super::Tree;
-use crate::ast::owned::{ExtensionSlots, Node, Pos};
+use crate::ast::owned::{Node, Pos};
+use crate::ast::preorder::{self, View};
 
 /// A copied positionless tree needs an occurrence identity that survives a fragment copy.
 pub(super) fn stable_fragment_positions(mut tree: Tree) -> (Tree, bool) {
     let children = &tree.document().children;
-    if !children.iter().any(|node| has_numbered(node, 1))
-        || !children.iter().any(|node| missing_position(node, 1))
+    if !preorder::any(children, View::All, is_numbered)
+        || !preorder::any(children, View::All, |node| node.pos().is_none())
     {
         return (tree, false);
     }
     tree.document.with_mut(|document| {
-        let mut next = 0;
-        for node in &mut document.children {
-            highest_offset(node, &mut next, 1);
-        }
-        for node in &mut document.children {
-            assign_missing_positions(node, &mut next, 1);
-        }
+        let mut next = highest_offset(&document.children);
+        preorder::visit_mut(&mut document.children, View::All, |node| {
+            assign_missing_position(node, &mut next);
+            true
+        });
     });
     tree.json = std::sync::OnceLock::new();
     (tree, true)
 }
 
-fn has_numbered(node: &Node, depth: usize) -> bool {
-    if depth > crate::resolve::WALK_CAP {
-        return false;
-    }
-    if matches!(node, Node::CaptionNumber(_))
+fn is_numbered(node: &Node) -> bool {
+    matches!(node, Node::CaptionNumber(_))
         || matches!(node, Node::Math(math) if math.display && math.number_prefix.is_some())
-    {
-        return true;
-    }
-    let mut found = false;
-    node.for_each_child(&mut |child| {
-        if !found {
-            found = has_numbered(child, depth + 1);
+}
+
+fn highest_offset(nodes: &[Node]) -> u32 {
+    let mut highest = 0;
+    preorder::visit(nodes, View::All, |node| {
+        if let Some(pos) = node.pos() {
+            highest = highest.max(pos.end_offset).max(pos.start_offset);
         }
+        true
     });
-    found
-        || extension_slots(node).is_some_and(|slots| {
-            slots.0.iter().any(|slot| {
-                slot.nodes
-                    .iter()
-                    .any(|child| has_numbered(child, depth + 1))
-            })
-        })
+    highest
 }
 
-fn missing_position(node: &Node, depth: usize) -> bool {
-    if depth > crate::resolve::WALK_CAP {
-        return false;
-    }
-    if node.pos().is_none() {
-        return true;
-    }
-    let mut missing = false;
-    node.for_each_child(&mut |child| {
-        if !missing {
-            missing = missing_position(child, depth + 1);
-        }
-    });
-    if let Some(slots) = extension_slots(node) {
-        for child in slots.0.iter().flat_map(|slot| slot.nodes.iter()) {
-            if missing_position(child, depth + 1) {
-                return true;
-            }
-        }
-    }
-    missing
-}
-
-pub(super) fn extension_slots(node: &Node) -> Option<&ExtensionSlots> {
-    match node {
-        Node::BlockExtension(ext) => ext.slots.as_ref(),
-        Node::InlineExtension(ext) => ext.slots.as_ref(),
-        _ => None,
-    }
-}
-
-pub(super) fn extension_slots_mut(node: &mut Node) -> Option<&mut ExtensionSlots> {
-    match node {
-        Node::BlockExtension(ext) => ext.slots.as_mut(),
-        Node::InlineExtension(ext) => ext.slots.as_mut(),
-        _ => None,
-    }
-}
-
-fn highest_offset(node: &Node, next: &mut u32, depth: usize) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    if let Some(pos) = node.pos() {
-        *next = (*next).max(pos.end_offset).max(pos.start_offset);
-    }
-    node.for_each_child(&mut |child| highest_offset(child, next, depth + 1));
-    if let Some(slots) = extension_slots(node) {
-        for child in slots.0.iter().flat_map(|slot| slot.nodes.iter()) {
-            highest_offset(child, next, depth + 1);
-        }
-    }
-}
-
-fn assign_missing_positions(node: &mut Node, next: &mut u32, depth: usize) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
+fn assign_missing_position(node: &mut Node, next: &mut u32) {
     if let Some(slot) = node.pos_slot()
         && slot.is_none()
         && let Some(offset) = next.checked_add(1)
@@ -121,11 +54,5 @@ fn assign_missing_positions(node: &mut Node, next: &mut u32, depth: usize) {
             end_offset: offset,
             file: None,
         });
-    }
-    node.for_each_child_mut(&mut |child| assign_missing_positions(child, next, depth + 1));
-    if let Some(slots) = extension_slots_mut(node) {
-        for child in slots.0.iter_mut().flat_map(|slot| slot.nodes.iter_mut()) {
-            assign_missing_positions(child, next, depth + 1);
-        }
     }
 }

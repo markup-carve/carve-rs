@@ -6,6 +6,7 @@ use super::{
     Arena, Budget, Carrier, Finding, Guard, Node, SIDE, SlotMut, TRANSFORMING, ast, included_side, is_copy,
     install, owned, registry_walk, spelled, with_side,
 };
+use crate::ast::preorder::{self, View, WalkMut};
 use std::collections::{BTreeSet, HashSet};
 use std::hash::RandomState;
 
@@ -147,39 +148,17 @@ pub(crate) fn has_copies() -> bool {
 pub(crate) fn copy_places(view: &owned::Document) -> HashSet<usize> {
     let kept = TRANSFORMING.with_borrow(Clone::clone);
     let arena = Arena::new();
-    let doc = view.in_arena(&arena);
+    let doc = view.in_arena_deep(&arena);
     let _guard = restore(doc.children, kept);
-    let mut places = Places::default();
-    for n in &*doc.children {
-        places.walk(n);
-    }
-    places.copies
-}
-
-#[derive(Default)]
-struct Places {
-    next: usize,
-    copies: HashSet<usize>,
-}
-
-impl Places {
-    fn walk(&mut self, n: &Node<'_>) {
+    let (mut places, mut next) = (HashSet::new(), 0);
+    preorder::visit(doc.children, View::Shown, |n| {
         if is_copy(n) {
-            self.copies.insert(self.next);
+            places.insert(next);
         }
-        self.next += 1;
-        match n {
-            Node::BlockExtension(e) => self.extension(&*e.children, e.slots.as_deref()),
-            Node::InlineExtension(e) => self.extension(&*e.children, e.slots.as_deref()),
-            _ => n.for_each_child(&mut |c| self.walk(c)),
-        }
-    }
-
-    /// The slots after the children; a fallback holds the same content again.
-    fn extension<'a>(&mut self, children: &[Node<'a>], slots: Option<&[ast::ExtensionSlot<'a>]>) {
-        let slots = slots.into_iter().flatten().flat_map(|slot| &*slot.nodes);
-        children.iter().chain(slots).for_each(|c| self.walk(c));
-    }
+        next += 1;
+        true
+    });
+    places
 }
 
 /// What tells a definition a document transform kept from one it added: its
@@ -219,58 +198,41 @@ pub(crate) fn refuse_transformed<'a>(
     authored: &HashSet<String>,
 ) -> Vec<Finding> {
     let mut found = Vec::new();
-    refuse_list(doc.children, arena, authored, true, &mut found);
+    let mut walk = WalkMut::new(doc.children, true);
+    while let Some((n, top)) = walk.next() {
+        match n {
+            Node::SnippetUse(u) => {
+                let out = spelled(arena, u.name, u.mode == ast::SnippetUseMode::Block, u.pos);
+                found.push(unexpanded(&out));
+                *n = out;
+            }
+            Node::SnippetDefinition(d) => {
+                if !top || !authored.contains(&definition_key(d)) {
+                    found.push(unexpanded(n));
+                }
+            }
+            Node::Include(i) => {
+                walk.lists(&true, |f| f(i.children.as_deref_mut().unwrap_or_default()));
+            }
+            _ => walk.lists(&false, |f| {
+                n.for_each_slot_mut(&mut |slot| match slot {
+                    SlotMut::List(l) => f(l),
+                    SlotMut::One(c) => f(std::slice::from_mut(c)),
+                    SlotMut::Json(..) => {}
+                });
+            }),
+        }
+    }
     found
 }
 
-fn refuse_list<'a>(
-    list: &mut [Node<'a>],
-    arena: &'a Arena,
-    authored: &HashSet<String>,
-    top: bool,
-    found: &mut Vec<Finding>,
-) {
-    for n in list.iter_mut() {
-        refuse_node(n, arena, authored, top, found);
-    }
-}
-
-fn refuse_node<'a>(
-    n: &mut Node<'a>,
-    arena: &'a Arena,
-    authored: &HashSet<String>,
-    top: bool,
-    found: &mut Vec<Finding>,
-) {
-    let finding = |addr| Finding {
+fn unexpanded(n: &Node<'_>) -> Finding {
+    Finding {
         code: "snippet-unexpanded-transform",
         name: String::new(),
         pos: None,
         file: None,
-        addr,
+        addr: n.payload_addr(),
         limit: None,
-    };
-    match n {
-        Node::SnippetUse(u) => {
-            let out = spelled(arena, u.name, u.mode == ast::SnippetUseMode::Block, u.pos);
-            found.push(finding(out.payload_addr()));
-            *n = out;
-        }
-        Node::SnippetDefinition(d) => {
-            let kept = authored.contains(&definition_key(d));
-            if !top || !kept {
-                found.push(finding(n.payload_addr()));
-            }
-        }
-        Node::Include(i) => {
-            if let Some(children) = &mut i.children {
-                refuse_list(children, arena, authored, true, found);
-            }
-        }
-        _ => n.for_each_slot_mut(&mut |slot| match slot {
-            SlotMut::List(l) => refuse_list(l, arena, authored, false, found),
-            SlotMut::One(c) => refuse_node(c, arena, authored, false, found),
-            SlotMut::Json(..) => {}
-        }),
     }
 }

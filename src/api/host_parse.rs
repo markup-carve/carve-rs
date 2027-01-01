@@ -8,6 +8,7 @@ use super::{
     Carve, Input, ParseResult, Tree, claim_opener, extensions, img_fence,
     parse_with_diagnostics_full, re_resolve_claimed, standard,
 };
+use crate::ast::preorder::{self, View, Walk};
 use crate::options::{ParseOptions, RenderOptions};
 use crate::parse_paths::duplicates::{self, Duplicates};
 
@@ -104,7 +105,11 @@ impl Carve {
         claims: &mut Vec<Entry>,
     ) -> Result<Option<crate::ast::Document<'a>>, Error> {
         let host = Self::lint_host(extensions)?;
-        if host.claims_nothing() || !doc.children.iter().any(|node| lint_candidate(&host, node)) {
+        if host.claims_nothing()
+            || !preorder::any(doc.children, View::Fields, |node| {
+                lint_candidate(&host, node)
+            })
+        {
             return Ok(None);
         }
         let mut tree = Tree::lazy_view(doc.owned_deep(arena), None);
@@ -192,29 +197,6 @@ impl Carve {
     /// Whether the tree holds a node of a type an enabled claim reads, so the
     /// JSON pass of the claims can change it.
     pub(super) fn may_claim(&self, tree: &Tree) -> bool {
-        #[derive(PartialEq)]
-        enum Seen {
-            Nothing,
-            Claimable,
-            FreeJson,
-        }
-        fn walk(
-            node: &crate::ast::owned::Node,
-            hit: &dyn Fn(&crate::ast::owned::Node) -> bool,
-            seen: &mut Seen,
-            depth: usize,
-        ) {
-            if *seen != Seen::Nothing {
-                return;
-            }
-            if depth > crate::resolve::WALK_CAP || node.has_json() {
-                *seen = Seen::FreeJson;
-            } else if hit(node) {
-                *seen = Seen::Claimable;
-            } else {
-                node.for_each_child(&mut |child| walk(child, hit, seen, depth + 1));
-            }
-        }
         if self.claims_nothing() {
             return false;
         }
@@ -233,24 +215,19 @@ impl Carve {
         let hit = |node: &crate::ast::owned::Node| claimable(node, [div, inline, leaf], &fence);
         // The claims also walk free JSON values, which only the wire form shows.
         let doc = tree.document();
-        let mut seen = if doc.data.is_some()
+        let mut free_json = doc.data.is_some()
             || doc.metadata.is_some()
             || doc.extensions.is_some()
-            || doc.resources.is_some()
-        {
-            Seen::FreeJson
-        } else {
-            Seen::Nothing
-        };
-        for node in &doc.children {
-            walk(node, &hit, &mut seen, 1);
+            || doc.resources.is_some();
+        let mut walk = Walk::new(&doc.children, ());
+        while !free_json && let Some((node, ())) = walk.next() {
+            free_json = node.has_json();
+            if !free_json && hit(node) {
+                return true;
+            }
+            walk.enter(node, View::Fields, &());
         }
-        match seen {
-            Seen::Nothing => return false,
-            Seen::Claimable => return true,
-            Seen::FreeJson => {}
-        }
-        self.claimable_in_json(tree.json())
+        free_json && self.claimable_in_json(tree.json())
     }
 
     /// [`Self::may_claim`] read from the wire form of the tree.
@@ -335,31 +312,23 @@ pub(super) fn early_slots_resolved(
 
 /// Whether a block extension at or below `node` holds a heading in a slot.
 pub(super) fn slot_holds_heading(node: &crate::ast::Node<'_>) -> bool {
-    fn heading(node: &crate::ast::Node<'_>) -> bool {
-        let mut found = matches!(node, crate::ast::Node::Heading(_)) || in_slots(node);
-        node.for_each_child(&mut |child| found = found || heading(child));
-        found
-    }
-    fn in_slots(node: &crate::ast::Node<'_>) -> bool {
+    // The state says whether the node stands in a slot of a block extension.
+    let mut walk = Walk::new(std::slice::from_ref(node), false);
+    while let Some((node, in_slot)) = walk.next() {
+        if in_slot && matches!(node, crate::ast::Node::Heading(_)) {
+            return true;
+        }
         let slots = match node {
             crate::ast::Node::BlockExtension(e) => e.slots.as_deref(),
-            crate::ast::Node::InlineExtension(e) => e.slots.as_deref(),
+            crate::ast::Node::InlineExtension(e) if in_slot => e.slots.as_deref(),
             _ => None,
         };
-        slots
-            .into_iter()
-            .flatten()
-            .flat_map(|slot| &*slot.nodes)
-            .any(heading)
+        for slot in slots.into_iter().flatten() {
+            walk.list(slot.nodes, true);
+        }
+        walk.enter(node, View::Fields, &in_slot);
     }
-    if let crate::ast::Node::BlockExtension(_) = node
-        && in_slots(node)
-    {
-        return true;
-    }
-    let mut found = false;
-    node.for_each_child(&mut |child| found = found || slot_holds_heading(child));
-    found
+    false
 }
 
 /// Whether a claim the host enables reads `node`: the div, inline and leaf
@@ -426,7 +395,7 @@ fn remap_includes(tree: &Tree, diagnostics: &mut [Entry]) {
 fn lint_candidate(host: &Carve, node: &crate::ast::Node<'_>) -> bool {
     use crate::ast::Node;
     use extensions::Form;
-    let matches = match node {
+    match node {
         Node::Div(_) => host.standard.tabs || host.matchers.has_form(Form::Div),
         Node::LeafExtension(_) => host.matchers.has_form(Form::Leaf),
         Node::InlineExtension(_) => {
@@ -436,16 +405,5 @@ fn lint_candidate(host: &Carve, node: &crate::ast::Node<'_>) -> bool {
             host.matchers.has_form(Form::Fence) || !host.standard.fence_matchers().is_empty()
         }
         _ => false,
-    };
-    matches || lint_descendants(host, node)
-}
-
-fn lint_descendants(host: &Carve, node: &crate::ast::Node<'_>) -> bool {
-    use crate::ast::Node;
-    if matches!(node, Node::Text(_)) {
-        return false;
     }
-    let mut found = false;
-    node.for_each_child(&mut |child| found = found || lint_candidate(host, child));
-    found
 }

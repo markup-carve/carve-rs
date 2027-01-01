@@ -2,10 +2,9 @@
 //! names the file nor the include that the number means.
 
 use super::compare::{ChangedDefinitions, results_differ};
-use super::identity::{extension_slots, extension_slots_mut};
 use super::{Tree, Value};
 use crate::ast::owned::{Document, Include, Node, to_value};
-use crate::resolve::WALK_CAP;
+use crate::ast::preorder::{View, Walk, WalkMut};
 use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, OWN, copy_number, name_file};
 use std::collections::{BTreeSet, HashMap};
 
@@ -18,39 +17,32 @@ fn holds_copies(doc: &Document) -> bool {
 pub(super) fn name_files(mut tree: Tree) -> Tree {
     if holds_copies(tree.document()) {
         tree.document.with_mut(|document| {
-            for node in &mut document.children {
-                name_inside(node, None, 1);
-            }
+            name_inside(&mut document.children);
         });
         tree.json = std::sync::OnceLock::new();
     }
     tree
 }
 
-fn name_inside(node: &mut Node, file: Option<usize>, depth: usize) {
-    if depth > WALK_CAP {
-        return;
-    }
-    let own = copy_number(node.data(), OWN);
-    let content = copy_number(node.data(), CONTENT);
-    let file = own.or(file);
-    if let (None, Some(file)) = (own, file) {
-        match node {
-            Node::Link(x) => name_file(&mut x.data, OWN, file),
-            Node::Image(x) => name_file(&mut x.data, OWN, file),
-            Node::Abbreviation(x) => name_file(&mut x.data, OWN, file),
-            Node::FootnoteRef(x) => name_file(&mut x.data, OWN, file),
-            _ => {}
+fn name_inside(nodes: &mut [Node]) {
+    let mut walk = WalkMut::new(nodes, None);
+    while let Some((node, file)) = walk.next() {
+        let own = copy_number(node.data(), OWN);
+        let content = copy_number(node.data(), CONTENT);
+        let file = own.or(file);
+        if let (None, Some(file)) = (own, file) {
+            match node {
+                Node::Link(x) => name_file(&mut x.data, OWN, file),
+                Node::Image(x) => name_file(&mut x.data, OWN, file),
+                Node::Abbreviation(x) => name_file(&mut x.data, OWN, file),
+                Node::FootnoteRef(x) => name_file(&mut x.data, OWN, file),
+                _ => {}
+            }
         }
-    }
-    // An include brings its own file along.
-    let whole = matches!(node, Node::Include(include) if include.children.is_some());
-    let inside = content.or(file).filter(|_| !whole);
-    node.for_each_child_mut(&mut |child| name_inside(child, inside, depth + 1));
-    if let Some(slots) = extension_slots_mut(node) {
-        for child in slots.0.iter_mut().flat_map(|slot| slot.nodes.iter_mut()) {
-            name_inside(child, inside, depth + 1);
-        }
+        // An include brings its own file along.
+        let whole = matches!(node, Node::Include(include) if include.children.is_some());
+        let inside = content.or(file).filter(|_| !whole);
+        walk.enter(node, View::All, &inside);
     }
 }
 
@@ -93,8 +85,10 @@ struct Named<'n> {
 impl Includes {
     pub(super) fn of(tree: &Tree) -> Self {
         let mut includes = Self::default();
-        for node in &tree.document().children {
-            includes.read(node, None, 1);
+        let mut walk = Walk::new(&tree.document().children, None);
+        while let Some((node, parent)) = walk.next() {
+            let inside = includes.read(node, parent);
+            walk.enter(node, View::All, &inside);
         }
         includes
     }
@@ -136,30 +130,24 @@ impl Includes {
         found
     }
 
-    fn read(&mut self, node: &Node, parent: Option<usize>, depth: usize) {
-        if depth > WALK_CAP {
-            return;
-        }
-        let mut parent = parent;
-        if let Node::Include(include) = node
-            && let Some(children) = &include.children
-        {
-            parent = self.open(include, parent).or(parent);
-            for child in children {
-                match child {
-                    Node::LinkReferenceDefinition(x) => self.define(parent, &x.key, child),
-                    Node::AbbreviationDef(x) => self.define(parent, &x.key, child),
-                    Node::Footnote(x) => self.define(parent, &x.key, child),
-                    _ => {}
-                }
+    /// Reads an include. Returns the file of what `node` holds.
+    fn read(&mut self, node: &Node, parent: Option<usize>) -> Option<usize> {
+        let Node::Include(include) = node else {
+            return parent;
+        };
+        let Some(children) = &include.children else {
+            return parent;
+        };
+        let file = self.open(include, parent).or(parent);
+        for child in children {
+            match child {
+                Node::LinkReferenceDefinition(x) => self.define(file, &x.key, child),
+                Node::AbbreviationDef(x) => self.define(file, &x.key, child),
+                Node::Footnote(x) => self.define(file, &x.key, child),
+                _ => {}
             }
         }
-        node.for_each_child(&mut |child| self.read(child, parent, depth + 1));
-        if let Some(slots) = extension_slots(node) {
-            for child in slots.0.iter().flat_map(|slot| slot.nodes.iter()) {
-                self.read(child, parent, depth + 1);
-            }
-        }
+        file
     }
 
     fn open(&mut self, include: &Include, parent: Option<usize>) -> Option<usize> {
@@ -227,11 +215,12 @@ impl Includes {
     }
 
     fn collect<'n>(&self, value: &'n Value, named: &mut Named<'n>) {
-        if let Some(items) = value.as_array() {
-            for item in items {
-                self.collect(item, named);
-            }
-        } else if let Some(fields) = value.as_object() {
+        let mut open = vec![value];
+        while let Some(value) = open.pop() {
+            open.extend(value.as_array().into_iter().flatten());
+            let Some(fields) = value.as_object() else {
+                continue;
+            };
             let files = [OWN, CONTENT].map(|field| copy_number(fields.get("data"), field));
             let files = files.iter().flatten();
             named
@@ -240,9 +229,7 @@ impl Includes {
             named
                 .keys
                 .extend(fields.get("key").and_then(|key| key.as_str()));
-            for field in fields.values() {
-                self.collect(field, named);
-            }
+            open.extend(fields.values());
         }
     }
 }

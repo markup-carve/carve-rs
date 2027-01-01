@@ -6,6 +6,7 @@ use crate::api::extension::{CoreReport, EngineTransform, engine_transform};
 use crate::api::{
     Attribute, Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
 };
+use crate::ast::preorder::{View, WalkMut};
 use crate::ast::{self, Node, owned};
 use crate::html::{NodeOrigin, blocks_text, esc};
 use crate::resolve::plain::{generated_smart, text_of_with_style};
@@ -56,46 +57,29 @@ impl EngineTransform for Transform {}
 
 /// Puts a chart node in the place of each table that asks for one.
 fn draw(doc: &mut owned::Document) {
-    let mut drawn = false;
-    for node in &mut doc.children {
-        drawn |= draw_below(node, false, 0);
-    }
-    if drawn {
+    if draw_all(&mut doc.children) {
         let declared = [declaration(NAME, &[TABLE])];
         doc.extensions = super::declarations::merge(&declared, doc.extensions.as_deref());
     }
 }
 
-/// Whether a table at or below `node` became a chart node. A direct child of a figure group is a
+/// Whether a table at or below `nodes` became a chart node. A direct child of a figure group is a
 /// `panel`, whose letter belongs to the table.
-fn draw_below(node: &mut owned::Node, panel: bool, depth: usize) -> bool {
+fn draw_all(nodes: &mut [owned::Node]) -> bool {
     use owned::Node;
-    if depth > crate::resolve::WALK_CAP || matches!(node, Node::SnippetDefinition(_)) {
-        return false;
-    }
-    if !panel && is_chart(node) {
-        chart_node(node);
-        return true;
-    }
-    let group = matches!(node, Node::FigureGroup(_));
     let mut drawn = false;
-    let mut visit = |child: &mut Node| drawn |= draw_below(child, group, depth + 1);
-    let slots = match node {
-        Node::BlockExtension(ext) => {
-            ext.children.iter_mut().for_each(&mut visit);
-            ext.slots.as_mut()
+    let mut walk = WalkMut::new(nodes, false);
+    while let Some((node, panel)) = walk.next() {
+        if matches!(node, Node::SnippetDefinition(_)) {
+            continue;
         }
-        Node::InlineExtension(ext) => {
-            ext.children.iter_mut().for_each(&mut visit);
-            ext.slots.as_mut()
+        if !panel && is_chart(node) {
+            chart_node(node);
+            drawn = true;
+            continue;
         }
-        _ => {
-            node.for_each_child_mut(&mut visit);
-            None
-        }
-    };
-    for slot in slots.into_iter().flat_map(owned::ExtensionSlots::iter_mut) {
-        slot.nodes.iter_mut().for_each(&mut visit);
+        let group = matches!(node, Node::FigureGroup(_));
+        walk.enter(node, View::Shown, &group);
     }
     drawn
 }

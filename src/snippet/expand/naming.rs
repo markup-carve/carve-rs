@@ -2,7 +2,8 @@
 //! by address, so a document transform, a fragment or a renderer that gets the nodes finds the file in them alone.
 
 use super::files::{Key, Named, NamedFile};
-use super::{AddrMap, Arena, Node, SlotMut, ast, copy_scope, first_twin, with_side};
+use super::{AddrMap, Arena, Node, ast, copy_scope, first_twin, with_side};
+use crate::ast::preorder::{View, WalkMut, visit, visit_mut};
 use crate::resolve::files::{INCLUDE, OWN, copy_number, name_file};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -22,9 +23,7 @@ pub(crate) fn name_copies<'a>(doc: &mut ast::Document<'a>, arena: &'a Arena) -> 
     if names.includes.is_empty() {
         return Named::default();
     }
-    for n in &mut *doc.children {
-        names.walk(n, 0, None);
-    }
+    names.walk(doc.children);
     if names.named.is_empty() {
         return Named::default();
     }
@@ -35,19 +34,21 @@ pub(crate) fn name_copies<'a>(doc: &mut ast::Document<'a>, arena: &'a Arena) -> 
         }
     }
     let mut named = Named::default();
-    for n in &mut *doc.children {
+    visit_mut(doc.children, View::All, |n| {
         names.record(n, &mut named);
-    }
+        true
+    });
     named
 }
 
 /// The number of each include, new where it has none, by the address of its [`first_twin`].
 fn numbers(nodes: &[Node<'_>]) -> AddrMap<usize, usize> {
     let mut found = Vec::new();
-    super::matching::each_node(nodes, &mut |n| {
+    visit(nodes, View::All, |n| {
         if matches!(n, Node::Include(i) if i.children.is_some()) {
             found.push((first_twin(n.payload_addr()), copy_number(n.data(), INCLUDE)));
         }
+        true
     });
     let known = found
         .iter()
@@ -75,21 +76,22 @@ struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    /// `around` is the file that holds the node, `named` that of the copy around it.
-    fn walk(&mut self, n: &mut Node<'a>, around: usize, named: Option<usize>) {
-        let own = copy_scope(n).map(|at| self.includes.get(&at).copied().unwrap_or(0));
-        // In the document alone a copy and the nodes beside it read the same file.
-        let named = own
-            .filter(|own| named.is_some() || (*own, around) != (0, 0))
-            .or(named);
-        if let Some(file) = named {
-            self.name(n, file);
+    fn walk(&mut self, nodes: &mut [Node<'a>]) {
+        // The file that holds the node, and that of the copy around it.
+        let mut walk = WalkMut::new(nodes, (0, None));
+        while let Some((n, (around, named))) = walk.next() {
+            let own = copy_scope(n).map(|at| self.includes.get(&at).copied().unwrap_or(0));
+            // In the document alone a copy and the nodes beside it read the same file.
+            let named = own.filter(|own| named.is_some() || (*own, around) != (0, 0)).or(named);
+            if let Some(file) = named {
+                self.name(n, file);
+            }
+            let inside = self.number(n).map_or((around, named), |number| {
+                self.parents.entry(number).or_insert(around);
+                (number, None)
+            });
+            walk.enter(n, View::All, &inside);
         }
-        let inside = self.number(n).map_or((around, named), |number| {
-            self.parents.entry(number).or_insert(around);
-            (number, None)
-        });
-        each_child(n, &mut |c| self.walk(c, inside.0, inside.1));
     }
 
     fn number(&self, n: &Node<'_>) -> Option<usize> {
@@ -139,14 +141,5 @@ impl<'a> Names<'a> {
         {
             out.look_up(key, copy_number(n.data(), OWN));
         }
-        each_child(n, &mut |c| self.record(c, out));
     }
-}
-
-fn each_child<'a>(n: &mut Node<'a>, f: &mut dyn FnMut(&mut Node<'a>)) {
-    n.for_each_slot_mut(&mut |slot| match slot {
-        SlotMut::List(list) => list.iter_mut().for_each(&mut *f),
-        SlotMut::One(c) => f(c),
-        SlotMut::Json(..) => {}
-    });
 }

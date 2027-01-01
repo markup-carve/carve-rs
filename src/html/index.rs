@@ -336,29 +336,28 @@ fn caption_title(caption: &Node<'_>, quotes: Option<&plain::QuoteGlyphs>, smart:
                 parts.push(trimmed.to_string());
             }
         } else {
-            caption_block_text(block, quotes, smart, &mut parts);
+            let block = std::slice::from_ref(block);
+            parts.extend(caption_block_text(block, quotes, smart));
         }
     }
     parts.join(" ")
 }
 
 fn caption_block_text(
-    node: &Node<'_>,
+    nodes: &[Node<'_>],
     quotes: Option<&plain::QuoteGlyphs>,
     smart: bool,
-    parts: &mut Vec<String>,
-) {
-    match node {
-        Node::Paragraph(p) => parts.push(plain::text_of_with_style(p.children, quotes, smart)),
-        Node::Heading(h) => parts.push(plain::text_of_with_style(h.children, quotes, smart)),
-        _ => {
-            if let Some(children) = node.children() {
-                for child in children {
-                    caption_block_text(child, quotes, smart, parts);
-                }
-            }
+) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut walk = crate::ast::preorder::Walk::new(nodes, ());
+    while let Some((node, ())) = walk.next() {
+        match node {
+            Node::Paragraph(p) => parts.push(plain::text_of_with_style(p.children, quotes, smart)),
+            Node::Heading(h) => parts.push(plain::text_of_with_style(h.children, quotes, smart)),
+            _ => walk.list(node.children().unwrap_or_default(), ()),
         }
     }
+    parts
 }
 
 fn panel_letter(mut index: usize) -> String {

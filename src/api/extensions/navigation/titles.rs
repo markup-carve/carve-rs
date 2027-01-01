@@ -5,6 +5,7 @@ use super::references::{frozen_xref, marked_data};
 use super::tree;
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Node};
+use crate::ast::preorder::{Lists, View, Walk, reverse_from, visit, visit_mut};
 use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, copy_number, name_file};
 use crate::snippet::expand::keep_files;
 use serde_json::Value;
@@ -42,70 +43,78 @@ pub(super) fn headings(doc: &mut owned::Document, only_top: bool) -> Vec<Heading
     if scoped {
         tree::declare(doc, COPY_FILE, &[]);
     }
-    let mut reader = Reader {
-        only_top,
-        scoped,
-        found: Vec::new(),
-    };
-    for node in &doc.children {
-        reader.node(node, 0, true);
-    }
+    let found = read(&doc.children, only_top, scoped);
     if scoped {
-        let files = reader.found.iter().filter_map(|heading| heading.title.file);
+        let files = found.iter().filter_map(|heading| heading.title.file);
         keep_files(doc, files.collect());
     }
-    reader.found
+    found
 }
 
 /// Numbers the includes that have no number yet. False for a view without one.
-fn number_includes(nodes: &mut owned::Children) -> bool {
+fn number_includes(nodes: &mut [Node]) -> bool {
     let mut last = None;
-    let mut find = |node: &mut Node| {
+    visit(nodes, View::All, |node| {
         if let Node::Include(include) = node {
-            last = last.max(Some(
-                copy_number(include.data.as_deref(), INCLUDE).unwrap_or(0),
-            ));
+            let own = copy_number(include.data.as_deref(), INCLUDE);
+            last = last.max(Some(own.unwrap_or(0)));
         }
         true
-    };
-    tree::walk(nodes, true, &mut find);
-    let Some(last) = last else {
+    });
+    let Some(mut last) = last else {
         return false;
     };
-    let mut numbering = Numbering { last };
-    for node in nodes {
-        numbering.node(node);
+    let mut open = vec![Step::Nodes(nodes.iter_mut())];
+    while let Some(step) = open.pop() {
+        match step {
+            Step::Nodes(mut nodes) => {
+                let Some(node) = nodes.next() else {
+                    continue;
+                };
+                open.push(Step::Nodes(nodes));
+                number(node, &mut last, &mut open);
+            }
+            Step::Fallback(nodes, before) => {
+                open.push(Step::Number(last));
+                open.push(Step::Nodes(nodes.iter_mut()));
+                last = before;
+            }
+            Step::Number(after) => last = last.max(after),
+        }
     }
     true
 }
 
-struct Numbering {
-    last: usize,
+/// What the numbering does next.
+enum Step<'r> {
+    Nodes(std::slice::IterMut<'r, Node>),
+    /// A fallback holds the same includes as the children and slots, in the same order, so the numbers start again.
+    Fallback(&'r mut [Node], usize),
+    Number(usize),
 }
 
-impl Numbering {
-    fn node(&mut self, node: &mut Node) {
-        if let Node::Include(include) = node
-            && copy_number(include.data.as_deref(), INCLUDE).is_none()
-        {
-            self.last += 1;
-            name_file(&mut include.data, INCLUDE, self.last);
+fn number<'r>(node: &'r mut Node, last: &mut usize, open: &mut Vec<Step<'r>>) {
+    let first = open.len();
+    let (children, slots, fallback) = match node {
+        Node::BlockExtension(e) => (&mut e.children, &mut e.slots, Some(&mut e.fallback)),
+        Node::InlineExtension(e) => (&mut e.children, &mut e.slots, e.fallback.as_mut()),
+        node => {
+            if let Node::Include(include) = node
+                && copy_number(include.data.as_deref(), INCLUDE).is_none()
+            {
+                *last += 1;
+                name_file(&mut include.data, INCLUDE, *last);
+            }
+            node.lists_mut(View::All, &mut |_, list| open.push(Step::Nodes(list.iter_mut())));
+            reverse_from(open, first);
+            return;
         }
-        let before = self.last;
-        tree::each_child(node, false, &mut |child| self.node(child));
-        tree::each_slot_node(node, &mut |child| self.node(child));
-        let fallback = match node {
-            Node::BlockExtension(e) => Some(&mut e.fallback),
-            Node::InlineExtension(e) => e.fallback.as_mut(),
-            _ => None,
-        };
-        // A fallback holds the same includes as the slots, in the same order.
-        if let Some(fallback) = fallback {
-            let after = std::mem::replace(&mut self.last, before);
-            fallback.iter_mut().for_each(|child| self.node(child));
-            self.last = self.last.max(after);
-        }
-    }
+    };
+    open.push(Step::Nodes(children.iter_mut()));
+    let slots = slots.iter_mut().flat_map(owned::ExtensionSlots::iter_mut);
+    open.extend(slots.map(|slot| Step::Nodes(slot.nodes.iter_mut())));
+    open.extend(fallback.map(|nodes| Step::Fallback(nodes, *last)));
+    reverse_from(open, first);
 }
 
 /// The number of the include, or `file` for another node.
@@ -131,49 +140,28 @@ pub(super) fn each_top(nodes: &mut owned::Children, f: &mut dyn FnMut(&mut owned
     }
 }
 
-/// A pre-order walk without fallbacks.
-struct Reader {
-    only_top: bool,
-    scoped: bool,
-    found: Vec<Heading>,
-}
-
-impl Reader {
-    fn node(&mut self, node: &Node, file: usize, top: bool) {
-        if let Node::Heading(heading) = node {
-            self.heading(heading, file, top);
+/// The headings of [`headings`], each with the number of its file where the view is `scoped`.
+fn read(nodes: &[Node], only_top: bool, scoped: bool) -> Vec<Heading> {
+    let mut found = Vec::new();
+    let mut walk = Walk::new(nodes, (0, true));
+    while let Some((node, (file, top))) = walk.next() {
+        if let Node::Heading(heading) = node
+            && (top || !only_top)
+        {
+            found.push(Heading {
+                level: u8::try_from(heading.level).unwrap_or(0),
+                id: tree::heading_id(heading),
+                top,
+                title: Title {
+                    nodes: tree::derived(&heading.children),
+                    file: scoped.then_some(file),
+                },
+            });
         }
-        let inside = file_inside(node, file);
         let top = top && matches!(node, Node::Include(include) if include.children.is_some());
-        match node {
-            Node::BlockExtension(e) => e.children.iter().for_each(|c| self.node(c, inside, top)),
-            Node::InlineExtension(e) => e.children.iter().for_each(|c| self.node(c, inside, top)),
-            _ => node.for_each_child(&mut |child| self.node(child, inside, top)),
-        }
-        let slots = match node {
-            Node::BlockExtension(e) => e.slots.as_ref(),
-            Node::InlineExtension(e) => e.slots.as_ref(),
-            _ => None,
-        };
-        for child in slots.into_iter().flatten().flat_map(|slot| &slot.nodes) {
-            self.node(child, inside, false);
-        }
+        walk.enter(node, View::Shown, &(file_inside(node, file), top));
     }
-
-    fn heading(&mut self, heading: &owned::Heading, file: usize, top: bool) {
-        if self.only_top && !top {
-            return;
-        }
-        self.found.push(Heading {
-            level: u8::try_from(heading.level).unwrap_or(0),
-            id: tree::heading_id(heading),
-            top,
-            title: Title {
-                nodes: tree::derived(&heading.children),
-                file: self.scoped.then_some(file),
-            },
-        });
-    }
+    found
 }
 
 /// Heading titles by id and the copies a cross-reference writes of them.
@@ -219,7 +207,7 @@ impl Titles {
     /// is a link holding that heading's plain title, so nothing is copied again.
     pub(super) fn copy(&mut self, title: &[Node], owner: &str) -> Vec<Node> {
         let mut nodes = title.to_vec();
-        tree::walk(&mut nodes, true, &mut |node| {
+        visit_mut(&mut nodes, View::All, |node| {
             let Node::Xref(x) = &*node else {
                 return true;
             };

@@ -1,5 +1,6 @@
 //! C2-T-020. The block scanner knows byte ranges before nodes have tree slots.
 
+use crate::ast::preorder::{self, View};
 use crate::ast::{self, Document, Node};
 use crate::diagnostic::Diagnostic;
 use crate::resolve::order::addr;
@@ -28,6 +29,13 @@ struct Site {
 /// Visit parents first so a nested block can replace its container as owner.
 /// A title warning can cover just a suffix of the opener.
 fn locate(node: &Node<'_>, sites: &mut [Site]) {
+    preorder::visit(std::slice::from_ref(node), View::Fields, |node| {
+        locate_node(node, sites);
+        true
+    });
+}
+
+fn locate_node(node: &Node<'_>, sites: &mut [Site]) {
     if let Some(pos) = node.pos() {
         let first = sites.partition_point(|site| site.start < pos.start_offset);
         let last = sites.partition_point(|site| site.start <= pos.end_offset);
@@ -37,7 +45,6 @@ fn locate(node: &Node<'_>, sites: &mut [Site]) {
             }
         }
     }
-    node.for_each_child(&mut |child| locate(child, sites));
 }
 
 /// Keep slot addresses until the selected children of every include are in place.

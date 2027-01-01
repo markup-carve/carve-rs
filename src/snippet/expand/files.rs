@@ -2,7 +2,8 @@
 //! (C2-N-092). A transform can remove an include, its number or the name in a node.
 
 use super::{Arena, ast};
-use crate::ast::owned::{Document, Include, Node, SlotMut, to_value};
+use crate::ast::owned::{Document, Include, Node, to_value};
+use crate::ast::preorder::{View, Walk, visit, visit_mut};
 use crate::resolve::files::{INCLUDE, OWN, copy_number, name_file};
 use std::collections::btree_map::{BTreeMap, Entry};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -109,10 +110,7 @@ impl Named {
         if named.is_empty() {
             return;
         }
-        let mut includes = HashMap::new();
-        for n in &view.children {
-            numbered_includes(n, 0, &mut includes);
-        }
+        let mut includes = numbered_includes(&view.children);
         let mut open: Vec<_> = named.into_iter().collect();
         while let Some(number) = open.pop() {
             let Some((include, parent)) = includes.remove(&number) else {
@@ -141,9 +139,10 @@ impl Named {
             return;
         }
         let mut found = Found::default();
-        for n in &mut doc.children {
+        visit(&doc.children, View::All, |n| {
             found.read(n, self);
-        }
+            true
+        });
         let renamed = self.renamed(&found);
         let mut missing: Vec<_> = self.files.keys().filter(|number| !found.numbers.contains(number)).collect();
         if missing.is_empty() && renamed.is_empty() {
@@ -156,9 +155,10 @@ impl Named {
             free,
             places: HashMap::new(),
         };
-        for n in &mut doc.children {
+        visit_mut(&mut doc.children, View::All, |n| {
             mend.node(n);
-        }
+            true
+        });
         if !missing.is_empty() {
             self.add_files(doc, &missing);
         }
@@ -199,9 +199,10 @@ impl Named {
     fn add_files(&self, doc: &mut Document, missing: &[&usize]) {
         let mut notes = Notes::default();
         notes.list(0, &doc.children);
-        for n in &mut doc.children {
+        visit(&doc.children, View::All, |n| {
             notes.node(n);
-        }
+            true
+        });
         let mut inside: HashMap<usize, Vec<Node>> = HashMap::new();
         for number in missing.iter().rev() {
             let Some(file) = self.files.get(number) else {
@@ -215,9 +216,10 @@ impl Named {
             inside.entry(file.parent).or_default().push(Node::Include(Box::new(include)));
         }
         let top = inside.remove(&0);
-        for n in &mut doc.children {
+        visit_mut(&mut doc.children, View::All, |n| {
             add_inside(n, &inside);
-        }
+            true
+        });
         doc.children.extend(top.into_iter().flatten());
     }
 
@@ -244,7 +246,7 @@ struct Found {
 }
 
 impl Found {
-    fn read(&mut self, n: &mut Node, all: &Named) {
+    fn read(&mut self, n: &Node, all: &Named) {
         if let Node::Include(include) = n
             && include.children.is_some()
         {
@@ -261,7 +263,6 @@ impl Found {
                 *self.unnamed.entry(key).or_default() += 1;
             }
         }
-        each_child(n, &mut |c| self.read(c, all));
     }
 }
 
@@ -272,23 +273,20 @@ fn identity(include: &Include, place: bool) -> String {
     format!("{:?}", (&include.file, &include.path, options.and_then(Result::ok), pos))
 }
 
-/// The expanded includes below `n` by number, each with the number of the file around it.
-fn numbered_includes<'n>(n: &'n Node, mut around: usize, out: &mut HashMap<usize, (&'n Include, usize)>) {
-    if let Node::Include(include) = n
-        && let Some(number) = copy_number(include.data.as_deref(), INCLUDE)
-    {
-        out.entry(number).or_insert((include, around));
-        around = number;
+/// The expanded includes of a view by number, each with the number of the file around it.
+fn numbered_includes(nodes: &[Node]) -> HashMap<usize, (&Include, usize)> {
+    let mut found = HashMap::new();
+    let mut walk = Walk::new(nodes, 0);
+    while let Some((n, mut around)) = walk.next() {
+        if let Node::Include(include) = n
+            && let Some(number) = copy_number(include.data.as_deref(), INCLUDE)
+        {
+            found.entry(number).or_insert((&**include, around));
+            around = number;
+        }
+        walk.enter(n, View::All, &around);
     }
-    n.lend_children(&mut |c| numbered_includes(c, around, out));
-    let slots = match n {
-        Node::BlockExtension(x) => x.slots.as_ref(),
-        Node::InlineExtension(x) => x.slots.as_ref(),
-        _ => None,
-    };
-    for c in slots.into_iter().flat_map(|slots| slots.iter()).flat_map(|slot| slot.nodes.iter()) {
-        numbered_includes(c, around, out);
-    }
+    found
 }
 
 struct Mend {
@@ -320,7 +318,6 @@ impl Mend {
                 name_file(data, OWN, name);
             }
         }
-        each_child(n, &mut |c| self.node(c));
     }
 
     /// An include can stand in the slot and in the fallback of a claimed body, so the numbers start again at the end.
@@ -343,13 +340,12 @@ impl Mend {
 struct Notes(HashSet<(usize, String)>);
 
 impl Notes {
-    fn node(&mut self, n: &mut Node) {
+    fn node(&mut self, n: &Node) {
         if let Node::Include(include) = n
             && let Some(number) = copy_number(include.data.as_deref(), INCLUDE)
         {
             self.list(number, include.children.iter().flatten());
         }
-        each_child(n, &mut |c| self.node(c));
     }
 
     fn list<'n>(&mut self, file: usize, nodes: impl IntoIterator<Item = &'n Node>) {
@@ -367,7 +363,6 @@ fn add_inside(n: &mut Node, inside: &HashMap<usize, Vec<Node>>) {
     {
         children.extend(nodes.iter().cloned());
     }
-    each_child(n, &mut |c| add_inside(c, inside));
 }
 
 fn data_mut(n: &mut Node) -> Option<&mut Option<Box<serde_json::Value>>> {
@@ -378,12 +373,4 @@ fn data_mut(n: &mut Node) -> Option<&mut Option<Box<serde_json::Value>>> {
         Node::FootnoteRef(x) => Some(&mut x.data),
         _ => None,
     }
-}
-
-fn each_child(n: &mut Node, f: &mut dyn FnMut(&mut Node)) {
-    n.for_each_slot_mut(&mut |slot| match slot {
-        SlotMut::List(list) => list.iter_mut().for_each(&mut *f),
-        SlotMut::One(c) => f(c),
-        _ => {}
-    });
 }

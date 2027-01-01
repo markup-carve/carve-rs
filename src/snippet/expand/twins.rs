@@ -2,12 +2,22 @@
 
 use super::{AddrMap, Node, SIDE};
 use crate::ast::Include;
+use crate::ast::preorder::{Lists, View, reverse_from};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 
 /// The file, path and position of an include with those of the includes around it, hashed, and its number among the
 /// equal ones without a position.
 type Key = (u64, usize);
+
+/// What the walk does next. `around` is the hash of the include around the nodes.
+enum Step<'r, 'a> {
+    Nodes { nodes: &'r [Node<'a>], around: u64 },
+    /// A fallback. The includes since `start` stand in the children and slots of its extension.
+    Fallback { nodes: &'r [Node<'a>], around: u64, start: usize },
+    /// The end of a fallback, with what was there before it.
+    End { outer: Option<Again>, end: usize },
+}
 
 /// The includes of a view with their keys: the children and slots of an extension, then its fallback.
 struct Includes<'s> {
@@ -23,7 +33,7 @@ impl<'s> Includes<'s> {
             found: Vec::new(),
             numbers: Numbers::default(),
         };
-        includes.walk(nodes, 0);
+        includes.walk(nodes);
         includes
     }
 
@@ -40,45 +50,53 @@ impl<'s> Includes<'s> {
         twins
     }
 
-    fn walk(&mut self, nodes: &[Node<'_>], around: u64) {
-        for n in nodes {
-            self.node(n, around);
+    fn walk(&mut self, nodes: &[Node<'_>]) {
+        let mut open = vec![Step::Nodes { nodes, around: 0 }];
+        while let Some(step) = open.pop() {
+            match step {
+                Step::Nodes { nodes, around } => {
+                    let Some((n, nodes)) = nodes.split_first() else {
+                        continue;
+                    };
+                    open.push(Step::Nodes { nodes, around });
+                    self.node(n, around, &mut open);
+                }
+                Step::Fallback { nodes, around, start } => {
+                    let end = self.numbers.order.len();
+                    if start < end {
+                        let next = HashMap::new();
+                        let outer = self.numbers.again.replace(Again { start, end, next });
+                        open.push(Step::End { outer, end });
+                    }
+                    open.push(Step::Nodes { nodes, around });
+                }
+                Step::End { outer, end } => {
+                    self.numbers.again = outer;
+                    self.numbers.forget(end);
+                }
+            }
         }
     }
 
-    fn node(&mut self, n: &Node<'_>, around: u64) {
-        let (children, slots, fallback) = match n {
-            Node::Include(include) => {
-                let inside = self.include(include, n.payload_addr(), around);
-                self.walk(include.children.as_deref().unwrap_or_default(), inside);
-                return;
-            }
-            Node::BlockExtension(x) => (&*x.children, x.slots.as_deref(), &*x.fallback),
-            Node::InlineExtension(x) => (
-                &*x.children,
-                x.slots.as_deref(),
-                x.fallback.as_deref().unwrap_or_default(),
-            ),
-            _ => {
-                crate::resolve::order::all_slots(n).for_each(|c| self.node(c, around));
-                return;
-            }
-        };
-        let start = self.numbers.order.len();
-        self.walk(children, around);
-        for slot in slots.into_iter().flatten() {
-            self.walk(slot.nodes, around);
-        }
-        let end = self.numbers.order.len();
-        if start == end {
-            self.walk(fallback, around);
+    fn node<'r, 'a>(&mut self, n: &'r Node<'a>, around: u64, open: &mut Vec<Step<'r, 'a>>) {
+        let first = open.len();
+        if let Node::Include(include) = n {
+            let around = self.include(include, n.payload_addr(), around);
+            let nodes = include.children.as_deref().unwrap_or_default();
+            open.push(Step::Nodes { nodes, around });
             return;
         }
-        let next = HashMap::new();
-        let outer = self.numbers.again.replace(Again { start, end, next });
-        self.walk(fallback, around);
-        self.numbers.again = outer;
-        self.numbers.forget(end);
+        n.lists(View::Shown, &mut |_, nodes| open.push(Step::Nodes { nodes, around }));
+        let fallback = match n {
+            Node::BlockExtension(x) => Some(&*x.fallback),
+            Node::InlineExtension(x) => x.fallback.as_deref(),
+            _ => None,
+        };
+        if let Some(nodes) = fallback {
+            let start = self.numbers.order.len();
+            open.push(Step::Fallback { nodes, around, start });
+        }
+        reverse_from(open, first);
     }
 
     fn include(&mut self, include: &Include<'_>, addr: usize, around: u64) -> u64 {

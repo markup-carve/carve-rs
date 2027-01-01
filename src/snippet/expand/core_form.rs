@@ -126,34 +126,38 @@ fn forms(mut nodes: Children, scope: FileScope<'_>) -> Children {
 
 /// Rewrites with `core` each list at and below `nodes` that holds an extension.
 pub(crate) fn lower_lists(nodes: &mut Children, core: &dyn Fn(Children) -> Children) {
-    if nodes.iter().any(is_extension) {
-        *nodes = core(std::mem::take(nodes));
-    }
-    for node in nodes {
-        lower_slots(node, core);
+    let mut open = vec![nodes];
+    while let Some(nodes) = open.pop() {
+        if nodes.iter().any(is_extension) {
+            *nodes = core(std::mem::take(nodes));
+        }
+        for node in nodes {
+            lend_lists(node, &mut open);
+        }
     }
 }
 
-fn lower_slots(node: &mut Node, core: &dyn Fn(Children) -> Children) {
-    node.for_each_slot_mut(&mut |slot| match slot {
-        SlotMut::List(nodes) => lower_lists(nodes, core),
-        SlotMut::One(node) => lower_slots(node, core),
-        SlotMut::Locator(locator) => lower_lists(&mut locator.children, core),
-        SlotMut::Metadata(metadata) => lower_metadata(metadata, core),
+fn lend_lists<'r>(node: &'r mut Node, open: &mut Vec<&'r mut Children>) {
+    node.lend_slots_mut(&mut |slot| match slot {
+        SlotMut::List(nodes) => open.push(nodes),
+        // A caption, whose slots are lists.
+        SlotMut::One(node) => lend_lists(node, open),
+        SlotMut::Locator(locator) => open.push(&mut locator.children),
+        SlotMut::Metadata(metadata) => lend_titles(metadata, open),
         SlotMut::Json(..) => {}
     });
 }
 
 /// The titles of a node; the other node lists of metadata belong to a document.
-fn lower_metadata(metadata: &mut Metadata, core: &dyn Fn(Children) -> Children) {
+fn lend_titles<'r>(metadata: &'r mut Metadata, open: &mut Vec<&'r mut Children>) {
     let bibliography = metadata.bibliography.as_mut();
     let [title, container] = bibliography.map_or([None, None], |b| {
         [b.title.as_mut(), b.container_title.as_mut()]
     });
-    [metadata.title.as_mut(), metadata.subtitle.as_mut(), title, container]
-        .into_iter()
-        .flatten()
-        .for_each(|nodes| lower_lists(nodes, core));
+    open.extend(metadata.title.as_mut());
+    open.extend(metadata.subtitle.as_mut());
+    open.extend(title);
+    open.extend(container);
 }
 
 /// What stands for `node`.

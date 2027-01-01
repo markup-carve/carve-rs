@@ -103,9 +103,9 @@ fn strip_data_and_shift(view: &mut Value) {
     view["children"].as_array_mut().unwrap().insert(0, more);
 }
 
-type Edit = fn(&mut Value);
+type Change = fn(&mut Value);
 
-const EDITS: &[(&str, Edit)] = &[
+const EDITS: &[(&str, Change)] = &[
     ("positions", strip_positions),
     ("numbers", strip_numbers),
     ("include", strip_include),
