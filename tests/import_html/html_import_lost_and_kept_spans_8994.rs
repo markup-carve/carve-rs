@@ -109,6 +109,7 @@ fn an_emphasis_whose_text_pairs_with_its_mark_is_braced() {
         ("<em>b <a href=\"u\">x</a>/a</em>", "{/b [x](u)/a/}\n"),
         ("<em>b <sub>x</sub>/a</em>", "{/b {,x,}/a/}\n"),
         ("<strong>b\n*a</strong>", "{*b\n*a*}\n"),
+        ("<strong>b<br>*}</strong>", "{*b\\\n\\*}*}\n"),
         ("<em>b\n/ a</em>", "/b\n/ a/\n"),
         ("<em>b\n//a</em>", "/b\n//a/\n"),
     ] {

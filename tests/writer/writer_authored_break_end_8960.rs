@@ -48,6 +48,10 @@ fn a_strong_behind_a_raw_mark_stays_bare() {
             json!([raw("x**} z"), { "type": "soft_break" }, text]),
             "*x**} z\n\\*b*\n",
         ),
+        (
+            json!([{ "type": "superscript", "children": [raw("{*a*} *}")] }, { "type": "soft_break" }, text]),
+            "*{^{*a*} *}^}\n\\*b*\n",
+        ),
     ] {
         let strong = json!({ "type": "strong", "children": children });
         let tree = json!({ "type": "document", "astVersion": "3.0", "children": [

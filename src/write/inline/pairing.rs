@@ -40,6 +40,12 @@ enum Marks {
 
 /// A delimiter in the text of any nested span, as a deletion, can pair with this pair's bare closer.
 pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bool {
+    let bare = visit_below(w, node, mark);
+    bare.checked_pairs || (bare.pairs && !bare.closes_braces)
+}
+
+/// Visits the texts below `node` from its end.
+fn visit_below<'t>(w: &mut super::Writer<'_>, node: V<'t>, mark: char) -> BareText<'t> {
     // The last field tells a text that a mark of its parent stands directly before it.
     let mut pending: Vec<(V<'_>, Marks, bool)> = children(node)
         .iter()
@@ -50,9 +56,7 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
         match kind(child) {
             NodeKind::Text => {
                 let value = text(child);
-                if marks == Marks::Checked && pairing_text(value, mark) {
-                    return true;
-                }
+                bare.checked_pairs |= marks == Marks::Checked && pairing_text(value, mark);
                 if marks == Marks::Bare {
                     bare.push(value, mark, |_| false);
                 } else {
@@ -84,6 +88,9 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
             _ if super::edges::empty_wrapper(child) => {}
             other => {
                 bare.end(mark);
+                // C2-W-059: a comment whose value holds its own closer leaves the rest of it as text.
+                bare.closes_braces |= super::edges::behind_comment(child)
+                    .is_some_and(|rest| rest.contains(&format!("{mark}}}")));
                 if !grammar::bracket_barrier(other) {
                     pending.extend(first_shielded(children(child), marks.below(), true));
                 }
@@ -91,7 +98,7 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
         }
     }
     bare.end(mark);
-    bare.pairs && !bare.closes_braces
+    bare
 }
 
 /// The nodes of a wrapper for the visit, the first of them behind what stands before the wrapper's content.
@@ -125,6 +132,8 @@ impl Marks {
 #[derive(Default)]
 struct BareText<'t> {
     pairs: bool,
+    /// A text that the read-back check can escape pairs with the mark.
+    checked_pairs: bool,
     /// C2-I-047: a mark before a brace would close the braced form of the outer pair early.
     closes_braces: bool,
     /// The pieces that are written directly behind the next one, the last piece first; true for a piece left bare.
@@ -264,17 +273,18 @@ pub(super) fn braced_by_content(w: &mut super::Writer<'_>, node: V<'_>, mark: ch
     super::edges::needs_braces(w, node, mark)
         || holds_pairing_mark(children(node), mark)
         || pairs_into_wrapper(w, children(node), mark)
-        || pairs_behind_inline(w, children(node), mark)
+        || pairs_behind_inline(w, node, mark)
 }
 
 /// Whether a text pairs its first mark, unless a raw value would close the braced form early.
-fn pairs_behind_inline(w: &mut super::Writer<'_>, nodes: Arr<'_>, mark: char) -> bool {
+fn pairs_behind_inline(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bool {
+    let nodes = children(node);
     let mut texts = nodes
         .iter()
         .enumerate()
         .filter(|(_, node)| kind(*node) == NodeKind::Text);
     texts.any(|(index, _)| starts_pair_after_inline(w, nodes, index, mark))
-        && !super::edges::closes_braces_early(w, nodes, mark)
+        && !visit_below(w, node, mark).closes_braces
 }
 
 /// C2-A-040, C2-W-069: a text that ends in the mark pairs with what a wrapper writes directly behind it, as it does
