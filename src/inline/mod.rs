@@ -119,32 +119,31 @@ pub(crate) fn braced_pairs(source: &str, mut visit: impl FnMut(usize, usize)) {
     });
 }
 
+fn line_pieces(source: &str) -> Vec<Piece> {
+    let mut at = 0;
+    let lines = source.split('\n').map(|line| {
+        let start = at;
+        let end = start + line.len();
+        at = end + 1;
+        Piece { start, end, join: Join::Line }
+    });
+    lines.collect()
+}
+
 /// Whether the mark at the start of `source` opens a pair, bare or braced, that closes at its end.
 pub(crate) fn is_one_pair(source: &str) -> bool {
-    let piece = Piece {
-        start: 0,
-        end: source.len(),
-        join: Join::Line,
-    };
-    with_resolved_tokens(source, &[piece], |toks, _| {
+    with_resolved_tokens(source, &line_pieces(source), |toks, content| {
         let Some(token::K::Open { close, .. }) = toks.first().map(|tok| &tok.k) else {
             return false;
         };
-        toks.get(*close).is_some_and(|end| end.v1 == source.len())
+        toks.get(*close).is_some_and(|end| end.v1 == content.text.len())
     })
 }
 
 /// C2-I-023 and C2-I-024: byte offsets of actual line comment openers.
 /// Scan the entire list so that atoms and escapes can cross fragments.
 pub(crate) fn line_comment_openers(source: &str) -> Vec<usize> {
-    let mut at = 0;
-    let pieces: Vec<_> = source.split('\n').map(|line| {
-        let start = at;
-        let end = start + line.len();
-        at = end + 1;
-        Piece { start, end, join: Join::Line }
-    }).collect();
-    with_resolved_tokens(source, &pieces, |toks, content| {
+    with_resolved_tokens(source, &line_pieces(source), |toks, content| {
         let mut openers = Vec::new();
         for tok in toks {
             if let token::K::Leaf { node: Node::Comment(c), .. } = tok.k

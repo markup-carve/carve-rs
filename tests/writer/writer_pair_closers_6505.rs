@@ -61,7 +61,7 @@ fn a_live_raw_mark_keeps_the_braces() -> Result<(), Error> {
 fn a_mark_that_a_comment_value_exposes_keeps_the_strong() -> Result<(), Error> {
     let exposed = comment("braced", "a%} `*}`");
     let tail = [code("y"), text("*a")];
-    let first = [&[exposed.clone()], &tail[..]].concat();
+    let first = [std::slice::from_ref(&exposed), &tail[..]].concat();
     check(
         &[strong(&first)],
         "{*{% a%} `*}` %}`y`\\*a*}\n",
@@ -73,4 +73,23 @@ fn a_mark_that_a_comment_value_exposes_keeps_the_strong() -> Result<(), Error> {
         "{*b{% a%} `*}` %}`y`\\*a*}\n",
         &[(FIELD, "/0/0/1/value")],
     )
+}
+
+/// Each strong keeps its whole content: a comment ends with its line, and a code span that the raw value opens with the
+/// backtick of the next one.
+#[test]
+fn the_pair_takes_the_form_that_holds_its_content() -> Result<(), Error> {
+    let soft = || json!({"type": "soft_break"});
+    let first = [(NODE, "/0/0/0")];
+    let nodes = [cited("x* y %% }"), soft(), text("b")];
+    check(&[strong(&nodes)], "{*x* y %% }\nb*}\n", &first)?;
+    let nodes = [cited("x**} z %% note"), soft(), text("*b")];
+    check(&[strong(&nodes)], "*x**} z %% note\n\\*b*\n", &first)?;
+    let nodes = [cited("x**} z `*"), code("y"), text("*b")];
+    check(&[strong(&nodes)], "*x**} z `*`y`\\*b*\n", &first)?;
+    let ruby = json!({"type": "ruby", "pairs": [{"type": "ruby_pair",
+        "base": [text("*")], "annotation": [text("t")]}]});
+    let nodes = [text("b"), comment("braced", "a%}x**}b"), ruby];
+    let losses = [(FIELD, "/0/0/1/value"), (NODE, "/0/0/2")];
+    check(&[strong(&nodes)], "*b{% a%}x**}b %}\\*(t)*\n", &losses)
 }

@@ -284,6 +284,7 @@ fn parent_mark_at_edge(node: V<'_>, flags: u32, mark: char) -> bool {
 }
 
 mod pairing;
+mod sketch;
 use pairing::braced_by_content;
 use pairing::{lone_nested_mark, nested_combined_run, nested_pairing_mark};
 

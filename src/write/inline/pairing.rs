@@ -1,4 +1,5 @@
 //! Delimiter pairing within one inline context (C2-W-069).
+use super::sketch::{braces_hold, braces_hold_no_less};
 use super::{Arr, NodeKind, V, ch, children, grammar, kind, text};
 
 /// A text that starts with the mark can pair it with the enclosing closer, depending on what is written before the text.
@@ -40,75 +41,42 @@ enum Marks {
 
 /// A delimiter in the text of any nested span, as a deletion, can pair with this pair's bare closer.
 pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bool {
-    // The last field tells a text that a mark of its parent stands directly before it.
-    let mut pending: Vec<(V<'_>, Marks, bool)> = children(node)
+    let mut pending: Vec<(V<'_>, Marks)> = children(node)
         .iter()
-        .map(|child| (child, Marks::Direct, false))
+        .map(|child| (child, Marks::Direct))
         .collect();
-    let mut bare = BareText::default();
-    while let Some((child, marks, shielded)) = pending.pop() {
+    let mut pairs = false;
+    while let Some((child, marks)) = pending.pop() {
         match kind(child) {
             NodeKind::Text => {
                 let value = text(child);
                 if marks == Marks::Checked && pairing_text(value, mark) {
                     return true;
                 }
-                if marks == Marks::Bare {
-                    bare.push(value, mark, |_| false);
-                } else {
-                    bare.behind.push((value, false));
-                }
-                bare.pass(mark, shielded);
+                pairs |= marks == Marks::Bare && bare_mark_pairs(value, mark, |_| false);
             }
             NodeKind::CitationGroup => {
                 let raw = super::edges::raw_text(child).unwrap_or("[");
-                bare.push(raw, mark, |at| crate::pair_marks::escaped(raw, at));
-                bare.pass(mark, shielded);
+                pairs |= bare_mark_pairs(raw, mark, |at| crate::pair_marks::escaped(raw, at));
             }
             // C2-A-175: the pairs of a ruby are written as its text.
             NodeKind::Ruby => {
-                // The parentheses of the annotation stand between its text and a brace behind the ruby.
-                bare.end(mark);
-                pending.extend(ruby_texts(child, shielded));
+                let written = crate::write::node::written_inlines(child).into_iter();
+                pending.extend(written.map(|node| (node, Marks::Bare)));
             }
             NodeKind::InlineExtension => {
                 if let Some(fallback) = super::edges::written_fallback(w, child) {
-                    pending.extend(first_shielded(fallback, Marks::Bare, shielded));
-                } else {
-                    bare.end(mark);
+                    pending.extend(fallback.iter().map(|node| (node, Marks::Bare)));
                 }
             }
-            NodeKind::SmallCaps => {
-                pending.extend(first_shielded(children(child), marks.below(), shielded));
-            }
-            _ if super::edges::empty_wrapper(child) => {}
             other => {
-                bare.end(mark);
                 if !grammar::bracket_barrier(other) {
-                    pending.extend(first_shielded(children(child), marks.below(), true));
+                    pending.extend(children(child).iter().map(|node| (node, marks.below())));
                 }
             }
         }
     }
-    bare.end(mark);
-    bare.pairs && !bare.closes_braces
-}
-
-/// The nodes of a wrapper for the visit, the first of them behind what stands before the wrapper's content.
-fn first_shielded(
-    nodes: Arr<'_>,
-    marks: Marks,
-    shielded: bool,
-) -> impl Iterator<Item = (V<'_>, Marks, bool)> {
-    let below = nodes.iter().enumerate();
-    below.map(move |(at, node)| (node, marks, at == 0 && shielded))
-}
-
-/// The written nodes of a ruby: the first base has no mark before it, the rest stand behind a parenthesis.
-fn ruby_texts(ruby: V<'_>, shielded: bool) -> impl Iterator<Item = (V<'_>, Marks, bool)> {
-    let written = crate::write::node::written_inlines(ruby);
-    let below = written.into_iter().enumerate();
-    below.map(move |(at, node)| (node, Marks::Bare, shielded || at > 0))
+    pairs && braces_hold(w, children(node), mark)
 }
 
 impl Marks {
@@ -117,79 +85,6 @@ impl Marks {
             self
         } else {
             Self::Checked
-        }
-    }
-}
-
-/// The text below a pair that the writer leaves as it is, visited from its end.
-#[derive(Default)]
-struct BareText<'t> {
-    pairs: bool,
-    /// C2-I-047: a mark before a brace would close the braced form of the outer pair early.
-    closes_braces: bool,
-    /// The pieces that are written directly behind the next one, the last piece first; true for a piece left bare.
-    behind: Vec<(&'t str, bool)>,
-}
-
-impl<'t> BareText<'t> {
-    fn push(&mut self, value: &'t str, mark: char, escaped: impl Fn(usize) -> bool) {
-        self.pairs = self.pairs || bare_mark_pairs(value, mark, escaped);
-        self.behind.push((value, true));
-    }
-
-    /// `shielded`: a mark of the parent stands between this text and what is written before it.
-    fn pass(&mut self, mark: char, shielded: bool) {
-        if shielded {
-            self.end(mark);
-        }
-    }
-
-    /// A character that belongs to no piece stands before the pieces read so far.
-    fn end(&mut self, mark: char) {
-        self.closes_braces |= closes_before_brace(&self.behind, mark);
-        self.behind.clear();
-    }
-}
-
-/// Whether the reader ends the braced form of a pair at a bare mark inside its `pieces`, the last one first.
-fn closes_before_brace(pieces: &[(&str, bool)], mark: char) -> bool {
-    let is_candidate = pieces
-        .iter()
-        .any(|(value, bare)| *bare && value.contains(mark))
-        && pieces.iter().any(|(value, _)| value.contains(ch::RBRACE));
-    if !is_candidate {
-        return false;
-    }
-    let mut content = String::new();
-    for (value, bare) in pieces.iter().rev() {
-        if *bare {
-            content.push_str(value);
-        } else {
-            push_neutral(&mut content, value);
-        }
-    }
-    // The full stops keep the pieces apart from the marks of the pair.
-    !holds_as_braced(&format!(".{content}."), mark)
-}
-
-/// Whether the reader keeps a braced pair around `content` whole.
-fn holds_as_braced(content: &str, mark: char) -> bool {
-    crate::inline::is_one_pair(&format!("{{{mark}{content}{mark}}}"))
-}
-
-/// Whether the reader keeps a bare pair around `content` whole.
-fn holds_as_bare(content: &str, mark: char) -> bool {
-    crate::inline::is_one_pair(&format!("{mark}{content}{mark}"))
-}
-
-/// A text that the read-back check can escape: it opens no form, but a backtick in it can end a code span.
-fn push_neutral(source: &mut String, value: &str) {
-    for c in value.chars() {
-        match c {
-            ch::TICK => source.push_str("\\`"),
-            ch::RBRACE => source.push(c),
-            c if c.is_ascii_punctuation() => source.push('.'),
-            c => source.push(c),
         }
     }
 }
@@ -277,82 +172,13 @@ pub(super) fn braced_by_content(w: &mut super::Writer<'_>, node: V<'_>, mark: ch
         || pairs_behind_inline(w, node, mark)
 }
 
-/// Whether a text pairs its first mark. The pair stays bare where only that form holds its content: C2-I-057, a run of
-/// marks before a brace ends the braced form alone.
+/// Whether a text behind another inline pairs its first mark.
 fn pairs_behind_inline(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bool {
     let nodes = children(node);
     let pairs = nodes.iter().enumerate().any(|(index, node)| {
         kind(node) == NodeKind::Text && starts_pair_after_inline(w, nodes, index, mark)
     });
-    if !pairs {
-        return false;
-    }
-    let content = content_sketch(w, nodes);
-    !content.contains(mark) || holds_as_braced(&content, mark) || !holds_as_bare(&content, mark)
-}
-
-/// What the writer cannot escape below a pair, at its place. Other nodes only keep their neighbors apart.
-fn content_sketch(w: &mut super::Writer<'_>, nodes: Arr<'_>) -> String {
-    let mut sketch = Sketch::default();
-    sketch.queue(nodes.iter());
-    while let Some(step) = sketch.pending.pop() {
-        match step {
-            Step::Node(node) => sketch.add(w, node),
-            Step::Close(mark) => sketch.out.push_str(mark),
-        }
-    }
-    sketch.out
-}
-
-enum Step<'t> {
-    Node(V<'t>),
-    Close(&'static str),
-}
-
-#[derive(Default)]
-struct Sketch<'t> {
-    out: String,
-    /// What is left to add, the next step last.
-    pending: Vec<Step<'t>>,
-}
-
-impl<'t> Sketch<'t> {
-    fn queue(&mut self, nodes: impl DoubleEndedIterator<Item = V<'t>>) {
-        self.pending.extend(nodes.rev().map(Step::Node));
-    }
-
-    fn add(&mut self, w: &mut super::Writer<'_>, node: V<'t>) {
-        match kind(node) {
-            NodeKind::Text => push_neutral(&mut self.out, text(node)),
-            NodeKind::SoftBreak | NodeKind::HardBreak => self.out.push(' '),
-            NodeKind::CitationGroup => {
-                let raw = super::edges::raw_text(node).unwrap_or(".");
-                self.out.push_str(raw);
-            }
-            NodeKind::SmallCaps => self.queue(children(node).iter()),
-            NodeKind::Ruby => self.queue(crate::write::node::written_inlines(node).into_iter()),
-            NodeKind::InlineExtension => match super::edges::written_fallback(w, node) {
-                Some(fallback) => self.queue(fallback.iter()),
-                None => self.out.push('.'),
-            },
-            _ => self.add_other(node),
-        }
-    }
-
-    fn add_other(&mut self, node: V<'t>) {
-        if super::edges::braced_comment(node) {
-            let value = crate::write::node::s(node, "value").unwrap_or_default();
-            self.out.extend(["{% ", value, " %}"]);
-        } else if super::edges::empty_wrapper(node) {
-            // It writes nothing.
-        } else if grammar::bracket_barrier(kind(node)) || children(node).is_empty() {
-            self.out.push('.');
-        } else {
-            self.out.push_str("{^");
-            self.pending.push(Step::Close("^}"));
-            self.queue(children(node).iter());
-        }
-    }
+    pairs && braces_hold_no_less(w, nodes, mark)
 }
 
 /// C2-A-040, C2-W-069: a text that ends in the mark pairs with what a wrapper writes directly behind it, as it does
