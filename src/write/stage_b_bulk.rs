@@ -9,6 +9,8 @@ pub(super) struct FailedBulk<'t> {
     /// The writes of the group so far. A later one leaves another parse behind.
     writes: usize,
     losses: usize,
+    /// The work of its write and of all before it.
+    work: usize,
 }
 
 impl<'t> StageB<'_, 't, '_> {
@@ -18,6 +20,7 @@ impl<'t> StageB<'_, 't, '_> {
             candidate: SavedGroup::new(self.w, self.group),
             writes: self.writes,
             losses: self.w.sp.losses.len(),
+            work: self.w.work_chars,
         }
     }
 
@@ -39,10 +42,17 @@ impl<'t> StageB<'_, 't, '_> {
         }
     }
 
+    /// Whether the write of `bulk` took no work and its comparison only that of its parse, so that a repetition takes just
+    /// the work that [`Self::charge_repeated`] counts.
+    pub(super) fn took_one_parse(&self, bulk: &FailedBulk<'t>) -> bool {
+        let parse = self.round.source.map_or(0, str::len);
+        self.write_work == 0 && self.w.work_chars == bulk.work.saturating_add(parse)
+    }
+
     /// Whether the group asks for `bulk`, with no write since.
     pub(super) fn is_again(&self, bulk: &FailedBulk<'t>) -> bool {
         self.writes == bulk.writes
             && self.w.sp.losses.len() == bulk.losses
-            && SavedGroup::new(self.w, self.group).asks_the_same(&bulk.candidate)
+            && bulk.candidate.is_asked_again(self.w)
     }
 }

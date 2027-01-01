@@ -26,7 +26,8 @@ fn a_misread_caption_fails_each_trial_that_keeps_its_lines() {
         reads_of("| {k=\\\"{\"} 1 | {k=\\\"{\"} 2 |\n| {k=\\\"{\"} 3 | b |\n^ {k=\\\"{\"}\n"),
         3
     );
-    assert_eq!(reads_of("> {k=\\\"{\"} 1\n^ {k=\\\"{\"}\n"), 3);
+    // The lint pass tries a candidate too.
+    assert_eq!(reads_of("> {k=\\\"{\"} 1\n^ {k=\\\"{\"}\n"), 4);
 }
 
 #[test]

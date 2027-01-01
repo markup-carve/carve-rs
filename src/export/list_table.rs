@@ -3,39 +3,30 @@
 
 use super::common::{Exporter, children, list, slot, sv, ty};
 use super::places::NodeId;
+use crate::api::extensions::list_table_count;
+use crate::ast::TableColumnAlign;
+use crate::tree::table::column_list;
 use crate::view::JsonTree;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-
-const MAX_COUNT: usize = 10_000;
 
 fn value<'v>(attrs: Option<&'v Value>, key: &str) -> Option<&'v str> {
     attrs?
         .get("keyValues")?
         .as_array()?
         .iter()
-        .find(|kv| kv.get(0).and_then(Value::as_str) == Some(key))?
+        .find(|kv| {
+            kv.get(0)
+                .and_then(Value::as_str)
+                .is_some_and(|name| name.eq_ignore_ascii_case(key))
+        })?
         .get(1)?
         .as_str()
 }
 
 fn count(attrs: Option<&Value>, key: &str) -> usize {
-    match value(attrs, key) {
-        Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => {
-            v.parse::<usize>().map_or(MAX_COUNT, |n| n.min(MAX_COUNT))
-        }
-        _ => 0,
-    }
-}
-
-fn alignment(written: &str) -> Option<&'static str> {
-    match written.trim().to_lowercase().as_str() {
-        "left" => Some("left"),
-        "right" => Some("right"),
-        "center" => Some("center"),
-        _ => None,
-    }
+    list_table_count(value(attrs, key))
 }
 
 /// A node of `kind` with `fields`; built by moving, as `json!` would copy embedded values.
@@ -52,9 +43,25 @@ fn text(value: &str) -> Value {
     node("text", vec![("value", value.into())])
 }
 
+/// The cell a span mark joins: the one above or the one on its left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Row,
+    Column,
+}
+
+impl Mark {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Row => "rowspan",
+            Self::Column => "colspan",
+        }
+    }
+}
+
 /// A cell is a span mark only as the bare `^` or `<`; an escaped `\^` spans
 /// two source bytes and stays text.
-fn span(item: &Value, blocks: &[&Value]) -> Option<&'static str> {
+fn span(item: &Value, blocks: &[&Value]) -> Option<Mark> {
     if item.get("attrs").is_some() {
         return None;
     }
@@ -69,8 +76,8 @@ fn span(item: &Value, blocks: &[&Value]) -> Option<&'static str> {
         return None;
     }
     match sv(only, "value") {
-        Some("^") => Some("rowspan"),
-        Some("<") => Some("colspan"),
+        Some("^") => Some(Mark::Row),
+        Some("<") => Some(Mark::Column),
         _ => None,
     }
 }
@@ -89,7 +96,7 @@ fn one_byte(node: &Value) -> bool {
 
 /// What a cell of the made table writes.
 pub(super) enum Content<'v> {
-    /// A `^` or `<`, which merges the cell.
+    /// A `^` or `<` that joins another cell.
     Span,
     /// The inline nodes of the only block with text.
     Inlines(&'v [Value]),
@@ -109,9 +116,10 @@ pub(super) struct Source<'v> {
     pub captioned: Hosts<'v>,
 }
 
-fn cell<'v>(item: &'v Value, blocks: Vec<&'v Value>, header: bool) -> (Value, Source<'v>) {
-    if let Some(mark) = span(item, &blocks) {
-        let fields = vec![("header", false.into()), ("span", mark.into())];
+fn cell(entry: Entry<'_>, header: bool, mark: Option<Mark>) -> (Value, Source<'_>) {
+    let Entry { item, blocks } = entry;
+    if let Some(mark) = mark {
+        let fields = vec![("header", false.into()), ("span", mark.name().into())];
         let source = Source {
             item,
             content: Content::Span,
@@ -236,22 +244,76 @@ fn flat_block<'v>(block: &'v Value, captioned: &mut Hosts<'v>) -> Option<Flat<'v
     }
 }
 
+/// A list item that gives a cell, with the blocks of the cell.
+struct Entry<'v> {
+    item: &'v Value,
+    blocks: Vec<&'v Value>,
+}
+
 /// The cells of a row: every list in it gives cells, and any other block
 /// joins the cell before it (0.1.17).
-fn row_entries(row: &Value) -> Option<Vec<(&Value, Vec<&Value>)>> {
-    let mut entries = Vec::new();
+fn row_entries(row: &Value) -> Option<Vec<Entry<'_>>> {
+    let mut entries: Vec<Entry<'_>> = Vec::new();
     for block in children(row) {
         if ty(block) == "list" {
-            entries.extend(
-                children(block)
-                    .iter()
-                    .map(|item| (item, children(item).iter().collect::<Vec<_>>())),
-            );
+            entries.extend(children(block).iter().map(|item| Entry {
+                item,
+                blocks: children(item).iter().collect(),
+            }));
         } else {
-            entries.last_mut()?.1.push(block);
+            entries.last_mut()?.blocks.push(block);
         }
     }
     (!entries.is_empty()).then_some(entries)
+}
+
+/// C2-X-076: the span mark of each cell of a row that joins another cell; a mark that joins nothing is text.
+#[derive(Default)]
+struct Joins {
+    marks: Vec<Option<Mark>>,
+    /// For each slot of the row, whether the cell that covers it is one column wide.
+    single: Vec<bool>,
+}
+
+impl Joins {
+    fn of(entries: &[Entry<'_>], above: &[bool], starts_group: bool) -> Self {
+        let mut joins = Self::default();
+        for (column, entry) in entries.iter().enumerate() {
+            let mark = span(entry.item, &entry.blocks).filter(|mark| match mark {
+                Mark::Row => !starts_group && above.get(column) == Some(&true),
+                Mark::Column => joins
+                    .marks
+                    .last()
+                    .is_some_and(|&left| left != Some(Mark::Row)),
+            });
+            let widens = mark == Some(Mark::Column);
+            if widens && let Some(left) = joins.single.last_mut() {
+                *left = false;
+            }
+            joins.single.push(!widens);
+            joins.marks.push(mark);
+        }
+        joins
+    }
+}
+
+/// Whether each row starts a group: the head, a body or the foot, as the HTML renderer of the extension splits them.
+fn group_starts(row_heads: &[bool], attrs: Option<&Value>) -> Vec<bool> {
+    let rows = row_heads.len();
+    let head = count(attrs, "header-rows").min(rows);
+    let foot = rows - count(attrs, "footer-rows").min(rows - head);
+    let mut has_data = false;
+    row_heads
+        .iter()
+        .enumerate()
+        .map(|(index, &row_head)| {
+            let starts_body = index > head && index < foot && row_head && has_data;
+            if index >= head {
+                has_data = !row_head || (has_data && !starts_body);
+            }
+            index == 0 || index == head || index == foot || starts_body
+        })
+        .collect()
 }
 
 /// The rows of the table and its width; `None` where `outer` is no list of row lists.
@@ -265,22 +327,39 @@ fn rows_of<'a>(outer: &'a Value, attrs: Option<&Value>) -> Option<Rows<'a>> {
     if ty(outer) != "list" || children(outer).is_empty() {
         return None;
     }
+    let grid: Vec<_> = children(outer)
+        .iter()
+        .map(row_entries)
+        .collect::<Option<_>>()?;
     let (head_rows, head_cols) = (count(attrs, "header-rows"), count(attrs, "header-cols"));
+    let row_heads: Vec<bool> = grid
+        .iter()
+        .map(|entries| {
+            let first = entries.first().and_then(|entry| entry.item.get("attrs"));
+            value(first, "header-row").is_some()
+        })
+        .collect();
+    let starts = group_starts(&row_heads, attrs);
     let mut rows = Vec::new();
     let mut sources = Vec::new();
     let mut width = 0;
-    for (index, row) in children(outer).iter().enumerate() {
-        let entries = row_entries(row)?;
+    let mut above = Vec::new();
+    for (index, ((entries, row_head), starts_group)) in
+        grid.into_iter().zip(row_heads).zip(starts).enumerate()
+    {
         width = width.max(entries.len());
-        let first = entries.first().and_then(|(item, _)| item.get("attrs"));
-        let row_head = index < head_rows || value(first, "header-row").is_some();
+        let joins = Joins::of(&entries, &above, starts_group);
+        above = joins.single;
+        let row_head = index < head_rows || row_head;
         let (cells, read): (Vec<_>, Vec<_>) = entries
             .into_iter()
+            .zip(joins.marks)
             .enumerate()
-            .map(|(column, (item, blocks))| {
-                let header =
-                    row_head || column < head_cols || value(item.get("attrs"), "header").is_some();
-                cell(item, blocks, header)
+            .map(|(column, (entry, mark))| {
+                let header = row_head
+                    || column < head_cols
+                    || value(entry.item.get("attrs"), "header").is_some();
+                cell(entry, header, mark)
             })
             .unzip();
         rows.push(node("table_row", vec![("children", cells.into())]));
@@ -291,6 +370,16 @@ fn rows_of<'a>(outer: &'a Value, attrs: Option<&Value>) -> Option<Rows<'a>> {
         width,
         sources,
     })
+}
+
+/// C2-X-076: the rows `header-rows` counts are the head, so a row of joining span marks there is a header row.
+fn sections(mut head: Vec<Value>, head_rows: usize) -> Value {
+    let body = head.split_off(head_rows.min(head.len()));
+    [("table_head", head), ("table_body", body)]
+        .into_iter()
+        .filter(|(_, rows)| !rows.is_empty())
+        .map(|(kind, rows)| node(kind, vec![("children", rows.into())]))
+        .collect()
 }
 
 /// A made table and what each of its cells is read from.
@@ -321,8 +410,8 @@ impl<'a> Converted<'a> {
         for (copy, original) in titles.iter().zip(self.title) {
             pair(copy, original, visit);
         }
-        let rows = self.table.pointer("/children/0").map_or(&[][..], children);
-        for (row, sources) in rows.iter().zip(&self.sources) {
+        let rows = children(self.table).iter().flat_map(children);
+        for (row, sources) in rows.zip(&self.sources) {
             for (cell, source) in children(row).iter().zip(sources) {
                 let Content::Joined(originals) = &source.content else {
                     continue;
@@ -369,21 +458,18 @@ fn grid_table<'a>(
         width,
         sources,
     } = rows_of(outer, attrs)?;
-    let aligns: Vec<&str> = value(attrs, "aligns")
-        .map(|a| a.split(',').collect())
+    let aligns = value(attrs, "aligns")
+        .and_then(|written| column_list(written, TableColumnAlign::from_name))
         .unwrap_or_default();
     let columns: Vec<Value> = (0..width)
-        .map(
-            |index| match aligns.get(index).copied().and_then(alignment) {
-                Some(align) => node("table_column", vec![("align", align.into())]),
-                None => node("table_column", Vec::new()),
-            },
-        )
+        .map(|index| match aligns.get(index) {
+            Some(align) => node("table_column", vec![("align", align.as_str().into())]),
+            None => node("table_column", Vec::new()),
+        })
         .collect();
-    let body = node("table_body", vec![("children", Value::Array(rows))]);
     let mut fields = vec![
         ("columns", Value::Array(columns)),
-        ("children", vec![body].into()),
+        ("children", sections(rows, count(attrs, "header-rows"))),
     ];
     if !title.is_empty() {
         let paragraph = node("paragraph", vec![("children", title.to_vec().into())]);

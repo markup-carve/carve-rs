@@ -15,7 +15,7 @@ use crate::write::inline;
 use crate::write::node::kind;
 use bulk::FailedBulk;
 use plain::Outcome;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(super) use attribute_quote::restore_attribute_quotes;
 pub(super) use late::{LateNote, late_note};
@@ -126,7 +126,7 @@ struct Choices<'t> {
     direct: Vec<(N<'t>, usize)>,
     reported: Vec<(N<'t>, usize)>,
     /// Bare-round trials no C2-W-125 row asked for, which the fallback leaves to the authored block.
-    rowless: HashSet<(usize, usize)>,
+    rowless: AddrSet<(usize, usize)>,
 }
 
 struct StageB<'w, 't, 'r> {
@@ -142,6 +142,8 @@ struct StageB<'w, 't, 'r> {
     context_blank: bool,
     /// How often the group was written.
     writes: usize,
+    /// The work of the last write.
+    write_work: usize,
 }
 
 impl<'w, 't, 'r> StageB<'w, 't, 'r> {
@@ -161,13 +163,16 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             restarted: false,
             context_blank: false,
             writes: 0,
+            write_work: 0,
         }
     }
 
     fn write(&mut self) {
         self.writes += 1;
+        let before = self.w.work_chars;
         reset_lines(self.w);
         blocks::write_blocks(self.w, self.group, "", 0, false);
+        self.write_work = self.w.work_chars.saturating_sub(before);
     }
 
     fn may_parse(&mut self) -> bool {
@@ -356,7 +361,9 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         if self.exposed_closers_read_back(&verified) {
             return;
         }
-        let repeatable = verified.constructs.is_empty() && self.is_again(&candidate);
+        let repeatable = verified.constructs.is_empty()
+            && self.took_one_parse(&candidate)
+            && self.is_again(&candidate);
         // A kind in the candidate can repair its dependent closer.
         if !verified.constructs.is_empty() {
             brackets::drop_behind_except_backticks(&mut verified);
@@ -580,7 +587,7 @@ fn move_case_eight_openers(w: &Writer<'_>, check: &mut Check<'_>, case_eight: bo
     if check.early_closers == 0 && !case_eight {
         return;
     }
-    let moved: HashSet<_> = check
+    let moved: AddrSet<_> = check
         .constructs
         .iter()
         .filter_map(|(node, at)| {
@@ -624,15 +631,15 @@ fn drop_case_eight_carets(w: &mut Writer<'_>, group: Arr<'_>) {
     }
 }
 
-fn collapsed_reference_texts(group: Arr<'_>) -> HashSet<usize> {
+fn collapsed_reference_texts(group: Arr<'_>) -> AddrSet<usize> {
     texts_inside(group, |node| {
         matches!(kind(node), NodeKind::Link | NodeKind::Image) && grammar::content_label(node)
     })
 }
 
 /// The texts of the group with an ancestor for which `holds` is true.
-pub(super) fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) -> HashSet<usize> {
-    let mut texts = HashSet::new();
+pub(super) fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) -> AddrSet<usize> {
+    let mut texts = AddrSet::default();
     let mut pending: Vec<_> = group.iter().map(|node| (node, false)).collect();
     while let Some((node, inside)) = pending.pop() {
         if kind(node) == NodeKind::Text {
@@ -650,7 +657,7 @@ pub(super) fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) ->
 }
 
 /// The extensions among the losses from `before` on whose fallback is written in place of their source.
-fn written_fallbacks(w: &Writer<'_>, before: usize) -> HashSet<usize> {
+fn written_fallbacks(w: &Writer<'_>, before: usize) -> AddrSet<usize> {
     let losses = w.sp.losses.iter().skip(before);
     losses
         .filter(|loss| loss.holds_fallback)
@@ -712,7 +719,7 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
         within.insert(id(node), below.with(w, node, is_lost));
     }
     let mut recent = w.sp.losses.split_off(before);
-    let key_losses: HashSet<_> = recent
+    let key_losses: AddrSet<_> = recent
         .iter()
         .filter(|loss| {
             loss.code == "field-unspellable"
@@ -739,7 +746,7 @@ fn repair_bracket_content<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
     if check.constructs.is_empty() && check.escapes.is_empty() {
         return;
     }
-    let reported: HashSet<_> = check
+    let reported: AddrSet<_> = check
         .escapes
         .iter()
         .map(|(node, at)| (id(*node), *at))
