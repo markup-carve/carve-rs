@@ -240,3 +240,65 @@ fn an_empty_text_on_a_line_without_a_cr_is_reported() -> Result<(), Error> {
         &[(FIELD, "/0/0/1/value"), (NODE, "/0/0/2"), (NODE, "/0/0/3")],
     )
 }
+
+/// A bare `:::` closes the div in the first parse, which the lost paragraph behind it does not explain.
+#[test]
+fn a_colon_text_in_front_of_mixed_blank_lines_keeps_its_escape() -> Result<(), Error> {
+    let colons = paragraph(&json!([text(":::")]));
+    let mixed = paragraph(&json!([text("\r"), soft(), soft(), soft()]));
+    let last = paragraph(&json!([soft(), soft(), text("\r")]));
+    let inner = block("div", &json!([colons, mixed]));
+    check(
+        &[block("block_quote", &json!([inner, last]))],
+        "> :::\n> \\:::\n>\n> \r\n> :::\n>\n>\n>\n> \r\n",
+        &[
+            (FIELD, "/0/0/1/0/value"),
+            (NODE, "/0/0/1/1"),
+            (NODE, "/0/0/1/2"),
+            (NODE, "/0/0/1/3"),
+            (NODE, "/0/1/0"),
+            (NODE, "/0/1/1"),
+            (FIELD, "/0/1/2/value"),
+        ],
+    )
+}
+
+/// C2-W-117: a lone CR takes no report from the empty line of a line block behind it.
+#[test]
+fn an_empty_line_behind_a_lone_cr_is_reported() -> Result<(), Error> {
+    let cr = paragraph(&json!([text("\r")]));
+    check(
+        &[block("div", &json!([cr, lines(&["", "a"])]))],
+        "::::\n\r\n\n::: |\n\na\n:::\n::::\n",
+        &[(FIELD, "/0/0/0/value"), (NODE, "/0/1/0")],
+    )
+}
+
+/// The blank lines in front of an unread `:::` do not explain that it closed the div.
+#[test]
+fn a_colon_text_behind_mixed_blank_lines_keeps_its_escape() -> Result<(), Error> {
+    let first = paragraph(&json!([text("\r"), soft(), soft()]));
+    let mixed = paragraph(&json!([soft(), soft(), text("\r")]));
+    let empty = block(
+        "block_quote",
+        &json!([paragraph(&json!([text(""), soft()]))]),
+    );
+    let colons = paragraph(&json!([text(":::"), text("\r")]));
+    let heading = json!({"type": "heading", "level": 2, "children": [text("a")]});
+    let inner = block("div", &json!([mixed, empty, colons]));
+    check(
+        &[block("block_quote", &json!([first, heading, inner]))],
+        "> \r\n>\n> == a\n>\n> :::\n>\n>\n> \r\n>\n> >\n>\n> \\:::\r\n> :::\n",
+        &[
+            (FIELD, "/0/0/0/value"),
+            (NODE, "/0/0/1"),
+            (NODE, "/0/0/2"),
+            (NODE, "/0/2/0/0"),
+            (NODE, "/0/2/0/1"),
+            (FIELD, "/0/2/0/2/value"),
+            (NODE, "/0/2/1/0/0"),
+            (NODE, "/0/2/1/0/1"),
+            (FIELD, "/0/2/2/1/value"),
+        ],
+    )
+}

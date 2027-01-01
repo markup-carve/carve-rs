@@ -715,6 +715,7 @@ fn compare_aligned<'t>(
     let mut skipped = 0;
     let mut further = 0;
     let mut aligned = 0;
+    let mut unread = None;
     let is_written = super::super::table::written_entries(owner);
     for (index, e) in es.iter().enumerate() {
         if index < aligned {
@@ -729,7 +730,10 @@ fn compare_aligned<'t>(
             skipped += 1;
             continue;
         }
-        let Some(a) = as_.get(at) else { break };
+        let Some(a) = as_.get(at) else {
+            unread = Some(index);
+            break;
+        };
         let losses = c.losses.len();
         if !compare_block(w, c, e, a) {
             if kind(a) != NodeKind::Paragraph {
@@ -750,12 +754,21 @@ fn compare_aligned<'t>(
     }
     if es.len() + further == as_.len() + skipped
         || c.changes() > before
-        || es.iter().any(|e| lost_or_split(w, e))
+        || loss_explains(w, es, unread)
     {
         return;
     }
     c.misaligned = true;
     lose_unaligned(w, c, es, as_, (owner, skipped));
+}
+
+/// Whether a loss in `es` explains that the parse holds another count of blocks. Where the block at `unread` is the first
+/// without a parse, no loss behind it does, nor a paragraph of blank lines, which is counted already.
+fn loss_explains(w: &Writer<'_>, es: Arr<'_>, unread: Option<usize>) -> bool {
+    let Some(unread) = unread else {
+        return es.iter().any(|e| lost_or_split(w, e));
+    };
+    (es.iter().take(unread + 1)).any(|e| lost_or_split(w, e) && !takes_no_block(e, None, true))
 }
 
 /// Reports what the blocks `es` of `owner` and their parse `as_` do not both hold, `skipped` blocks aside.

@@ -91,6 +91,9 @@ pub(super) fn lose_blank_paragraph<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: 
 }
 
 fn lose_nodes<'t>(w: &Writer<'t>, c: &mut Check<'t>, nodes: &[N<'t>]) {
+    if nodes.is_empty() {
+        return;
+    }
     let lost = nodes.iter().copied().filter(|n| !w.is_lost(*n));
     if c.procedure == RepairProcedure::StageB {
         c.inline_context.lost_blanks = true;
