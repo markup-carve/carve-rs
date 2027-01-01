@@ -381,11 +381,12 @@ for (const [kind, extension, tag, count, source] of [
   }
 }
 // The formatter works on a chain that a block of an extension holds (carve-rs#6516).
+// The include in the last file is over the depth limit: its diagnostic shows that the chain was expanded to its end.
 for (const [kind, last, holders, block] of [
-  ["quotes", "end\n", ["details", "tabs", "codeGroup", "listTable"], (inner) => `${"> ".repeat(199)}${inner}\n`],
+  ["quotes", "{{ deeper.crv }}\n", ["details", "tabs", "codeGroup", "listTable"], (inner) => `${"> ".repeat(199)}${inner}\n`],
   [
     "divs",
-    "::: details\nend\n:::\n",
+    "::: details\n{{ deeper.crv }}\n:::\n",
     ["details", "listTable"],
     (inner) => {
       const levels = Array.from({ length: 199 }, (_, i) => ":".repeat(201 - i));
@@ -400,6 +401,8 @@ for (const [kind, last, holders, block] of [
     await writeFile(join(root, `format-${kind}-${i}.crv`), text);
   }
   const use = `{{ format-${kind}-1.crv }}`;
+  const end = `format-${kind}-${files - 1}.crv`;
+  const isEnd = ({ code, file }) => code === "include-depth" && file === end;
   for (const [extension, source] of [
     ["details", `::: details [T]\n${use}\n:::\n`],
     ["tabs", `:::: tabs\n::: tab "A"\n${use}\n:::\n::::\n`],
@@ -416,7 +419,8 @@ for (const [kind, last, holders, block] of [
     } catch (e) {
       got = { trap: String(e) };
     }
-    if (got.ok?.source !== source) {
+    const ends = got.ok?.diagnostics.filter(isEnd).length;
+    if (got.ok?.source !== source || ends !== source.split(use).length - 1) {
       failed++;
       console.error("FAIL format of a held chain", kind, extension, got.trap ?? JSON.stringify(got).slice(0, 300));
     }
