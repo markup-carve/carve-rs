@@ -14,6 +14,11 @@ pub(super) struct Coalesced {
 }
 
 impl Coalesced {
+    /// Whether no text was joined.
+    pub(super) fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+
     /// The path in the tree as supplied. A lost text value with its offset behind [`TEXT_AT`] is
     /// reported at the joined text that holds that offset.
     pub(super) fn remap(&self, path: &str) -> String {

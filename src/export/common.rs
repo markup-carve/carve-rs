@@ -106,7 +106,7 @@ impl Loss<'_> {
             foreign_type: None,
             assessment: None,
             included_by: place.map(|p| p.chain.clone()).unwrap_or_default(),
-            holds_fallback: false,
+            mark: crate::api::WriterMark::None,
         }
     }
 }
@@ -507,23 +507,13 @@ fn attribute_block_text(node: &Value) -> String {
     if let Some(id) = attrs.and_then(|a| sv(a, "id")) {
         parts.push(format!("#{id}"));
     }
-    for class in attrs
-        .and_then(|a| a.get("classes"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+    for class in attrs.map_or(&[][..], |attrs| list(attrs, "classes")) {
         parts.push(format!(".{}", class.as_str().unwrap_or("")));
     }
     if let Some(lang) = sv(node, "lang") {
         parts.push(format!(":{lang}"));
     }
-    for pair in attrs
-        .and_then(|a| a.get("keyValues"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+    for pair in attrs.map_or(&[][..], |attrs| list(attrs, "keyValues")) {
         let key = pair.get(0).and_then(Value::as_str).unwrap_or("");
         let value = pair.get(1).and_then(Value::as_str).unwrap_or("");
         parts.push(if value.is_empty() {
@@ -619,7 +609,7 @@ pub fn footnote_definitions<'v>(x: &Exporter<'v>) -> Vec<&'v Value> {
 }
 
 /// The lists of blocks below a node that the export writes.
-fn written_blocks<'v>(x: &Exporter<'v>, node: &'v Value) -> [&'v [Value]; 2] {
+pub(super) fn written_blocks<'v>(x: &Exporter<'v>, node: &'v Value) -> [&'v [Value]; 2] {
     match ty(node) {
         "paragraph" | "heading" | "code_block" | "snippet_definition" => [&[], &[]],
         "block_extension" => {

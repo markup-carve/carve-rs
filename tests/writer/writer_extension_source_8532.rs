@@ -1,6 +1,7 @@
 //! C2-X-023, C2-X-049, C2-W-006: an inline extension is written as its source only where that form reads back at its
 //! place in the output, and otherwise as its fallback.
 
+use crate::tree_losses::beside_the_list;
 use carve::api::{self, Carve, TreeReadOptions, WriteOptions};
 use serde_json::{Value, json};
 
@@ -42,11 +43,13 @@ fn check_blocks(
         options.extensions.push(name.parse()?);
     }
     let written = Carve::new().write_with_diagnostics(&tree, &options)?;
-    let found = written.diagnostics.iter().map(|loss| {
-        let path = loss.path.as_deref().unwrap_or("");
-        let below = path.strip_prefix("/children/0/children/").unwrap_or(path);
-        format!("{} {below}", loss.code)
-    });
+    let found = beside_the_list(&written.diagnostics)
+        .into_iter()
+        .map(|loss| {
+            let path = loss.path.as_deref().unwrap_or("");
+            let below = path.strip_prefix("/children/0/children/").unwrap_or(path);
+            format!("{} {below}", loss.code)
+        });
     let found: Vec<String> = found.collect();
     assert_eq!(
         (written.source.as_str(), &found[..]),

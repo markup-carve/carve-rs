@@ -78,6 +78,7 @@ mod lost;
 mod lost_attribute_lines;
 mod lost_caption_ends;
 mod lost_captions;
+pub(crate) mod lost_declarations;
 mod lost_names;
 mod read_form;
 mod repair;
@@ -122,7 +123,7 @@ use repair::{SavedGroup, group_node_ids, refuse_repair, repair_budget, written_e
 pub(crate) use blocks::include_spelling;
 pub(crate) use extension::div_record;
 pub(crate) use false_signs::with_false_signs;
-pub(crate) use finish::finish_losses;
+pub(crate) use finish::{finish_losses, loses_only_cell_blocks};
 pub(crate) use kept_links::with_kept_links;
 pub(crate) use lost_attribute_lines::with_lost_sections_and_lines;
 pub(crate) use lost_caption_ends::with_lost_caption_ends;
@@ -342,6 +343,7 @@ thread_local! {
     static FOLDED_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static READ_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LOSSES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LOSS_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -406,6 +408,10 @@ mod capped_run_test;
 #[cfg(test)]
 #[path = "tests/chain_batch_test.rs"]
 mod chain_batch_test;
+
+#[cfg(test)]
+#[path = "tests/cell_blocks_cost_test.rs"]
+mod cell_blocks_cost_test;
 
 #[cfg(test)]
 #[path = "tests/rescue_rounds_test.rs"]

@@ -782,7 +782,7 @@ fn entry(a: Assessed) -> Entry {
         file: None,
         foreign_type: Some(a.kind.to_owned()),
         included_by: Vec::new(),
-        holds_fallback: false,
+        mark: crate::api::WriterMark::None,
         assessment: Some(Assessment {
             source_line: a.line,
             fidelity: a.fidelity.into(),

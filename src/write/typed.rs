@@ -152,6 +152,12 @@ pub(crate) fn write_owned_normalized(
     let result = super::entry::write_sized(view, &pool, &moved, None, Some(&facts));
     let source = result.source;
     let mut written = result.entries;
+    let is_changed = !coalesced.is_empty()
+        || !losses.is_empty()
+        || trimmed.as_ref().is_some_and(|paths| paths.is_changed);
+    if is_changed {
+        super::entry::drop_flattened(&mut written);
+    }
     if let Some(paths) = &trimmed {
         for entry in &mut written {
             if let Some(path) = &entry.path {
@@ -214,8 +220,11 @@ mod tests {
         let written =
             api::Carve::new().write_with_diagnostics(&tree, &api::WriteOptions::default())?;
         assert_eq!(written.source, expected.0, "{wire}");
+        // C2-W-167: the call reports the extension list, which the inner write leaves to it.
+        let mut losses = written.diagnostics;
+        losses.retain(|loss| loss.path.as_deref() != Some("/extensions"));
         assert_eq!(
-            serde_json::to_value(&written.diagnostics)?,
+            serde_json::to_value(&losses)?,
             serde_json::to_value(&expected.1)?,
             "{wire}"
         );

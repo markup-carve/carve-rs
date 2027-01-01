@@ -280,19 +280,6 @@ pub(super) fn note_children<'v>(value: &'v Value, out: &mut Vec<&'v Value>) {
     }
 }
 
-pub(super) fn frontmatter(document: &Value) -> String {
-    let Some(node) = children(document).iter().find(|c| ty(c) == "frontmatter") else {
-        return String::new();
-    };
-    let value = sv(node, "value").unwrap_or("");
-    let value = value.strip_suffix('\n').unwrap_or(value);
-    let format = sv(node, "format").unwrap_or("");
-    format!(
-        "---{}\n{value}\n---\n\n",
-        if format == "yaml" { "" } else { format }
-    )
-}
-
 /// What a reader sees of some inlines (carve#9035).
 pub(super) enum Shown<'v> {
     Nothing,
@@ -339,6 +326,7 @@ pub(super) fn each_owned_node<'v>(
     visit: &mut impl FnMut(&'v Value, Option<&'v Value>),
 ) {
     let mut pending: Vec<(&Value, Option<&Value>)> = vec![(root, None)];
+    let mut nodes = Vec::new();
     while let Some((node, owner)) = pending.pop() {
         if node.get("type").is_some() {
             visit(node, owner);
@@ -355,13 +343,8 @@ pub(super) fn each_owned_node<'v>(
             if key == "pos" || key == "attrs" {
                 continue;
             }
-            match value {
-                Value::Array(items) => {
-                    pending.extend(items.iter().filter(|i| i.is_object()).map(|i| (i, inner)));
-                }
-                Value::Object(_) => pending.push((value, inner)),
-                _ => {}
-            }
+            note_children(value, &mut nodes);
+            pending.extend(nodes.drain(..).map(|node| (node, inner)));
         }
     }
 }

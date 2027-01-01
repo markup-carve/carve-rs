@@ -13,6 +13,9 @@ use std::sync::Arc;
 
 #[path = "code_value_repair.rs"]
 mod code_value_repair;
+#[path = "writer_extension_list.rs"]
+mod extension_list;
+pub(crate) use extension_list::Host as WritingHost;
 
 /// The options of a supplied-tree writer.
 #[derive(Debug, Clone, Default)]
@@ -21,6 +24,8 @@ pub struct WriteOptions {
     /// Align table columns in the written source.
     pub align_tables: bool,
     pub(crate) div_matchers: Vec<String>,
+    /// The host that writes, for a tree with an extension list (C2-W-167).
+    pub(crate) host: Option<extension_list::Host>,
     /// The standard and child extensions the Carve writer enables.
     pub extensions: Vec<super::WriterExtension>,
     /// The sidecar returned with the tree (C2-L-004). The Carve writer reads
@@ -290,17 +295,21 @@ impl Writer for CarveWriter {
     }
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
-        let mut written = tree.on_its_stack(|| {
+        tree.on_its_stack(|| {
             if let Some(layout) = &opts.layout {
                 check_extensions(&opts.extensions)?;
                 let arena = crate::Arena::new();
                 let document = tree.document().in_arena(&arena);
                 read_layout(crate::view::V::Doc(&document), layout)?;
             }
-            Self::write_unwrapped(tree, opts)
-        })?;
-        written.diagnostics = without_marks(written.diagnostics);
-        Ok(written)
+            let mut written = Self::write_unwrapped(tree, opts)?;
+            written.diagnostics = without_marks(written.diagnostics);
+            if extension_list::is_lost(tree, opts, &written) {
+                let loss = crate::write::lost_declarations::list_loss();
+                written.diagnostics.insert(0, loss);
+            }
+            Ok(written)
+        })
     }
 }
 
@@ -530,7 +539,8 @@ impl CarveWriter {
         opts: &WriteOptions,
         first: WriterResult,
     ) -> WriterResult {
-        if first.diagnostics.is_empty() {
+        if first.diagnostics.is_empty() || crate::write::loses_only_cell_blocks(&first.diagnostics)
+        {
             return first;
         }
         let scope = crate::write::SourceScope::new(
