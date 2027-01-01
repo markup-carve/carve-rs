@@ -500,6 +500,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         };
         if self.round.equal {
             self.prune_verified_carets(&verified.escapes);
+            self.prune_rowless_trials(verified);
             return;
         }
         if self.escape_lone_carets_early(original, losses) {

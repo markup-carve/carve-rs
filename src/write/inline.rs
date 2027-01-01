@@ -242,6 +242,16 @@ pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
 
 pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside: u32) -> bool {
     let mark = if bit == 2 { ch::STRONG } else { ch::EMPHASIS };
+    if !w.pair_forms.braces.is_empty()
+        && let Some(&braced) = w.pair_forms.braces.get(&id(node))
+    {
+        if braced {
+            w.braced_anyway.insert(id(node));
+        } else {
+            w.braced_anyway.remove(&id(node));
+        }
+        return braced;
+    }
     let anyway = flags & inside != 0
         || edges::plain_pair(node, mark).unwrap_or_else(|| {
             kinds_below(w, node) & bit != 0
@@ -1404,6 +1414,7 @@ fn paired_into<'t>(
         return true;
     }
     let start = out.len();
+    let first_inner = w.pair_forms.mark();
     write_kids_into(w, c, flags | inside | AT_PAIRED_END, out);
     if braced_pair(w, node, flags, bit, inside) {
         out.insert(start, mark);
@@ -1413,6 +1424,9 @@ fn paired_into<'t>(
     } else {
         out.insert(start, mark);
         out.push(mark);
+    }
+    if let Some(spelling) = out.get(start..) {
+        w.pair_forms.note(node, spelling, mark, first_inner);
     }
     true
 }

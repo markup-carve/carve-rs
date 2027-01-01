@@ -4,6 +4,7 @@
 use super::groups::{group_source, write_group_rounds};
 use super::inline::placed_form;
 use super::node::{N, children, for_each_slot, id, s, span};
+use super::pair_forms::settle_pair_forms;
 use super::repair::SavedGroup;
 use super::state::Writer;
 use super::{GroupReads, extension};
@@ -26,6 +27,7 @@ pub(super) fn write_group_at_place<'t>(
     (first, reported): (bool, usize),
     reads: GroupReads<'_>,
 ) -> usize {
+    w.pair_forms.start_group();
     let unwritten = SavedGroup::unwritten(w);
     let (mut written, mut round) = (0, 0);
     loop {
@@ -40,6 +42,7 @@ pub(super) fn write_group_at_place<'t>(
         written += source.len();
         let closed = closed_sources(w, group, source, reads);
         if closed.is_empty() {
+            settle_pair_forms(w, doc, (from, at), (first, reported), reads);
             return at;
         }
         let one_per_block = round < MAX_ROUNDS || written < MAX_WRITTEN;

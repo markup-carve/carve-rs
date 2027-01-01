@@ -295,7 +295,12 @@ pub(super) fn loses_less(
 
 /// How many nodes of `group` the parse of `source` misses or adds. Nodes are the same where their kind and their
 /// strings are, so a link with another key counts as changed. A sign needs its [`stage_b::SignKey`] too.
-fn node_changes(w: &mut Writer<'_>, group: Arr<'_>, source: String, reads: GroupReads<'_>) -> u64 {
+pub(super) fn node_changes(
+    w: &mut Writer<'_>,
+    group: Arr<'_>,
+    source: String,
+    reads: GroupReads<'_>,
+) -> u64 {
     let count = |nodes: Arr<'_>, step: i64, counts: &mut HashMap<u64, i64>| {
         let mut pending = vec![nodes];
         while let Some(nodes) = pending.pop() {

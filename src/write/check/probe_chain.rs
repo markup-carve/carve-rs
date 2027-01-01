@@ -346,6 +346,7 @@ pub(super) fn isolated_probe_writer<'t>(w: &Writer<'t>, probe: &Spelling<'t>) ->
     trial.round_forms.clone_from(&w.round_forms);
     trial.glued.clone_from(&w.glued);
     trial.braced_anyway.clone_from(&w.braced_anyway);
+    trial.pair_forms.braces.clone_from(&w.pair_forms.braces);
     trial.facts.clone_from(&w.facts);
     trial.wrap_points.clone_from(&w.wrap_points);
     trial.wrap_starts.clone_from(&w.wrap_starts);

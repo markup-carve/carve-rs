@@ -80,6 +80,7 @@ mod lost_caption_ends;
 mod lost_captions;
 pub(crate) mod lost_declarations;
 mod lost_names;
+mod pair_forms;
 mod read_form;
 mod repair;
 mod respelling;
