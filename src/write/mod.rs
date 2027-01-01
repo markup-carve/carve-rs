@@ -347,6 +347,10 @@ thread_local! {
 }
 
 #[cfg(test)]
+#[path = "tests/deep_tree_6516_test.rs"]
+mod deep_tree_6516_test;
+
+#[cfg(test)]
 #[path = "tests/lint_pass_test.rs"]
 mod lint_pass_test;
 

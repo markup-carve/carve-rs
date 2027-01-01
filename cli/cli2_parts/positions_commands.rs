@@ -473,45 +473,42 @@ fn leading_frontmatter(node: &Value) -> bool {
         && node.pointer("/pos/startLine").and_then(Value::as_u64) == Some(1)
 }
 
-fn expand_include_nodes(value: &mut Value) {
-    match value {
-        Value::Array(items) => {
-            let mut expanded = Vec::new();
-            for mut item in std::mem::take(items) {
-                if item.get("type").and_then(Value::as_str) == Some("include") {
-                    if let Some(children) = item
-                        .get_mut("children")
-                        .and_then(Value::as_array_mut)
-                        .map(std::mem::take)
-                    {
-                        let mut children = children;
-                        // C2-T-047: the included file's leading frontmatter is not written.
-                        if children.first().is_some_and(leading_frontmatter) {
-                            children.remove(0);
-                        }
-                        let mut nested = Value::Array(children);
-                        expand_include_nodes(&mut nested);
-                        expanded.extend(
-                            nested
-                                .as_array_mut()
-                                .map(std::mem::take)
-                                .unwrap_or_default(),
-                        );
-                    }
-                } else {
-                    expand_include_nodes(&mut item);
-                    expanded.push(item);
-                }
+/// Puts the children of each include in its place. The values still to visit wait in a `Vec`: a chain of includes nests
+/// past the depth of one file, and the host sizes the stack on WASM.
+fn expand_include_nodes(root: &mut Value) {
+    let mut pending = vec![root];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(items) => {
+                *items = without_includes(std::mem::take(items));
+                pending.extend(items.iter_mut());
             }
-            *items = expanded;
+            Value::Object(map) => pending.extend(map.values_mut()),
+            _ => {}
         }
-        Value::Object(map) => {
-            for child in map.values_mut() {
-                expand_include_nodes(child);
-            }
-        }
-        _ => {}
     }
+}
+
+/// `items` with the children of each include in its place, through every include among those children.
+fn without_includes(items: Vec<Value>) -> Vec<Value> {
+    let mut expanded = Vec::with_capacity(items.len());
+    let mut open = vec![items.into_iter()];
+    while let Some(list) = open.last_mut() {
+        let Some(mut item) = list.next() else {
+            open.pop();
+            continue;
+        };
+        if item.get("type").and_then(Value::as_str) != Some("include") {
+            expanded.push(item);
+        } else if let Some(Value::Array(mut children)) = item.get_mut("children").map(Value::take) {
+            // C2-T-047: the included file's leading frontmatter is not written.
+            if children.first().is_some_and(leading_frontmatter) {
+                children.remove(0);
+            }
+            open.push(children.into_iter());
+        }
+    }
+    expanded
 }
 
 fn flatten_file(
@@ -536,7 +533,9 @@ fn flatten_file(
     let mut expanded: Value = api::deep_json(&api::encode_tree(&parsed.tree))
         .map_err(|e| fail("ast-json-invalid", e))?;
     expand_include_nodes(&mut expanded);
-    let flat_tree = api::decode_tree(&expanded.to_string(), &api::TreeReadOptions::default())
+    let flat_json = api::value_json(&expanded);
+    api::json_payload::drop_value_iteratively(expanded);
+    let flat_tree = api::decode_tree(&flat_json, &api::TreeReadOptions::default())
         .map_err(api_fail)?;
     let flattened = host
         .write(&flat_tree, &WriteOptions::default())
@@ -662,4 +661,45 @@ fn ignored_lint_entry(args: &Args, path: &str, entry: &Entry) -> bool {
                 .iter()
                 .any(|f| f.as_str() == Some(path) || f.as_str() == entry.file.as_deref())
         })
+}
+
+#[cfg(test)]
+mod expand_include_nodes_tests {
+    use super::{expand_include_nodes, json};
+    use crate::api::json_payload::drop_value_iteratively;
+
+    #[test]
+    fn includes_give_way_to_their_children_at_every_place() {
+        let text = |value: &str| json!({ "type": "text", "value": value });
+        let front = json!({ "type": "frontmatter", "pos": { "startLine": 1 } });
+        let later = json!({ "type": "frontmatter", "pos": { "startLine": 3 } });
+        let inner = json!({ "type": "include", "children": [front, text("b"), later] });
+        let mut tree = json!({
+            "children": [text("a"), { "type": "include", "children": [front, inner, text("c")] }, { "type": "include" }],
+            "slots": { "body": [{ "type": "div", "children": [inner] }] },
+        });
+        expand_include_nodes(&mut tree);
+        let expected = json!({
+            "children": [text("a"), text("b"), later, text("c")],
+            "slots": { "body": [{ "type": "div", "children": [text("b"), later] }] },
+        });
+        assert_eq!(tree, expected);
+    }
+
+    #[test]
+    fn a_deep_tree_takes_no_stack_per_level() {
+        let run = || {
+            let mut tree = json!({ "type": "text" });
+            for level in 0..32_000 {
+                let kind = if level % 2 == 0 { "include" } else { "div" };
+                let mut node = json!({ "type": kind });
+                node["children"] = super::Value::Array(vec![tree]);
+                tree = node;
+            }
+            expand_include_nodes(&mut tree);
+            drop_value_iteratively(tree);
+        };
+        let thread = std::thread::Builder::new().stack_size(1 << 18).spawn(run);
+        assert!(thread.is_ok_and(|thread| thread.join().is_ok()));
+    }
 }

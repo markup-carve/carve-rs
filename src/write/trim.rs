@@ -8,6 +8,7 @@ use super::TEXT_AT;
 use super::facts::Entry;
 use super::grammar;
 use super::node::slot_paths;
+use crate::api::json_payload::copy_tree;
 use crate::ast::NodeKind;
 use crate::view::JsonTree;
 use serde_json::Value;
@@ -71,7 +72,7 @@ pub fn trim_with(
     if !spaced.unwrap_or_else(|| has_spaced_text(doc)) || !has_trim_target(doc) {
         return None;
     }
-    let mut copy = doc.clone();
+    let mut copy = copy_tree(doc);
     let mut run = Run {
         delimited,
         removed: HashMap::new(),
@@ -143,18 +144,23 @@ fn spaced_line(text: &str) -> bool {
     })
 }
 
-/// Check the same line positions that `trim_list` can change before copying a tree.
-pub(super) fn has_trim_target<J: JsonTree>(node: &J) -> bool {
-    has_target(node, Behind::Content)
-}
+/// Nodes that a walk has not reached yet, each with what stands behind it in its line.
+type Open<'t, J> = Vec<(&'t J, Behind)>;
 
-/// [`has_trim_target`], where `line_end` tells whether a line ends behind `node`.
-fn has_target<J: JsonTree>(node: &J, line_end: Behind) -> bool {
-    let kind = kind(node);
-    let slots = Slots::of(node, line_end);
-    slot_paths(NodeKind::from_name(kind))
-        .iter()
-        .any(|path| has_trim_target_path(node, path, slots.ends_line(path)))
+/// Check the same line positions that `trim_list` can change before copying a tree.
+pub(super) fn has_trim_target<J: JsonTree>(root: &J) -> bool {
+    let mut open = vec![(root, Behind::Content)];
+    while let Some((node, line_end)) = open.pop() {
+        let slots = Slots::of(node, line_end);
+        let paths = slot_paths(NodeKind::from_name(kind(node)));
+        if paths
+            .iter()
+            .any(|path| has_path_target(node, path, slots.ends_line(path), &mut open))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether the line ends behind the content of each slot of a node.
@@ -302,35 +308,49 @@ fn is_empty_list<J: JsonTree>(node: &J, field: &str) -> bool {
         .is_none_or(<[J]>::is_empty)
 }
 
-fn has_trim_target_path<J: JsonTree>(value: &J, parts: &[String], line_end: Behind) -> bool {
+/// Whether a text in the slot `parts` of `value` is a target. The other nodes there go on `open`.
+fn has_path_target<'t, J: JsonTree>(
+    value: &'t J,
+    parts: &[String],
+    line_end: Behind,
+    open: &mut Open<'t, J>,
+) -> bool {
     let Some((first, rest)) = parts.split_first() else {
         if let Some(items) = value.items() {
-            return has_list_target(items, line_end);
+            return has_list_target(items, line_end, open);
         }
-        return value.field("type").is_some() && kind(value) != "text" && has_trim_target(value);
+        if value.field("type").is_some() && kind(value) != "text" {
+            open.push((value, Behind::Content));
+        }
+        return false;
     };
     if first == "*" {
         if let Some(items) = value.items() {
             return items
                 .iter()
-                .any(|item| has_trim_target_path(item, rest, line_end));
+                .any(|item| has_path_target(item, rest, line_end, open));
         }
         return value.entries().is_some_and(|mut entries| {
-            entries.any(|(_, item)| has_trim_target_path(item, rest, line_end))
+            entries.any(|(_, item)| has_path_target(item, rest, line_end, open))
         });
     }
     value
         .field(first)
-        .is_some_and(|inner| has_trim_target_path(inner, rest, line_end))
+        .is_some_and(|inner| has_path_target(inner, rest, line_end, open))
 }
 
-fn has_list_target<J: JsonTree>(items: &[J], line_end: Behind) -> bool {
+fn has_list_target<'t, J: JsonTree>(
+    items: &'t [J],
+    line_end: Behind,
+    open: &mut Open<'t, J>,
+) -> bool {
     let mut behind = line_end;
     items.iter().rev().any(|item| {
-        if line_end_text(item, behind, LineEnds::Text).is_some()
-            || (kind(item) != "text" && has_target(item, behind))
-        {
+        if line_end_text(item, behind, LineEnds::Text).is_some() {
             return true;
+        }
+        if kind(item) != "text" {
+            open.push((item, behind));
         }
         behind = start_of(item, behind, LineEnds::Text).unwrap_or(behind);
         false

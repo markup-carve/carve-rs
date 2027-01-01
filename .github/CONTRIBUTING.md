@@ -42,6 +42,7 @@ CI (`.github/workflows/engine.yml`) runs each of these:
 | `cargo fmt --check` | formatting, also with `--manifest-path bench/Cargo.toml` |
 | `cargo clippy --all-targets --all-features -- -D warnings -W clippy::pedantic -W clippy::cognitive_complexity` | lints |
 | `cargo clippy --lib --no-default-features` and `cargo test --no-default-features --test the_library_opens_no_file_without_the_fs_feature` | without `fs` the library holds no code that opens a file |
+| `RUSTFLAGS="-D warnings" cargo +stable check --locked --lib --bins`, also with `CARVE_PUBLIC_ONLY=1` | no new warning on the newest stable Rust, which the release builds with |
 | `python3 tools/check_complexity.py` | at most 15 cyclomatic complexity per hand-written function (needs `lizard`) |
 | `python3 tools/check_test_programs.py` | every test file is in a group of `tests/` |
 | `sh tools/consumer-smoke.sh` | the packaged crate in a downstream consumer |
