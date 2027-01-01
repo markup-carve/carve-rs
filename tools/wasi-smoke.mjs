@@ -21,7 +21,9 @@ async function call(request, preopens = {}) {
   const stdin = openSync(join(dir, "in.json"), "r");
   const stdout = openSync(join(dir, "out.json"), "w");
   const wasi = new WASI({ version: "preview1", args: ["carve", "call"], stdin, stdout, preopens, returnOnExit: true });
-  const instance = await WebAssembly.instantiate(wasm, wasi.getImportObject());
+  // Node 22 crashes when a garbage collection starts in its fast path for WASI calls; a JavaScript function avoids that path.
+  const calls = Object.entries(wasi.getImportObject().wasi_snapshot_preview1).map(([name, run]) => [name, (...args) => run(...args)]);
+  const instance = await WebAssembly.instantiate(wasm, { wasi_snapshot_preview1: Object.fromEntries(calls) });
   const status = wasi.start(instance);
   closeSync(stdin);
   closeSync(stdout);
