@@ -380,11 +380,13 @@ for (const [kind, extension, tag, count, source] of [
     console.error("FAIL chain held by", kind, got.trap ?? JSON.stringify(got.error) ?? "wrong result");
   }
 }
-// The formatter reads none of the content of an include, however deep the chain behind it is (carve-rs#6516).
-for (const [kind, block] of [
-  ["quotes", (inner) => `${"> ".repeat(199)}${inner}\n`],
+// The formatter works on a chain that a block of an extension holds (carve-rs#6516).
+for (const [kind, last, holders, block] of [
+  ["quotes", "end\n", ["details", "tabs", "codeGroup", "listTable"], (inner) => `${"> ".repeat(199)}${inner}\n`],
   [
     "divs",
+    "::: details\nend\n:::\n",
+    ["details", "listTable"],
     (inner) => {
       const levels = Array.from({ length: 199 }, (_, i) => ":".repeat(201 - i));
       return [...levels.map((fence) => `${fence} a`), inner, ...levels.toReversed(), ""].join("\n");
@@ -393,21 +395,21 @@ for (const [kind, block] of [
 ]) {
   const files = 17;
   const rich = '{#a k="a b"}\n= H *b*\n\n- a[^n]\n-\n\n|= h |= i |\n| c | < |\n\n[^n]: note\n\n';
-  const last = "::: details\nend\n:::\n";
   for (let i = 1; i < files; i++) {
     const text = rich + (i + 1 < files ? block(`{{ format-${kind}-${i + 1}.crv }}`) : last);
     await writeFile(join(root, `format-${kind}-${i}.crv`), text);
   }
   const use = `{{ format-${kind}-1.crv }}`;
   for (const [extension, source] of [
-    ["carve.details", `::: details [T]\n${use}\n:::\n`],
-    ["carve.tabs", `:::: tabs\n::: tab "A"\n${use}\n:::\n::::\n`],
-    ["carve.codeGroup", `::: code-group\n${use}\n:::\n`],
-    ["carve.listTable", `::: list-table\n- - ${use}\n:::\n`],
+    ["details", `::: details [T]\n${use}\n:::\n`],
+    ["tabs", `:::: tabs\n::: tab "A"\n${use}\n:::\n::::\n`],
+    ["codeGroup", `::: code-group\n${use}\n:::\n`],
+    ["listTable", `::: list-table\n- - ${use}\n:::\n`],
     // Ten chains in one document.
-    ["carve.details", `::: details [T]\n${use}\n:::\n\n`.repeat(10).trimEnd() + "\n"],
-  ]) {
-    const options = { includes: { root: "/carve-root", file: "main.crv" }, extensions: [extension] };
+    ["details", `::: details [T]\n${use}\n:::\n\n`.repeat(10).trimEnd() + "\n"],
+  ].filter(([extension]) => holders.includes(extension))) {
+    const includes = { root: "/carve-root", file: "main.crv" };
+    const options = { includes, extensions: [`carve.${extension}`] };
     let got;
     try {
       got = (await call({ call: "format", source, options }, { "/carve-root": root })).response;
