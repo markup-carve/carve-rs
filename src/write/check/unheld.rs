@@ -735,16 +735,14 @@ fn compare_aligned<'t>(
             unread = (index == as_.len() + skipped).then_some(index);
             break;
         };
-        let (losses, forms) = (c.losses.len(), c.changes());
+        let (losses, changes) = (c.losses.len(), c.changes());
         if !compare_block(w, c, e, a) {
             if kind(a) != NodeKind::Paragraph {
                 repair_opened_line(w, c, &refs(children(e)), e, Some(a), None);
             }
             return resume_leaf_line(w, c, e, as_, at);
         }
-        let is_cut = kind(e) == NodeKind::LineBlock && children(e).len() > children(a).len();
-        if is_cut && c.losses.len() == losses && c.changes() > forms {
-            // A line closed the block early, so what follows in the parse is the rest of it and not the next block.
+        if is_closed_early(c, e, a, (losses, changes)) {
             return escape_later_closers(w, c, es.from(index + 1));
         }
         let split = lose_behind(w, c, e, as_.from(at), losses);
@@ -766,6 +764,15 @@ fn compare_aligned<'t>(
     }
     c.misaligned = true;
     lose_unaligned(w, c, es, as_, (owner, skipped));
+}
+
+/// Whether a line closed the line block `e` early and now asks for its escape. What follows in the parse is then the
+/// rest of `e` and not the next block. `before` counts the losses and changes ahead of `e`.
+fn is_closed_early(c: &Check<'_>, e: V<'_>, a: V<'_>, before: (usize, usize)) -> bool {
+    kind(e) == NodeKind::LineBlock
+        && children(e).len() > children(a).len()
+        && c.losses.len() == before.0
+        && c.changes() > before.1
 }
 
 /// Whether a loss in `es` explains that the parse holds another count of blocks. Where the block at `unread` is the first
