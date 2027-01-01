@@ -39,35 +39,44 @@ pub fn smart_typography_tree(
     super::validate_tree(tree, &read)?;
     let quotes = quote_glyphs_for_locale(options.locale.unwrap_or("en"));
     let mut root = Node::Document(Box::new(tree.document().clone()));
-    transform_node(&mut root, quotes, &mut Context::default());
+    transform_lists(std::slice::from_mut(&mut root), quotes);
     match root {
         Node::Document(document) => Tree::from_owned(*document, tree.top.clone()),
         _ => Err(Error::option("tree", "the root is no document")),
     }
 }
 
+/// Rewrites the text in `nodes` and below. Each list is a text of its own, so the order of the lists does not matter.
+fn transform_lists(nodes: &mut [Node], quotes: &QuoteCharacters) {
+    let mut open = vec![nodes];
+    while let Some(list) = open.pop() {
+        transform_list(list, quotes, &mut open);
+    }
+}
+
 /// Rewrites the text of one node slot: adjacent text nodes are read as one text.
-fn transform_list(children: &mut [Node], quotes: &QuoteCharacters) {
+fn transform_list<'r>(
+    mut children: &'r mut [Node],
+    quotes: &QuoteCharacters,
+    open: &mut Vec<&'r mut [Node]>,
+) {
     let following = following_characters(children);
     let mut context = Context::default();
     let mut index = 0;
-    while index < children.len() {
-        let end = text_run_end(children, index);
-        if end == index {
-            if let Some(node) = children.get_mut(index) {
-                transform_node(node, quotes, &mut context);
-            }
-            index += 1;
-            continue;
-        }
-        let next = following.get(end - 1).copied().unwrap_or_default();
-        if let Some(run) = children.get_mut(index..end) {
+    while !children.is_empty() {
+        let end = text_run_end(children, 0);
+        let (run, rest) = children.split_at_mut(end.max(1));
+        children = rest;
+        index += run.len();
+        if end > 0 {
+            let next = following.get(index - 1).copied().unwrap_or_default();
             transform_text_run(run, quotes, &mut context, next);
-            for node in run {
-                transform_slots(node, quotes);
-            }
+        } else if let [node] = &*run {
+            boundary_after(node, &mut context);
         }
-        index = end;
+        for node in run {
+            transform_slots(node, quotes, open);
+        }
     }
 }
 
@@ -141,24 +150,16 @@ fn neighbor(node: &Node) -> Option<Next> {
     }
 }
 
-fn transform_node(node: &mut Node, quotes: &QuoteCharacters, context: &mut Context) {
-    if let Node::Text(text) = node {
-        let rewritten = prose::rewrite(&text.value, &[], quotes, context, Next::End);
-        if *text.value != rewritten.text {
-            text.value = rewritten.text.into();
-        }
-    } else {
-        boundary_after(node, context);
-    }
-    transform_slots(node, quotes);
-}
-
 /// Each slot of a node is its own text: its quote state starts fresh.
-fn transform_slots(node: &mut Node, quotes: &QuoteCharacters) {
+fn transform_slots<'r>(
+    node: &'r mut Node,
+    quotes: &QuoteCharacters,
+    open: &mut Vec<&'r mut [Node]>,
+) {
     let document = matches!(node, Node::Document(_));
-    node.for_each_slot_mut(&mut |slot| match slot {
-        SlotMut::List(children) => transform_list(children, quotes),
-        SlotMut::One(child) => transform_list(std::slice::from_mut(child), quotes),
+    node.lend_slots_mut(&mut |slot| match slot {
+        SlotMut::List(children) => open.push(children),
+        SlotMut::One(child) => open.push(std::slice::from_mut(child)),
         SlotMut::Json(value, key) => json_slots::transform(value, key, document, quotes),
         SlotMut::Metadata(value) => crate::ast::owned::with_typed_json_mut(value, |json| {
             json_slots::transform(json, "metadata", document, quotes);

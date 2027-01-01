@@ -392,10 +392,9 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
         return None;
     }
     let body = claim.json.get("children")?.as_array()?;
-    let panels: Vec<Value> = body
+    let panels: Vec<&Value> = body
         .iter()
         .filter(|n| n.get("type").and_then(Value::as_str) != Some("comment"))
-        .cloned()
         .collect();
     // Like tabs (C2-X-040): other blocks keep the div, so no authored content is dropped.
     if panels.is_empty()

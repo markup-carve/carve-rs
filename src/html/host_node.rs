@@ -3,6 +3,7 @@
 
 mod mark_ids;
 
+use crate::ast::preorder::{self, View, WalkMut};
 use crate::ast::{self, CodeBlock, Node, owned};
 use crate::hash::AddrMap;
 use crate::resolve::files::Files;
@@ -25,10 +26,9 @@ impl NodeOrigin<'_, '_> {
     pub(crate) fn node(&self, node: &Node<'_>) -> owned::Node {
         let mut out = self
             .arena
-            .map_or_else(|| node.owned(), |arena| node.owned_in(arena));
+            .map_or_else(|| node.owned_deep_without_files(), |arena| node.owned_deep(arena));
         if let Some(files) = self.files {
-            let mut found = Vec::new();
-            included_files(files, node, &mut found);
+            let found = included_files(files, node);
             let enclosing = self.enclosing.map(owned::Str::from);
             stamp(&mut out, &mut found.into_iter(), enclosing.as_ref());
         }
@@ -96,9 +96,13 @@ impl NodeOrigin<'_, '_> {
 
 /// The include file of `node` and its descendants, depth first; the owned
 /// copy visits its slots in the same order.
-fn included_files<'a>(files: &Files<'a>, node: &Node<'_>, out: &mut Vec<Option<&'a str>>) {
-    out.push(node.pos().and_then(|pos| files.file_of_pos(pos)));
-    node.for_each_child(&mut |child| included_files(files, child, out));
+fn included_files<'a>(files: &Files<'a>, node: &Node<'_>) -> Vec<Option<&'a str>> {
+    let mut out = Vec::new();
+    preorder::visit(std::slice::from_ref(node), View::Fields, |node| {
+        out.push(node.pos().and_then(|pos| files.file_of_pos(pos)));
+        true
+    });
+    out
 }
 
 /// Sets the file of each position the arena left empty: the node's own
@@ -109,15 +113,18 @@ fn stamp<'f>(
     found: &mut impl Iterator<Item = Option<&'f str>>,
     enclosing: Option<&owned::Str>,
 ) {
-    let file = found.next().flatten();
-    let mut inner = enclosing.cloned();
-    if let Some(Some(pos)) = node.pos_slot() {
-        if pos.file.is_none() {
-            pos.file = file.map(owned::Str::from).or_else(|| enclosing.cloned());
+    let mut walk = WalkMut::new(std::slice::from_mut(node), enclosing.cloned());
+    while let Some((node, enclosing)) = walk.next() {
+        let file = found.next().flatten();
+        let mut inner = enclosing.clone();
+        if let Some(Some(pos)) = node.pos_slot() {
+            if pos.file.is_none() {
+                pos.file = file.map(owned::Str::from).or(enclosing);
+            }
+            inner.clone_from(&pos.file);
         }
-        inner.clone_from(&pos.file);
+        walk.enter(node, View::Fields, &inner);
     }
-    node.for_each_child_mut(&mut |child| stamp(child, found, inner.as_ref()));
 }
 
 /// The caption-free node a captioned extension's renderer receives

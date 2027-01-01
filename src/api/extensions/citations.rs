@@ -8,6 +8,7 @@ use crate::option_names::option_names;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
+use crate::api::json_payload::copy_tree;
 use crate::api::{
     Attribute, Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
 };
@@ -504,7 +505,7 @@ fn place(
                     .cloned(),
             );
         }
-        let mut body = node.clone();
+        let mut body = copy_tree(node);
         if let Some(parts) = body.get_mut("children").and_then(Value::as_array_mut) {
             parts.retain(|part| {
                 app::ty(part) != "definition_list"
@@ -515,7 +516,7 @@ fn place(
             parts.push(reference_list(uses, keys, true));
         }
         placed = true;
-        *node = app::claim_directive(REFERENCES, node, &[body]);
+        *node = app::claim_directive(REFERENCES, node, body);
         false
     });
     if placed || uses.order.is_empty() {

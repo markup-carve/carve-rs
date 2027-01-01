@@ -8,6 +8,7 @@ use serde::Serialize;
 
 pub(crate) mod deep;
 pub(crate) mod extension;
+pub(crate) mod preorder;
 pub use extension::{ExtensionForm, ExtensionPayload, ExtensionSlot, ExtensionSource};
 
 /// A source range of the arena tree (C2-A-140). The fields are `u32`, which
@@ -236,7 +237,7 @@ pub mod owned {
     pub mod wire;
     #[cfg(not(carve_internal))]
     pub(crate) mod wire;
-    pub(crate) use wire::{
+    pub(crate) use wire::{node_from_value, node_to_value, nodes_from,
         arena_to_value, owned_to_value,
         Ser, Wire, WireSer, document_from_value, from_value, to_value, typed_from, typed_to_arena_json,
         with_typed_json_mut,
@@ -313,8 +314,22 @@ pub mod owned {
     /// let nodes: Vec<Node> = children.into();
     /// assert_eq!(nodes.len(), 1);
     /// ```
-    #[derive(Clone, Debug, Default, PartialEq)]
+    #[derive(Debug, Default, PartialEq)]
     pub struct Children(smallvec::SmallVec<[Node; 1]>);
+
+    impl Clone for Children {
+        // Runs once per level: an iterator chain here takes half as much stack again in a debug build.
+        fn clone(&self) -> Self {
+            if let Some(copy) = super::deep::copied_part(self) {
+                return copy;
+            }
+            let mut copy = Self::with_capacity(self.len());
+            for node in self.as_slice() {
+                copy.push(node.clone());
+            }
+            copy
+        }
+    }
 
     impl Children {
         /// Creates an empty child list.

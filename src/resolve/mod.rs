@@ -28,6 +28,7 @@ use crate::chars::fold_label;
 use crate::hash::{AddrMap, AddrSet};
 use crate::options::{HeadingIds, RenderOptions};
 
+use crate::ast::preorder::{self, View};
 use order::{Order, Visit, addr, caption_of, mark_of};
 use plain::Symbols;
 use std::collections::HashMap;
@@ -93,36 +94,26 @@ pub fn clear_results(doc: &mut Document<'_>) {
 /// The generated heading ids a tree holds, in document order.
 pub(crate) fn generated_ids<'a>(doc: &mut Document<'a>) -> Vec<Option<&'a str>> {
     let mut ids = Vec::new();
-    for node in doc.children.iter_mut() {
-        visit_headings(node, 1, &mut |h| ids.push(h.generated_id));
-    }
+    preorder::visit(doc.children, View::Fields, |n| {
+        if let Node::Heading(h) = n {
+            ids.push(h.generated_id);
+        }
+        true
+    });
     ids
 }
 
 /// Puts back the ids [`generated_ids`] took, where the heading had one.
 pub(crate) fn restore_generated_ids<'a>(doc: &mut Document<'a>, ids: &[Option<&'a str>]) {
     let mut ids = ids.iter();
-    for node in doc.children.iter_mut() {
-        visit_headings(node, 1, &mut |h| {
-            if let Some(Some(id)) = ids.next() {
-                h.generated_id = Some(id);
-            }
-        });
-    }
-}
-
-fn visit_headings<'a>(
-    node: &mut Node<'a>,
-    depth: usize,
-    f: &mut dyn FnMut(&mut crate::ast::Heading<'a>),
-) {
-    if depth > WALK_CAP {
-        return;
-    }
-    if let Node::Heading(h) = node {
-        f(h);
-    }
-    node.for_each_child_mut(&mut |child| visit_headings(child, depth + 1, f));
+    preorder::visit_mut(doc.children, View::Fields, |n| {
+        if let Node::Heading(h) = n
+            && let Some(Some(id)) = ids.next()
+        {
+            h.generated_id = Some(id);
+        }
+        true
+    });
 }
 
 fn clear_inline_result(node: &mut Node<'_>) {
@@ -185,7 +176,7 @@ pub(crate) fn resolve_files<'a>(
     let _view = view::scope();
     let _profile = view::profile_scope(opts.profile);
     // A result-free tree has neither results to apply nor abbreviations to charge.
-    if files.is_none() && result_free(doc.children, 1) {
+    if files.is_none() && result_free(doc.children) {
         doc.stages = Some(&STAGES);
         return false;
     }
@@ -242,13 +233,18 @@ fn compute<'a>(
 
 /// True when no node takes a result or an entry of the order: no id,
 /// number, reference, caption, note or table, and no attributes.
-fn result_free(nodes: &[Node<'_>], depth: usize) -> bool {
-    if depth > WALK_CAP {
-        return false;
+fn result_free(nodes: &[Node<'_>]) -> bool {
+    let mut pending = vec![nodes];
+    while let Some(nodes) = pending.pop() {
+        for n in nodes {
+            match bare_children(n) {
+                Some([]) => {}
+                Some(children) => pending.push(children),
+                None => return false,
+            }
+        }
     }
-    nodes
-        .iter()
-        .all(|n| bare_children(n).is_some_and(|c| c.is_empty() || result_free(c, depth + 1)))
+    true
 }
 
 /// The children of a node `result_free` accepts, none for any other node.

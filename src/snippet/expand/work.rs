@@ -74,7 +74,7 @@ impl<'a> Pass<'a, '_> {
         let Some(copy) = self.copy_of(index, core) else {
             return Err(self.refuse_at(u, pos, "snippet-unresolved", None));
         };
-        let nodes: Vec<_> = copy.nodes.iter().map(|n| n.in_arena(arena)).collect();
+        let nodes: Vec<_> = copy.nodes.iter().map(|n| n.in_arena_deep(arena)).collect();
         let (count, bytes) = (copy.count, copy.bytes);
         let Some(entry) = self.entries.get(index) else {
             return Err(self.refuse_at(u, pos, "snippet-unresolved", None));

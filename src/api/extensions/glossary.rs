@@ -8,6 +8,7 @@ use crate::api::extension::places::{InPlace, PlaceRenderer, Places, slot};
 use super::apparatus::output_attrs;
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
+use crate::api::json_payload::copy_tree;
 use crate::api::{
     Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
 };
@@ -89,7 +90,7 @@ fn place_glossary(node: &mut Value, ids: &HashMap<u64, String>) -> bool {
     {
         return false;
     }
-    let mut body = node.clone();
+    let mut body = copy_tree(node);
     if let Some(parts) = body.get_mut("children").and_then(Value::as_array_mut) {
         for list in parts
             .iter_mut()
@@ -118,7 +119,7 @@ fn place_glossary(node: &mut Value, ids: &HashMap<u64, String>) -> bool {
             }
         }
     }
-    *node = app::claim_directive(GLOSSARY, node, &[body]);
+    *node = app::claim_directive(GLOSSARY, node, body);
     true
 }
 

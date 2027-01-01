@@ -2,10 +2,11 @@
 
 use super::Renderer;
 use super::attrs::El;
-use crate::ast::{Node, Table, TableCellScope};
+use super::block::{CaptionTag, Step};
+use crate::ast::{Node, Table, TableCell, TableCellScope};
 use crate::hash::AddrMap;
 use crate::resolve::order::addr;
-use crate::resolve::table::{GroupKind, layout};
+use crate::resolve::table::layout;
 
 /// The keys that a table in a figure of a renderer leaves out: those of the figure, then the ones never written.
 const BARE_KEYS: &[&str] = &[
@@ -24,11 +25,19 @@ const BARE_KEYS: &[&str] = &[
 /// The table attributes that are read and never written (C2-H-153).
 const READ_ONLY_KEYS: &[&str] = BARE_KEYS.split_at(2).1;
 
+/// A table whose closing line is not written yet.
+pub(super) struct Open<'r, 'a> {
+    table: &'r Table<'a>,
+    /// The column of each cell.
+    columns: AddrMap<usize, usize>,
+}
+
+/// The rows of a group, or the cells of a row, that are not written yet.
 #[derive(Clone, Copy)]
-struct CellPlace {
-    kind: GroupKind,
+pub(in crate::html) struct Cells<'r, 'a> {
+    nodes: &'r [Node<'a>],
+    head: bool,
     row_heads: Option<i64>,
-    col: Option<usize>,
     depth: usize,
 }
 
@@ -49,7 +58,7 @@ fn table_column<'r, 'a>(
 }
 
 impl<'r, 'a> Renderer<'r, 'a> {
-    pub(super) fn table(&mut self, n: &'r Node<'a>, depth: usize, panel: bool) {
+    pub(super) fn table(&mut self, n: &'r Node<'a>, depth: usize) {
         let Node::Table(t) = n else { return };
         let mut el = self.el(t.attrs, t.lang, n);
         el.skip_keys = READ_ONLY_KEYS;
@@ -58,21 +67,60 @@ impl<'r, 'a> Renderer<'r, 'a> {
             (el.id, el.lang, el.dir) = (None, None, None);
             el.skip_keys = BARE_KEYS;
         }
-        if panel {
-            el.base.push("carve-figure-panel".into());
-        }
         let open = format!("<table{}>", el.write(self.filter()));
         self.line(depth, &open);
+        self.tables.push(Open {
+            table: t,
+            columns: AddrMap::default(),
+        });
+        let base = self.steps.len();
         if let Some(c) = t.caption.as_deref().filter(|_| !bare) {
-            self.caption(c, "caption", depth + 1);
+            self.caption(c, CaptionTag::Table, depth + 1);
         }
+        self.after(base, Step::TableBody(depth));
+    }
+
+    fn table_body(&mut self, depth: usize) {
+        let Some(open) = self.tables.last_mut() else { return };
+        let t = open.table;
+        open.columns = layout(t).iter().map(|p| (addr(p.node), p.col)).collect();
         self.colgroup(t, depth + 1);
-        let placed = layout(t);
-        let columns: AddrMap<usize, usize> = placed.iter().map(|p| (addr(p.node), p.col)).collect();
-        for g in t.children.iter() {
-            self.group(t, g, &columns, depth + 1);
+        let base = self.steps.len();
+        self.groups(t.children, depth + 1);
+        self.after(base, Step::TableEnd(depth));
+    }
+
+    pub(super) fn table_step(&mut self, step: Step<'r, 'a>) {
+        match step {
+            Step::TableBody(depth) => self.table_body(depth),
+            Step::Groups(nodes, depth) => self.groups(nodes, depth),
+            Step::Rows(rows) => self.rows(rows),
+            Step::Cells(cells) => self.cells(cells),
+            Step::CellBlocks(nodes, depth) => self.cell_blocks(nodes, depth),
+            Step::CellEnd {
+                from,
+                depth,
+                header,
+                started,
+            } => {
+                self.started = started;
+                if self.out.len() == from + 1 {
+                    self.out.truncate(from);
+                } else {
+                    self.out.push('\n');
+                    for _ in 0..depth {
+                        self.out.push_str("  ");
+                    }
+                }
+                self.out.push_str(close_tag(header));
+            }
+            Step::RowEnd => self.out.push_str("</tr>"),
+            Step::TableEnd(depth) => {
+                self.tables.pop();
+                self.line(depth, "</table>");
+            }
+            _ => {}
         }
-        self.line(depth, "</table>");
     }
 
     /// C2-H-152.
@@ -104,89 +152,85 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.line(depth, "</colgroup>");
     }
 
-    fn group(
-        &mut self,
-        t: &'r Table<'a>,
-        g: &'r Node<'a>,
-        columns: &AddrMap<usize, usize>,
-        depth: usize,
-    ) {
-        let (tag, kind, children, row_heads) = match g {
-            Node::TableHead(x) => ("thead", GroupKind::Head, &x.children, None),
-            Node::TableBody(x) => ("tbody", GroupKind::Body, &x.children, x.row_head_columns),
-            Node::TableFoot(x) => ("tfoot", GroupKind::Foot, &x.children, None),
+    fn groups(&mut self, nodes: &'r [Node<'a>], depth: usize) {
+        self.siblings(
+            nodes,
+            |r, g| r.group(g, depth),
+            |rest| Step::Groups(rest, depth),
+        );
+    }
+
+    fn group(&mut self, g: &'r Node<'a>, depth: usize) {
+        let (open, close, nodes, row_heads): (_, _, &'r [Node<'a>], _) = match g {
+            Node::TableHead(x) => ("<thead", "</thead>", x.children, None),
+            Node::TableBody(x) => ("<tbody", "</tbody>", x.children, x.row_head_columns),
+            Node::TableFoot(x) => ("<tfoot", "</tfoot>", x.children, None),
             _ => return,
         };
-        if !children.iter().any(|r| matches!(r, Node::TableRow(_))) {
+        if !nodes.iter().any(|r| matches!(r, Node::TableRow(_))) {
             return;
         }
         let el = self.el(g.attrs(), None, g);
         let f = self.filter();
         self.line_with(depth, |_, out| {
-            out.push('<');
-            out.push_str(tag);
+            out.push_str(open);
             el.write_into(f, out);
             out.push('>');
             true
         });
-        for r in children.iter() {
-            self.row(t, r, kind, row_heads, columns, depth + 1);
-        }
-        self.line_with(depth, |_, out| {
-            out.push_str("</");
-            out.push_str(tag);
-            out.push('>');
-            true
+        let base = self.steps.len();
+        self.rows(Cells {
+            nodes,
+            head: matches!(g, Node::TableHead(_)),
+            row_heads,
+            depth: depth + 1,
         });
+        self.after(base, Step::Line(close, depth));
     }
 
-    fn row(
-        &mut self,
-        t: &'r Table<'a>,
-        r: &'r Node<'a>,
-        kind: GroupKind,
-        row_heads: Option<i64>,
-        columns: &AddrMap<usize, usize>,
-        depth: usize,
-    ) {
-        let Node::TableRow(row) = r else { return };
-        let el = self.el(row.attrs, row.lang, r);
+    fn rows(&mut self, rows: Cells<'r, 'a>) {
+        self.siblings(
+            rows.nodes,
+            |r, row| r.row(row, rows),
+            |nodes| Step::Rows(Cells { nodes, ..rows }),
+        );
+    }
+
+    fn row(&mut self, n: &'r Node<'a>, place: Cells<'r, 'a>) {
+        let Node::TableRow(row) = n else { return };
+        let el = self.el(row.attrs, row.lang, n);
         let f = self.filter();
-        self.line_with(depth, |r, out| {
+        self.line_with(place.depth, |_, out| {
             out.push_str("<tr");
             el.write_into(f, out);
             out.push('>');
-            for c in row.children.iter() {
-                r.cell(
-                    t,
-                    c,
-                    CellPlace {
-                        kind,
-                        row_heads,
-                        col: columns.get(&addr(c)).copied(),
-                        depth,
-                    },
-                    out,
-                );
-            }
-            out.push_str("</tr>");
             true
         });
+        let base = self.steps.len();
+        self.cells(Cells {
+            nodes: row.children,
+            ..place
+        });
+        self.after(base, Step::RowEnd);
+    }
+
+    fn cells(&mut self, cells: Cells<'r, 'a>) {
+        self.siblings(
+            cells.nodes,
+            |r, c| r.cell(c, cells),
+            |nodes| Step::Cells(Cells { nodes, ..cells }),
+        );
     }
 
     /// C2-H-056 to C2-H-058.
-    fn cell(&mut self, t: &Table, c: &'r Node<'a>, place: CellPlace, out: &mut String) {
+    fn cell(&mut self, c: &'r Node<'a>, place: Cells<'r, 'a>) {
         let Node::TableCell(x) = c else { return };
         if x.span.is_some() {
             return;
         }
-        let CellPlace {
-            kind,
-            row_heads,
-            col,
-            depth,
-        } = place;
-        let column = table_column(t, col);
+        let Some(open) = self.tables.last() else { return };
+        let col = open.columns.get(&addr(c)).copied();
+        let column = table_column(open.table, col);
         let mut el = El::new(x.attrs, x.lang);
         el.dir = x.dir;
         el.skip_keys = &["rowspan", "colspan"];
@@ -196,9 +240,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if let Some(v) = x.colspan.filter(|v| *v > 1) {
             el.structural.push(("colspan", Some(v.to_string().into())));
         }
-        let header = x.header || row_head_column(col, row_heads);
+        let header = x.header || row_head_column(col, place.row_heads);
         let scope = x.scope.map(TableCellScope::as_str).or_else(|| {
-            header.then_some(if kind == GroupKind::Head {
+            header.then_some(if place.head {
                 "col"
             } else {
                 "row"
@@ -232,34 +276,36 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if let Some(v) = valign {
             el.style_after.push(format!("vertical-align: {v};"));
         }
-        let tag = if header { "th" } else { "td" };
-        out.push('<');
-        out.push_str(tag);
-        el.write_into(self.filter(), out);
+        let mut out = std::mem::take(&mut self.out);
+        out.push_str(if header { "<th" } else { "<td" });
+        el.write_into(self.filter(), &mut out);
         out.push('>');
-        self.level += 1;
-        self.cell_into(x.children, depth, out);
-        self.level -= 1;
-        out.push_str("</");
-        out.push_str(tag);
-        out.push('>');
+        self.out = out;
+        self.cell_content(x, place.depth, header);
     }
 
-    fn cell_into(&mut self, children: &'r [Node<'a>], depth: usize, out: &mut String) {
-        if let [Node::CellParagraph(p)] = children {
-            self.leaf_into(p.children, out);
+    /// The content of a cell behind its opening tag. What takes lines of its own is left as steps.
+    fn cell_content(&mut self, x: &'r TableCell<'a>, depth: usize, header: bool) {
+        let mut out = std::mem::take(&mut self.out);
+        let rest = if let [Node::CellParagraph(p)] = &*x.children {
+            self.leaf_into(p.children, &mut out);
+            &[]
         } else {
-            let rest = self.cell_first(children, out);
-            let inner = self.cell_content(rest, depth + 1);
-            if !inner.is_empty() {
-                out.push('\n');
-                out.push_str(&inner);
-                out.push('\n');
-                for _ in 0..depth {
-                    out.push_str("  ");
-                }
-            }
+            self.cell_first(x.children, &mut out)
+        };
+        self.out = out;
+        if rest.is_empty() {
+            self.out.push_str(close_tag(header));
+            return;
         }
+        self.steps.push(Step::CellEnd {
+            from: self.out.len(),
+            depth,
+            header,
+            started: std::mem::replace(&mut self.started, false),
+        });
+        self.out.push('\n');
+        self.steps.push(Step::CellBlocks(rest, depth + 1));
     }
 
     fn cell_first(&mut self, children: &'r [Node<'a>], out: &mut String) -> &'r [Node<'a>] {
@@ -290,27 +336,33 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    fn cell_content(&mut self, children: &'r [Node<'a>], depth: usize) -> String {
-        let saved = std::mem::take(&mut self.out);
-        let started = std::mem::replace(&mut self.started, false);
-        for c in children {
-            match c {
-                Node::CellParagraph(p) => {
-                    let s = self.leaf(p.children);
-                    self.line(depth, &s);
-                }
-                p @ Node::Paragraph(_) if crate::resolve::order::caption_of(p).is_none() => {
-                    let html = self.cell_paragraph(p);
-                    if !html.is_empty() {
-                        self.line(depth, &html);
-                    }
-                }
-                other => self.block(other, depth),
-            }
-        }
-        self.started = started;
-        std::mem::replace(&mut self.out, saved)
+    fn cell_blocks(&mut self, nodes: &'r [Node<'a>], depth: usize) {
+        self.siblings(
+            nodes,
+            |r, c| r.cell_block(c, depth),
+            |rest| Step::CellBlocks(rest, depth),
+        );
     }
+
+    fn cell_block(&mut self, c: &'r Node<'a>, depth: usize) {
+        match c {
+            Node::CellParagraph(p) => {
+                let s = self.leaf(p.children);
+                self.line(depth, &s);
+            }
+            p @ Node::Paragraph(_) if crate::resolve::order::caption_of(p).is_none() => {
+                let html = self.cell_paragraph(p);
+                if !html.is_empty() {
+                    self.line(depth, &html);
+                }
+            }
+            other => self.open_block(other, depth),
+        }
+    }
+}
+
+const fn close_tag(header: bool) -> &'static str {
+    if header { "</th>" } else { "</td>" }
 }
 
 /// A width as a percentage without trailing zeros (C2-H-152).

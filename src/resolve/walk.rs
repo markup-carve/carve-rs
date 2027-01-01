@@ -225,19 +225,19 @@ mod tests {
     }
 
     #[test]
-    fn a_block_skipped_by_the_renderer_cannot_number_a_note()
+    fn a_note_below_the_levels_of_one_file_gets_its_number()
     -> Result<(), Box<dyn std::error::Error>> {
         let arena = crate::Arena::new();
         let mut doc = crate::parse_in("X^[deep]\n", &arena)?;
         doc.children = quotes(&arena, doc.children, WALK_CAP + 2);
-        assert!(Order::build(&doc).notes.is_empty());
+        assert_eq!(Order::build(&doc).notes.len(), 1);
         Ok(())
     }
 
     #[test]
-    fn table_captions_keep_the_table_level_for_nested_blocks()
+    fn a_note_in_a_deep_table_caption_gets_its_number()
     -> Result<(), Box<dyn std::error::Error>> {
-        for (depth, expected) in [(WALK_CAP - 1, 1), (WALK_CAP, 0)] {
+        for depth in [WALK_CAP - 1, WALK_CAP, 4 * WALK_CAP] {
             let arena = crate::Arena::new();
             let mut doc = crate::parse_in("X^[deep]\n", &arena)?;
             let caption = Node::Caption(arena.alloc(crate::ast::Caption {
@@ -249,21 +249,21 @@ mod tests {
                 ..Default::default()
             }));
             doc.children = quotes(&arena, arena.fill(std::iter::once(table)), depth);
-            assert_eq!(Order::build(&doc).notes.len(), expected);
+            assert_eq!(Order::build(&doc).notes.len(), 1);
         }
         Ok(())
     }
 
     #[test]
-    fn note_bodies_start_at_level_one() -> Result<(), Box<dyn std::error::Error>> {
-        for (depth, expected) in [(WALK_CAP, 2), (WALK_CAP + 1, 1)] {
+    fn a_note_deep_in_a_note_gets_its_number() -> Result<(), Box<dyn std::error::Error>> {
+        for depth in [WALK_CAP, WALK_CAP + 1, 4 * WALK_CAP] {
             let arena = crate::Arena::new();
             let doc = crate::parse_in("X[^a]\n\n[^a]: Z^[deep]\n", &arena)?;
             let Some(Node::Footnote(note)) = doc.children.last_mut() else {
                 return Err(std::io::Error::other("expected footnote").into());
             };
             note.children = quotes(&arena, std::mem::take(&mut note.children), depth);
-            assert_eq!(Order::build(&doc).notes.len(), expected);
+            assert_eq!(Order::build(&doc).notes.len(), 2);
         }
         Ok(())
     }

@@ -3,11 +3,13 @@
 use super::{Bundle, declaration};
 use crate::api::extension::{ArenaRenderer, EngineTransform, engine_transform, places::InPlace};
 use crate::api::{Channel, DocumentTransform, Error, Extension, Tree};
+use json_walk::{rewrite, visit, visit_read};
 pub(super) use references::unplace_copied_marks;
 use references::{Reference, frozen_xref, marked_data};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
+mod json_walk;
 mod references;
 mod toc_output;
 mod tree;
@@ -28,75 +30,6 @@ fn edit(view: &Tree, f: impl FnOnce(&mut Value)) -> Result<Tree, Error> {
     let mut doc = view.value()?;
     f(&mut doc);
     Tree::trusted_view(doc, view.top.clone())
-}
-
-fn visit(value: &mut Value, f: &mut impl FnMut(&mut Map<String, Value>)) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                visit(item, f);
-            }
-        }
-        Value::Object(map) => {
-            if map.contains_key("type") {
-                f(map);
-            }
-            for (key, child) in map.iter_mut() {
-                if !matches!(
-                    key.as_str(),
-                    "fallback" | "source" | "payload" | "props" | "pos" | "attrs"
-                ) {
-                    visit(child, f);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-fn rewrite(
-    value: &mut Value,
-    parents: &mut Vec<String>,
-    f: &mut impl FnMut(&Value, &[String]) -> Option<Vec<Value>>,
-) {
-    match value {
-        Value::Array(items) => {
-            let mut at = 0;
-            while at < items.len() {
-                let Some(current) = items.get(at) else {
-                    break;
-                };
-                if let Some(replacement) = f(current, parents) {
-                    let count = replacement.len();
-                    items.splice(at..=at, replacement);
-                    at += count;
-                } else {
-                    if let Some(current) = items.get_mut(at) {
-                        rewrite(current, parents, f);
-                    }
-                    at += 1;
-                }
-            }
-        }
-        Value::Object(map) => {
-            let name = map
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            parents.push(name);
-            for (key, child) in map.iter_mut() {
-                if !matches!(
-                    key.as_str(),
-                    "source" | "payload" | "props" | "pos" | "attrs"
-                ) {
-                    rewrite(child, parents, f);
-                }
-            }
-            parents.pop();
-        }
-        _ => {}
-    }
 }
 
 fn attrs(map: &mut Map<String, Value>) -> Option<&mut Map<String, Value>> {
@@ -146,7 +79,7 @@ fn freeze_xrefs(doc: &mut Value, owner: &str) {
             })
             .collect(),
     );
-    rewrite(doc, &mut Vec::new(), &mut |node, _| {
+    rewrite(doc, &mut |node, _| {
         let key = title_xref_key(node)?;
         let children = titles.frozen_json(key, owner)?.to_vec();
         Some(vec![frozen_xref_link(node, key, children, owner)])
@@ -231,7 +164,7 @@ struct ExternalLinks(ExternalLinksOptions);
 impl DocumentTransform for ExternalLinks {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         edit(&view, |doc| {
-            rewrite(doc, &mut Vec::new(), &mut |node, _| {
+            rewrite(doc, &mut |node, _| {
                 if !matches!(
                     node.get("type").and_then(Value::as_str),
                     Some("link" | "autolink")
@@ -663,29 +596,6 @@ fn toc_entries(doc: &Value) -> Vec<(u8, String, Vec<Value>)> {
     }
     entries
 }
-fn visit_read(value: &Value, f: &mut impl FnMut(&Map<String, Value>)) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                visit_read(item, f);
-            }
-        }
-        Value::Object(map) => {
-            if map.contains_key("type") {
-                f(map);
-            }
-            for (key, child) in map {
-                if !matches!(
-                    key.as_str(),
-                    "fallback" | "source" | "payload" | "props" | "pos" | "attrs"
-                ) {
-                    visit_read(child, f);
-                }
-            }
-        }
-        _ => {}
-    }
-}
 struct TableOfContents(TableOfContentsOptions);
 impl DocumentTransform for TableOfContents {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
@@ -893,11 +803,11 @@ impl DocumentTransform for Autolink {
         let url = regex::Regex::new(r"(?i)https?://[^\s<>\[\](){}]+|mailto:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
             .map_err(|e| Error::option("autolink", e.to_string()))?;
         edit(&view, |doc| {
-            rewrite(doc, &mut Vec::new(), &mut |node, parents| {
+            rewrite(doc, &mut |node, parents| {
                 if node.get("type").and_then(Value::as_str) != Some("text")
                     || parents.iter().any(|p| {
                         matches!(
-                            p.as_str(),
+                            *p,
                             "link"
                                 | "autolink"
                                 | "image"
@@ -1092,7 +1002,7 @@ struct LinkPolicy(LinkPolicyOptions);
 impl DocumentTransform for LinkPolicy {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         edit(&view, |doc| {
-            rewrite(doc, &mut Vec::new(), &mut |node, _| {
+            rewrite(doc, &mut |node, _| {
                 let ty = node.get("type").and_then(Value::as_str)?;
                 if !matches!(ty, "link" | "autolink" | "image") {
                     return None;

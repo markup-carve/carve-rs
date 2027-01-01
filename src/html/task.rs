@@ -1,6 +1,7 @@
 //! Accessible names for task boxes (C2-H-032, C2-H-174).
 
 use super::Renderer;
+use crate::ast::preorder::{View, Walk};
 use crate::ast::{Document, Node};
 use crate::resolve::plain::{QuoteGlyphs, text_of_with_style};
 use std::borrow::Cow;
@@ -37,11 +38,12 @@ fn text_of_blocks(
         text: String::new(),
     };
     for node in nodes {
+        let mut walk = Walk::new(std::slice::from_ref(node), ());
         if matches!(node, Node::Paragraph(_) | Node::Heading(_)) {
-            node.for_each_child(&mut |child| collector.visit(child, 1));
-            continue;
+            walk.next();
+            walk.enter(node, View::Fields, &());
         }
-        collector.visit(node, 0);
+        collector.visit(walk);
     }
     collector.text
 }
@@ -75,24 +77,23 @@ struct TaskTextCollector<'r, 'a> {
 }
 
 impl TaskTextCollector<'_, '_> {
-    fn visit(&mut self, node: &Node, depth: usize) {
-        if depth > crate::resolve::WALK_CAP {
-            return;
+    fn visit(&mut self, mut walk: Walk<'_, Node<'_>, ()>) {
+        while let Some((node, ())) = walk.next() {
+            let inline = match node {
+                Node::Paragraph(p) => Some(&*p.children),
+                Node::Heading(h) => Some(&*h.children),
+                Node::Line(l) => Some(&*l.children),
+                Node::CellParagraph(p) => Some(&*p.children),
+                Node::DefinitionTerm(t) => Some(&*t.children),
+                Node::LeafExtension(e) => Some(&*e.children),
+                _ => None,
+            };
+            if let Some(inline) = inline {
+                self.append_inline(inline);
+            }
+            self.visit_title(node);
+            self.enter(node, &mut walk);
         }
-        let inline = match node {
-            Node::Paragraph(p) => Some(&*p.children),
-            Node::Heading(h) => Some(&*h.children),
-            Node::Line(l) => Some(&*l.children),
-            Node::CellParagraph(p) => Some(&*p.children),
-            Node::DefinitionTerm(t) => Some(&*t.children),
-            Node::LeafExtension(e) => Some(&*e.children),
-            _ => None,
-        };
-        if let Some(inline) = inline {
-            self.append_inline(inline);
-        }
-        self.visit_title(node);
-        self.visit_children(node, depth + 1);
     }
 
     fn visit_title(&mut self, node: &Node) {
@@ -119,41 +120,34 @@ impl TaskTextCollector<'_, '_> {
         }
     }
 
-    fn visit_children(&mut self, node: &Node, depth: usize) {
-        match node {
+    /// The children of an extension come first, then its declared slots and its fallback.
+    fn enter<'r, 'a>(&self, node: &'r Node<'a>, walk: &mut Walk<'r, Node<'a>, ()>) {
+        let (name, children, slots, fallback) = match node {
             Node::BlockExtension(ext) => {
-                for child in ext.children.iter() {
-                    self.visit(child, depth);
-                }
-                self.visit_extension_slots(node, depth);
-                for child in ext.fallback.iter() {
-                    self.visit(child, depth);
-                }
+                (ext.name, &*ext.children, &ext.slots, Some(&*ext.fallback))
             }
-            Node::InlineExtension(ext) => {
-                for child in ext.children.iter() {
-                    self.visit(child, depth);
-                }
-                self.visit_extension_slots(node, depth);
-                for child in ext.fallback.as_deref().unwrap_or_default() {
-                    self.visit(child, depth);
-                }
+            Node::InlineExtension(ext) => (
+                ext.name,
+                &*ext.children,
+                &ext.slots,
+                ext.fallback.as_deref(),
+            ),
+            _ => return walk.enter(node, View::Fields, &()),
+        };
+        walk.list(fallback.unwrap_or_default(), ());
+        if let Some(slots) = slots.as_deref() {
+            for key in self.declared(name).iter().rev().filter_map(|k| k.as_str()) {
+                walk.list(
+                    crate::ast::extension::slot(slots, key).unwrap_or_default(),
+                    (),
+                );
             }
-            _ => node.for_each_child(&mut |child| self.visit(child, depth)),
         }
+        walk.list(children, ());
     }
 
-    fn visit_extension_slots(&mut self, node: &Node, depth: usize) {
-        let (name, slots) = match node {
-            Node::BlockExtension(ext) => (ext.name, &ext.slots),
-            Node::InlineExtension(ext) => (ext.name, &ext.slots),
-            _ => return,
-        };
-        let Some(slots) = slots.as_deref() else {
-            return;
-        };
-        let declared = self
-            .doc
+    fn declared(&self, name: &str) -> &[serde_json::Value] {
+        self.doc
             .and_then(|doc| doc.extensions)
             .and_then(|value| value.as_array())
             .and_then(|items| {
@@ -161,15 +155,7 @@ impl TaskTextCollector<'_, '_> {
                     .iter()
                     .find(|item| item["name"].as_str() == Some(name))
             })
-            .and_then(|item| item["slots"].as_array());
-        for key in declared
-            .into_iter()
-            .flatten()
-            .filter_map(|item| item.as_str())
-        {
-            for node in crate::ast::extension::slot(slots, key).unwrap_or_default() {
-                self.visit(node, depth);
-            }
-        }
+            .and_then(|item| item["slots"].as_array())
+            .map_or(&[], Vec::as_slice)
     }
 }

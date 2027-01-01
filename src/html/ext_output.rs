@@ -6,6 +6,7 @@ use super::{DestinationLoss, DestinationOrigin, Renderer, TreeParts, attrs, esc,
 use crate::api::extension::Returned;
 use crate::api::extension::places::Place;
 use crate::api::{AttributeValue, Content, Element, Output};
+use crate::ast::deep::nodes_in_arena;
 use crate::ast::Node;
 use crate::resolve::order::addr;
 use crate::snippet::expand::Kept;
@@ -180,9 +181,9 @@ impl<'o> Sink<'_, 'o, '_, '_> {
             return;
         }
         let arena = self.arena;
-        let copy = || &*arena.nodes_from(&[self.renderer.origin().node(self.node)]);
+        let copy = || &*nodes_in_arena(&[self.renderer.origin().node(self.node)], arena);
         let returned = self.returned.get_or_insert_with(|| Returned::new(copy()));
-        let nodes = &*arena.nodes_from(&content.nodes);
+        let nodes = &*nodes_in_arena(&content.nodes, arena);
         let paths = returned.paths(content, nodes, &parts.paths);
         self.renderer.nested_losses(self.node, paths, parts);
     }

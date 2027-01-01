@@ -25,8 +25,20 @@ impl<'s> Fingerprints<'s> {
             nodes: AddrMap::default(),
             lists: RefCell::default(),
         };
-        for n in nodes {
-            prints.add(n);
+        // Each node waits twice: for what it holds, then for its own hash.
+        let mut open: Vec<_> = nodes.iter().rev().map(|n| (n, false)).collect();
+        while let Some((n, held)) = open.pop() {
+            if held {
+                prints.add(n);
+                continue;
+            }
+            open.push((n, true));
+            if let Node::Include(inc) = n {
+                let children = inc.children.as_deref().unwrap_or_default();
+                open.extend(children.iter().map(|c| (c, false)));
+            } else {
+                open.extend(all_slots(n).map(|c| (c, false)));
+            }
         }
         prints
     }
@@ -36,14 +48,6 @@ impl<'s> Fingerprints<'s> {
     }
 
     fn add(&mut self, n: &Node<'_>) {
-        if let Node::Include(inc) = n {
-            let children = inc.children.as_deref().unwrap_or(&[]);
-            for c in children {
-                self.add(c);
-            }
-        } else {
-            all_slots(n).for_each(|c| self.add(c));
-        }
         if let Ok(hash) = n.serialize(Print(self)) {
             self.nodes.insert(addr(n), hash);
         }

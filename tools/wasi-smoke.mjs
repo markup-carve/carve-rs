@@ -1,7 +1,7 @@
 // Runs the wasm32-wasip1 build of carve the way carve-go and hugo-carve do:
 // `carve call` with one JSON request on standard input.
 // Usage: node tools/wasi-smoke.mjs path/to/carve.wasm
-import { readFile, writeFile, mkdtemp } from "node:fs/promises";
+import { readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
 import { openSync, closeSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,16 +17,25 @@ const wasm = await WebAssembly.compile(await readFile(process.argv[2]));
 
 async function call(request, preopens = {}) {
   const dir = await mkdtemp(join(tmpdir(), "carve-wasi-"));
-  await writeFile(join(dir, "in.json"), JSON.stringify(request));
-  const stdin = openSync(join(dir, "in.json"), "r");
-  const stdout = openSync(join(dir, "out.json"), "w");
-  const wasi = new WASI({ version: "preview1", args: ["carve", "call"], stdin, stdout, preopens, returnOnExit: true });
-  const instance = await WebAssembly.instantiate(wasm, wasi.getImportObject());
-  const status = wasi.start(instance);
-  closeSync(stdin);
-  closeSync(stdout);
-  gc();
-  return { status, response: JSON.parse(readFileSync(join(dir, "out.json"), "utf8")) };
+  const open = [];
+  try {
+    await writeFile(join(dir, "in.json"), JSON.stringify(request));
+    const stdin = openSync(join(dir, "in.json"), "r");
+    open.push(stdin);
+    const stdout = openSync(join(dir, "out.json"), "w");
+    open.push(stdout);
+    const wasi = new WASI({ version: "preview1", args: ["carve", "call"], stdin, stdout, preopens, returnOnExit: true });
+    // Node 22 crashes when a garbage collection starts in its fast path for WASI calls; a JavaScript function avoids that path.
+    const calls = Object.entries(wasi.getImportObject().wasi_snapshot_preview1).map(([name, run]) => [name, (...args) => run(...args)]);
+    const instance = await WebAssembly.instantiate(wasm, { wasi_snapshot_preview1: Object.fromEntries(calls) });
+    const status = wasi.start(instance);
+    gc();
+    return { status, response: JSON.parse(readFileSync(join(dir, "out.json"), "utf8")) };
+  } finally {
+    open.forEach(closeSync);
+    // The answers of the deep chains are about 20 MB each.
+    await rm(dir, { recursive: true });
+  }
 }
 
 const checks = [
@@ -173,13 +182,14 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
     }
     return found === files * depth;
   };
-  // The HTML ends at WALK_CAP of src/resolve/mod.rs, so this checks only that it is closed (carve#8983).
-  const closed = (r) =>
-    r.html.split("<blockquote>").length > 800 &&
-    r.html.split("<blockquote>").length === r.html.split("</blockquote>").length;
+  // Every block of the chain and the text in the last file (carve#8983).
+  const whole = (r) =>
+    r.html.split("<blockquote>").length === files * depth + 1 &&
+    r.html.split("</blockquote>").length === files * depth + 1 &&
+    r.html.split('<span class="x">').length === depth + 1;
   for (const [name, ok] of [
-    ["render", closed],
-    ["renderWithDiagnostics", closed],
+    ["render", whole],
+    ["renderWithDiagnostics", whole],
     ["renderView", (r) => quotes(r.tree)],
     ["parse", (r) => quotes(r.tree)],
     ["parseWithDiagnostics", (r) => quotes(r.tree)],
@@ -224,7 +234,10 @@ for (const [files, depth] of [[3, 170], [4, 130], [17, 30], [3, 199]]) {
   };
   // The formatter widens a fence past those of the included files.
   const fences = (text) => text.trimEnd().replace(/:+/g, ":");
-  const closed = (r) => r.html.split("<div").length > 800 && r.html.split("<div").length === r.html.split("</div>").length;
+  const closed = (r) =>
+    r.html.split("<div").length === files * depth + 1 &&
+    r.html.split("</div>").length === files * depth + 1 &&
+    r.html.includes(">End</h");
   for (const [name, options, ok] of [
     ["render", {}, closed],
     ["render", { headingShift: 1 }, closed],
@@ -273,8 +286,7 @@ for (const [kind, block] of [
     return found;
   };
   for (const [name, ok] of [
-    // The HTML ends before the use in the last file (carve#8983).
-    ["render", (r) => r.html.startsWith("<p>X <strong>b</strong></p>")],
+    ["render", (r) => r.html.split("X <strong>b</strong>").length === 3 && r.html.includes("X <strong>b</strong> end")],
     // The definition and both uses.
     ["renderView", (r) => texts(r.tree) === 3],
     ["lint", (r) => !r.diagnostics.some((d) => d.code.startsWith("snippet-"))],
@@ -290,6 +302,82 @@ for (const [kind, block] of [
       failed++;
       console.error("FAIL chain with a snippet", kind, name, got.trap ?? JSON.stringify(got.error) ?? "wrong result");
     }
+  }
+}
+// A document transform works on the whole chain too (carve-rs#6500).
+for (const [kind, block] of [
+  ["quotes", (inner) => inner.map((line) => `${"> ".repeat(199)}${line}`.trimEnd())],
+  [
+    "divs",
+    (inner) => {
+      const levels = Array.from({ length: 199 }, (_, i) => ":".repeat(201 - i));
+      return [...levels.map((fence) => `${fence} a`), ...inner, ...levels.toReversed()];
+    },
+  ],
+]) {
+  const files = 17;
+  const last = ["{#deep}", "= Deep", "", "A :term[x] and </#deep> :index[w] ^[note]"];
+  const source = (i) => `${block(i + 1 < files ? [`{{ call-${kind}-${i + 1}.crv }}`] : last).join("\n")}\n`;
+  for (let i = 1; i < files; i++) await writeFile(join(root, `call-${kind}-${i}.crv`), source(i));
+  const includes = { root: "/carve-root", file: "main.crv" };
+  const opened = kind === "quotes" ? "<blockquote>" : '<div class="a">';
+  for (const name of ["cite", "glossary", "tabs", "index", "toc", "references", "headingNumbers", "headingPermalinks", "codeCallouts"]) {
+    const extension = `carve.${name}`;
+    const options = { includes, extensions: [extension], renderers: { [extension]: "standard" } };
+    for (const [target, ok] of [
+      ["render", (r) => r.html.split(opened).length === files * 199 + 1 && r.html.includes('href="#deep"') && r.html.includes('id="fn1"')],
+      ["renderView", (r) => r.tree.type === "document"],
+    ]) {
+      let got;
+      try {
+        got = (await call({ call: target, source: source(0), options }, { "/carve-root": root })).response;
+      } catch (e) {
+        got = { trap: String(e) };
+      }
+      if (!got.ok || !ok(got.ok)) {
+        failed++;
+        console.error("FAIL chain with a transform", kind, name, target, got.trap ?? JSON.stringify(got.error) ?? "wrong result");
+      }
+    }
+  }
+}
+// An item whose nested list stands behind its paragraph, and a directive that holds the rest of the chain.
+for (const [kind, extension, tag, count, source] of [
+  [
+    "items",
+    null,
+    "<li>",
+    17 * 50,
+    (inner) => {
+      const levels = Array.from({ length: 50 }, (_, i) => `${"  ".repeat(i)}- p\n`);
+      return [...levels, `${"  ".repeat(50)}${inner}`, ""].join("\n");
+    },
+  ],
+  [
+    "toc",
+    "carve.tocPlacement",
+    "<blockquote>",
+    16 * 199,
+    (inner, i) => (i === 5 ? `::: toc\n${inner}\n:::\n` : `${"> ".repeat(199)}${inner}\n`),
+  ],
+]) {
+  const files = 17;
+  const text = (i) => source(i + 1 < files ? `{{ hold-${kind}-${i + 1}.crv }}` : "INNERMOST", i);
+  for (let i = 1; i < files; i++) await writeFile(join(root, `hold-${kind}-${i}.crv`), text(i));
+  const options = {
+    includes: { root: "/carve-root", file: "main.crv" },
+    ...(extension && { extensions: [extension], renderers: { [extension]: "standard" } }),
+  };
+  let got;
+  try {
+    got = (await call({ call: "render", source: `= Title\n\n${text(0)}`, options }, { "/carve-root": root })).response;
+  } catch (e) {
+    got = { trap: String(e) };
+  }
+  const html = got.ok?.html ?? "";
+  if (html.split(tag).length !== count + 1 || !html.includes("INNERMOST")) {
+    failed++;
+    console.error("FAIL chain held by", kind, got.trap ?? JSON.stringify(got.error) ?? "wrong result");
   }
 }
 const outside = await call(

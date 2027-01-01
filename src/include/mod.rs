@@ -357,23 +357,28 @@ pub struct Dependency {
 /// C2-N-083: the include nodes of an expanded tree in tree order; `top` is
 /// the id of the top-level document.
 pub(crate) fn dependencies(nodes: &[Node<'_>], from: Option<&str>, out: &mut Vec<Dependency>) {
-    for n in nodes {
+    let mut walk = Walk::new(nodes, from);
+    while let Some((n, from)) = walk.next() {
         if let Node::Include(i) = n {
             out.push(Dependency {
                 path: i.path.to_string(),
                 from: from.map(str::to_string),
                 file: i.file.map(str::to_string),
             });
-            if let Some(children) = i.children.as_deref() {
-                dependencies(children, i.file, out);
-            }
-        } else if expand::holds_blocks(n) || matches!(n, Node::List(_) | Node::DefinitionList(_)) {
-            n.for_each_child(&mut |c| dependencies(std::slice::from_ref(c), from, out));
+            walk.list(i.children.as_deref().unwrap_or_default(), i.file);
+        } else if holds_lists(n) {
+            walk.enter(n, View::Fields, &from);
         }
     }
 }
 
+/// Whether an include can stand below `n`.
+fn holds_lists(n: &Node<'_>) -> bool {
+    expand::holds_blocks(n) || matches!(n, Node::List(_) | Node::DefinitionList(_))
+}
+
 use crate::Arena;
+use crate::ast::preorder::{self, View, Walk};
 use crate::ast::{Document, Node};
 use crate::snippet::origin::{self, Kept, Origin};
 
@@ -538,31 +543,33 @@ pub(crate) fn has_expanded(nodes: &[Node<'_>]) -> bool {
 /// Collects the address of each extension with an expanded include below a named slot, which
 /// [`flatten`] leaves in place. Returns whether `nodes` hold an expanded include.
 pub(crate) fn in_slots(nodes: &[Node<'_>], out: &mut crate::hash::AddrSet<usize>) -> bool {
+    // The extensions with a slot above the node being read: each with the one around it.
+    let mut holders: Vec<(usize, Option<usize>)> = Vec::new();
     let mut found = false;
-    for n in nodes {
-        let (lists, slots) = match n {
-            Node::BlockExtension(e) => ([&*e.children, &*e.fallback], e.slots.as_deref()),
-            Node::InlineExtension(e) => (
-                [&*e.children, e.fallback.as_deref().unwrap_or_default()],
-                e.slots.as_deref(),
-            ),
-            _ => {
-                found |= matches!(n, Node::Include(i) if i.children.is_some());
-                n.for_each_child(&mut |c| found |= in_slots(std::slice::from_ref(c), out));
-                continue;
-            }
+    let mut walk = Walk::new(nodes, None);
+    while let Some((n, holder)) = walk.next() {
+        let slots = match n {
+            Node::BlockExtension(e) => e.slots.as_deref(),
+            Node::InlineExtension(e) => e.slots.as_deref(),
+            _ => None,
         };
-        let mut held = false;
-        for slot in slots.unwrap_or_default() {
-            held |= in_slots(slot.nodes, out);
+        if let Some(slots) = slots {
+            holders.push((crate::resolve::order::addr(n), holder));
+            let inner = holders.len().checked_sub(1);
+            for slot in slots {
+                walk.list(slot.nodes, inner);
+            }
+        } else if matches!(n, Node::Include(i) if i.children.is_some()) {
+            found = true;
+            let mut at = holder;
+            // A holder that is in `out` put those around it there too.
+            while let Some((addr, outer)) = at.and_then(|at| holders.get(at))
+                && out.insert(*addr)
+            {
+                at = *outer;
+            }
         }
-        if held {
-            out.insert(crate::resolve::order::addr(n));
-        }
-        found |= held;
-        for list in lists {
-            found |= in_slots(list, out);
-        }
+        walk.enter(n, View::Fields, &holder);
     }
     found
 }
@@ -571,24 +578,20 @@ pub(crate) fn in_slots(nodes: &[Node<'_>], out: &mut crate::hash::AddrSet<usize>
 /// holds, for the `include-expanded-roundtrip` the render reports.
 pub(crate) fn expanded(nodes: &[Node<'_>]) -> Vec<Place> {
     let mut out = Vec::new();
-    outermost(nodes, &mut out);
-    out
-}
-
-fn outermost(nodes: &[Node<'_>], out: &mut Vec<Place>) {
-    for n in nodes {
-        if let Node::Include(i) = n {
-            if i.children.is_some() {
-                out.push(Place {
-                    file: None,
-                    path: i.path.to_string(),
-                    pos: i.pos,
-                });
-            }
-        } else if expand::holds_blocks(n) || matches!(n, Node::List(_) | Node::DefinitionList(_)) {
-            n.for_each_child(&mut |c| outermost(std::slice::from_ref(c), out));
+    preorder::visit(nodes, View::Fields, |n| {
+        let Node::Include(i) = n else {
+            return holds_lists(n);
+        };
+        if i.children.is_some() {
+            out.push(Place {
+                file: None,
+                path: i.path.to_string(),
+                pos: i.pos,
+            });
         }
-    }
+        false
+    });
+    out
 }
 
 /// C2-N-019 for an owned include built from the arena, whose parsed nodes carry no file:

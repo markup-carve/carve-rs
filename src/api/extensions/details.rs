@@ -3,6 +3,7 @@
 use super::apparatus::output_attrs;
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::extension::places::{InPlace, PlaceRenderer, Places, needs_block, slot};
+use crate::api::json_payload::{block_extension, copy_nodes};
 use crate::api::{Channel, Element, Error, Extension, Output, RenderContext};
 use crate::ast::{self, Node};
 use crate::html::NodeOrigin;
@@ -14,7 +15,7 @@ fn titled_fallback(title: &[Value], body: &[Value]) -> Vec<Value> {
     if !title.is_empty() {
         out.push(json!({"type": "paragraph", "children": [{"type": "strong", "children": title}]}));
     }
-    out.extend(body.iter().cloned());
+    out.extend(copy_nodes(body));
     out
 }
 
@@ -28,20 +29,10 @@ fn disclosure(name: &str, claim: &Claim<'_>) -> Option<Value> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let body = claim
-        .json
-        .get("children")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    Some(json!({
-        "type": "block_extension",
-        "name": name,
-        "version": "1",
-        "children": [],
-        "slots": {"title": title, "body": body},
-        "fallback": titled_fallback(&title, &body),
-    }))
+    let body = claim.json.get("children").and_then(Value::as_array);
+    let body = body.map_or_else(Vec::new, |body| copy_nodes(body));
+    let fallback = titled_fallback(&title, &body);
+    Some(block_extension(name, [("title", title), ("body", body)], fallback).into())
 }
 
 fn claim_details(claim: &Claim<'_>) -> Option<Value> {
