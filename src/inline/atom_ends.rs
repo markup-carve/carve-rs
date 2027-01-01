@@ -55,6 +55,19 @@ impl AtomEnds {
         (!is_cut).then_some(closer)
     }
 
+    /// The first of the ascending `openers` whose atom runs over the comment-only line at `comment` once
+    /// that is text.
+    pub(super) fn first_over(&self, text: &str, openers: &[usize], comment: usize) -> Option<usize> {
+        let line = self.barriers.binary_search(&comment).ok()?;
+        let barrier = line.checked_sub(1).and_then(|last| self.barriers.get(last));
+        let near = openers.partition_point(|&opener| Some(&opener) < barrier);
+        let mut above = openers.iter().skip(near).copied().take_while(|&opener| opener < comment);
+        above.find(|&opener| {
+            let closer = self.closer(text, opener, comment);
+            closer.is_some_and(|closer| closer.start > comment)
+        })
+    }
+
     /// The next `]` from `at` on.
     pub(super) fn bracket(&self, at: usize) -> Option<usize> {
         let next = self.brackets.partition_point(|&bracket| bracket < at);

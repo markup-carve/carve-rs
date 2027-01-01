@@ -2,7 +2,7 @@
 //! reader answers it: the content is read again with the comment as text (the ruling on carve#8399).
 
 use super::atom_ends::AtomEnds;
-use super::scan::{Bufs, CutLabel, OpenStack, ScanLog, is_plain};
+use super::scan::{Bufs, ContentLog, CutLabel, OpenStack, is_plain};
 use super::token::{K, Kind, Sort, Tok};
 use super::atoms::{Label, comment_start, label};
 use super::content::Content;
@@ -43,6 +43,8 @@ pub(crate) struct LabelContent {
     /// The last `]` with a link tail behind it, which may form an image.
     last_tail: Option<usize>,
     first_note: Option<usize>,
+    /// The openers of atoms that a comment-only line ends.
+    barred: Vec<usize>,
     /// The last `]` outside the line comments.
     last_closer: Option<usize>,
     budget: usize,
@@ -52,6 +54,8 @@ pub(crate) struct LabelContent {
     atom_budget: usize,
     /// For the reads past the first two that look for the end of a note or an image around the label.
     closer_budget: usize,
+    /// For the same where no label holds the comment so far, so they take no read from the others.
+    later_budget: usize,
     /// Asked for only once one of the first two is used up.
     atom_ends: OnceCell<AtomEnds>,
 }
@@ -64,11 +68,25 @@ impl LabelContent {
             .iter()
             .map(|line| source.get(line.clone()).unwrap_or(""))
             .collect();
-        scan(&raw.join("\n"), kind, Bufs::with_log(), |tokens, content, log| Self {
+        scan(&raw.join("\n"), kind, Bufs::with_log(), |tokens, content, bufs| {
+            let log = bufs.log.take().unwrap_or_default();
+            Self::of(lines, kind, tokens, content, log)
+        })
+    }
+
+    fn of(
+        lines: &[Range<usize>],
+        kind: ContentKind,
+        tokens: &[Tok<'_>],
+        content: &Content<'_, '_>,
+        log: ContentLog,
+    ) -> Self {
+        Self {
             budget: READS * content.text.len(),
             opener_budget: READS * content.text.len(),
             atom_budget: READS * content.text.len(),
             closer_budget: READS * content.text.len(),
+            later_budget: READS * content.text.len(),
             atom_ends: OnceCell::new(),
             text: content.text.clone(),
             kind,
@@ -78,7 +96,8 @@ impl LabelContent {
             first_note: content.text.find("^["),
             last_closer: last_closer(tokens, &content.text),
             last_tail: content.text.rfind("](").max(content.text.rfind("][")),
-        })
+            barred: log.barred,
+        }
     }
 
     /// Whether the line comment at `comment` (source offsets) starts inside a label.
@@ -157,11 +176,13 @@ impl LabelContent {
 
     /// The read past the budgets: from a little in front of the label to a little behind the next `]`.
     /// The entries that the first read had open in front are open here too. It reads on while an atom
-    /// or what stands open around the label ends further below. Each comment asked for holds a `]`, so
+    /// or a note or an image in front of the comment ends further below. Each comment asked for holds a `]`, so
     /// the first stretches do not overlap, and budgets bound the others: the cost stays linear.
     fn near_label_holds_comment(&mut self, line: usize, comment: &Range<usize>, window: &Range<usize>) -> bool {
         let label = self.cut(comment).map_or(line, |cut| cut.inner - 1);
-        let from = line.min(comment.start.saturating_sub(NEAR)).min(label);
+        // No other comment asks for the text in front of such an atom: each line ends those above it.
+        let atom = self.atom_ends().first_over(&self.text, &self.barred, comment.start).unwrap_or(line);
+        let from = line.min(comment.start.saturating_sub(NEAR)).min(label).min(atom);
         let mut window = self.openers.last_space(from).max(window.start)..window.end;
         let runs_on = window.end > comment.end;
         let open = self.openers.reopen(&mut window, true);
@@ -185,17 +206,19 @@ impl LabelContent {
                 }
                 continue;
             }
-            if !(runs_on && read.holds && read.is_enclosed) {
+            let may_close = read.has_open_image || self.last_closer >= Some(excerpt.window.end);
+            if !(runs_on && read.is_enclosed && may_close) {
                 return read.holds;
             }
             let Some(closer) = self.atom_ends().bracket(excerpt.window.end) else {
-                return true;
+                return read.holds;
             };
             // At least twice the text, so that a note without an end takes few reads.
             let end = closer.max(excerpt.window.end + excerpt.window.len());
             excerpt.window.end = self.line_end(end + NEAR);
-            if !take(&mut self.closer_budget, excerpt.window.len()) {
-                return true;
+            let budget = if read.holds { &mut self.closer_budget } else { &mut self.later_budget };
+            if !take(budget, excerpt.window.len()) {
+                return read.holds;
             }
         }
     }
@@ -232,7 +255,8 @@ impl LabelContent {
     fn read(&self, excerpt: &Excerpt, comment: &Range<usize>, bufs: Bufs) -> ExcerptRead {
         let text = excerpt.text(&self.text, comment);
         let at = excerpt.front.len() + comment.start - excerpt.window.start;
-        scan(&text, self.kind, bufs, |tokens, _, log| {
+        scan(&text, self.kind, bufs, |tokens, _, bufs| {
+            let log = bufs.atoms.take().unwrap_or_default();
             let holds = tokens
                 .iter()
                 .filter_map(|token| labeled(token, tokens))
@@ -242,6 +266,7 @@ impl LabelContent {
             ExcerptRead {
                 holds,
                 is_enclosed: log.open.is_some_and(|open| open < at),
+                has_open_image: log.has_open_image,
                 unclosed: log.unclosed,
             }
         })
@@ -261,6 +286,7 @@ struct ExcerptRead {
     holds: bool,
     /// Whether a note or an image in front of the comment is still open at the end.
     is_enclosed: bool,
+    has_open_image: bool,
     /// The openers that found no closer, where the scan logs them.
     unclosed: Vec<usize>,
 }
@@ -327,7 +353,7 @@ fn scan<R>(
     text: &str,
     kind: ContentKind,
     bufs: Bufs,
-    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, ScanLog) -> R,
+    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, &mut Bufs) -> R,
 ) -> R {
     let mut at = 0;
     let pieces: Vec<_> = text
@@ -344,7 +370,7 @@ fn scan<R>(
         .collect();
     let source = Source::original_text(text);
     with_scanned_tokens(&source, &pieces, kind, bufs, |scanned, content, _, scratch| {
-        inspect(&scanned.toks, content, scratch.scan.log.take().unwrap_or_default())
+        inspect(&scanned.toks, content, &mut scratch.scan)
     })
 }
 

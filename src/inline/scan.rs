@@ -19,6 +19,8 @@ use super::alt_images::{AltImages, AltRead};
 use super::closed_lines::Depth;
 use super::text_memo::TextMemo;
 
+mod log;
+pub use log::{AtomLog, ContentLog, CutLabel, OpenStack};
 mod notes;
 mod part;
 
@@ -62,50 +64,6 @@ struct DepthMark {
     at: usize,
 }
 
-/// C2-I-118: the entries open at the start of a line.
-pub struct OpenStack {
-    pub at: usize,
-    pub count: usize,
-    /// Text that opens the same entries again.
-    pub openers: String,
-}
-
-/// A label that a line comment left unclosed (C2-I-077).
-pub struct CutLabel {
-    pub comment: usize,
-    /// Where the text of the label starts.
-    pub inner: usize,
-    /// Whether it is the label of an image.
-    pub of_image: bool,
-}
-
-/// What a scan logs for the lint of comments in labels.
-#[derive(Default)]
-pub struct ScanLog {
-    /// Whether it keeps only `unclosed` and `open`, which no other log keeps.
-    pub atoms_only: bool,
-    /// The open entries at line starts.
-    pub stacks: Vec<OpenStack>,
-    /// In source order, by comment and by label.
-    pub cuts: Vec<CutLabel>,
-    /// Each opener of an atom that found no closer in one of the passes, and one of a label.
-    pub unclosed: Vec<usize>,
-    /// The first note or image that stood open at the end of one of the passes.
-    pub open: Option<usize>,
-    has_open_label: bool,
-    /// The last line comment so far.
-    last_comment: Option<usize>,
-}
-
-/// The least distance of two logged stacks. A stack holds at most as many entries as the cap, so
-/// the log stays linear.
-const STACK_GAP: usize = 256;
-
-/// At most this many notes that are text are opened again in a logged stack.
-const MOST_TEXT_NOTES: usize = 8;
-/// Opens a note again whose caret pairs are still ordinary.
-const TEXT_NOTE_AROUND: &str = "^[a ";
-
 /// The buffers of one scan, kept for the next content.
 #[derive(Default)]
 pub struct Bufs {
@@ -114,26 +72,12 @@ pub struct Bufs {
     /// Shared by the passes over one content.
     pub(super) memo: TextMemo,
     pub comments: Vec<(usize, usize)>,
-    /// The log of the last pass; `None` keeps none.
-    pub log: Option<ScanLog>,
+    /// The logs of the last pass and of all passes; `None` keeps none.
+    pub log: Option<ContentLog>,
+    pub atoms: Option<AtomLog>,
 }
 
 impl Bufs {
-    pub fn with_log() -> Self {
-        Self {
-            log: Some(ScanLog::default()),
-            ..Self::default()
-        }
-    }
-
-    /// Logs the openers that found no closer, and nothing else.
-    pub fn with_atom_log() -> Self {
-        Self {
-            log: Some(ScanLog { atoms_only: true, ..ScanLog::default() }),
-            ..Self::default()
-        }
-    }
-
     /// Whether a buffer holds more than `cap` entries.
     pub(super) fn exceeds(&self, cap: usize) -> bool {
         self.brackets.capacity() > cap
@@ -178,7 +122,8 @@ struct Scanner<'r, 'e, 'a> {
     text_notes_gone: usize,
     /// Text notes on `brackets`.
     text_notes_open: usize,
-    log: Option<ScanLog>,
+    log: Option<ContentLog>,
+    atoms: Option<AtomLog>,
     i: usize,
     /// Where the scan ends, and from where on it may end in front of that.
     end: usize,
@@ -225,17 +170,14 @@ pub(super) fn scan_pass<'a>(
     images: &AltImages,
     notes: &mut Notes,
 ) -> (Read<'a>, PassNotes) {
-    let mut log = bufs.log.take();
-    if let Some(log) = &mut log {
-        log.stacks.clear();
-        log.cuts.clear();
-        log.last_comment = None;
-    }
+    let log = bufs.log.take().map(|_| ContentLog::default());
+    let atoms = bufs.atoms.take();
     let mut comments = std::mem::take(&mut bufs.comments);
     comments.clear();
     let mut s = Scanner::new(c, env, toks, bufs, images, notes);
     s.comments = comments;
     s.log = log;
+    s.atoms = atoms;
     s.goal = span.goal;
     s.may_stop_short = span.may_stop_short;
     s.recording = span.records.then(RestReading::default);
@@ -264,12 +206,14 @@ pub(super) fn scan_pass<'a>(
         brackets,
         open_delims,
         log,
+        atoms,
         recording: rest,
         ..
     } = s;
     bufs.brackets = brackets;
     bufs.open_delims = open_delims;
     bufs.log = log;
+    bufs.atoms = atoms;
     let out = Scanned { toks, comments };
     let read = Read {
         out,
@@ -350,6 +294,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             text_notes_gone: 0,
             text_notes_open: 0,
             log: None,
+            atoms: None,
             i: 0,
             end: t.len(),
             goal: usize::MAX,
@@ -777,9 +722,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             value: self.c.keep(raw),
             ..Default::default()
         }));
-        if let Some(log) = &mut self.log {
-            log.last_comment = Some(i);
-        }
+        self.log_comment(i);
         self.i = start;
         self.leaf(start, end, node, false);
         true
@@ -976,7 +919,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     /// C2-I-087: `[^label]`; with no label the `[` is text.
     fn footnote_ref(&mut self, i: usize) -> bool {
         let label = self.label(i + 2);
-        self.log_cut(&label, i + 2, false);
+        self.log_label(&label, i + 2, false);
         if let Label::Ok(e, end) = label {
             // C2-B-224 lists no footnote label: `\|` stays in its key.
             let key = fold_label(self.t.get(i + 2..e).unwrap_or(""));
@@ -1014,42 +957,6 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             self.alts.lines.keep(Depth::default());
         }
         label
-    }
-
-    fn log_unclosed(&mut self, opener: usize) {
-        if let Some(log) = self.log.as_mut().filter(|log| log.atoms_only) {
-            log.unclosed.push(opener);
-        }
-    }
-
-    fn log_open(&mut self) {
-        let Some(log) = self.log.as_mut().filter(|log| log.atoms_only) else {
-            return;
-        };
-        let mut open = self.brackets.iter();
-        let first = open.find(|entry| matches!(entry.kind, BKind::Footnote { .. } | BKind::Image { .. }));
-        if let Some(entry) = first {
-            log.open = Some(log.open.map_or(entry.start, |start| start.min(entry.start)));
-        }
-    }
-
-    fn log_cut(&mut self, label: &Label, inner: usize, of_image: bool) {
-        let Some(log) = &mut self.log else {
-            return;
-        };
-        match *label {
-            Label::Unclosed(comment) if !log.atoms_only => log.cuts.push(CutLabel {
-                comment,
-                inner,
-                of_image,
-            }),
-            // Where one finds no `]`, none behind it does.
-            Label::End if log.atoms_only && !log.has_open_label => {
-                log.has_open_label = true;
-                log.unclosed.push(inner - 1);
-            }
-            _ => {}
-        }
     }
 
     fn comments_on(&self) -> bool {
@@ -1121,6 +1028,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     }
 
     fn close_bracket(&mut self) -> bool {
+        self.log_closer();
         // A `]` that closes no bracket leaves the text notes and their
         // bounds on the stack, as in carve-js.
         if self.brackets.len() == self.text_notes_open {
@@ -1284,7 +1192,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             return;
         }
         let label = self.label(i + 2);
-        self.log_cut(&label, i + 2, matches!(top.kind, BKind::Image { .. }));
+        self.log_label(&label, i + 2, matches!(top.kind, BKind::Image { .. }));
         if let Label::Ok(e, end) = label {
             let key = self.label_key(i + 2, e);
             if !key.is_empty() {
@@ -1543,103 +1451,6 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             }
         }
         has_room
-    }
-
-    fn log_stack(&mut self) {
-        let Some(log) = &self.log else {
-            return;
-        };
-        if log.atoms_only || log.stacks.last().is_some_and(|last| self.i < last.at + STACK_GAP) {
-            return;
-        }
-        let stack = OpenStack {
-            at: self.i,
-            count: self.depth(),
-            openers: self.openers(),
-        };
-        if let Some(log) = &mut self.log {
-            log.stacks.push(stack);
-        }
-    }
-
-    /// The opener of a caret pair that is an ordinary bracket. A pass in which such pairs open reads a
-    /// label there, which a comment behind it cuts. Behind the span of its note it stays a bracket.
-    fn caret_opener(&self, start: usize, in_note: bool) -> &'static str {
-        if !in_note {
-            return "[a ";
-        }
-        let comment = self.log.as_ref().and_then(|log| log.last_comment);
-        if comment > Some(start) { "[^a %%\na " } else { "[^a " }
-    }
-
-    /// The notes in front that are text because of a caret pair in them, which take no entry here. In a
-    /// second read one may close, so each is opened again where there is room for it. Where it closed in
-    /// front of this place while its caret pairs opened, the text does so too, and leaves it open as soon
-    /// as they are brackets.
-    fn text_note_openers(&self) -> Vec<(usize, &'static str)> {
-        let room = self.env.depth_cap.saturating_sub(self.depth() + 3).min(MOST_TEXT_NOTES);
-        let notes = self.notes.closed_texts(self.i, room).into_iter();
-        notes.map(|(start, end)| (start, if end > self.i { TEXT_NOTE_AROUND } else { "^[[^a[b]]a " })).collect()
-    }
-
-    /// Text that opens the open entries again, in their order. No closer takes the braced mark that
-    /// stands for a text note which is gone.
-    fn openers(&self) -> String {
-        let mut out = "{=a ".repeat(self.text_notes_gone);
-        let mut from = 0;
-        let texts = self.text_note_openers();
-        let texts_around = texts.iter().find(|note| note.1 == TEXT_NOTE_AROUND).map(|note| note.0);
-        let mut texts = texts.into_iter().peekable();
-        for bracket in &self.brackets {
-            while let Some((_, opener)) = texts.next_if(|note| note.0 < bracket.start) {
-                out.push_str(opener);
-            }
-            let words = [("x*y ", bracket.last_star), ("x/y ", bracket.last_slash)];
-            self.reopen_marks(from..bracket.delim_base, words, &mut out);
-            from = bracket.delim_base;
-            out.push_str(match bracket.kind {
-                BKind::Plain if self.at(bracket.inner) == Some(b'^') => {
-                    let in_note = texts_around.is_some_and(|start| start < bracket.start);
-                    self.caret_opener(bracket.start, in_note)
-                }
-                BKind::Plain => "[a ",
-                BKind::Image { .. } => "![a ",
-                BKind::Footnote { .. } | BKind::TextNote => "^[a ",
-                BKind::Ext => ":x[a ",
-            });
-        }
-        out.extend(texts.map(|(_, opener)| opener));
-        let words = [("x*y ", self.last_star), ("x/y ", self.last_slash)];
-        self.reopen_marks(from..self.open_delims.len(), words, &mut out);
-        out
-    }
-
-    /// The marks of one bracket. The last mark between two word characters decides which marks a
-    /// closer removes (`close_depth_bare`), so it is written at its place.
-    fn reopen_marks(
-        &self,
-        range: std::ops::Range<usize>,
-        words: [(&str, Option<usize>); 2],
-        out: &mut String,
-    ) {
-        let mut from = 0;
-        let mut words_until = |until: usize, out: &mut String| {
-            for (word, at) in words {
-                if at.is_some_and(|at| from <= at && at < until) {
-                    out.push_str(word);
-                }
-            }
-            from = until;
-        };
-        for mark in self.open_delims.get(range).unwrap_or(&[]) {
-            words_until(mark.at, out);
-            if mark.braced {
-                out.push('{');
-            }
-            out.push(mark.mark);
-            out.push_str("a ");
-        }
-        words_until(usize::MAX, out);
     }
 
     fn depth_open(&mut self, mark: char, at: usize) -> bool {

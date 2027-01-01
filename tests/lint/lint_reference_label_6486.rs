@@ -334,3 +334,38 @@ fn a_note_that_the_first_read_took_as_text_is_open_in_a_short_read_too() {
         }
     }
 }
+
+#[test]
+fn a_short_read_opens_again_what_a_second_read_may_see() {
+    let many = "[^a\n%% b]\n".repeat(16);
+    let (long, words) = ("x\n".repeat(150), "a ".repeat(160));
+    let wide = "x".repeat(300);
+    for (copy, each) in [
+        // An earlier cut label takes one of the brackets once the note stays.
+        (format!("^[ [^c[d] ] [^e %% f\n{long}{long}[^a %% b]]\n"), 1),
+        (
+            format!("^[ [^c %% d]\nq ]\n[^e %% f]\n{long}{long}[^a %% b]]\n"),
+            2,
+        ),
+        // In alt text the bracket in the first comment closes its label.
+        (format!("![[^c %% ]\n[{words}[][k %% ]](u)\n"), 2),
+        // A note in a note is a bracket, but not for the first pass.
+        (format!("{words}^[ ^[ [^a {long}b %% c] [\n]]\n"), 0),
+        (format!("^[ ^[\n{long}{long}[^a %% c] [\n]]\n"), 0),
+        // The bracket that makes the label one stands below the first stretch.
+        (format!("^[ ![ [x][k\n%% b] [^c `]`\n](u) {wide}\n]\n"), 1),
+        // The line of the comment ends the atom far above only while it is a comment.
+        (format!("{{% {long}{long}[^a\n%% b]%}}\n"), 0),
+        (format!("{{# {long}{long}[^a\n%% b]#}}\n"), 0),
+        (format!("` {long}{long}[^a\n%% b]`\n"), 0),
+        // At the depth cap one entry is left for the note.
+        (
+            format!("^[ {}\n{long}[^a %% b]\n]\n", "{=q ".repeat(197)),
+            0,
+        ),
+    ] {
+        assert_eq!(starts(&copy).len(), each, "{copy:?}");
+        let found = starts(&format!("{many}{copy}")).len();
+        assert_eq!(found, 16 + each, "{copy:?}");
+    }
+}
