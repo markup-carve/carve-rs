@@ -165,3 +165,34 @@ fn a_mark_between_backticks_in_a_ruby_keeps_the_braces() {
     let imported = api::import_document(html, &ImportOptions::default()).unwrap();
     assert_eq!(imported.source, "{*a*b(\\`\\*}`)*}}\n");
 }
+
+/// A backslash or a backtick of a ruby takes a backslash, so it joins with no code span or link behind it.
+#[test]
+fn a_sign_in_a_ruby_hides_no_neighbor() {
+    for (html, expected) in [
+        (
+            "<ruby>\\<a href=\"u\">*}</a><rt>*x</rt></ruby>",
+            "{*\\\\[*}](u)(*x)*}\n",
+        ),
+        (
+            "<ruby>``<code>`*}</code><rt>*x</rt></ruby>",
+            "{*\\`\\``` `*}``(*x)*}\n",
+        ),
+        (
+            "<ruby>``<rt>*x</rt></ruby><code>`*}</code>",
+            "{*\\`\\`(*x)`` `*}``*}\n",
+        ),
+        (
+            "<ruby>\\<code>*}</code><rt>*x</rt></ruby>",
+            "{*\\\\`*}`(*x)*}\n",
+        ),
+        (
+            "<ruby>`a*b<rt>c</rt></ruby><code>*}</code>",
+            "{*\\`a*b(c)`*}`*}\n",
+        ),
+    ] {
+        let (source, losses) = import(&format!("<p><b>{html}</b></p>"));
+        assert_eq!(source, expected, "{html}");
+        assert_eq!(losses.len(), 1, "{html}: {losses:?}");
+    }
+}

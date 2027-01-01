@@ -51,7 +51,7 @@ struct Sketch<'t> {
     out: String,
     /// What is left to add, the next step last.
     pending: Vec<Step<'t>>,
-    /// The mark that stays as it is in the text of a ruby or a fallback, as do the backticks and backslashes there.
+    /// The mark that stays as it is in the text of a ruby or a fallback.
     live: Option<char>,
 }
 
@@ -63,7 +63,10 @@ impl<'t> Sketch<'t> {
 
     fn add(&mut self, w: &mut super::Writer<'_>, node: V<'t>, is_bare: bool) {
         match kind(node) {
-            NodeKind::Text => self.add_text(text(node), self.live.filter(|_| is_bare)),
+            NodeKind::Text => match self.live.filter(|_| is_bare) {
+                Some(mark) => self.add_live_text(text(node), mark),
+                None => self.add_text(text(node)),
+            },
             NodeKind::SoftBreak => self.out.push('\n'),
             NodeKind::HardBreak => self.out.push_str("\\\n"),
             NodeKind::NonBreakingSpace => self.out.push_str("\\ "),
@@ -124,16 +127,36 @@ impl<'t> Sketch<'t> {
     }
 
     /// A text that the read-back check can escape: it opens no form, but a backtick in it can end a code span.
-    fn add_text(&mut self, value: &str, live: Option<char>) {
+    fn add_text(&mut self, value: &str) {
         for c in value.chars() {
             match c {
-                c if Some(c) == live => self.out.push(c),
-                ch::TICK | '\\' if live.is_some() => self.out.push(c),
                 ch::TICK => self.out.push_str("\\`"),
                 ch::RBRACE => self.out.push(c),
                 c if c.is_ascii_punctuation() => self.out.push('.'),
                 c => self.out.push(c),
             }
+        }
+    }
+
+    /// A text whose marks stay live, besides those behind a backslash or in a code span of the text. Nothing of it joins
+    /// with a neighbor, as the writer escapes what would.
+    fn add_live_text(&mut self, value: &str, mark: char) {
+        let mut at = 0;
+        while let Some(c) = value.get(at..).and_then(|rest| rest.chars().next()) {
+            let behind = match c {
+                '\\' => {
+                    let next = value.get(at + 1..).and_then(|rest| rest.chars().next());
+                    at + 1 + next.map_or(0, char::len_utf8)
+                }
+                ch::TICK => super::edges::code_behind(value, at),
+                _ => at + c.len_utf8(),
+            };
+            match c {
+                '\\' | ch::TICK => self.out.push('.'),
+                c if c == mark => self.out.push(c),
+                c => self.add_text(c.encode_utf8(&mut [0; 4])),
+            }
+            at = behind;
         }
     }
 }
