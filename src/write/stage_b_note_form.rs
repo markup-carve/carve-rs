@@ -8,9 +8,9 @@ use super::super::repair::SavedGroup;
 use super::super::state::Writer;
 use super::{StageB, collapsed_reference_texts};
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::Arr;
 use crate::write::grammar::{self, byte};
-use std::collections::HashSet;
 
 type Place<'t> = (N<'t>, usize);
 
@@ -28,7 +28,7 @@ struct NoteForm<'t> {
     texts: Vec<N<'t>>,
     escapes: Vec<Place<'t>>,
     /// The bracket of each text `^[` that stays bare.
-    bare: HashSet<(usize, usize)>,
+    bare: AddrSet<(usize, usize)>,
     /// For each open bracket, whether it is one of `bare`.
     open: Vec<bool>,
 }
@@ -64,7 +64,7 @@ impl<'t> StageB<'_, 't, '_> {
         // The keys of the labels keep their brackets, so a form takes the escapes off those texts too.
         let labels = collapsed_reference_texts(self.group);
         let texts = forms.iter().flat_map(|form| form.texts.iter().copied());
-        let formed: HashSet<_> = texts.map(id).chain(labels).collect();
+        let formed: AddrSet<_> = texts.map(id).chain(labels).collect();
         for node in self.texts() {
             if formed.contains(&id(node))
                 && let Some(escapes) = self.w.sp.escapes.get_mut(&id(node))
@@ -108,7 +108,7 @@ impl<'t> StageB<'_, 't, '_> {
 pub(super) fn asked_beside_labels<'t>(
     w: &Writer<'_>,
     check: &Check<'t>,
-    labels: &HashSet<usize>,
+    labels: &AddrSet<usize>,
 ) -> Vec<Place<'t>> {
     let asked = check.escapes.iter().copied().filter(|&(node, at)| {
         !labels.contains(&id(node))
@@ -212,8 +212,8 @@ fn is_bracket(b: u8) -> bool {
 }
 
 /// The bracket of each text `^[` of `nodes` that stays bare for one of the `pairs`.
-fn kept_notes(nodes: Arr<'_>, pairs: &[bool], keep: KeptNotes) -> HashSet<(usize, usize)> {
-    let mut kept = HashSet::new();
+fn kept_notes(nodes: Arr<'_>, pairs: &[bool], keep: KeptNotes) -> AddrSet<(usize, usize)> {
+    let mut kept = AddrSet::default();
     let mut pending = Vec::new();
     for (node, pair) in nodes.iter().zip(pairs) {
         if kind(node) == NodeKind::Text {

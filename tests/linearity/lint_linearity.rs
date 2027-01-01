@@ -215,3 +215,17 @@ fn many_short_blocks() {
         "16,000 blocks took {scale:.1}x the CPU time of 2,000"
     );
 }
+
+/// A braced pair looks for the next line that holds its mark. That search must not read every line again for each mark.
+#[test]
+fn marks_at_line_starts_in_a_braced_pair() {
+    let _serial = serial();
+    let opts = LintOptions::default();
+    let time = |lines: usize| cpu_time_of(&format!("{{*b{}*}}\n", "\\\n*a".repeat(lines)), &opts);
+    let scale = time(4_000) / time(500);
+    // Eight times the lines is linear at 8 and quadratic at 64.
+    assert!(
+        scale < 16.0,
+        "4,000 lines took {scale:.1}x the CPU time of 500"
+    );
+}

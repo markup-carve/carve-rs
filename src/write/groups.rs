@@ -131,9 +131,13 @@ pub(super) fn write_group_rounds<'t>(
     } = std::mem::take(&mut w.waiting);
     let group = nodes.slice(from, at).unwrap_or_else(Arr::empty);
     report_line_ends(w, group, reported);
+    // A refused verification already charged this group its diagnostic.
+    // The lint walk would retry the same uncacheable parse.
     let refused = refused_from(w, reported);
+    if !refused && w.group_certificate != GroupCertificate::PlainRows {
+        super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
+    }
     let first = first && !w.blank_first;
-    let lint_waits = !refused && lint_or_wait(w, group, (first, reported), reads);
     take_verbatim_references(w, group, (first, reported), reads);
     let rows_lose = !refused && w.beside_note.repair == NoteRepair::Rows;
     if rows_lose {
@@ -144,12 +148,7 @@ pub(super) fn write_group_rounds<'t>(
     {
         settle_kept(w, group, (first, reported), reads);
     }
-    let take_authored = if lint_waits {
-        super::authored::take_authored_before_lint
-    } else {
-        take_authored_blocks
-    };
-    take_authored(w, (doc, group), (first, reported), reads);
+    take_authored_blocks(w, (doc, group), (first, reported), reads);
     let waiting = WaitingSteps {
         plain,
         late,
@@ -175,24 +174,6 @@ pub(super) fn write_group_rounds<'t>(
     w.settlement.terminal_cr = None;
     super::selected_edges::record(w, group);
     at
-}
-
-/// The lint pass of a group, or true where it waits for the authored blocks. A refused verification already charged its
-/// group a diagnostic, and the lint walk would retry the same uncacheable parse, so such a group does not come here.
-fn lint_or_wait<'t>(
-    w: &mut Writer<'t>,
-    group: Arr<'t>,
-    (first, reported): (bool, usize),
-    reads: GroupReads<'_>,
-) -> bool {
-    if w.group_certificate == GroupCertificate::PlainRows {
-        return false;
-    }
-    let waits = super::authored::lint_waits(w, group, (first, reported), reads);
-    if !waits {
-        super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
-    }
-    waits
 }
 
 /// C2-W-133: whether a loss behind `reported` is a refused verification.

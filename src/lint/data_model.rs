@@ -12,7 +12,7 @@ mod inline_scan;
 mod template;
 
 pub(super) type GuardedKey = (usize, LookupKey, Vec<LookupKey>);
-pub(super) type GuardedMatches = Vec<(usize, u32)>;
+pub(super) type GuardedMatches = std::rc::Rc<[(usize, u32)]>;
 
 fn text_at(source: &str, from: usize, to: usize) -> &str {
     source
