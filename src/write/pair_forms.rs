@@ -11,6 +11,7 @@ use super::state::{Loss, Settlement, Writer};
 use super::{
     Entry, GroupReads, blocks, loss_entry, reset_lines, selected_edges, stage_b, without_live_text,
 };
+use crate::api::WriterMark;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use serde_json::json;
@@ -89,6 +90,12 @@ impl Spelled<'_> {
         )
     }
 
+    fn lost_pairs(&self) -> impl Iterator<Item = usize> {
+        (self.fits.iter())
+            .filter(|(_, fit)| !fit.is_whole)
+            .map(|(pair, _)| *pair)
+    }
+
     fn is_whole(&self, pair: usize) -> bool {
         self.fits.get(&pair).is_some_and(|fit| fit.is_whole)
     }
@@ -155,6 +162,7 @@ impl<'t> Place<'t, '_> {
                 switched.retain(|pair| trial.is_whole(*pair));
                 is_settled = switched.len() == asked
                     && trial.keeps_all_of(&best)
+                    && known.still_names(&trial.losses, self.group, trial.lost_pairs())
                     && known.allow(&trial.losses, |node, key| trial.holds(node, key))
                     && self.opens_sources(w);
                 if is_settled {
@@ -262,7 +270,11 @@ impl<'t> Place<'t, '_> {
         let entry = |loss: &Loss| {
             let path = places.get(&loss.node?)?.clone() + loss.step.as_deref().unwrap_or("");
             Some(Entry {
-                holds_fallback: loss.holds_fallback,
+                mark: if loss.holds_fallback {
+                    WriterMark::Fallback
+                } else {
+                    WriterMark::None
+                },
                 ..loss_entry(loss.code, loss.message.clone(), path, None)
             })
         };

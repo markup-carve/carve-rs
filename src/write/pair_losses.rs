@@ -61,4 +61,15 @@ impl KnownLosses {
         (left.into_iter())
             .all(|(node, _)| (self.keys.get(&node)).is_some_and(|key| reads_back(node, *key)))
     }
+
+    /// Whether `losses` name each of `pairs` that the first spelling names, by itself or by a node around it.
+    pub(super) fn still_names(
+        &self,
+        losses: &[Loss],
+        group: Arr<'_>,
+        mut pairs: impl Iterator<Item = usize>,
+    ) -> bool {
+        let named = Self::of(losses, group).lost;
+        pairs.all(|pair| !self.lost.contains(&pair) || named.contains(&pair))
+    }
 }

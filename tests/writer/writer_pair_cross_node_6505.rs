@@ -355,3 +355,31 @@ fn a_form_that_costs_an_emphasis_is_not_taken() -> Result<(), Error> {
         &[(NODE, "/0/0/0"), (NODE, "/0/1/0/0"), (NODE, "/0/2")],
     )
 }
+
+/// The other form would hold the last emphasis from opener to closer and lose the strong in it without a report.
+#[test]
+fn a_form_that_hides_a_lost_strong_is_not_taken() -> Result<(), Error> {
+    let strong = |nodes: Value| block("strong", &nodes);
+    let nodes = json!([
+        strong(json!([cited("x**} ")])),
+        block(
+            "emphasis",
+            &json!([strong(json!([text("`"), code("*a*b*")]))])
+        ),
+        cited("`"),
+        block(
+            "emphasis",
+            &json!([strong(json!([text("x*"), text("/"), text("[x]")]))])
+        ),
+    ]);
+    check(
+        &[block("paragraph", &nodes)],
+        "{*x**} *}/*\\``*a*b*`*/`/\\*x*\\/[x]*/\n",
+        &[
+            (NODE, "/0/0/0"),
+            (NODE, "/0/1"),
+            (NODE, "/0/2"),
+            (NODE, "/0/3"),
+        ],
+    )
+}
