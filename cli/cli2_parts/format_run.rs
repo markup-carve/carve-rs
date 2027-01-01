@@ -227,8 +227,6 @@ fn render_record_options(opts: &RenderOptions) -> RenderOptions {
 
 #[test]
 fn cli_render_skips_only_parse_paths() -> Result<(), api::Error> {
-    use std::sync::Arc;
-
     let mut opts = RenderOptions::default();
     opts.includes = Some(api::Includes::new(Arc::new(|request| {
         Ok(api::IncludeAnswer::new(
@@ -267,11 +265,11 @@ fn render_file(
     bytes: &[u8],
     standard: &StandardExtensions,
     opts: &RenderOptions,
-    loss_reports: &mut Vec<Value>,
-    include_reports: &mut Vec<Value>,
+    reports: &mut RunReports,
 ) -> Result<i32, i32> {
     let host = &standard.host;
-    let full_losses = render_record_options(opts);
+    let mut full_losses = render_record_options(opts);
+    let escaped_raw_html = full_losses.raw_html_escaped.insert(Arc::default()).clone();
     let (rendered, tree) = render_input(args, path, bytes, standard, &full_losses)?;
     let parsed_tree = tree_if_needed(args, bytes, host, opts, tree.as_ref())?;
     let resolved_tree = tree.as_ref().or(parsed_tree.as_ref().map(|p| &p.tree));
@@ -289,7 +287,7 @@ fn render_file(
                 .chain(written.iter().flat_map(|out| &out.diagnostics))
                 .any(|e| e.channel != "render-loss"));
     if str_value(args, "report-losses").is_some() {
-        loss_reports.push(loss_report(
+        reports.losses.push(loss_report(
             path,
             &retained,
             bytes,
@@ -298,7 +296,7 @@ fn render_file(
         ));
     }
     if str_value(args, "report-includes").is_some() {
-        include_reports.push(include_report(path, opts, resolved_tree.unwrap()));
+        reports.includes.push(include_report(path, opts, resolved_tree.unwrap()));
     }
     let strict = opts.strict_losses && lost;
     if strict {
@@ -316,6 +314,7 @@ fn render_file(
         product(args, &out.output)?;
     } else {
         product(args, &format!("{}\n", rendered.html))?;
+        reports.escaped_raw_html |= escaped_raw_html.load(Ordering::Relaxed);
     }
     Ok(i32::from(strict_entry))
 }
@@ -586,18 +585,21 @@ pub fn run(arguments: &[String]) -> i32 {
     {
         return fail("output-unwritable", format!("{path}: {e}"));
     }
-    let status = match ran {
-        Ok(status) => status,
-        Err(code) => return code,
+    let code = match ran {
+        Ok(status) => finish_run_output(
+            &args,
+            status,
+            &reports.losses,
+            &reports.includes,
+            &reports.diagnostics,
+            &reports.llms,
+        ),
+        Err(code) => code,
     };
-    finish_run_output(
-        &args,
-        status,
-        &reports.losses,
-        &reports.includes,
-        &reports.diagnostics,
-        &reports.llms,
-    )
+    if reports.escaped_raw_html {
+        eprintln!("carve: raw HTML escaped; pass --raw-html to allow it");
+    }
+    code
 }
 
 /// The bytes of each input that is the output file too. An unreadable one ends the run before the results of the

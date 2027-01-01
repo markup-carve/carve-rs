@@ -578,6 +578,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if self.opts.raw_html {
             out.push_str(r.value);
         } else {
+            self.opts.note_escaped_raw_html();
             esc::text(r.value, out);
         }
         if self.opts.roundtrip && !self.opts.raw_html {
