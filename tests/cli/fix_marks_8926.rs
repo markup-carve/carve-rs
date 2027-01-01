@@ -147,8 +147,27 @@ fn a_pair_at_the_depth_cap_stays() {
             }
         }
     }
-    let source = format!("{}\n\na**b**c\n", "{+".repeat(200));
-    check(STRONG, &source, &source.replace("**b**", "{*b*}"), 1, 0);
+    for (between, fixed) in [
+        ("", true),
+        (" \t", true),
+        ("\r", true),
+        ("\u{a0}", false),
+        ("\u{c}", false),
+    ] {
+        let source = format!("{}\n{between}\na**b**c\n", "{+".repeat(200));
+        let expected = if fixed {
+            source.replace("**b**", "{*b*}")
+        } else {
+            source.clone()
+        };
+        check(
+            STRONG,
+            &source,
+            &expected,
+            usize::from(fixed),
+            usize::from(!fixed),
+        );
+    }
 }
 
 /// A title of a code block holds no spans, so a braced form there would be text.

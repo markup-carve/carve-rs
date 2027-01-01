@@ -703,9 +703,46 @@ fn a_snippet_beside_or_in_a_claimed_body_resolves_in_the_file_that_defines_it() 
             vec![numbers(), details(), spoiler()],
             vec![details().without_renderers(), spoiler()],
         ] {
-            let html = rendered(&host(bundles), &source, files);
+            let host = host(bundles);
+            let html = rendered(&host, &source, files);
             assert_eq!(images(&html), ["/q", "/q"], "{source}{html}");
             assert_eq!(html.matches("class=\"q\"").count(), 2, "{source}{html}");
+            let tree = without_positions(&parsed(&host, &source, files));
+            let html = host.render_tree(&tree, &RenderOptions::default()).unwrap();
+            assert_eq!(images(&html), ["/q", "/q"], "{source}{html}");
         }
+    }
+}
+
+fn without_positions(tree: &Tree) -> Tree {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            Value::Object(fields) => {
+                fields.remove("pos");
+                fields.values_mut().for_each(strip);
+            }
+            _ => {}
+        }
+    }
+    let mut value: Value = serde_json::from_str(&encode_tree(tree)).unwrap();
+    strip(&mut value);
+    decode_tree(&value.to_string(), &TreeReadOptions::default()).unwrap()
+}
+
+#[test]
+fn a_snippet_from_another_file_is_marked_where_nothing_else_changes() {
+    let files: Files = &[
+        ("a", "{$s}: ![A][r]\n\n[r]: /a\n"),
+        ("b", "{$t}: ![A][r]\n\n[r]: /b\n"),
+    ];
+    for bundles in [vec![], vec![details()]] {
+        let side = |name: &str| format!("{{{{ a }}}}\n\n{{{{ b }}}}\n\nHi {{{{ ${name} }}}}\n");
+        let html = diffed(&host(bundles), (&side("s"), files), (&side("t"), files));
+        assert_eq!(images(&html), ["/a", "/b"], "{html}");
+        assert!(
+            !unmarked(&html).contains("<img") && !unmarked(&html).contains("src="),
+            "{html}"
+        );
     }
 }

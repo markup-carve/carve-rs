@@ -175,7 +175,8 @@ impl Room<'_> {
             match byte {
                 b'\n' => {
                     let line = self.source.get(self.line..at).unwrap_or("x");
-                    if line.trim().is_empty() {
+                    let line = line.strip_suffix('\r').unwrap_or(line);
+                    if line.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
                         self.open = 0;
                     }
                     self.line = at + 1;

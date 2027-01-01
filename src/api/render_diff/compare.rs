@@ -13,6 +13,8 @@ use std::sync::LazyLock;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Compared {
     Authored,
+    /// As authored, and each copy from the same file.
+    Scoped,
     Shape,
     Resolved,
 }
@@ -28,7 +30,7 @@ fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
         return false;
     }
     // Another number can mean another file, so the renders of the two decide then.
-    if compared != Compared::Resolved
+    if !matches!(compared, Compared::Resolved | Compared::Scoped)
         && (key == COPY_FILE || key == "data" && node.field(key).is_some_and(only_files))
     {
         return false;
@@ -244,8 +246,9 @@ impl<T: JsonTree + PartialEq> PartialEq for Authored<'_, T> {
     }
 }
 
+/// Whether two trees show the same (C2-H-219). The file of a copy tells what it looks up, and no render decides here.
 pub(super) fn equal<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
-    compared_equal(a, b, Compared::Authored)
+    compared_equal(a, b, Compared::Scoped)
 }
 
 pub(super) fn compatible<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
