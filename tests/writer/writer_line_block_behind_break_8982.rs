@@ -119,3 +119,28 @@ fn an_empty_paragraph_before_a_blank_one_leaves_the_next_text_unreported() -> Re
         &[(NODE, "/0/0/0")],
     )
 }
+
+/// A `:::` that closes the line block early leaves more blocks in the parse than in the tree, and the lines of CRs still
+/// take none of them.
+#[test]
+fn a_colon_line_behind_lines_of_cr_and_a_text_keeps_its_escape() -> Result<(), Error> {
+    let broken = paragraph(&json!([soft()]));
+    let one = paragraph(&json!([text("\r")]));
+    let two = paragraph(&json!([text("\r"), soft(), text("\r")]));
+    let after = paragraph(&json!([text("a")]));
+    let poem = lines(&[":::", "b"]);
+    check(
+        &[block("block_quote", &json!([one, broken, after, poem]))],
+        "> \r\n>\n>\n>\n> a\n>\n> ::: |\n> \\:::\n> b\n> :::\n",
+        &[(FIELD, "/0/0/0/value"), (NODE, "/0/1/0")],
+    )?;
+    check(
+        &[block("block_quote", &json!([broken, two, after, poem]))],
+        ">\n>\n> \r\n> \r\n>\n> a\n>\n> ::: |\n> \\:::\n> b\n> :::\n",
+        &[
+            (NODE, "/0/0/0"),
+            (FIELD, "/0/1/0/value"),
+            (FIELD, "/0/1/2/value"),
+        ],
+    )
+}
