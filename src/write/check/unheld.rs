@@ -731,7 +731,8 @@ fn compare_aligned<'t>(
             continue;
         }
         let Some(a) = as_.get(at) else {
-            unread = Some(index);
+            // Behind a split text `lose_unaligned` names another block.
+            unread = (index == as_.len() + skipped).then_some(index);
             break;
         };
         let losses = c.losses.len();

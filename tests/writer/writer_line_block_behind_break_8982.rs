@@ -302,3 +302,27 @@ fn a_colon_text_behind_mixed_blank_lines_keeps_its_escape() -> Result<(), Error>
         ],
     )
 }
+
+/// C2-W-117: a line block whose value is split names that value and not itself, whatever stands in front of it.
+#[test]
+fn a_line_block_behind_a_split_text_is_not_lost_as_a_whole() -> Result<(), Error> {
+    for (value, written) in [(":::", "\\:::"), ("b", "b")] {
+        let split = paragraph(&json!([text("a\n\n:::")]));
+        let broken = paragraph(&json!([soft(), soft()]));
+        let between = paragraph(&json!([text(value)]));
+        let blocks = json!([split, broken, between, lines(&["a\n\nb"])]);
+        let list = json!({"type": "list", "marker": {"char": "-", "kind": "bullet"},
+            "spacing": "tight", "children": [block("list_item", &blocks)]});
+        check(
+            &[list],
+            &format!("- a\n\n  \\:::\n\n\n\n  {written}\n\n  ::: |\n  a\n\n  b\n  :::\n"),
+            &[
+                (FIELD, "/0/0/0/0/value"),
+                (NODE, "/0/0/1/0"),
+                (NODE, "/0/0/1/1"),
+                (FIELD, "/0/0/3/0/0/value"),
+            ],
+        )?;
+    }
+    Ok(())
+}
