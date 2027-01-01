@@ -11,6 +11,21 @@ use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use std::cell::LazyCell;
 
+/// The bare and the verified check whose losses a group reports where its `fallback` is written.
+pub(super) fn reported_checks<'c, 't>(
+    bare: &'c Check<'t>,
+    verified: &'c Check<'t>,
+    fallback: &'c Check<'t>,
+) -> (&'c Check<'t>, &'c Check<'t>) {
+    // C2-W-117: what an earlier spelling lost reads back where the written one settles without it.
+    if fallback.is_settled() && !fallback.losses.is_empty() {
+        return (fallback, fallback);
+    }
+    // A repair can hide a loss from the rounds before the fallback.
+    let hidden = bare.losses.is_empty() && verified.losses.is_empty();
+    (bare, if hidden { fallback } else { verified })
+}
+
 pub(super) fn report_losses<'t>(
     w: &mut Writer<'_>,
     (doc, group): (N<'_>, Arr<'_>),

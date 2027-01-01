@@ -308,6 +308,20 @@ impl<'v> Exporter<'v> {
         self.losses.len()
     }
 
+    /// C2-T-084: takes back the loss of each abbreviation definition whose key and expansion are in `used`.
+    pub fn drop_used_definitions(&mut self, used: &HashSet<(&'v str, String)>) {
+        if used.is_empty() {
+            return;
+        }
+        self.losses.retain(|loss| {
+            let node = loss.node.node();
+            loss.code != "markdown-abbreviation-dropped"
+                || !sv(node, "key")
+                    .zip(sv(node, "expansion"))
+                    .is_some_and(|(key, expansion)| used.contains(&(key, expansion.to_string())))
+        });
+    }
+
     pub fn truncate_losses(&mut self, len: usize) {
         self.losses.truncate(len);
     }

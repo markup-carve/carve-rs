@@ -25,6 +25,8 @@ pub(crate) struct Assessed {
     message: String,
     /// Evidence captured before an image description lost this link.
     synthetic_lost: bool,
+    /// A table with a row that lost cells (C2-T-085).
+    lost_cells: bool,
 }
 
 impl Assessed {
@@ -183,6 +185,7 @@ fn assessed(kind: &'static str, line: usize) -> Assessed {
         confidence: "exact",
         message,
         synthetic_lost: false,
+        lost_cells: false,
     }
 }
 
@@ -433,7 +436,8 @@ fn definition_entries(lines: &Lines<'_>, definitions: &[(usize, usize, String)])
 }
 
 /// The assessments of comrak trees read from one input, in input order. `definitions`
-/// holds each reference definition's line, column and decoded destination.
+/// holds each reference definition's line, column and decoded destination, `cut_tables` the nodes of the tables that
+/// lost cells.
 pub(super) fn collect<'a>(
     trees: &[&'a AstNode<'a>],
     lines: &Lines<'_>,
@@ -441,6 +445,7 @@ pub(super) fn collect<'a>(
     lost_image_links: &[LostImageLink],
     frontmatter: Option<&'static str>,
     escaped_keys: &[(&str, u8)],
+    cut_tables: &HashSet<usize>,
 ) -> Vec<Assessed> {
     let text = lines.text.as_bytes();
     let mut found: Vec<Found> = Vec::new();
@@ -481,6 +486,7 @@ pub(super) fn collect<'a>(
     let mut out: Vec<Assessed> = frontmatter.map(|f| assessed(f, 1)).into_iter().collect();
     for f in found {
         let mut entry = f.entry;
+        entry.lost_cells = cut_tables.contains(&f.id);
         entry.parent = f.parent.and_then(|p| index.get(&p)).map(|i| i + lead);
         out.push(entry);
     }
@@ -689,6 +695,13 @@ fn finish_one(index: usize, entry: &mut Assessed, cx: &Context<'_>) {
         degrade(
             entry,
             "link was flattened inside an image description".to_owned(),
+        );
+        return;
+    }
+    if entry.lost_cells {
+        degrade(
+            entry,
+            "table lost cells beyond its header during GFM import".to_owned(),
         );
         return;
     }

@@ -252,4 +252,5 @@ pub(super) const CODES: &[&str] = &[
     "plus-refused",
     "deprecated-semantic-name-form",
     "markdown-table-separator-row",
+    "markdown-abbreviation-dropped",
 ];

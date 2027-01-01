@@ -94,6 +94,22 @@ fn included_from(entry: &Entry, positions: &Places<'_>, input: &str) -> String {
         format!(" (included from {sites})")
     }
 }
+/// A message can quote the input, whose control characters a terminal would act on.
+fn printable(message: &str) -> std::borrow::Cow<'_, str> {
+    if !message.contains(char::is_control) {
+        return message.into();
+    }
+    let mut out = String::with_capacity(message.len());
+    for c in message.chars() {
+        if c.is_control() && c != '\t' && c != '\n' {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out.into()
+}
+
 fn lines(
     path: &str,
     bytes: &[u8],
@@ -113,17 +129,18 @@ fn lines(
             .map_or((0, 0), |r| positions.place(e, r.start_offset));
         let name = e.file.as_deref().unwrap_or(display(path));
         let suffix = included_from(e, &positions, display(path));
+        let message = printable(&e.message);
         if line == 0 {
             let _ = writeln!(
                 text,
                 "{name}: {} {} {}{suffix}",
-                e.severity, e.code, e.message
+                e.severity, e.code, message
             );
         } else {
             let _ = writeln!(
                 text,
                 "{name}:{line}:{column}: {} {} {}{suffix}",
-                e.severity, e.code, e.message
+                e.severity, e.code, message
             );
         }
     }
@@ -302,6 +319,8 @@ struct RunReports {
     includes: Vec<Value>,
     diagnostics: Vec<Value>,
     llms: Vec<lint_llms::Finding>,
+    /// C2-H-052: whether an HTML result of the run holds escaped raw HTML.
+    escaped_raw_html: bool,
 }
 
 fn one(
@@ -335,8 +354,7 @@ fn one(
             bytes,
             standard,
             &opts,
-            &mut reports.losses,
-            &mut reports.includes,
+            reports,
         ),
     }
 }

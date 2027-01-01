@@ -1,5 +1,5 @@
 //! Imports whose expected bytes are carve-php's: a code span beside a line that opens a block (carve#8994), escapes
-//! beside a loss (carve#8911) and the braced form of a pair (carve#8993).
+//! beside a loss (carve#8911) and the braced form of a pair (carve#8993, carve#9009).
 
 use carve::api::{self, Carve, FormatOptions, ImportOptions};
 
@@ -122,4 +122,14 @@ fn an_emphasis_whose_text_pairs_with_its_mark_is_braced() {
     // The mark before the brace takes a backslash in a ruby, so it does not end the braces.
     let (source, _) = import("<p><strong>b<br>*a<ruby>x<rt>*}</rt></ruby></strong></p>");
     assert_eq!(source, "{*b\\\n*ax(\\*})*}\n");
+}
+
+/// C2-W-069, C2-W-088: the line of a pipe opens no row, so the strong reads on past its closer and takes the braces.
+#[test]
+fn a_strong_that_ends_in_a_lone_pipe_is_braced() {
+    let braced = "{*\\[\n\\{\\.x\\}\n\\|*}\\[\\^\\{\\]\\|\\|\n";
+    for (code, written) in [("<code>\nx</code>", "`\nx`"), ("", "")] {
+        let html = format!("<p>{code}<strong>[\n{{.x}}\n|</strong>[^{{]||</p>");
+        assert_eq!(import(&html), (format!("{written}{braced}"), Vec::new()));
+    }
 }

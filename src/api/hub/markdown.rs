@@ -75,13 +75,13 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     // The lines the frontmatter took, for the source lines of the assessments.
     let base = frontmatter_lines(whole, input);
     sink.fence_line_base = base;
+    let input = ended_lines(input);
     let repaired = gfm
-        .then(|| super::indented_setext::rewrite(input))
+        .then(|| super::indented_setext::rewrite(&input))
         .flatten();
     let input = repaired
         .as_ref()
-        .map_or(input, |repair| repair.text.as_str());
-    let input = ended_lines(input);
+        .map_or(input, |repair| repair.text.as_str().into());
     let (input, mut fences) = dialect::mask_fences(input, &mut options, sink);
     let input =
         gfm_directives::escape_invalid_titles(&input).map_or(input, std::borrow::Cow::Owned);
@@ -126,15 +126,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         }
     }
     // Uncalled notes are only in the tree that leaves them in place.
-    let fence_start = sink.fence_meta_lines.len();
-    super::fence_meta::record(noted.unwrap_or(root), sink);
-    if let Some(repair) = &repaired
-        && let Some(lines) = sink.fence_meta_lines.get_mut(fence_start..)
-    {
-        for line in lines {
-            *line = repair.original_line(line.saturating_sub(base)) + base;
-        }
-    }
+    record_lines(noted.unwrap_or(root), base, repaired.as_ref(), sink);
     let destinations = Destinations::new(&sink.marker).held(root, read);
     gfm_directives::loosen_spread_lists(root, &options);
     // Uncalled notes are only in the tree that leaves them in place.
@@ -165,6 +157,24 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     let out = destinations.restore(&format_read(root, &options, gfm)?);
     let out = masks.restore_text(&out).unwrap_or(out);
     Ok(mark_tight(&out, &tight))
+}
+
+/// The input lines of the fences in `root` and of the GFM table rows.
+fn record_lines(
+    root: comrak::nodes::Node<'_>,
+    base: usize,
+    repaired: Option<&super::indented_setext::Rewritten>,
+    sink: &mut Sink,
+) {
+    let original = |line| repaired.map_or(line, |repair| repair.original_line(line));
+    let fence_start = sink.fence_meta_lines.len();
+    super::fence_meta::record(root, sink);
+    for line in sink.fence_meta_lines.iter_mut().skip(fence_start) {
+        *line = original(line.saturating_sub(base)) + base;
+    }
+    for row in &mut sink.table_rows {
+        row.line = original(row.line) + base;
+    }
 }
 
 fn frontmatter_lines(whole: &str, body: &str) -> usize {
@@ -300,6 +310,8 @@ fn collect_assessments<'a>(
         },
         |noted| vec![noted],
     );
+    sink.table_rows =
+        super::excess_cells::rows(&trees, work.read, |text| work.reread.input_pipes(text));
     sink.assessments = gfm_assessments(
         &trees,
         work.read,
@@ -361,6 +373,7 @@ fn gfm_assessments(
         lost_image_links,
         frontmatter,
         escaped_keys,
+        &sink.table_rows.iter().map(|row| row.table).collect(),
     )
 }
 
@@ -465,7 +478,7 @@ fn note_read<'a>(
     let source = brackets.as_ref().map_or(read, |(text, _)| text.as_str());
     let noted = comrak::parse_document(arena, source, &options);
     if let Some((_, key)) = brackets {
-        super::escaped_note_brackets::settle(noted, key);
+        super::escaped_note_brackets::settle(noted, source, key);
     }
     lost_image_links.extend(repair_read(arena, noted, read, &options, true));
     text_emails::link(arena, noted, read, email_keys);
