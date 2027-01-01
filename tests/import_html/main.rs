@@ -51,6 +51,7 @@ mod paste_adapters_6273;
 
 mod docs_style_8233;
 mod html_implied_range_7119;
+mod html_import_lost_and_kept_spans_8994;
 mod html_import_name_before_mark_8981;
 mod import_alignment_classes_7609;
 mod import_cell_align_style_8195;
