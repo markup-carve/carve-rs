@@ -5,7 +5,7 @@
 use super::order::{Order, Visit, addr, caption_of};
 use super::{Needs, Res, caption_mark, caption_numbers, every_node, heading_ids, lookups, plain};
 use crate::Arena;
-use crate::ast::preorder::{self, View};
+use crate::ast::preorder::{self, Lists as _, View, reverse_from};
 use crate::ast::{Document, Node, owned};
 use crate::hash::AddrMap;
 use crate::options::RenderOptions;
@@ -45,16 +45,22 @@ thread_local! {
     static PROFILED: RefCell<Option<Rc<HashSet<String>>>> = const { RefCell::new(None) };
 }
 
+/// The place of a node in its parent.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum PositionPath {
+enum Step {
     Child(usize),
     Slot(usize, usize),
 }
 
+/// The number of a node in the saved tree; the root has 0.
+type Place = usize;
+
 /// Internal spans saved while a document transform reads the authored tree.
 #[derive(Default)]
 pub(crate) struct InternalPositions {
-    paths: HashMap<Vec<PositionPath>, (std::mem::Discriminant<owned::Node>, owned::Pos)>,
+    /// Each node by its parent and its step: a path for each node would take the square of the depth.
+    places: HashMap<(Place, Step), Place>,
+    saved: HashMap<Place, (std::mem::Discriminant<owned::Node>, owned::Pos)>,
     caption_numbers: Vec<owned::Pos>,
     display_math: Vec<owned::Pos>,
     numbered_shapes: Vec<owned::Node>,
@@ -65,15 +71,18 @@ pub(crate) fn take_internal_positions(doc: &mut owned::Document) -> InternalPosi
         return InternalPositions::default();
     }
     let mut positions = InternalPositions::default();
-    for (index, node) in doc.children.iter_mut().enumerate() {
-        take_position(node, &mut vec![PositionPath::Child(index)], &mut positions);
-    }
+    visit_places(&mut doc.children, |node, parent, step| {
+        let place = positions.places.len() + 1;
+        positions.places.insert((parent?, step), place);
+        take_position(node, place, &mut positions);
+        Some(place)
+    });
     positions.numbered_shapes = NumberedShapeSummary::of(doc).shapes;
     positions
 }
 
 pub(crate) fn restore_internal_positions(doc: &mut owned::Document, positions: &InternalPositions) {
-    if positions.paths.is_empty() {
+    if positions.saved.is_empty() {
         return;
     }
     let summary = NumberedShapeSummary::of(doc);
@@ -86,9 +95,11 @@ pub(crate) fn restore_internal_positions(doc: &mut owned::Document, positions: &
         math: 0,
         restore_numbered,
     };
-    for (index, node) in doc.children.iter_mut().enumerate() {
-        cursor.visit(node, &mut vec![PositionPath::Child(index)]);
-    }
+    visit_places(&mut doc.children, |node, parent, step| {
+        let place = parent.and_then(|parent| positions.places.get(&(parent, step)).copied());
+        cursor.restore(node, place);
+        place
+    });
 }
 
 #[derive(Default)]
@@ -110,7 +121,7 @@ impl NumberedShapeSummary {
 
     fn add(&mut self, node: &owned::Node) {
         match node {
-            owned::Node::Caption(caption) if has_caption_number(&caption.children) => {
+            owned::Node::Caption(_) if has_caption_number(node) => {
                 self.shapes.push(node.clone());
             }
             owned::Node::Math(math) if math.display && math.number_prefix.is_some() => {
@@ -125,16 +136,12 @@ impl NumberedShapeSummary {
     }
 }
 
-fn has_caption_number(nodes: &[owned::Node]) -> bool {
+fn has_caption_number(caption: &owned::Node) -> bool {
     let is_number = |node: &owned::Node| matches!(node, owned::Node::CaptionNumber(_));
-    preorder::any(nodes, View::Fields, is_number)
+    preorder::any(std::slice::from_ref(caption), View::Fields, is_number)
 }
 
-fn take_position(
-    node: &mut owned::Node,
-    path: &mut Vec<PositionPath>,
-    out: &mut InternalPositions,
-) {
+fn take_position(node: &mut owned::Node, place: Place, out: &mut InternalPositions) {
     let kind = std::mem::discriminant(&*node);
     if let Some(slot) = node.pos_slot()
         && slot
@@ -149,11 +156,8 @@ fn take_position(
             }
             _ => {}
         }
-        out.paths.insert(path.clone(), (kind, pos));
+        out.saved.insert(place, (kind, pos));
     }
-    walk_owned_slots(node, path, &mut |child, path| {
-        take_position(child, path, out);
-    });
 }
 
 struct RestoreCursor<'a> {
@@ -164,7 +168,7 @@ struct RestoreCursor<'a> {
 }
 
 impl RestoreCursor<'_> {
-    fn position_for(&mut self, node: &owned::Node, path: &[PositionPath]) -> Option<owned::Pos> {
+    fn position_for(&mut self, node: &owned::Node, place: Option<Place>) -> Option<owned::Pos> {
         let numbered = matches!(node, owned::Node::CaptionNumber(_))
             || matches!(node, owned::Node::Math(m) if m.display && m.number_prefix.is_some());
         if numbered && !self.restore_numbered {
@@ -186,47 +190,51 @@ impl RestoreCursor<'_> {
             }
         }
         self.saved
-            .paths
-            .get(path)
+            .saved
+            .get(&place?)
             .and_then(|(kind, pos)| (*kind == std::mem::discriminant(node)).then(|| pos.clone()))
     }
 
-    fn visit(&mut self, node: &mut owned::Node, path: &mut Vec<PositionPath>) {
-        if let Some(pos) = self.position_for(node, path)
+    fn restore(&mut self, node: &mut owned::Node, place: Option<Place>) {
+        if let Some(pos) = self.position_for(node, place)
             && let Some(slot) = node.pos_slot()
             && slot.is_none()
         {
             *slot = Some(pos);
         }
-        walk_owned_slots(node, path, &mut |child, path| self.visit(child, path));
     }
 }
 
-fn walk_owned_slots(
-    node: &mut owned::Node,
-    path: &mut Vec<PositionPath>,
-    visit: &mut impl FnMut(&mut owned::Node, &mut Vec<PositionPath>),
+/// Visits every node in document order with the place of its parent and its step there. `visit` returns the place of
+/// the node, `None` where the saved tree has no such node.
+fn visit_places(
+    nodes: &mut [owned::Node],
+    mut visit: impl FnMut(&mut owned::Node, Option<Place>, Step) -> Option<Place>,
 ) {
-    let mut index = 0;
-    node.for_each_child_mut(&mut |child| {
-        path.push(PositionPath::Child(index));
-        visit(child, path);
-        path.pop();
-        index += 1;
-    });
-    let slots = match node {
-        owned::Node::BlockExtension(ext) => ext.slots.as_mut(),
-        owned::Node::InlineExtension(ext) => ext.slots.as_mut(),
-        _ => None,
-    };
-    if let Some(slots) = slots {
-        for (slot_index, slot) in slots.0.iter_mut().enumerate() {
-            for (child_index, child) in slot.nodes.iter_mut().enumerate() {
-                path.push(PositionPath::Slot(slot_index, child_index));
-                visit(child, path);
-                path.pop();
+    let top = nodes.iter_mut().enumerate();
+    let mut open: Vec<_> = top.map(|(i, n)| (n, Some(0), Step::Child(i))).collect();
+    open.reverse();
+    while let Some((node, parent, step)) = open.pop() {
+        let place = visit(node, parent, step);
+        let at = open.len();
+        let (mut children, mut slots) = (0, 0);
+        node.lists_mut(View::All, &mut |named, list| {
+            let (first, slot) = (children, slots);
+            if named {
+                slots += 1;
+            } else {
+                children += list.len();
             }
-        }
+            open.extend(list.iter_mut().enumerate().map(|(i, child)| {
+                let step = if named {
+                    Step::Slot(slot, i)
+                } else {
+                    Step::Child(first + i)
+                };
+                (child, place, step)
+            }));
+        });
+        reverse_from(&mut open, at);
     }
 }
 

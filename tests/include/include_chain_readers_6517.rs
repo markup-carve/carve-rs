@@ -1,5 +1,7 @@
 //! Exports and diffs read a chain of includes as deep as its HTML shows it (C2-A-171).
-use carve::api::{Carve, IncludeAnswer, ParseOptions, RenderOptions, Tree, parse, render_tree};
+use carve::api::{
+    Carve, IncludeAnswer, ParseOptions, RenderOptions, Tree, extensions, parse, render_tree,
+};
 use carve::export::{self, ExportOptions};
 use carve::include::{Cause, Includes, Request};
 use carve::options::Profile;
@@ -58,9 +60,19 @@ fn on_large_stack(test: impl FnOnce() + Send + 'static) {
 
 /// The diff of `old` and `new`, which has to hold `expected` as the render of `new` does.
 fn assert_in_both(old: &Tree, new: &Tree, options: &RenderOptions, expected: &str) {
-    let html = render_tree(new, options).expect("HTML");
+    assert_in_both_of(&Carve::new(), old, new, options, expected);
+}
+
+fn assert_in_both_of(
+    host: &Carve,
+    old: &Tree,
+    new: &Tree,
+    options: &RenderOptions,
+    expected: &str,
+) {
+    let html = host.render_tree(new, options).expect("HTML");
     assert_eq!(html.matches(expected).count(), 1, "HTML: {expected}");
-    let diff = Carve::new().render_diff(old, new, options).expect("a diff");
+    let diff = host.render_diff(old, new, options).expect("a diff");
     assert_eq!(diff.matches(expected).count(), 1, "diff: {expected}");
 }
 
@@ -119,8 +131,14 @@ fn a_diff_without_positions_numbers_a_caption_of_the_innermost_file() {
             tree_with(options, &format!("{word}\n\n{table}"), table, quoted(60))
         };
         let (old, new) = (with("old"), with("new"));
-        for expected in ["Table 1: Same", "Table 2: Same"] {
-            assert_in_both(&old, &new, &RenderOptions::default(), expected);
+        // A document transform reads the tree without the positions that the diff gives it.
+        let mut transforming = Carve::new();
+        let transform = extensions::heading_numbers(extensions::HeadingNumbersOptions::default());
+        transforming.register(transform).expect("an extension");
+        for host in [Carve::new(), transforming] {
+            for expected in ["Table 1: Same", "Table 2: Same"] {
+                assert_in_both_of(&host, &old, &new, &RenderOptions::default(), expected);
+            }
         }
     });
 }
