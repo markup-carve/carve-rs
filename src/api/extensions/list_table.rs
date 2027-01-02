@@ -425,7 +425,10 @@ fn columns(attrs: Option<&Attrs<'_>>, count: usize, cx: &RenderContext<'_>) -> O
         )));
         let mut col = Element::new("col");
         if let Some(&width) = widths.get(at) {
-            col = col.with_attribute("style", format!("width: {}%;", crate::html::percent(width)));
+            col = col.with_attribute(
+                "style",
+                format!("width: {}%;", crate::percentage::percentage_text(width)),
+            );
         }
         children.push(col.into());
     }

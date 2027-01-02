@@ -18,6 +18,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 mod across;
+mod blank_paragraphs;
 mod brackets;
 mod broken_lines;
 mod caret_label;
@@ -450,6 +451,11 @@ impl<'t> Check<'t> {
             && self.asks_no_change()
             && (self.losses.iter())
                 .all(|(node, field)| w.sp.lost.contains_place(id(*node), field.as_deref()))
+    }
+
+    /// Whether the comparison ran to its end and asks for no other spelling, so its losses are those of the source.
+    pub(super) fn is_settled(&self) -> bool {
+        self.stop_node.is_none() && self.asks_no_change()
     }
 
     /// Whether the comparison found no difference.

@@ -309,10 +309,10 @@ pub(super) fn is_extension(node: V<'_>) -> bool {
 }
 
 /// The step from a node to one below it.
-struct Step<'a, 't> {
-    parent: V<'t>,
-    parent_path: String,
-    slot: &'a str,
+pub(super) struct Step<'a, 't> {
+    pub(super) parent: V<'t>,
+    pub(super) parent_path: String,
+    pub(super) slot: &'a str,
     /// C2-X-082: the caption of a claimed code block, which is written beside the source form of the claim.
     claimed_caption: bool,
 }
@@ -349,7 +349,11 @@ type Visit<'v, 't> = dyn FnMut(V<'t>, &str, &Step<'_, 't>) -> bool + 'v;
 
 /// Visits every node below `node`, which `above` holds, with its path, and the nodes below that one where `visit`
 /// returns true. The caption of a claimed code block is visited in any case.
-fn walk<'t>((node, above): (V<'t>, Option<V<'t>>), path: &mut String, visit: &mut Visit<'_, 't>) {
+pub(super) fn walk<'t>(
+    (node, above): (V<'t>, Option<V<'t>>),
+    path: &mut String,
+    visit: &mut Visit<'_, 't>,
+) {
     let claimed = above.is_some_and(|above| is_claimed(node, above));
     for_each_slot(node, true, &mut |nodes, slot, single| {
         for (index, child) in nodes.iter().enumerate() {

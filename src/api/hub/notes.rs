@@ -47,6 +47,14 @@ impl Reread<'_> {
         self.keys.email_keys()
     }
 
+    /// The number of pipes that the input has where comrak read `text`.
+    pub(super) fn input_pipes(&self, text: &str) -> usize {
+        let named = self.cell_notes.authored(text);
+        let text = named.as_deref().unwrap_or(text);
+        let keyed = self.pipe.map_or(0, |key| text.matches(key).count());
+        text.matches('|').count() + keyed + text.matches(self.keys.label()).count()
+    }
+
     /// The text that spells a pipe a table cell decoded in a label.
     pub(super) fn stand_in(&self) -> &str {
         self.keys.label()
@@ -144,9 +152,10 @@ pub(super) fn read_document<'a>(
     }
     let cell_notes = cell_notes.map(|(_, held)| held).unwrap_or_default();
     let bracket = brackets.as_ref().map(|(_, key)| *key);
-    if let Some(key) = bracket {
-        escaped_note_brackets::settle(root, key);
-        text = text.map(|text| text.replace(key, "\\]"));
+    // `text` is set where a bracket was rewritten.
+    if let (Some(key), Some(text)) = (bracket, &mut text) {
+        escaped_note_brackets::settle(root, text, key);
+        *text = text.replace(key, "\\]");
     }
     Reread {
         root,

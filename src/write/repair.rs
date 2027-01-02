@@ -5,6 +5,7 @@ use super::lost::Places;
 use super::node::id;
 use super::state;
 use super::state::Writer;
+use crate::ast::preorder::reverse_from;
 use crate::view::{Arr, V};
 
 /// The repair state of a group before its rounds, for the C2-W-088 fallback:
@@ -45,14 +46,17 @@ pub(super) fn node_ids(v: V<'_>, out: &mut Vec<usize>) {
 }
 
 /// [`node_ids`] of a JSON value, walked without the view.
-pub(super) fn json_node_ids<J: crate::view::JsonTree>(value: &J, out: &mut Vec<usize>) {
-    if let Some(items) = value.items() {
-        for item in items {
-            json_node_ids(item, out);
+pub(super) fn json_node_ids<J: crate::view::JsonTree>(root: &J, out: &mut Vec<usize>) {
+    let mut open = vec![root];
+    while let Some(value) = open.pop() {
+        if let Some(items) = value.items() {
+            open.extend(items.iter().rev());
+        } else if let Some(entries) = value.entries() {
+            out.push(id(value.view()));
+            let at = open.len();
+            open.extend(entries.map(|(_, item)| item));
+            reverse_from(&mut open, at);
         }
-    } else if let Some(entries) = value.entries() {
-        out.push(id(value.view()));
-        entries.for_each(|(_, item)| json_node_ids(item, out));
     }
 }
 

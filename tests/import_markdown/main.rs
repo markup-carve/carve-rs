@@ -5,6 +5,7 @@ mod gfm_admonition_carriers_7217;
 mod gfm_angle_email_5795;
 mod gfm_assessments_7059;
 mod gfm_batch_5948_5950;
+mod gfm_byte_order_mark_note_6509;
 mod gfm_cell_link_pipes_5346_5348;
 mod gfm_cell_note_escaped_pipe_7255;
 mod gfm_comment_labels_7479;
@@ -81,6 +82,8 @@ mod markdown_unicode_space_6438;
 
 mod fence_meta_7851;
 mod gfm_definition_collision_5767;
+mod gfm_excess_cells_9004;
+mod gfm_placeholder_references_6512;
 mod gfm_www_control_5771;
 mod import_gfm_long_note_label_6292;
 mod import_gfm_table_note_5976;

@@ -31,6 +31,7 @@ mod dollar_math;
 mod dotless_labels;
 mod enclosing;
 mod escaped_note_brackets;
+pub(crate) mod excess_cells;
 pub(crate) mod fence_meta;
 mod fence_options;
 mod gfm_directives;
@@ -81,6 +82,7 @@ use djot_refs::{
 };
 pub(super) use finish::import_notes;
 pub(crate) use finish::{finish, resolve_abbreviations};
+pub(crate) use frontmatter::opens_frontmatter;
 use frontmatter::{
     lf_endings, mapped_shields, mark_tight, rewrite_math, split_frontmatter, yaml_mapping_shape,
 };
@@ -185,6 +187,8 @@ pub(crate) struct Sink {
     pub(crate) trimmed_raw_lines: Vec<usize>,
     /// The 1-based input lines of fence openers whose info string holds more than the language (carve#7851).
     pub(crate) fence_meta_lines: Vec<usize>,
+    /// The body rows of the GFM tables with excess cells (C2-T-085).
+    pub(crate) table_rows: Vec<excess_cells::Row>,
     /// The input lines before the body, with CR, CRLF and LF line ends counted alike.
     fence_line_base: usize,
     /// The construct assessments of a GFM import (carve#7059).

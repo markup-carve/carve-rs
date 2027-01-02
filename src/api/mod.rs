@@ -50,13 +50,14 @@ mod gfm;
 #[cfg(any(feature = "unstable-incremental", carve_internal))]
 mod host_identity;
 mod hub;
+pub(crate) use hub::opens_frontmatter;
 mod img_fence;
 mod import;
 #[cfg(any(feature = "unstable-incremental", carve_internal))]
 pub mod incremental;
 mod info;
 pub mod json;
-mod json_payload;
+pub(crate) mod json_payload;
 mod json_text;
 pub(crate) mod layout;
 mod merge;
@@ -182,6 +183,7 @@ pub use reason::{
     OptionErrorReason, PatchErrorReason, ProseMirrorErrorReason, ReversiblePatchReason,
     SourcePatchErrorReason, TreeErrorReason,
 };
+pub(crate) use record::WriterMark;
 pub use record::{Assessment, ByteRange, Entry, IncludedBy};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
 pub use record_code::RecordCode;

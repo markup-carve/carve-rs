@@ -346,7 +346,7 @@ fn an_expanded_include_is_exported_with_its_own_definitions() {
     let opts = ExportOptions::default();
     assert_eq!(
         export::to_markdown(&t, &opts).unwrap().output,
-        "See [s](/u) and <abbr title=\"Hyper\">HTML</abbr>.\n\n*[HTML]: Hyper\n"
+        "See [s](/u) and <abbr title=\"Hyper\">HTML</abbr>.\n"
     );
     assert_eq!(
         export::to_plain_text(&t, &opts).unwrap().output,

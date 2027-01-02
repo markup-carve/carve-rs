@@ -7,7 +7,8 @@ use super::stray_code::{
     without_stray_code,
 };
 use super::table_repair::{needs_repair, repair_tables, with_column_spans, with_losses};
-use super::{Entry, ReadBack, Settings};
+use super::{Entry, ReadBack, Settings, has_loss};
+use crate::api::WriterMark;
 use crate::ast::NodeKind;
 use crate::view::V;
 use std::collections::HashSet;
@@ -21,6 +22,11 @@ pub(crate) fn finish_losses(
     read_back: &ReadBack<'_>,
     again: impl Fn(&EscapedCode) -> Option<Written>,
 ) -> Written {
+    if loses_only_cell_blocks(&first.1) {
+        return first;
+    }
+    #[cfg(test)]
+    super::LOSS_SEARCHES.with(|count| count.set(count.get() + 1));
     if !needs_repair(doc, settings, &first.1) {
         let source = without_live_text_in(doc, first.0, &first.1, read_back);
         return without_stray_code(doc, (source, first.1), again);
@@ -30,6 +36,15 @@ pub(crate) fn finish_losses(
         entries = with_losses(doc, entries, fields);
     }
     with_column_spans(doc, settings, (source, entries))
+}
+
+/// Whether the write with the reports `entries` lost nothing but blocks of table cells. Their text stands in the source, which
+/// reads back as the tree with that text, so it holds no live text, no stray code and no row that a second write changes.
+pub(crate) fn loses_only_cell_blocks(entries: &[Entry]) -> bool {
+    let is_kept = |entry: &Entry| {
+        entry.mark == WriterMark::Flattened || !has_loss(std::slice::from_ref(entry))
+    };
+    has_loss(entries) && entries.iter().all(is_kept)
 }
 
 /// `first` with its tables repaired, and with the escapes that lose the fewest texts. The lost fields of the cells whose

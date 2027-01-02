@@ -1,3 +1,21 @@
+# Upgrading from 0.2.5
+
+## Format calls refuse `includes`
+
+`format`, `formatWithDiagnostics` and `formatSourcePatch` write each include directive back as it stands and read no included file (C2-N-005). They now refuse `includes`: in the options of a JSON request, as the resolver of `api::json::call_with_includes`, and as `FormatOptions::includes`. The error is `CarveOptionError` (`Error::Option` in Rust) with path `/includes` and reason `unread-option`. Previously these calls read the included files and reported what was missing in them.
+
+To find a missing file, pass the resolver to `parseWithDiagnostics` or `lint`:
+
+```rust
+// Before: format.includes = Some(includes);
+//         let written = host.format_with_diagnostics(source, &format)?;
+// After:
+let mut lint = carve::api::LintOptions::default();
+lint.includes = Some(includes);
+let missing = carve::api::lint(source, &lint)?.diagnostics;
+let written = host.format_with_diagnostics(source, &carve::api::FormatOptions::default())?;
+```
+
 # Upgrading to 0.2.1
 
 ## Typed include requests and migration envelopes

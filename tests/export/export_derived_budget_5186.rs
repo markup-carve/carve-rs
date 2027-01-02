@@ -32,7 +32,14 @@ fn a_use_past_the_parse_budget_is_reported_once_in_each_text_export() {
                 .iter()
                 .map(|d| d.code.as_str())
                 .collect();
-            assert_eq!(codes, ["derived-text-budget"], "{id} {target:?}");
+            // C2-T-084: every use of `B` in CC-1475 stands past the budget.
+            let expected: &[&str] = match (id, target) {
+                ("CC-1475", Target::Markdown) => {
+                    &["markdown-abbreviation-dropped", "derived-text-budget"]
+                }
+                _ => &["derived-text-budget"],
+            };
+            assert_eq!(codes, expected, "{id} {target:?}");
             assert_eq!(written.diagnostics[0].channel, "render-loss");
             let strict = {
                 let mut value = ExportOptions::default();

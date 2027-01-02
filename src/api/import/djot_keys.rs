@@ -77,7 +77,7 @@ pub(super) fn missing(keys: Vec<CollapsedKey>, source: &str, existing: &[Entry])
             file: None,
             foreign_type: None,
             included_by: Vec::new(),
-            holds_fallback: false,
+            mark: crate::api::WriterMark::None,
             assessment: None,
         })
         .collect()

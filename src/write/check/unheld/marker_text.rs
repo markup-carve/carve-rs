@@ -6,7 +6,8 @@ use super::super::super::node::{
 };
 use super::super::super::state::{PLACE_COLUMNS, Writer};
 use super::super::Chunk;
-use super::{Starts, disappears_at_lf};
+use super::super::blank_paragraphs::disappears_at_lf;
+use super::Starts;
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::V;

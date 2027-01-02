@@ -1,5 +1,6 @@
 //! Joined text loses its line prefix only once, even across node boundaries.
 
+use crate::tree_losses::beside_the_list;
 use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
 
 fn check(
@@ -447,9 +448,8 @@ fn check_boundary(
     let tree = decode_tree(wire, &TreeReadOptions::default())?;
     let result = Carve::new().write_with_diagnostics(&tree, options)?;
     assert_eq!(result.source, expected);
-    let paths: Vec<_> = result
-        .diagnostics
-        .iter()
+    let paths: Vec<_> = beside_the_list(&result.diagnostics)
+        .into_iter()
         .filter(|entry| entry.code == "field-unspellable")
         .filter_map(|entry| entry.path.as_deref())
         // C2-W-117: a direction is lost beside the losses at the boundary.
