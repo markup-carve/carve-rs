@@ -2,6 +2,7 @@
 use crate::api::{self, LintOptions, Tree};
 use crate::ast::owned::{Attrs, Document, Node};
 use crate::fence_line_options::LineOptions;
+use crate::tables::TAB_STOP;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -327,23 +328,33 @@ fn title_end(title: &str) -> Option<usize> {
 /// attributes or its task box, is a space.
 fn continuation(prefix: &str) -> String {
     let mut out = String::with_capacity(prefix.len());
+    let mut column = 0;
     let mut rest = prefix;
     while let Some(first) = rest.chars().next() {
         let length = match first {
-            ' ' | '\t' | '>' => {
-                out.push(first);
-                1
-            }
-            _ => {
-                let length = marker_length(rest);
-                let columns = rest.get(..length).unwrap_or(rest).chars().count();
-                out.extend(std::iter::repeat_n(' ', columns));
-                length
-            }
+            ' ' | '\t' | '>' => 1,
+            // A byte order mark has no column.
+            '\u{FEFF}' => first.len_utf8(),
+            _ => marker_length(rest),
         };
-        rest = rest.get(length..).unwrap_or_default();
+        let (own, behind) = rest.split_at(length);
+        let end = own.chars().fold(column, column_after);
+        if matches!(first, ' ' | '\t' | '>') {
+            out.push(first);
+        } else {
+            out.extend(std::iter::repeat_n(' ', end - column));
+        }
+        (column, rest) = (end, behind);
     }
     out
+}
+
+const fn column_after(column: usize, c: char) -> usize {
+    match c {
+        '\t' => column + TAB_STOP - column % TAB_STOP,
+        '\u{FEFF}' => column,
+        _ => column + 1,
+    }
 }
 
 /// The bytes up to the first space outside brackets, braces and quotes.
