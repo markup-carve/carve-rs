@@ -9,6 +9,7 @@ use crate::hash::AddrSet;
 use crate::options::Profile;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The `(name, version)` pairs with a renderer in the channel of a render,
 /// and whether its profile admits block and inline extension nodes.
@@ -72,12 +73,12 @@ fn holds(names: &[(String, String)], name: &str, version: Option<&str>) -> bool 
 /// `tabs`). The core writes any other extension node without a renderer by
 /// its fallback, so only slot members inherit the rendered view.
 pub(crate) struct Scope {
-    renderers: Rc<Renderers>,
+    renderers: Arc<Renderers>,
     held: RefCell<AddrSet<usize>>,
 }
 
 thread_local! {
-    static RENDERERS: RefCell<Option<Rc<Renderers>>> = const { RefCell::new(None) };
+    static RENDERERS: RefCell<Option<Arc<Renderers>>> = const { RefCell::new(None) };
     static SCOPE: RefCell<Option<Rc<Scope>>> = const { RefCell::new(None) };
     static REFUSES_BLOCKS: Cell<bool> = const { Cell::new(false) };
 }
@@ -124,9 +125,30 @@ pub(super) fn degraded_caption<'r, 'a>(x: &'r BlockExtension<'a>) -> &'r [Node<'
 /// Runs `f` with `renderers` as the renderers of the render, in the view its profile writes.
 pub(crate) fn with_renderers<T>(renderers: Renderers, f: impl FnOnce() -> T) -> T {
     let _profile = crate::scoped::set(&REFUSES_BLOCKS, !renderers.block);
-    let renderers = (!renderers.names.is_empty()).then(|| Rc::new(renderers));
+    let renderers = (!renderers.names.is_empty()).then(|| Arc::new(renderers));
     let _restore = crate::scoped::replace(&RENDERERS, renderers);
     f()
+}
+
+/// The renderers of the running render, for a thread that goes on with it.
+pub(crate) struct Running {
+    renderers: Option<Arc<Renderers>>,
+    refuses_blocks: bool,
+}
+
+impl Running {
+    pub(crate) fn current() -> Self {
+        Self {
+            renderers: RENDERERS.with_borrow(Clone::clone),
+            refuses_blocks: REFUSES_BLOCKS.get(),
+        }
+    }
+
+    pub(crate) fn run<T>(self, f: impl FnOnce() -> T) -> T {
+        let _profile = crate::scoped::set(&REFUSES_BLOCKS, self.refuses_blocks);
+        let _renderers = crate::scoped::replace(&RENDERERS, self.renderers);
+        f()
+    }
 }
 
 /// Opens the view scope of one resolve or clear pass, until the guard drops.

@@ -331,6 +331,32 @@ fn a_loss_has_a_path_where_the_node_is_the_returned_one() {
     );
 }
 
+/// Content changes its thread at some level; what the render knows goes along.
+#[test]
+fn content_is_the_same_at_every_level() {
+    let wrapped = |levels: usize, inner: &Value| {
+        let source = (0..levels).fold(inner.clone(), |inner, _| json!([note_json(&inner)]));
+        let own = || -> Render { Box::new(|node, cx, _| cx.blocks(children(node))) };
+        let out = rendered(&source, vec![("ex.note", own()), ("ex.box", own())]);
+        assert_eq!(out.losses, Vec::<String>::new());
+        out.html
+    };
+    let text = |value: &str| json!([{"type": "text", "value": value}]);
+    let heading =
+        json!([{"type": "heading", "level": 2, "attrs": {"id": "h"}, "children": text("Head")}]);
+    let admonition =
+        json!([{"type": "admonition", "kind": "note", "title": text("T"), "children": []}]);
+    let in_box = |children: &Value| json!({"type": "block_extension", "name": "ex.box", "version": "1", "children": children, "fallback": []});
+    let reference = json!({"type": "paragraph", "children": [{"type": "xref", "key": "h", "namespace": "heading"}]});
+    let inner = json!([reference, in_box(&heading), in_box(&admonition)]);
+    let flat = wrapped(1, &inner);
+    assert!(flat.contains("<a href=\"#h\">Head</a>"), "{flat}");
+    assert!(flat.contains("aria-labelledby"), "{flat}");
+    for levels in 2..=20 {
+        assert_eq!(wrapped(levels, &inner), flat, "{levels}");
+    }
+}
+
 /// Nodes of their own at the limit: each is refused once.
 #[test]
 fn a_wide_content_at_the_limit_is_refused_node_by_node() {

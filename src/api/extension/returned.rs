@@ -269,14 +269,18 @@ impl<'t> Returned<'t> {
         nodes.find(&key, same)
     }
 
-    /// Whether `node` is the extension node itself, with `changed` also where the renderer changed a clone of it.
-    fn is_root(&self, node: V<'t>, changed: bool) -> bool {
+    /// Whether `node` is the extension node itself, also where the renderer changed a clone of it.
+    fn is_root(&self, node: V<'t>) -> bool {
         let (Some(root), V::Node(node)) = (self.copy.first(), node) else {
             return false;
         };
-        let same = identity(root).is_some_and(|id| Some(id) == identity(node));
-        let (root, node) = (V::Node(root), V::Node(node));
-        same && (changed || trees_equal(root, node) && same_indices(root, node))
+        identity(root).is_some_and(|id| Some(id) == identity(node))
+    }
+
+    fn is_unchanged_root(&self, node: V<'t>) -> bool {
+        let root = self.copy.first().map(V::Node);
+        self.is_root(node)
+            && root.is_some_and(|root| trees_equal(root, node) && same_indices(root, node))
     }
 
     /// The path of the list that `nodes` is an unchanged copy of. Equal nodes without a position can
@@ -331,16 +335,19 @@ impl<'t> Returned<'t> {
             let Some(node) = content.lookup(outer).filter(|v| v.ty().as_str().is_some()) else {
                 continue;
             };
-            if self.is_root(node, rest.is_empty()) {
-                return Some(rest.to_string());
-            }
-            let place = known
-                .entry(outer)
-                .or_insert_with(|| self.find(node, false).map(str::to_string));
+            let place = known.entry(outer).or_insert_with(|| {
+                if self.is_unchanged_root(node) {
+                    return Some(String::new());
+                }
+                self.find(node, false).map(str::to_string)
+            });
             if let Some(place) = place {
                 return Some(format!("{place}{rest}"));
             }
             if rest.is_empty() {
+                if self.is_root(node) {
+                    return Some(String::new());
+                }
                 return self.find(node, true).map(str::to_string);
             }
         }

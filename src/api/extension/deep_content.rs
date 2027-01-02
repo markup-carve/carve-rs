@@ -6,7 +6,7 @@ use super::{Content, Host};
 use crate::api::deep_view::on_deep_stack;
 use crate::api::standard::UsedIds;
 use crate::html::TreeParts;
-use crate::resolve::{fragment, plain};
+use crate::resolve::{fragment, plain, view};
 use crate::snippet::expand::{self, Kept};
 use std::cell::{Cell, RefCell};
 
@@ -33,6 +33,7 @@ impl Host<'_> {
         let calls = self.open.take();
         let enclosing = self.enclosing.borrow().clone();
         let scope = fragment::Scope::current();
+        let view = view::Running::current();
         let (smart, quotes) = plain::text_typography();
         let budget = expand::budget();
         let (registry, standard, fields, opts) =
@@ -58,7 +59,7 @@ impl Host<'_> {
         };
         let write = move || {
             let write = || plain::with_text_typography(smart, quotes.as_ref(), write);
-            Ok(scope.run(|| expand::with_budget(budget, write)))
+            Ok(scope.run(|| view.run(|| expand::with_budget(budget, write))))
         };
         // The scope goes along, so it does not keep the run on this stack.
         let (parts, ids, calls) = fragment::suspended(|| on_deep_stack(write)).unwrap_or_default();
