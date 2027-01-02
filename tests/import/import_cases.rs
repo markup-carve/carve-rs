@@ -187,6 +187,27 @@ fn children(imported: &Imported) -> Value {
         .clone()
 }
 
+/// The stated fields that [`agrees`] leaves out.
+fn agrees_in_place(want: &Value, got: &Entry, input: &str) -> bool {
+    let end = got.range.map(|r| line_column(input, r.end_offset));
+    let same_text =
+        |key: &str, got: Option<&str>| want[key].as_str().is_none_or(|v| got == Some(v));
+    let same_number = |want: &Value, got: Option<u64>| want.as_u64().is_none_or(|v| got == Some(v));
+    let offset = |n: Option<usize>| n.and_then(|n| u64::try_from(n).ok());
+    same_text("path", got.path.as_deref())
+        && same_text("foreignType", got.foreign_type.as_deref())
+        && same_number(&want["endLine"], end.map(|e| e.0))
+        && same_number(&want["endColumn"], end.map(|e| e.1))
+        && same_number(
+            &want["range"]["startOffset"],
+            offset(got.range.map(|r| r.start_offset)),
+        )
+        && same_number(
+            &want["range"]["endOffset"],
+            offset(got.range.map(|r| r.end_offset)),
+        )
+}
+
 /// A case with a complete record allows no entry beyond the stated ones.
 fn check_complete(run: &mut Gate, id: &str, html: &str, got: &[Entry], expected: &Value) {
     if expected["diagnosticsComplete"] != true {
@@ -194,7 +215,9 @@ fn check_complete(run: &mut Gate, id: &str, html: &str, got: &[Entry], expected:
     }
     let stated = expected["diagnostics"].as_array();
     let stated = stated.map_or(&[][..], Vec::as_slice);
-    let complete = reports_exactly(got, stated, |want, entry| agrees(want, entry, html));
+    let complete = reports_exactly(got, stated, |want, entry| {
+        agrees(want, entry, html) && agrees_in_place(want, entry, html)
+    });
     run.check_field(id, "diagnosticsComplete", complete, || {
         format!("{html}\nexpected exactly {stated:?}; got {got:?}")
     });
