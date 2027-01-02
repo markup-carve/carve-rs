@@ -56,6 +56,10 @@ unicode-normalization = "0.1"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The volume and index of a file, which the standard library keeps unstable: a hard link is the same file (C2-T-015).
+[target.'cfg(windows)'.dependencies]
+same-file = "1"
+
 [build-dependencies]
 serde_json = { version = "1", features = ["raw_value"] }
 

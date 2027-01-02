@@ -258,6 +258,11 @@ fn same_output_file(input: impl AsRef<Path>, output: impl AsRef<Path>) -> bool {
     #[cfg(not(unix))]
     {
         let _ = (input_meta, output_meta);
+        // WASI preview 1 names no identity of a file that stable Rust can read.
+        #[cfg(windows)]
+        if let Ok(same) = same_file::is_same_file(input, output) {
+            return same;
+        }
         link_target(input) == link_target(output)
     }
 }

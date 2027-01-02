@@ -152,6 +152,22 @@ jobs:
           cargo test "${args[@]}" -- --test-threads=4
           cargo test --doc
 
+  # Windows tells two files apart by other facts than Unix, so the tests of a report over a file of the run go there too.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Reports over the files of a run
+        run: cargo test --locked --test cli -- report_over_include_9003
+
   # The public API as downstreams consume it: the packaged crate from a path
   # dependency, the wasm32-wasip1 command that carve-go and hugo-carve run,
   # and the wasm32 library that carve-wasm wraps.
