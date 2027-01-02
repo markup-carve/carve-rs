@@ -41,6 +41,7 @@ pub(crate) struct Facts {
 
 thread_local! {
     static FACTS: RefCell<Option<Rc<Facts>>> = const { RefCell::new(None) };
+    static FRAGMENT: Cell<bool> = const { Cell::new(false) };
     static INTERNAL_POSITIONS: Cell<bool> = const { Cell::new(false) };
     static PROFILED: RefCell<Option<Rc<HashSet<String>>>> = const { RefCell::new(None) };
 }
@@ -303,6 +304,7 @@ impl Facts {
     /// Runs `f` with `facts` standing for the resolution of every tree it resolves.
     pub(crate) fn scope<T>(facts: Option<&Rc<Self>>, internal: bool, f: impl FnOnce() -> T) -> T {
         let _restore = crate::scoped::replace(&FACTS, facts.cloned());
+        let _fragment = crate::scoped::set(&FRAGMENT, true);
         let _internal = crate::scoped::set(&INTERNAL_POSITIONS, internal);
         f()
     }
@@ -354,6 +356,7 @@ pub(crate) fn suspended<T>(f: impl FnOnce() -> T) -> T {
     }
     let _restore = crate::scoped::replace(&FACTS, None);
     let _profiled = crate::scoped::replace(&PROFILED, None);
+    let _fragment = crate::scoped::set(&FRAGMENT, false);
     let _internal = crate::scoped::set(&INTERNAL_POSITIONS, false);
     f()
 }
@@ -392,7 +395,7 @@ fn clear_node_position(node: &mut Node<'_>) -> bool {
 
 /// Whether this thread holds the state of a fragment render.
 pub(crate) fn in_scope() -> bool {
-    current().is_some() || INTERNAL_POSITIONS.get() || profiled().is_some()
+    FRAGMENT.get() || profiled().is_some()
 }
 
 /// The facts in scope.

@@ -28,8 +28,8 @@ use old_identity::map_live_tags;
 
 use super::deep_view::{defines_snippet, on_deep_stack};
 use super::{Carve, Error, RenderOptions, Tree};
-use crate::snippet::expand::fragment::{self, Carriers};
 use crate::snippet::expand::Kept;
+use crate::snippet::expand::fragment::{self, Carriers};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -597,8 +597,23 @@ impl Diff<'_> {
                 self.next_hidden.as_ref(),
             )
         };
-        let mut view = base.around(files.around(node));
-        let carriers = self.next_carriers.as_ref().filter(|_| std::ptr::eq(doc, self.next));
+        let view = base.around(files.around(node));
+        let html = crate::resolve::fragment::Facts::scope(facts, internal_positions, || {
+            crate::resolve::fragment::profiled_scope(hidden, || self.rendered(doc, view, deleted))
+        })?;
+        Ok(if deleted {
+            compare::number_notes(node, self.old_tasks.restore(node, inert(&html)))
+        } else {
+            html
+        })
+    }
+
+    /// The HTML of `view`, which holds blocks of `doc`.
+    fn rendered(&self, doc: &Value, mut view: Value, deleted: bool) -> Result<String, Error> {
+        let carriers = self
+            .next_carriers
+            .as_ref()
+            .filter(|_| std::ptr::eq(doc, self.next));
         let named = carriers.map(|carriers| (carriers, view.clone()));
         if named.is_some() {
             fragment::strip(&mut view);
@@ -622,19 +637,11 @@ impl Diff<'_> {
             .as_ref()
             .or(self.fragment_host.as_ref())
             .unwrap_or(self.host);
-        let mut html = crate::resolve::fragment::Facts::scope(facts, internal_positions, || {
-            crate::resolve::fragment::profiled_scope(hidden, || {
-                fragment::scope(carried, || host.render_tree(&tree, &options))
-            })
-        })?;
+        let mut html = fragment::scope(carried, || host.render_tree(&tree, &options))?;
         if let Some(at) = html.find("\n<section role=\"doc-endnotes\"") {
             html.truncate(at);
         }
-        Ok(if deleted {
-            compare::number_notes(node, self.old_tasks.restore(node, inert(&html)))
-        } else {
-            html
-        })
+        Ok(html)
     }
 
     fn inline_fragment(&self, source: Source, node: &Value) -> Result<String, Error> {

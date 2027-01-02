@@ -40,7 +40,10 @@ fn blocks_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Comp
 }
 
 fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
-    if matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId" | CARRIER) {
+    if matches!(
+        key,
+        "pos" | "segments" | "srcByteLength" | "generatedId" | CARRIER
+    ) {
         return false;
     }
     let view = node.view();
@@ -279,7 +282,11 @@ impl<T: JsonTree + PartialEq> PartialEq for Authored<'_, T> {
 
 /// Whether nothing differs that the render shows. `includes` tells whether the profile writes the blocks of an include.
 pub(super) fn equal<T: JsonTree + PartialEq>(a: &T, b: &T, includes: bool) -> bool {
-    let compared = if includes { Compared::Apart } else { Compared::Directives };
+    let compared = if includes {
+        Compared::Apart
+    } else {
+        Compared::Directives
+    };
     compared_equal(a, b, compared)
 }
 

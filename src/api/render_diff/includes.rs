@@ -67,7 +67,9 @@ impl Files {
             if let Some(blocks) = included_blocks(node) {
                 let file = files.list.len();
                 inside = Some(file);
-                files.of.extend(blocks.iter().map(|block| (std::ptr::from_ref(block), file)));
+                files
+                    .of
+                    .extend(blocks.iter().map(|block| (std::ptr::from_ref(block), file)));
                 files.list.push(File {
                     context: FragmentContext::new(fragment_base(node)),
                     around,
@@ -85,6 +87,11 @@ impl Files {
             }
         }
         files
+    }
+
+    /// Whether `node` stands directly in an expanded include.
+    pub(super) fn holds(&self, node: &Value) -> bool {
+        self.of.contains_key(&std::ptr::from_ref(node))
     }
 
     fn file(&self, node: &Value) -> Option<usize> {

@@ -4,8 +4,8 @@ use super::includes::in_place;
 use super::items::fixed;
 use super::{
     Diff, Error, Kind, OPEN_DEL, OPEN_INS, Source, Step, Value, align, block_marker,
-    captioned_quote, children, compare, compatible, inert, inside, kind, mark_cell, mark_row, marker, quote_body,
-    replace_text_element, results_differ, with_inside,
+    captioned_quote, children, compare, compatible, inert, inside, kind, mark_cell, mark_row,
+    marker, quote_body, replace_text_element, results_differ, with_inside,
 };
 use serde_json::json;
 use std::ops::Range;
@@ -29,6 +29,11 @@ fn own_caption(html: &str, table: bool) -> Option<Range<usize>> {
     (start < end).then_some(start..end)
 }
 
+/// A definition that only a template of the document writes, never a container.
+pub(super) fn is_definition(node: &Value) -> bool {
+    matches!(kind(node), "snippet_definition" | "abbreviation_def")
+}
+
 /// The one paragraph that a cell holds.
 fn cell_text(cell: &Value) -> Option<&Value> {
     let mut blocks = in_place(children(cell));
@@ -46,7 +51,10 @@ impl Diff<'_> {
     }
 
     pub(super) fn blocks(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
-        let (old, next) = (in_place(old).collect::<Vec<_>>(), in_place(next).collect::<Vec<_>>());
+        let (old, next) = (
+            in_place(old).collect::<Vec<_>>(),
+            in_place(next).collect::<Vec<_>>(),
+        );
         self.blocks_html(&old, &next)
     }
 
@@ -62,6 +70,9 @@ impl Diff<'_> {
     }
 
     pub(super) fn block(&self, step: Step<'_>) -> Result<String, Error> {
+        if step.next.or(step.old).is_some_and(is_definition) {
+            return Ok(String::new());
+        }
         match (step.kind, step.old, step.next) {
             (Kind::Old, Some(old), _) => Ok(block_marker(
                 Kind::Old,
@@ -121,8 +132,7 @@ impl Diff<'_> {
 
     /// Runs `body` with the parts of two paired blocks read in the files of these.
     pub(super) fn in_files<T>(&self, a: &Value, b: &Value, body: impl FnOnce() -> T) -> T {
-        self.old_files
-            .within(a, || self.next_files.within(b, body))
+        self.old_files.within(a, || self.next_files.within(b, body))
     }
 
     fn marked_pair(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {

@@ -1,11 +1,14 @@
 //! The blocks of the document in their sections, and the footnote section at its place.
 
+use super::blocks::is_definition;
+use super::fragment_context::document_of;
 use super::includes::in_place;
 use super::layout::indent_html;
 use super::old_identity::notes_directive;
 use super::{
     Diff, Error, Kind, Step, Tree, Value, align, block_marker, children, compatible, inert, kind,
 };
+use serde_json::json;
 
 /// The marked footnote section, and which side writes one.
 #[derive(Default)]
@@ -28,6 +31,12 @@ fn is_node(node: Option<&Value>, other: Option<&Value>) -> bool {
 
 fn depth(levels: usize) -> i32 {
     i32::try_from(levels).unwrap_or(i32::MAX)
+}
+
+/// A step of the document, or a run of definitions of the after tree, which `roundtrip` writes as one template.
+enum Part<'a> {
+    Step(Step<'a>),
+    Template(Kind, Vec<&'a Value>),
 }
 
 /// The parts that write something, one below the other.
@@ -171,13 +180,65 @@ impl Diff<'_> {
     fn document(&self, placement: &Placement<'_>) -> Result<String, Error> {
         let (old, next) = (children(self.old), children(self.next));
         let mut sections = Sections::default();
-        for step in align(in_place(old), in_place(next), Some(compatible)) {
+        for part in self.parts(align(in_place(old), in_place(next), Some(compatible))) {
+            let step = match part {
+                Part::Step(step) => step,
+                Part::Template(kind, run) => {
+                    sections.write(&self.template(kind, &run)?);
+                    continue;
+                }
+            };
             if !self.section_heading(step, &mut sections)? {
                 sections.write(&self.document_block(step, placement)?);
             }
         }
         sections.close(i64::MIN);
         Ok(sections.out.join("\n"))
+    }
+
+    /// C2-H-178, C2-H-216: a run stands at its first definition and is marked as that one is. A deleted block parts none.
+    fn parts<'a>(&self, steps: Vec<Step<'a>>) -> Vec<Part<'a>> {
+        let mut parts = Vec::new();
+        let mut open = None;
+        for step in steps {
+            let Some(next) = step.next else {
+                parts.push(Part::Step(step));
+                continue;
+            };
+            if !self.in_template(next) {
+                open = None;
+                parts.push(Part::Step(step));
+                continue;
+            }
+            match open.and_then(|at: usize| parts.get_mut(at)) {
+                Some(Part::Template(_, run)) if kind(run[0]) == kind(next) => run.push(next),
+                _ => {
+                    open = Some(parts.len());
+                    parts.push(Part::Template(step.kind, vec![next]));
+                }
+            }
+        }
+        parts
+    }
+
+    /// C2-N-079: an included abbreviation has no template.
+    fn in_template(&self, node: &Value) -> bool {
+        let bare = kind(node) == "abbreviation_def" && self.next_files.holds(node);
+        self.opts.roundtrip && is_definition(node) && !bare
+    }
+
+    fn template(&self, mark: Kind, run: &[&Value]) -> Result<String, Error> {
+        // C2-H-215: the template of an included definition carries its scope.
+        let node = |definition: &&Value| match self.next_files.holds(definition) {
+            true => json!({"type": "include", "path": "", "children": [definition]}),
+            false => (*definition).clone(),
+        };
+        let view = document_of(self.next, run.iter().map(node).collect());
+        let html = self.rendered(self.next, view, false)?;
+        Ok(match mark {
+            Kind::Same => html,
+            _ => block_marker(Kind::New, &html),
+        })
     }
 
     /// Opens the section of a heading of the after tree, `false` where `step` holds none.
@@ -232,7 +293,7 @@ impl Diff<'_> {
 
     fn directive_body(&self, directive: &Value, deleted: bool) -> Result<String, Error> {
         let doc = if deleted { self.old } else { self.next };
-        let blocks = in_place(children(directive));
+        let blocks = in_place(children(directive)).filter(|block| !is_definition(block));
         let html = self.with_inner(|| {
             let html = blocks.map(|block| self.fragment(doc, block, deleted));
             html.collect::<Result<Vec<_>, _>>()

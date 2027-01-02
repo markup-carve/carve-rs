@@ -48,6 +48,17 @@ impl FragmentContext {
     }
 }
 
+/// The fields of `doc` with `nodes` as its only blocks.
+pub(super) fn document_of(doc: &Value, nodes: Vec<Value>) -> Value {
+    let fields = doc.as_object().into_iter().flatten();
+    let mut one: serde_json::Map<_, _> = fields
+        .filter(|(key, _)| *key != "children")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    one.insert("children".into(), nodes.into());
+    one.into()
+}
+
 #[derive(Default)]
 struct NoteNames<'a> {
     names: Vec<&'a str>,
@@ -76,14 +87,6 @@ impl<'a> NoteNames<'a> {
 
 /// The fields and definitions that a single-block fragment keeps of a document or an include.
 pub(super) fn fragment_base(doc: &Value) -> Value {
-    let mut base = serde_json::Map::new();
-    if let Some(map) = doc.as_object() {
-        for (key, value) in map {
-            if key != "children" {
-                base.insert(key.clone(), value.clone());
-            }
-        }
-    }
     let definitions: Vec<_> = children(doc)
         .iter()
         .filter(|n| {
@@ -97,6 +100,5 @@ pub(super) fn fragment_base(doc: &Value) -> Value {
         })
         .cloned()
         .collect();
-    base.insert("children".into(), definitions.into());
-    base.into()
+    document_of(doc, definitions)
 }

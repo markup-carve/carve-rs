@@ -2,6 +2,7 @@
 
 use super::Renderer;
 use crate::ast::{AbbreviationDef, Attrs, Node};
+use crate::resolve::fragment;
 use crate::snippet::origin::Origin;
 
 impl Renderer<'_, '_> {
@@ -18,6 +19,8 @@ impl Renderer<'_, '_> {
         let nodes = list.get(index..)?;
         let first = nodes.first()?;
         match first {
+            // A fragment of a diff only reads its definitions: the diff writes their templates.
+            Node::AbbreviationDef(_) if fragment::in_scope() => None,
             Node::AbbreviationDef(_) => {
                 let run = nodes
                     .iter()
