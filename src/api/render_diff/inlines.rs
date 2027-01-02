@@ -102,7 +102,7 @@ impl Diff<'_> {
     pub(super) fn inlines(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
         let steps = align_known(old, next, Some(compatible), &self.fingerprints.borrow());
         let (old, next): (Vec<_>, Vec<_>) = (old.iter().collect(), next.iter().collect());
-        if self.next_hidden.is_none()
+        if self.next_side.hidden.is_none()
             || unchanged(&steps)
             || !(has_joints(&old) || has_joints(&next))
         {

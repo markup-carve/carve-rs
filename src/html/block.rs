@@ -38,40 +38,48 @@ pub(super) fn comments_only(nodes: &[Node]) -> bool {
 }
 
 pub(super) fn comments_only_with_critic(nodes: &[Node], critic: bool) -> bool {
-    let comment =
-        |n: &Node| matches!(n, Node::Comment(_)) || (critic && matches!(n, Node::CriticComment(_)));
-    // C2-H-019: a paragraph with no comment, as one hard break, is written.
-    nodes.iter().any(comment)
-        && nodes.iter().all(|n| match n {
-            Node::Comment(_) | Node::SoftBreak(_) | Node::HardBreak(_) => true,
-            Node::CriticComment(_) => critic,
-            _ => false,
-        })
-        && hard_breaks_dropped(nodes, &comment)
+    let mut line = CommentLines::default();
+    nodes.iter().all(|node| match node {
+        Node::Comment(_) => line.comment(),
+        Node::CriticComment(_) => critic && line.comment(),
+        Node::SoftBreak(_) => line.end(false),
+        Node::HardBreak(_) => line.end(true),
+        _ => false,
+    }) && line.omitted()
 }
 
-/// C2-H-069, C2-H-019: every hard break is one a comment-only line takes
-/// with it: the break behind it, or the break before it at the end.
-fn hard_breaks_dropped(nodes: &[Node], comment: &dyn Fn(&Node) -> bool) -> bool {
-    let mut lines: Vec<(bool, Option<bool>)> = Vec::new();
-    let mut has_comment = false;
-    for n in nodes {
-        match n {
-            Node::SoftBreak(_) | Node::HardBreak(_) => {
-                lines.push((has_comment, Some(matches!(n, Node::HardBreak(_)))));
-                has_comment = false;
-            }
-            _ => has_comment |= comment(n),
-        }
+/// The lines of a node list that holds only comments and breaks (C2-H-019, C2-H-069).
+#[derive(Default)]
+pub(crate) struct CommentLines {
+    any: bool,
+    /// Whether the line that is open holds a comment.
+    open: bool,
+    /// The hard breaks that no comment-only line in front of them takes with it.
+    kept: usize,
+    /// Whether the last break is one of these.
+    last_kept: bool,
+}
+
+impl CommentLines {
+    pub(crate) fn comment(&mut self) -> bool {
+        self.any = true;
+        self.open = true;
+        true
     }
-    lines.push((has_comment, None));
-    let last = lines.len() - 1;
-    (0..last).all(|i| {
-        let hard = lines.get(i).and_then(|l| l.1) == Some(true);
-        let behind = lines.get(i).is_some_and(|l| l.0);
-        let before_last = i + 1 == last && lines.get(last).is_some_and(|l| l.0);
-        !hard || behind || before_last
-    })
+
+    /// Ends the open line with a break.
+    pub(crate) fn end(&mut self, hard: bool) -> bool {
+        self.last_kept = hard && !self.open;
+        self.kept += usize::from(self.last_kept);
+        self.open = false;
+        true
+    }
+
+    /// Whether render omits all of them: a comment on the last line takes the break before it. A paragraph with no
+    /// comment, as one hard break, is written.
+    pub(crate) fn omitted(&self) -> bool {
+        self.any && self.kept == usize::from(self.last_kept && self.open)
+    }
 }
 
 fn has_attrs(attrs: Option<&Attrs<'_>>, lang: Option<&str>) -> bool {

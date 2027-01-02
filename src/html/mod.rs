@@ -2,6 +2,7 @@
 
 mod abbreviation;
 mod fragments;
+pub(crate) use block::CommentLines;
 pub(crate) use fragments::{IndependentFragments, render_block_fragments};
 pub mod attrs;
 mod block;

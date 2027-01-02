@@ -95,7 +95,7 @@ impl Diff<'_> {
             }
             (Kind::Same, Some(old), Some(next)) => self.same_block(Pair { old, next }),
             // C2-H-219: a pair that the profile writes the same is no change.
-            (Kind::Pair, Some(old), Some(next)) if self.next_hidden.is_some() => {
+            (Kind::Pair, Some(old), Some(next)) if self.next_side.hidden.is_some() => {
                 self.same_block(Pair { old, next })
             }
             (Kind::Pair, Some(old), Some(next)) => {
@@ -147,8 +147,9 @@ impl Diff<'_> {
 
     /// Runs `body` with the parts of two paired blocks read in the files of these.
     pub(super) fn in_files<T>(&self, pair: Pair<'_>, body: impl FnOnce() -> T) -> T {
-        self.old_files
-            .within(pair.old, || self.next_files.within(pair.next, body))
+        self.old_side
+            .files
+            .within(pair.old, || self.next_side.files.within(pair.next, body))
     }
 
     fn marked_pair(&self, pair: Pair<'_>, after: &str) -> Result<String, Error> {

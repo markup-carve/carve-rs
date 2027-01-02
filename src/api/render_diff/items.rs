@@ -10,6 +10,7 @@ use super::{
     replace_text_element, with_inside,
 };
 use crate::api::Error;
+use crate::html::CommentLines;
 use serde_json::Value;
 use std::sync::LazyLock;
 
@@ -94,11 +95,15 @@ fn is_silent(block: &Value) -> bool {
     }
 }
 
+/// Whether render omits a paragraph of `inlines` for its comments.
 fn only_comments(inlines: &[Value]) -> bool {
-    inlines.iter().any(|node| kind(node) == "comment")
-        && inlines
-            .iter()
-            .all(|node| matches!(kind(node), "comment" | "soft_break" | "hard_break"))
+    let mut lines = CommentLines::default();
+    inlines.iter().all(|node| match kind(node) {
+        "comment" => lines.comment(),
+        "soft_break" => lines.end(false),
+        "hard_break" => lines.end(true),
+        _ => false,
+    }) && lines.omitted()
 }
 
 /// The blocks of an item or description that render can write: its layout starts at the first of them.

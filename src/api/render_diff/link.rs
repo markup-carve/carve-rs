@@ -94,6 +94,9 @@ impl Diff<'_> {
     pub(super) fn inline_html(&self, source: Source, node: &Value) -> Result<InlineHtml, Error> {
         // Text has one form, so it needs no carrier.
         let in_link = kind(node) != "text" && self.link_notes.borrow().is_some();
+        let number = self.side(source).number(node);
+        let number = number.map(|number| json!({"type": "text", "value": number.to_string()}));
+        let node = number.as_ref().unwrap_or(node);
         let para = if in_link {
             json!({"type":"paragraph", "children": [{"type":"link", "href":"#", "children": [node]}]})
         } else {
@@ -117,8 +120,9 @@ impl Diff<'_> {
             return Ok(());
         }
         let node = json!({ "type": "paragraph", "children": lost });
-        let tree = Tree::trusted_view(self.old_base.around(node), None)?;
-        Facts::scope(self.old_facts.as_ref(), self.old_internal_positions, || {
+        let side = &self.old_side;
+        let tree = Tree::trusted_view(side.base.around(node), None)?;
+        Facts::scope(side.facts.as_ref(), side.internal_positions, || {
             self.old_host().render_tree(&tree, &self.old_options())
         })
         .map(drop)

@@ -1,6 +1,7 @@
 //! The blocks of the document in their sections, and the footnote section at its place.
 
 use super::blocks::is_definition;
+use super::compare::equal;
 use super::fragment_context::holding;
 use super::includes::in_place;
 use super::layout::indent_html;
@@ -225,14 +226,14 @@ impl Diff<'_> {
 
     /// C2-N-079: an included abbreviation has no template.
     fn in_template(&self, node: &Value) -> bool {
-        let bare = kind(node) == "abbreviation_def" && self.next_files.holds(node);
+        let bare = kind(node) == "abbreviation_def" && self.next_side.files.holds(node);
         self.opts.roundtrip && is_definition(node) && !bare
     }
 
     fn template(&self, mark: Kind, run: &[&Value]) -> Result<String, Error> {
         // C2-H-215: the template of an included definition carries its scope.
         let nodes = run.iter().map(|definition| {
-            if self.next_files.holds(definition) {
+            if self.next_side.files.holds(*definition) {
                 json!({"type": "include", "path": "", "children": [definition]})
             } else {
                 (*definition).clone()
@@ -287,22 +288,31 @@ impl Diff<'_> {
         let Some(next) = step.next.filter(|_| placement.notes.next) else {
             return Ok(stacked([notes, self.block(step)?]));
         };
-        let body = match step.old {
-            Some(old) if is_node(Some(old), placement.old) => self
-                .in_files(Pair { old, next }, || {
-                    self.with_inner(1, || self.blocks(Pair { old, next }))
-                })?,
-            _ => block_marker(Kind::New, &self.directive_body(Source::Next, next)?),
-        };
-        Ok(stacked([body, notes]))
+        if let Some(old) = step.old.filter(|old| is_node(Some(*old), placement.old)) {
+            let pair = Pair { old, next };
+            let body = self.in_files(pair, || self.with_inner(1, || self.blocks(pair)))?;
+            return Ok(stacked([body, notes]));
+        }
+        // A directive that placed no notes wrote an element of its own.
+        let changed = step
+            .old
+            .filter(|old| !children(old).is_empty() && !equal(*old, next, true));
+        let deleted = changed.map(|old| self.fragment(Source::Deleted, old));
+        Ok(stacked([
+            block_marker(Kind::Old, &deleted.transpose()?.unwrap_or_default()),
+            block_marker(Kind::New, &self.directive_body(Source::Next, next)?),
+            notes,
+        ]))
     }
 
     fn directive_body(&self, source: Source, directive: &Value) -> Result<String, Error> {
         let blocks = in_place(children(directive)).filter(|block| !is_definition(block));
-        let html = self.with_inner(1, || {
+        let written = || {
             let html = blocks.map(|block| self.fragment(source, block));
             html.collect::<Result<Vec<_>, _>>()
-        })?;
+        };
+        let files = &self.side(source).files;
+        let html = files.within(directive, || self.with_inner(1, written))?;
         Ok(stacked(html))
     }
 }

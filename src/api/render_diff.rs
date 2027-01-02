@@ -19,6 +19,7 @@ mod old_identity;
 mod outline;
 mod profile;
 mod resolution;
+mod side;
 
 use compare::Authored;
 use compare::{Source, compatible, equal, results_differ};
@@ -27,13 +28,14 @@ use identity::stable_fragment_positions;
 use includes::Files;
 use layout::indent_html;
 use old_identity::map_live_tags;
+use side::Side;
 
 use super::deep_view::{grows, on_deep_stack};
 use super::{Carve, Error, RenderOptions, Tree};
 use crate::snippet::expand::Kept;
 use crate::snippet::expand::fragment::{self, Carriers};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 const OPEN_INS: &str = "<ins class=\"carve-diff\">";
@@ -58,19 +60,11 @@ struct Diff<'a> {
     fragment_host: Option<Carve>,
     old: &'a Value,
     next: &'a Value,
-    /// Definitions each fragment may read, with notes selected by its references.
-    old_base: FragmentContext,
-    next_base: FragmentContext,
-    old_files: Files,
-    next_files: Files,
+    old_side: Side,
+    next_side: Side,
     opts: &'a RenderOptions,
     live_opts: &'a RenderOptions,
     old_tasks: profile::OldTasks,
-    /// The whole-tree resolution the fragments of each side read.
-    old_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
-    next_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
-    old_internal_positions: bool,
-    next_internal_positions: bool,
     /// Blocks inside a container: headings there render without a section wrapper.
     nested: std::cell::Cell<usize>,
     bodies: bodies::Bodies,
@@ -82,11 +76,6 @@ struct Diff<'a> {
     link_notes: std::cell::RefCell<Option<link::LinkNotes>>,
     /// The nodes in the outermost changed pair of inline nodes, empty outside one.
     fingerprints: std::cell::RefCell<compare::Fingerprints>,
-    /// The headings each side degraded, `None` without a profile.
-    old_hidden: Option<std::rc::Rc<HashSet<String>>>,
-    next_hidden: Option<std::rc::Rc<HashSet<String>>>,
-    /// C2-H-215: what the snippet copies of the after tree carry under `roundtrip`.
-    next_carriers: Option<std::rc::Rc<Carriers>>,
 }
 /// Renders the change from `before` to `after` as a safe HTML fragment.
 /// The trees are left unchanged and ordinary render options apply.
@@ -123,8 +112,8 @@ impl Carve {
         after: &Tree,
         opts: &RenderOptions,
     ) -> Result<String, Error> {
-        let (before_view, _) = self.diff_view(before, opts)?;
-        let (after_view, kept) = self.diff_view(after, opts)?;
+        let (before_view, old_kept) = self.diff_view(before, opts)?;
+        let (after_view, next_kept) = self.diff_view(after, opts)?;
         let (before_tree, old_internal_positions) = stable_fragment_positions(before_view);
         let (after_tree, next_internal_positions) = stable_fragment_positions(after_view);
         let (before_json, after_json) = (
@@ -136,7 +125,10 @@ impl Carve {
             super::deep_json(&before_json).map_err(|e| Error::option("before", e.to_string()))?;
         let mut next =
             super::deep_json(&after_json).map_err(|e| Error::option("after", e.to_string()))?;
-        let includes = crate::export::profile::admits_block(opts.profile, "include");
+        let has_files = [&before_json, &after_json]
+            .into_iter()
+            .any(|json| includes::any_in(json));
+        let includes = has_files && crate::export::profile::admits_block(opts.profile, "include");
         if equal(&old, &next, includes) {
             return self.render_tree(after, opts);
         }
@@ -164,7 +156,10 @@ impl Carve {
         // The degraded trees still resolve against the authored definitions, which the profile drops.
         let old_base = fragment_base(&old);
         let next_base = fragment_base(&next);
-        let next_carriers = snippet_carriers(&after_tree, kept, &mut next);
+        let changed = compare::ChangedDefinitions::between([&old, &next], has_files);
+        // Deleted regions have no roundtrip attributes, so the old side needs the scopes only.
+        let old_carriers = snippet_carriers(&before_tree, old_kept, &mut old, true);
+        let next_carriers = snippet_carriers(&after_tree, next_kept, &mut next, !opts.roundtrip);
         // C2-H-219: the trees are compared in the form the profile writes them (C2-H-165).
         let next_view = self.profile_view(
             &mut next,
@@ -185,27 +180,32 @@ impl Carve {
             fragment_host,
             old: &old,
             next: &next,
-            changed: compare::ChangedDefinitions::between(&old_base, &next_base),
+            changed,
             old_admonition_ranks: old_identity::admonition_ranks(&old),
             next_admonition_ranks: old_identity::admonition_ranks(&next),
-            old_files: Files::of(&old),
-            next_files: Files::of(&next),
-            old_base: FragmentContext::new(old_base),
-            next_base: FragmentContext::new(next_base),
+            old_side: Side {
+                base: FragmentContext::new(old_base),
+                files: Files::of(&old, has_files),
+                facts: old_facts,
+                internal_positions: old_internal_positions,
+                hidden: old_view.hidden,
+                carriers: old_carriers,
+            },
+            next_side: Side {
+                base: FragmentContext::new(next_base),
+                files: Files::of(&next, has_files),
+                facts: next_facts,
+                internal_positions: next_internal_positions,
+                hidden: next_view.hidden,
+                carriers: next_carriers,
+            },
             opts: &compared_opts,
             live_opts: opts,
             old_tasks: profile::OldTasks::new(old_view.labels, &old),
-            old_facts,
-            next_facts,
-            old_internal_positions,
-            next_internal_positions,
             nested: std::cell::Cell::new(0),
             bodies: bodies::Bodies::default(),
             link_notes: std::cell::RefCell::default(),
             fingerprints: std::cell::RefCell::default(),
-            old_hidden: old_view.hidden,
-            next_hidden: next_view.hidden,
-            next_carriers,
         };
         diff.check_lost(&old_view.lost)?;
         let html = diff.page(before, after, with_notes)?;
@@ -235,14 +235,19 @@ fn expanded(tree: &Tree, opts: &RenderOptions) -> Result<(Tree, Kept), Error> {
 }
 
 /// Enters the snippet carriers that the expansion of `view` left into its JSON (C2-H-215).
-fn snippet_carriers(view: &Tree, kept: Kept, json: &mut Value) -> Option<std::rc::Rc<Carriers>> {
+fn snippet_carriers(
+    view: &Tree,
+    kept: Kept,
+    json: &mut Value,
+    scopes_only: bool,
+) -> Option<std::rc::Rc<Carriers>> {
     if kept.is_empty() {
         return None;
     }
     let arena = crate::Arena::new();
     let nodes: &[_] = view.document().in_arena_deep(&arena).children;
     let _side = crate::snippet::expand::restore(nodes, kept);
-    Carriers::enter(nodes, json)
+    Carriers::enter(nodes, json, scopes_only)
 }
 
 fn children(node: &Value) -> &[Value] {
@@ -316,10 +321,9 @@ fn align_known<'a, I: IntoIterator<Item = &'a Value>>(
     let key = |node| Authored::new(node, known);
     let old_keys = old.iter().copied().map(key).collect::<Vec<_>>();
     let next_keys = next.iter().copied().map(key).collect::<Vec<_>>();
-    let found = if old.len().saturating_mul(next.len()) <= 4_096
-        || lcs::middle_pairs(&old_keys, &next_keys) <= 4_096
-    {
-        lcs::align(&old_keys, &next_keys)
+    let runs = lcs::Runs::of(&old_keys, &next_keys);
+    let found = if runs.middle_pairs(old.len(), next.len()) <= 4_096 {
+        lcs::align_between(&old_keys, &next_keys, runs)
     } else {
         let old_hashes = old_keys
             .iter()
@@ -582,33 +586,22 @@ impl Diff<'_> {
         host
     }
 
+    fn side(&self, source: Source) -> &Side {
+        match source {
+            Source::Next => &self.next_side,
+            _ => &self.old_side,
+        }
+    }
+
     fn fragment(&self, source: Source, node: &Value) -> Result<String, Error> {
         self.fragment_of(source, node, node.clone())
     }
 
     /// The HTML of `part`, which stands for `node` of the tree of `source`.
     fn fragment_of(&self, source: Source, node: &Value, part: Value) -> Result<String, Error> {
-        let (base, files, facts, internal_positions, hidden) = if source == Source::Next {
-            (
-                &self.next_base,
-                &self.next_files,
-                self.next_facts.as_ref(),
-                self.next_internal_positions,
-                self.next_hidden.as_ref(),
-            )
-        } else {
-            (
-                &self.old_base,
-                &self.old_files,
-                self.old_facts.as_ref(),
-                self.old_internal_positions,
-                self.old_hidden.as_ref(),
-            )
-        };
-        let view = base.around(files.around(node, part));
-        let html = crate::resolve::fragment::Facts::scope(facts, internal_positions, || {
-            crate::resolve::fragment::profiled_scope(hidden, || self.rendered(source, view))
-        })?;
+        let side = self.side(source);
+        let view = side.around(node, part);
+        let html = side.resolved(|| self.rendered(source, view))?;
         Ok(if source == Source::Deleted {
             compare::number_notes(node, self.old_tasks.restore(node, inert(&html)))
         } else {
@@ -619,16 +612,7 @@ impl Diff<'_> {
     /// The HTML of `view`, which holds blocks of the tree of `source`.
     fn rendered(&self, source: Source, view: Value) -> Result<String, Error> {
         let deleted = source == Source::Deleted;
-        let carriers = self.next_carriers.as_ref();
-        let carriers = carriers.filter(|_| source == Source::Next);
-        let (tree, carried) = match carriers {
-            Some(carriers) => {
-                let tree = Tree::trusted_view(fragment::plain(&view), None)?;
-                let carried = carriers.fragment(&view, tree.document());
-                (tree, Some(carried))
-            }
-            None => (Tree::trusted_view(view, None)?, None),
-        };
+        let (tree, carried) = self.side(source).tree(view)?;
         let mut options = if deleted {
             self.old_options()
         } else {

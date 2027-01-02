@@ -380,3 +380,132 @@ fn a_footnotes_directive_keeps_the_notes_at_its_place() {
         );
     }
 }
+
+#[test]
+fn a_snippet_copy_reads_the_file_of_its_definition() {
+    // C2-N-092: `[k]` is `/a` in the file of the definition, whatever the file of the use holds.
+    let snippet = "{$a}: [x][k] *b [y][z]*\n\n[k]: /a\n";
+    let block = "{$a}:\n  - [x][k]\n  - t\n\n[k]: /a\n";
+    let files: Files<'_> = &[
+        ("f", snippet),
+        ("block", block),
+        ("outer", "{{ f }}\n\n[z]: /z\n"),
+        ("use", "{{ $a }} [x][k] new\n\n[k]: /use\n"),
+    ];
+    let old: Files<'_> = &[
+        ("f", snippet),
+        ("block", block),
+        ("outer", "{{ f }}\n\n[z]: /z\n"),
+        ("use", "{{ $a }} [x][k] old\n\n[k]: /use\n"),
+    ];
+    for source in [
+        "x {{ $a }}\n\nnew\n\n{{ f }}\n",
+        "x {{ $a }} new\n\n{{ f }}\n",
+        "*{{ $a }}* new\n\n{{ outer }}\n",
+        "{{ $a }}\n\nnew\n\n{{ block }}\n",
+        "- a\n\n  {{ $a }}\n\n  new\n\n{{ block }}\n",
+        "{{ use }}\n\n{$a}: [x][k]\n\n[k]: /doc\n",
+        "{{ use }}\n\n{{ outer }}\n",
+    ] {
+        for options in [RenderOptions::default(), roundtrip()] {
+            let before = read(&source.replace("new", "old"), old);
+            let after = read(source, files);
+            assert_eq!(
+                between(&before, &after, &options),
+                marked_render(&after, &options),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_changed_definition_in_a_file_marks_its_uses() {
+    let link = |class: &str| format!("<a href=\"/a\" class=\"{class}\">x</a>");
+    let html = diff(
+        "{{ f }}\n",
+        &[("f", "[x][k]\n\n{.old}\n[k]: /a\n")],
+        &[("f", "[x][k]\n\n{.new}\n[k]: /a\n")],
+        &RenderOptions::default(),
+    );
+    let (old, new) = (link("old"), link("new"));
+    assert_eq!(html, format!("<p>{DEL}{old}</del>{INS}{new}</ins></p>"));
+}
+
+#[test]
+fn a_figure_included_twice_has_two_numbers() {
+    let figure = |word: &str| {
+        let text = format!("![a](b)\n^ Figure #: Same\n\n{word}\n");
+        let mut options = RenderOptions::default().parse_options();
+        options.positions = true;
+        options.includes = Some(Includes::new(Arc::new(move |request: &Request<'_>| {
+            Ok(IncludeAnswer::new(text.as_bytes().to_vec(), request.path))
+        })));
+        api::parse("{{ f }}\n\n{{ f }}\n", &options).unwrap()
+    };
+    let html = between(&figure("old"), &figure("new"), &RenderOptions::default());
+    assert!(
+        html.contains("Figure 1: Same") && html.contains("Figure 2: Same"),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_footnotes_directive_keeps_the_body_it_had_without_notes() {
+    let html = between(
+        &read("a\n\n::: footnotes\nold body\n:::\n", &[]),
+        &read("a[^1]\n\n::: footnotes\nnew body\n:::\n\n[^1]: n\n", &[]),
+        &RenderOptions::default(),
+    );
+    let deleted =
+        format!("{DEL}\n  <div class=\"footnotes\">\n    <p>old body</p>\n  </div>\n</del>");
+    let inserted = format!("{INS}\n  <p>new body</p>\n</ins>");
+    assert!(html.contains(&format!("{deleted}\n{inserted}")), "{html}");
+}
+
+#[test]
+fn an_included_footnotes_directive_reads_its_file() {
+    let with = "a\n\n::: footnotes\n[x][k]\n:::\n\n[k]: /a\n";
+    let source = "p[^1]\n\n[^1]: n\n\n{{ f }}\n";
+    for (old, next, tag) in [("a\n", with, INS), (with, "a\n", DEL)] {
+        let html = diff(
+            source,
+            &[("f", old)],
+            &[("f", next)],
+            &RenderOptions::default(),
+        );
+        let body = format!("{tag}\n  <p><a href=\"/a\">x</a></p>\n");
+        assert!(html.contains(&body), "{html}");
+    }
+}
+
+#[test]
+fn visible_hard_breaks_before_a_comment_are_kept() {
+    let html = between(
+        &read("- old\n", &[]),
+        &read("- \\\n  \\\n  {% c %}\n", &[]),
+        &RenderOptions::default(),
+    );
+    assert!(html.contains(&format!("{DEL}old</del>{INS}<br>")), "{html}");
+}
+
+#[test]
+fn a_changed_numbered_caption_keeps_its_number() {
+    let figure = |text: &str| format!("![a](b)\n^ Figure #: {text}\n");
+    for (before, after, number) in [
+        (figure("old"), figure("new"), 1),
+        (
+            figure("A") + "\n" + &figure("old"),
+            figure("A") + "\n" + &figure("new"),
+            2,
+        ),
+    ] {
+        let html = between(
+            &read(&before, &[]),
+            &read(&after, &[]),
+            &RenderOptions::default(),
+        );
+        let caption = format!("Figure {number}: {DEL}old</del>{INS}new</ins>");
+        assert!(html.contains(&caption), "{html}");
+    }
+}

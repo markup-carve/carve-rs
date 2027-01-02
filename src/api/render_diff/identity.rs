@@ -1,26 +1,43 @@
-//! Stable identities for copies of positionless diff fragments.
+//! Stable identities for the numbered nodes of diff fragments.
 
 use super::Tree;
 use crate::ast::owned::{Node, Pos};
 use crate::ast::preorder::{self, View};
+use std::collections::HashSet;
 
-/// A copied positionless tree needs an occurrence identity that survives a fragment copy.
+/// A fragment finds the number of a node by its position. Where nodes have none, or a file that is included twice gives
+/// two of them the same one, each gets a position of its own.
 pub(super) fn stable_fragment_positions(mut tree: Tree) -> (Tree, bool) {
     let children = &tree.document().children;
-    if !preorder::any(children, View::All, is_numbered)
-        || !preorder::any(children, View::All, |node| node.pos().is_none())
-    {
+    if !preorder::any(children, View::All, is_numbered) {
+        return (tree, false);
+    }
+    let mut taken = HashSet::new();
+    let unstable = |node: &Node| node.pos().is_none() || is_repeated(node, &mut taken);
+    if !preorder::any(children, View::All, unstable) {
         return (tree, false);
     }
     tree.document.with_mut(|document| {
         let mut next = highest_offset(&document.children);
+        let mut taken = HashSet::new();
         preorder::visit_mut(&mut document.children, View::All, |node| {
+            if is_repeated(node, &mut taken)
+                && let Some(slot) = node.pos_slot()
+            {
+                *slot = None;
+            }
             assign_missing_position(node, &mut next);
             true
         });
     });
     tree.json = std::sync::OnceLock::new();
     (tree, true)
+}
+
+/// Whether `node` is numbered and stands where one of `taken` does.
+fn is_repeated(node: &Node, taken: &mut HashSet<(u32, u32)>) -> bool {
+    let pos = node.pos().filter(|_| is_numbered(node));
+    pos.is_some_and(|pos| !taken.insert((pos.start_offset, pos.end_offset)))
 }
 
 fn is_numbered(node: &Node) -> bool {

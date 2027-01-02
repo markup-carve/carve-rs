@@ -4,27 +4,28 @@
 use super::{Budget, Carrier, Node, SIDE, Side, with_side};
 use crate::ast::owned::Document;
 use crate::ast::preorder::{self, View};
-use crate::view::V;
+use crate::view::{JsonTree, V};
 use serde_json::Value;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// The field of a view node with the number of its entry in [`Carriers`].
 pub(crate) const FIELD: &str = "snippetCarrier";
 
-#[derive(Debug)]
+/// The file that the definition of a copy stands in (C2-N-092).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Scope {
+    Document,
+    /// The include with this entry.
+    Include(usize),
+}
+
+#[derive(Debug, Default)]
 struct Entry {
     carrier: Option<Carrier>,
     mark: Option<usize>,
-}
-
-impl Entry {
-    fn of(side: &Side, node: &Node<'_>) -> Option<Self> {
-        let at = node.payload_addr();
-        let (carrier, mark) = (side.carriers.get(&at).cloned(), side.marks.get(&at).copied());
-        (carrier.is_some() || mark.is_some()).then_some(Self { carrier, mark })
-    }
+    scope: Option<Scope>,
 }
 
 /// What the nodes of one view carry, and the budget that the expansion left.
@@ -44,34 +45,136 @@ thread_local! {
     static FRAGMENT: RefCell<Option<Fragment>> = const { RefCell::new(None) };
 }
 
+/// Whether `nodes` hold an expanded include, so that a copy can read another file than its use.
+pub(crate) fn has_files(nodes: &[Node<'_>]) -> bool {
+    preorder::any(nodes, View::All, |node| {
+        matches!(node, Node::Include(include) if include.children.is_some())
+    })
+}
+
+/// The entries of a view while its nodes enter.
+struct Entering<'s> {
+    side: &'s Side,
+    scopes_only: bool,
+    /// The entry of each include whose definitions have copies, by address.
+    includes: HashMap<usize, usize>,
+    /// The entry of the nodes that carry a scope and nothing else.
+    scoped: HashMap<Scope, usize>,
+    entries: Vec<Entry>,
+}
+
+impl Entering<'_> {
+    /// Gives each include that a copy reads an entry, before the copies name it.
+    fn includes(&mut self, nodes: &[Node<'_>]) {
+        let named: HashSet<usize> = self.side.scope.values().copied().collect();
+        preorder::visit(nodes, View::All, |node| {
+            let at = node.payload_addr();
+            if matches!(node, Node::Include(_)) && named.contains(&at) {
+                self.includes.insert(at, self.entries.len());
+                self.entries.push(Entry::default());
+            }
+            true
+        });
+    }
+
+    /// The scope of the copy that starts at `node`.
+    fn scope(&self, node: &Node<'_>) -> Option<Scope> {
+        let include = *self.side.scope.get(&node.payload_addr())?;
+        let entry = self.includes.get(&include).copied();
+        Some(entry.map_or(Scope::Document, Scope::Include))
+    }
+
+    fn entry(&mut self, node: &Node<'_>, scope: Option<Scope>) -> Option<usize> {
+        let at = node.payload_addr();
+        if let Some(include) = self.includes.get(&at) {
+            return Some(*include);
+        }
+        let carrier = self.side.carriers.get(&at).filter(|_| !self.scopes_only);
+        let mark = self.side.marks.get(&at).filter(|_| !self.scopes_only);
+        let next = self.entries.len();
+        if carrier.is_none() && mark.is_none() {
+            let known = *self.scoped.entry(scope?).or_insert(next);
+            if known != next {
+                return Some(known);
+            }
+        }
+        self.entries.push(Entry {
+            carrier: carrier.cloned(),
+            mark: mark.copied(),
+            scope,
+        });
+        Some(next)
+    }
+}
+
 impl Carriers {
-    /// Enters the carriers of the running expansion into `view`, the JSON of `nodes`.
-    pub(crate) fn enter<'a>(nodes: &'a [Node<'a>], view: &mut Value) -> Option<Rc<Self>> {
+    /// Enters the carriers of the running expansion into `view`, the JSON of `nodes`: under `scopes_only` the files
+    /// that the copies read, without the carriers of `roundtrip`.
+    pub(crate) fn enter<'a>(
+        nodes: &'a [Node<'a>],
+        view: &mut Value,
+        scopes_only: bool,
+    ) -> Option<Rc<Self>> {
         with_side(|side| {
             let side = side?;
-            let mut entries = Vec::new();
-            let mut open = vec![(V::Nodes(nodes), view.get_mut("children")?)];
-            while let Some((from, to)) = open.pop() {
+            let mut entering = Entering {
+                side,
+                scopes_only,
+                includes: HashMap::new(),
+                scoped: HashMap::new(),
+                entries: Vec::new(),
+            };
+            let has_files = has_files(nodes);
+            if has_files {
+                entering.includes(nodes);
+            }
+            let mut open = vec![(V::Nodes(nodes), view.get_mut("children")?, None)];
+            while let Some((from, to, mut scope)) = open.pop() {
                 if to.is_array() {
                     if let (V::Nodes(nodes), Some(items)) = (from, to.as_array_mut()) {
-                        open.extend(nodes.iter().map(V::Node).zip(items));
+                        let pairs = nodes.iter().map(V::Node).zip(items);
+                        open.extend(pairs.map(|(from, to)| (from, to, scope)));
                     }
                 } else if let Some(fields) = to.as_object_mut() {
-                    if let V::Node(node) = from
-                        && let Some(entry) = Entry::of(side, node)
-                    {
-                        fields.insert(FIELD.into(), entries.len().into());
-                        entries.push(entry);
+                    if let V::Node(node) = from {
+                        scope = entering.scope(node).filter(|_| has_files).or(scope);
+                        if let Some(entry) = entering.entry(node, scope) {
+                            fields.insert(FIELD.into(), entry.into());
+                        }
+                        // The blocks of an included file read that file.
+                        scope = scope.filter(|_| !matches!(node, Node::Include(_)));
                     }
                     let below = fields.iter_mut();
-                    open.extend(below.filter_map(|(key, value)| Some((from.get(key)?, value))));
+                    open.extend(
+                        below.filter_map(|(key, value)| Some((from.get(key)?, value, scope))),
+                    );
                 }
             }
-            Some(Rc::new(Self {
-                entries,
-                budget: side.budget,
-            }))
+            let entries = entering.entries;
+            (!entries.is_empty()).then(|| {
+                Rc::new(Self {
+                    entries,
+                    budget: side.budget,
+                })
+            })
         })
+    }
+
+    /// The entries of the includes whose definitions the copies in `part` read.
+    pub(crate) fn scopes<T: JsonTree>(&self, part: &T) -> Vec<usize> {
+        let mut found = Vec::new();
+        let mut open = vec![part];
+        while let Some(value) = open.pop() {
+            let entry = entry_of(value).and_then(|entry| self.entries.get(entry));
+            if let Some(Scope::Include(include)) = entry.and_then(|entry| entry.scope)
+                && !found.contains(&include)
+            {
+                found.push(include);
+            }
+            open.extend(value.items().into_iter().flatten());
+            open.extend(value.entries().into_iter().flatten().map(|(_, value)| value));
+        }
+        found
     }
 
     /// The nodes of `tree`, the tree of `view`, that have an entry here.
@@ -88,10 +191,7 @@ impl Carriers {
                     open.extend(nodes.iter().map(V::Node).zip(items));
                 }
             } else if let Some(fields) = to.as_object() {
-                let entry = fields
-                    .get(FIELD)
-                    .and_then(|entry| usize::try_from(entry.as_u64()?).ok());
-                if let (V::Node(node), Some(entry)) = (from, entry) {
+                if let (V::Node(node), Some(entry)) = (from, entry_of(to)) {
                     entries.insert(node.payload_addr(), entry);
                 }
                 let below = fields.iter();
@@ -107,6 +207,11 @@ impl Carriers {
             nodes: found,
         }
     }
+}
+
+/// The number of the entry of `node`.
+pub(crate) fn entry_of<T: JsonTree>(node: &T) -> Option<usize> {
+    usize::try_from(node.field(FIELD)?.view().as_u64()?).ok()
 }
 
 /// A copy of `view` without its entries.
@@ -158,12 +263,17 @@ pub(crate) fn give(found: &[(usize, usize)]) {
         SIDE.with_borrow_mut(|side| {
             let side = side.get_or_insert_default();
             side.budget = side.budget.or(carriers.budget);
-            for (at, entry) in found {
-                let Some(Entry { carrier, mark }) = carriers.entries.get(*entry) else {
-                    continue;
-                };
-                side.carriers.extend(carrier.clone().map(|carrier| (*at, carrier)));
-                side.marks.extend(mark.map(|mark| (*at, mark)));
+            let at: HashMap<_, _> = found.iter().map(|(at, entry)| (*entry, *at)).collect();
+            for (node, entry) in found {
+                let Some(entry) = carriers.entries.get(*entry) else { continue };
+                let carrier = entry.carrier.clone();
+                side.carriers.extend(carrier.map(|carrier| (*node, carrier)));
+                side.marks.extend(entry.mark.map(|mark| (*node, mark)));
+                let file = entry.scope.and_then(|scope| match scope {
+                    Scope::Document => Some(0),
+                    Scope::Include(include) => at.get(&include).copied(),
+                });
+                side.scope.extend(file.map(|file| (*node, file)));
             }
         });
     });

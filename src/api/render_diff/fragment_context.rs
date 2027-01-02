@@ -1,6 +1,7 @@
 //! Definitions needed to render one diff fragment.
 
 use super::{Value, children, kind};
+use crate::view::JsonTree;
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct FragmentContext {
@@ -35,10 +36,18 @@ impl FragmentContext {
 
     /// The document or include of this context with `node` and the definitions that it may read.
     pub(super) fn around(&self, node: Value) -> Value {
+        self.holding(None, Some(node))
+    }
+
+    /// The document or include of this context with `inside`, and with the definitions that this or `part`, which
+    /// stands elsewhere, may read.
+    pub(super) fn holding(&self, part: Option<&Value>, inside: Option<Value>) -> Value {
         let mut read = Vec::new();
         if !self.named.is_empty() {
             let mut names = Names::default();
-            names.collect(&node);
+            for reader in part.into_iter().chain(&inside) {
+                names.collect(reader);
+            }
             read.extend(self.read(&names, true));
             for &note in &read {
                 names.collect(note);
@@ -47,7 +56,7 @@ impl FragmentContext {
         }
         let mut one = self.base.clone();
         if let Some(kept) = one.get_mut("children").and_then(|kept| kept.as_array_mut()) {
-            kept.insert(0, node);
+            kept.splice(0..0, inside);
             kept.extend(read.into_iter().cloned());
         }
         one
@@ -96,37 +105,37 @@ struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    fn collect(&mut self, node: &'a Value) {
-        if let Some(items) = node.as_array() {
+    fn collect<T: JsonTree>(&mut self, node: &'a T) {
+        if let Some(items) = node.items() {
             for item in items {
                 self.collect(item);
             }
-        } else if let Some(fields) = node.as_object() {
-            if let Some(key) = node.get("key").and_then(|key| key.as_str()) {
-                let names = match kind(node) {
-                    "footnote_ref" => &mut self.notes,
+        } else if let Some(fields) = node.entries() {
+            if let Some(key) = node.field("key").and_then(T::string) {
+                let names = match node.field("type").and_then(T::string) {
+                    Some("footnote_ref") => &mut self.notes,
                     _ => &mut self.keys,
                 };
                 names.add(key);
             }
-            fields.values().for_each(|value| self.collect(value));
+            fields.for_each(|(_, value)| self.collect(value));
         }
     }
+}
+
+/// Whether `node` defines what other blocks name.
+pub(super) fn names_target<T: JsonTree>(node: &T) -> bool {
+    matches!(
+        node.field("type").and_then(T::string),
+        Some("link_reference_definition" | "footnote" | "citation_definition" | "abbreviation_def")
+    )
 }
 
 /// The fields and definitions that a single-block fragment keeps of a document or an include.
 pub(super) fn fragment_base(doc: &Value) -> Value {
     let definitions: Vec<_> = children(doc)
         .iter()
-        .filter(|n| {
-            matches!(
-                kind(n),
-                "link_reference_definition"
-                    | "footnote"
-                    | "citation_definition"
-                    | "abbreviation_def"
-            )
-        })
+        .filter(|node| names_target(*node))
         .cloned()
         .collect();
     holding(doc, definitions)

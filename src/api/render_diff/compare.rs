@@ -1,7 +1,8 @@
 //! What two nodes compare as (C2-A-161, C2-H-220), and anchored steps whose renders still differ:
 //! a reference link whose definition changed stays the same only while its renders agree.
 
-use super::includes::{in_place, included_blocks};
+use super::fragment_context::names_target;
+use super::includes::{expanded_includes, in_place, included_blocks, is_include};
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
 use crate::snippet::expand::fragment::FIELD as CARRIER;
 use crate::view::JsonTree;
@@ -104,7 +105,9 @@ fn lists_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Compa
         .iter()
         .zip(right)
         .take_while(|(x, y)| {
-            !expands(*x, compared) && !expands(*y, compared) && compared_equal(*x, *y, compared)
+            // Equal nodes have one type, so the second look is at includes only.
+            compared_equal(*x, *y, compared)
+                && !(is_include(*x) && (expands(*x, compared) || expands(*y, compared)))
         })
         .count();
     if same == left.len() && same == right.len() {
@@ -185,7 +188,7 @@ impl<'a, T: JsonTree> Authored<'a, T> {
 /// The fingerprints of nodes by address, valid while the nodes are borrowed.
 pub(super) type Fingerprints = HashMap<usize, u64>;
 
-fn address<T>(node: &T) -> usize {
+pub(super) fn address<T: JsonTree>(node: &T) -> usize {
     std::ptr::from_ref(node) as usize
 }
 
@@ -299,13 +302,26 @@ pub(super) fn compatible<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
         && compared_equal(a, b, Compared::Shape)
 }
 
-/// The definitions of one side, by type and key.
-fn definitions<T: JsonTree + PartialEq>(base: &T) -> HashMap<(&str, &str), &T> {
+/// A definition of one side: the place of its file among the files, its type and its key.
+type Definition<'a> = (usize, &'a str, &'a str);
+
+/// The definitions of one side, those of the document in file 0.
+fn definitions<T: JsonTree>(tree: &T, has_files: bool) -> HashMap<Definition<'_>, &T> {
     let mut found = HashMap::new();
-    for node in base.field("children").and_then(T::items).unwrap_or(&[]) {
-        let key = node.field("key").and_then(T::string).unwrap_or("");
-        let ty = node.field("type").and_then(T::string).unwrap_or("");
-        found.entry((ty, key)).or_insert(node);
+    let included = has_files.then(|| expanded_includes(tree));
+    let holders = std::iter::once(tree).chain(included.into_iter().flatten());
+    for (file, holder) in holders.enumerate() {
+        let blocks = holder.field("children").and_then(T::items);
+        for node in blocks
+            .into_iter()
+            .flatten()
+            .filter(|node| names_target(*node))
+        {
+            let text = |key| node.field(key).and_then(T::string).unwrap_or("");
+            found
+                .entry((file, text("type"), text("key")))
+                .or_insert(node);
+        }
     }
     found
 }
@@ -315,18 +331,18 @@ fn definitions<T: JsonTree + PartialEq>(base: &T) -> HashMap<(&str, &str), &T> {
 pub(super) struct ChangedDefinitions(Option<HashSet<String>>);
 
 impl ChangedDefinitions {
-    pub(super) fn between<T: JsonTree + PartialEq>(old_base: &T, next_base: &T) -> Self {
-        let (old, next) = (definitions(old_base), definitions(next_base));
+    pub(super) fn between<T: JsonTree + PartialEq>(trees: [&T; 2], has_files: bool) -> Self {
+        let [old, next] = trees.map(|tree| definitions(tree, has_files));
         let mut keys = HashSet::new();
-        for &(ty, key) in old.keys().chain(next.keys()) {
+        for at @ (_, ty, key) in old.keys().chain(next.keys()) {
             if old
-                .get(&(ty, key))
-                .zip(next.get(&(ty, key)))
+                .get(at)
+                .zip(next.get(at))
                 .is_some_and(|(a, b)| compared_equal(*a, *b, Compared::Resolved))
             {
                 continue;
             }
-            if !matches!(ty, "link_reference_definition" | "footnote") {
+            if !matches!(*ty, "link_reference_definition" | "footnote") {
                 return Self(None);
             }
             keys.insert(key.to_string());
@@ -452,7 +468,7 @@ impl Diff<'_> {
         let (Some(old), Some(next)) = (step.old, step.next) else {
             return Ok(step);
         };
-        if step.kind == Kind::Pair && self.next_hidden.is_none() {
+        if step.kind == Kind::Pair && self.next_side.hidden.is_none() {
             return Ok(step);
         }
         if self.is_deep(next) {

@@ -213,7 +213,8 @@ pub(crate) fn expanded_owned(
     let arena = Arena::new();
     let mut doc = tree.in_arena_deep(&arena);
     let snippets = snippets::expand_for(&mut doc, opts, &arena, &mut Vec::new(), snippet::expand::TreeKind::OwnedView);
-    let kept = if opts.roundtrip && snippets.is_some() {
+    let scoped = opts.roundtrip || snippet::expand::fragment::has_files(doc.children);
+    let kept = if scoped && snippets.is_some() {
         snippet::expand::keep(doc.children)
     } else {
         snippet::expand::Kept::default()

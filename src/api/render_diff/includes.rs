@@ -1,17 +1,26 @@
 //! The blocks of expanded includes in their place (C2-N-075), and the file each of them stands in.
 
 use super::Value;
+use super::compare::address;
 use super::fragment_context::{FragmentContext, fragment_base};
+use crate::snippet::expand::fragment::entry_of;
 use crate::view::JsonTree;
 use std::cell::Cell;
 use std::collections::HashMap;
 
+pub(super) fn is_include<T: JsonTree>(node: &T) -> bool {
+    node.field("type").and_then(T::string) == Some("include")
+}
+
 /// The blocks of an expanded include, `None` for any other node.
 pub(super) fn included_blocks<T: JsonTree>(node: &T) -> Option<&[T]> {
-    if node.field("type").and_then(T::string) != Some("include") {
-        return None;
-    }
-    node.field("children").and_then(T::items)
+    let children = || node.field("children").and_then(T::items);
+    is_include(node).then(children).flatten()
+}
+
+/// Whether the JSON text of a tree holds an include.
+pub(super) fn any_in(tree: &str) -> bool {
+    tree.contains(r#""type":"include""#)
 }
 
 /// Blocks in document order, those of an expanded include in its place.
@@ -42,9 +51,31 @@ pub(super) fn in_place<T: JsonTree>(nodes: &[T]) -> InPlace<'_, T> {
     }
 }
 
+/// The expanded includes of `tree`, each before those in it.
+pub(super) fn expanded_includes<T: JsonTree>(tree: &T) -> Vec<&T> {
+    let mut found = Vec::new();
+    let mut pending = vec![tree];
+    while let Some(node) = pending.pop() {
+        found.extend(Some(node).filter(|node| included_blocks(*node).is_some()));
+        pending.extend(parts(node).into_iter().rev());
+    }
+    found
+}
+
+/// The lists and objects directly in `node`.
+fn parts<T: JsonTree>(node: &T) -> Vec<&T> {
+    let items = node.items().into_iter().flatten();
+    let fields = node.entries().into_iter().flatten();
+    let all = items.chain(fields.map(|(_, value)| value));
+    all.filter(|part| part.items().is_some() || part.entries().is_some())
+        .collect()
+}
+
 /// An included file: the include that reads it, with its definitions, and the file around it.
 struct File {
     context: FragmentContext,
+    /// What names the include in the scope of a snippet copy.
+    entry: Option<usize>,
     around: Option<usize>,
 }
 
@@ -53,15 +84,16 @@ struct File {
 pub(super) struct Files {
     list: Vec<File>,
     /// The file of each block that stands directly in an expanded include, by address.
-    of: HashMap<*const Value, usize>,
+    of: HashMap<usize, usize>,
     /// The file of the paired block whose parts are compared now.
     current: Cell<Option<usize>>,
 }
 
 impl Files {
-    pub(super) fn of(tree: &Value) -> Self {
+    /// The files of `tree`, which has none unless `has_files`.
+    pub(super) fn of(tree: &Value, has_files: bool) -> Self {
         let mut files = Self::default();
-        let mut pending = vec![(tree, None)];
+        let mut pending: Vec<_> = has_files.then_some((tree, None)).into_iter().collect();
         while let Some((node, around)) = pending.pop() {
             let mut inside = around;
             if let Some(blocks) = included_blocks(node) {
@@ -69,47 +101,71 @@ impl Files {
                 inside = Some(file);
                 files
                     .of
-                    .extend(blocks.iter().map(|block| (std::ptr::from_ref(block), file)));
+                    .extend(blocks.iter().map(|block| (address(block), file)));
                 files.list.push(File {
                     context: FragmentContext::new(fragment_base(node)),
+                    entry: entry_of(node),
                     around,
                 });
             }
-            if let Some(items) = node.as_array() {
-                pending.extend(items.iter().map(|item| (item, inside)));
-            } else if let Some(fields) = node.as_object() {
-                let lists = fields
-                    .values()
-                    .filter(|value| value.is_array() || value.is_object());
-                pending.extend(lists.map(|value| (value, inside)));
-            }
+            pending.extend(parts(node).into_iter().map(|part| (part, inside)));
         }
         files
     }
 
     /// Whether `node` stands directly in an expanded include.
-    pub(super) fn holds(&self, node: &Value) -> bool {
-        self.of.contains_key(&std::ptr::from_ref(node))
+    pub(super) fn holds<T: JsonTree>(&self, node: &T) -> bool {
+        self.of.contains_key(&address(node))
     }
 
-    fn file(&self, node: &Value) -> Option<usize> {
-        let own = self.of.get(&std::ptr::from_ref(node)).copied();
+    fn file<T: JsonTree>(&self, node: &T) -> Option<usize> {
+        let own = self.of.get(&address(node)).copied();
         own.or_else(|| self.current.get())
     }
 
-    /// `part`, which stands for `node`, inside the includes that `node` came from, so that it resolves in the scope of its file (C2-N-054).
-    pub(super) fn around(&self, node: &Value, part: Value) -> Value {
-        let mut file = self.file(node).and_then(|at| self.list.get(at));
-        let mut wrapped = part;
-        while let Some(File { context, around }) = file {
-            wrapped = context.around(wrapped);
-            file = around.and_then(|at| self.list.get(at));
+    /// The file `at` and those around it.
+    fn outward(&self, at: Option<usize>) -> impl Iterator<Item = &File> {
+        let file = |at: usize| self.list.get(at);
+        std::iter::successors(at.and_then(file), move |inner| inner.around.and_then(file))
+    }
+
+    /// The document of `base` with `part`, which stands for `node`, inside the includes that `node` came from, so that
+    /// it resolves in the scope of its file (C2-N-054). Behind it stand the other includes of `scopes`, with the
+    /// definitions that the snippet copies in `part` read there (C2-N-092).
+    pub(super) fn view<T: JsonTree>(
+        &self,
+        base: &FragmentContext,
+        node: &T,
+        part: Value,
+        scopes: &[usize],
+    ) -> Value {
+        let own = self.file(node);
+        let is_own = |scope: usize| self.outward(own).any(|file| file.entry == Some(scope));
+        let scopes = scopes.iter().filter(|scope| !is_own(**scope));
+        let places = scopes.filter_map(|scope| {
+            let mut files = self.list.iter();
+            files.position(|file| file.entry == Some(*scope))
+        });
+        let others: Vec<_> = places
+            .filter_map(|at| {
+                let files = self.outward(Some(at));
+                files.fold(None, |inside, file| {
+                    Some(file.context.holding(Some(&part), inside))
+                })
+            })
+            .collect();
+        let wrapped = self
+            .outward(own)
+            .fold(part, |inside, file| file.context.around(inside));
+        let mut view = base.around(wrapped);
+        if let Some(blocks) = view.get_mut("children").and_then(|one| one.as_array_mut()) {
+            blocks.extend(others);
         }
-        wrapped
+        view
     }
 
     /// Runs `body` with the parts of `block` read in the file of `block`.
-    pub(super) fn within<T>(&self, block: &Value, body: impl FnOnce() -> T) -> T {
+    pub(super) fn within<N: JsonTree, T>(&self, block: &N, body: impl FnOnce() -> T) -> T {
         let outer = self.current.replace(self.file(block));
         let out = body();
         self.current.set(outer);

@@ -240,6 +240,11 @@ fn visit_places(
 }
 
 impl Facts {
+    /// The number of the caption or equation at this span.
+    pub(crate) fn number_at(&self, start: u32, end: u32) -> Option<i64> {
+        *self.numbers.get(&Identity::Span(start, end))?
+    }
+
     /// The facts of `doc`, an unresolved tree.
     pub(crate) fn of<'a>(doc: &Document<'a>, opts: &RenderOptions, arena: &'a Arena) -> Self {
         let mut order = Order::build_collecting(doc, None);
