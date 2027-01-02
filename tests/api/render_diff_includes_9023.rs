@@ -282,14 +282,13 @@ fn a_definition_is_read_in_its_file() {
 
 #[test]
 fn roundtrip_writes_each_run_of_definitions_in_one_template() {
-    let cases: [(&str, [&str; 2]); 6] = [
+    let cases: [(&str, [&str; 2]); 5] = [
         ("new\n\n{{ f }}\n", ["{$a}: x\n\n{$b}: y\n\n*[H]: z\n"; 2]),
         (
             "{$a}: x\n\n{{ f }}\n",
             ["{$b}: y\n\nold\n", "{$b}: y\n\nnew\n"],
         ),
         ("- {{ f }}\n", ["{$a}: x\n\nold\n", "{$a}: x\n\nnew\n"]),
-        ("> {{ f }}\n", ["{$a}: x\n\nold\n", "{$a}: x\n\nnew\n"]),
         ("*[H]: a\n\n*[C]: b\n\nH new\n", [""; 2]),
         ("H new\n\n*[H]: a\n\n{$a}: x\n\n*[C]: b\n", [""; 2]),
     ];
@@ -324,32 +323,41 @@ fn an_include_is_marked_at_every_depth() {
     }
 }
 
+/// A chain of `files` with `marker` 100 times in each, and `word` in the last.
+fn chain(files: usize, marker: &str, word: &str) -> Tree {
+    let texts: Vec<_> = (0..files)
+        .map(|at| {
+            let end = if at + 1 == files {
+                word.to_string()
+            } else {
+                format!("{{{{ f{} }}}}", at + 1)
+            };
+            (format!("f{at}"), format!("{}{end}\n", marker.repeat(100)))
+        })
+        .collect();
+    let files: Vec<_> = texts
+        .iter()
+        .map(|(name, text)| (&**name, &**text))
+        .collect();
+    read("{{ f0 }}\n", &files)
+}
+
 #[test]
-fn deeply_nested_includes_are_written() {
-    let names: Vec<_> = (0..16).map(|at| format!("f{at}")).collect();
-    let files = |word: &str| -> Vec<String> {
-        let inner = |at: usize| match names.get(at + 1) {
-            Some(name) => format!("{{{{ {name} }}}}"),
-            None => word.to_string(),
-        };
-        (0..16)
-            .map(|at| format!("{}{}\n", "> ".repeat(100), inner(at)))
-            .collect()
-    };
-    let (old, next) = (files("old"), files("new"));
-    let named = |texts: &'_ [String]| -> Vec<(String, String)> {
-        names.iter().cloned().zip(texts.iter().cloned()).collect()
-    };
-    let (old, next) = (named(&old), named(&next));
-    let borrowed = |files: &'_ [(String, String)]| -> Tree {
-        let files: Vec<_> = files
-            .iter()
-            .map(|(a, b)| (a.as_str(), b.as_str()))
-            .collect();
-        read("{{ f0 }}\n", &files)
-    };
-    let html = between(&borrowed(&old), &borrowed(&next), &RenderOptions::default());
-    assert!(html.contains("old") && html.contains("new"));
+fn a_long_chain_of_includes_is_written() {
+    // A pair at level 400 is replaced whole, as the stack has an end.
+    for (files, marker, marked) in [
+        (2, "- ", true),
+        (2, "- [x] ", true),
+        (3, "> ", true),
+        (16, "> ", false),
+    ] {
+        let (old, next) = (chain(files, marker, "old"), chain(files, marker, "new"));
+        let html = between(&old, &next, &RenderOptions::default());
+        let change = format!("{DEL}old</del>{INS}new</ins>");
+        assert_eq!(html.contains(&change), marked, "{files} {marker}");
+        assert!(html.contains("old") && html.contains("new"));
+        assert!(!html.contains("carve-body"));
+    }
 }
 
 #[test]

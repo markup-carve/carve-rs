@@ -5,7 +5,6 @@ use super::fragment_context::holding;
 use super::includes::in_place;
 use super::layout::indent_html;
 use super::link::Pair;
-use super::outline::outline;
 use super::{
     Diff, Kind, Source, Step, align, block_marker, children, compatible, inside, kind, marker,
     replace_text_element, with_inside,
@@ -124,7 +123,7 @@ struct LeadLine {
     kept: String,
 }
 
-fn is_task(item: &Value) -> bool {
+pub(super) fn is_task(item: &Value) -> bool {
     item.get("task").is_some_and(|task| !task.is_null())
 }
 
@@ -224,7 +223,7 @@ impl Diff<'_> {
             }
             (Kind::Same, _, Some(next)) => self.list_item(b, next, Source::Next),
             (Kind::Pair, Some(old), Some(next)) => {
-                let html = self.list_item(b, &outline(next), Source::Next)?;
+                let html = self.list_item(b, &self.outline(next), Source::Next)?;
                 let blocks = Blocks::written(Pair { old, next });
                 match self.lone_text(&blocks)? {
                     Some(text) => Ok(replace_item_text(&html, &text, is_task(next))),
@@ -445,7 +444,7 @@ impl Diff<'_> {
 
     fn paired_definition(&self, lists: Pair<'_>, elements: Pair<'_>) -> Result<Vec<String>, Error> {
         let Pair { old, next } = elements;
-        let next_html = self.definition_element(lists.next, &outline(next), Source::Next)?;
+        let next_html = self.definition_element(lists.next, &self.outline(next), Source::Next)?;
         let (terms, descriptions) = (
             kind(old) == "definition_term" && kind(next) == "definition_term",
             kind(old) == "definition_description" && kind(next) == "definition_description",

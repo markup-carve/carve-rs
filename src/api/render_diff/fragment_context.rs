@@ -98,7 +98,9 @@ struct Names<'a> {
 impl<'a> Names<'a> {
     fn collect(&mut self, node: &'a Value) {
         if let Some(items) = node.as_array() {
-            items.iter().for_each(|item| self.collect(item));
+            for item in items {
+                self.collect(item);
+            }
         } else if let Some(fields) = node.as_object() {
             if let Some(key) = node.get("key").and_then(|key| key.as_str()) {
                 let names = match kind(node) {

@@ -88,8 +88,9 @@ impl Carriers {
                     open.extend(nodes.iter().map(V::Node).zip(items));
                 }
             } else if let Some(fields) = to.as_object() {
-                let entry = fields.get(FIELD).and_then(|entry| entry.as_u64());
-                let entry = entry.and_then(|entry| usize::try_from(entry).ok());
+                let entry = fields
+                    .get(FIELD)
+                    .and_then(|entry| usize::try_from(entry.as_u64()?).ok());
                 if let (V::Node(node), Some(entry)) = (from, entry) {
                     entries.insert(node.payload_addr(), entry);
                 }

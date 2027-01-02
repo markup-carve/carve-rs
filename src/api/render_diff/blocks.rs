@@ -152,7 +152,7 @@ impl Diff<'_> {
     }
 
     fn marked_pair(&self, pair: Pair<'_>, after: &str) -> Result<String, Error> {
-        if self.is_deepest(pair.next) {
+        if self.is_deepest(kind(pair.next)) {
             return self.replaced(pair.old, &self.fragment(Source::Next, pair.next)?);
         }
         match kind(pair.next) {
