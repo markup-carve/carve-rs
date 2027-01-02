@@ -6,7 +6,7 @@ use super::node::{N, children, for_each_slot, id};
 use super::pair_losses::KnownLosses;
 use super::pair_nodes::{Content, ReadNodes};
 use super::pair_places::{Places, Signs};
-use super::pair_spans::{Fit, Held, Pair, delimiters, fits, seem_whole};
+use super::pair_spans::{Fit, Held, Pair, fits, seem_whole};
 use super::repair::{SavedGroup, WORK_FACTOR};
 use super::source_places::opens_all_sources;
 use super::state::{Loss, Settlement, Writer};
@@ -268,10 +268,9 @@ impl<'t> Place<'t, '_> {
         let places = places.moved(&written, &source);
         let text = source.clone();
         let (fits, nodes) = (self.reads).read(w, source.clone(), |_, parsed| {
-            let delimiters = delimiters(&pairs, &places);
             (
                 fits(&pairs, &places, parsed, &text),
-                content.read_in(children(parsed), &text, delimiters),
+                content.read_in(children(parsed), &text, &pairs, &places),
             )
         });
         let left = without_kept_attrs(&losses, &fits);

@@ -25,7 +25,7 @@ pub(super) struct PairForms<'t> {
     pub(super) is_fallback: bool,
     /// The losses of the groups before.
     reported: usize,
-    /// The characters that the last write of the group parsed itself.
+    /// The most characters that a write of the group parsed itself.
     pub(super) write_work: usize,
     /// The characters that the trials of the document parsed.
     pub(super) work: usize,
@@ -91,6 +91,7 @@ impl PairForms<'_> {
     /// Forgets the earlier groups, whose losses end at `reported`.
     pub(super) fn start_group(&mut self, reported: usize) {
         self.reported = reported;
+        self.write_work = 0;
         if !self.open.is_empty() {
             self.take_written();
         }
@@ -197,13 +198,12 @@ pub(super) fn fits(
     source: &str,
 ) -> AddrMap<usize, Fit> {
     let read = Spans::of(parsed, source);
-    let written = Spans::new(places.0.values().cloned().collect());
-    let held = |id: &usize| {
+    let held = |id: &usize, pair: &Pair| {
         let Some((node, place)) = places.0.get(id) else {
             return Held::Nothing;
         };
         match read.at(place) {
-            Some(found) if read.inner(place) <= written.inner(place) => {
+            Some(found) if read.inner(place) <= pair.inner => {
                 if same_attrs(*node, found) {
                     Held::WithAttrs
                 } else {
@@ -215,7 +215,7 @@ pub(super) fn fits(
         }
     };
     let fit = |(id, pair): (&usize, &Pair)| {
-        let held = held(id);
+        let held = held(id, pair);
         let fit = Fit {
             held,
             is_like_whole: held >= Held::Whole,
@@ -253,19 +253,6 @@ fn alike_lost(fits: &AddrMap<usize, Fit>, places: &Places<'_>, source: &str) -> 
         |spelling: &str| lost_outlines.contains(&outline(spelling)) && lost.contains(spelling);
     let alike = whole.iter().filter(|(.., spelling)| is_alike(spelling));
     alike.map(|(id, ..)| *id).collect()
-}
-
-/// The places of both delimiters of each pair.
-pub(super) fn delimiters(
-    pairs: &AddrMap<usize, Pair>,
-    places: &Places<'_>,
-) -> impl Iterator<Item = Range<usize>> {
-    let placed = pairs.iter().filter_map(|(id, pair)| {
-        let (_, place) = places.0.get(id)?;
-        let len = pair.delimiter();
-        Some([place.start..place.start + len, place.end - len..place.end])
-    });
-    placed.flatten()
 }
 
 fn same_attrs(node: V<'_>, found: V<'_>) -> bool {

@@ -6,6 +6,7 @@ use super::pair_spans::is_pair;
 use crate::hash::AddrMap;
 use crate::view::{Arr, V};
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -93,6 +94,24 @@ impl<'t> Signs<'t> {
 }
 
 impl Places<'_> {
+    /// The innermost pair around each offset, which has to be asked for in ascending order.
+    pub(super) fn around(&self) -> impl FnMut(usize) -> Option<usize> {
+        let mut places: Vec<_> = (self.0.iter())
+            .map(|(id, (_, place))| (place.start, Reverse(place.end), *id))
+            .collect();
+        places.sort_unstable();
+        let mut places = places.into_iter().peekable();
+        let mut open: Vec<(usize, usize)> = Vec::new();
+        move |at| {
+            while let Some((_, Reverse(end), id)) = places.next_if(|(start, ..)| *start <= at) {
+                while open.pop_if(|(before, _)| *before < end).is_some() {}
+                open.push((end, id));
+            }
+            while open.pop_if(|(end, _)| *end <= at).is_some() {}
+            open.last().map(|(_, id)| *id)
+        }
+    }
+
     /// The places in `source`, which is `written` with more backslashes. There are none in any other source.
     pub(super) fn moved(mut self, written: &str, source: &str) -> Self {
         if written == source {

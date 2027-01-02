@@ -1,7 +1,7 @@
 //! C2-W-069 (carve-rs#6505): a form that a raw value opens can end in the spelling of a later node, so the pair around
 //! both takes the form in which the reader holds its whole content.
 use crate::tree_losses::{FIELD, NODE, block, check, comment, soft, text};
-use carve::api::Error;
+use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
 use serde_json::{Value, json};
 
 fn cited(raw: &str) -> Value {
@@ -489,5 +489,87 @@ fn a_private_use_character_in_a_collapsed_reference_is_no_sign() -> Result<(), E
         ],
         "{*{% *} %} z`y`*a*} [\u{F0000}][]\n\n[\u{F0000}]: /u\n",
         &[(NODE, "/0/0/0")],
+    )
+}
+
+/// The bare form reads the mark of the strong as a text, which is no node of the tree for the braces to keep.
+#[test]
+fn a_text_of_the_misread_form_is_not_kept() -> Result<(), Error> {
+    let lost = block(
+        "strong",
+        &json!([cited("{% *} %} z"), code("y"), text("*a")]),
+    );
+    check(
+        &[block(
+            "paragraph",
+            &json!([lost, text(" "), code("z"), text("*")]),
+        )],
+        "{*{% *} %} z`y`*a*} `z`*\n",
+        &[(NODE, "/0/0/0")],
+    )?;
+    let image = json!({"type": "image", "alt": "%}", "src": "a #} b"});
+    let lost = block("strong", &json!([text("b*"), image]));
+    check(
+        &[block("paragraph", &json!([lost, code("q"), text("b")]))],
+        "{*b*![%}](a #} b)*}`q`b\n",
+        &[(NODE, "/0/0/1")],
+    )
+}
+
+/// The braces take two columns more, so the padding behind the cell is shorter.
+#[test]
+fn an_aligned_table_takes_the_form_that_reads_back() -> Result<(), Error> {
+    let lost = block(
+        "strong",
+        &json!([cited("{% *} %} z"), code("y"), text("*a")]),
+    );
+    let row = |content: Value| {
+        let cell = json!({"type": "table_cell", "header": false,
+            "children": [{"type": "cell_paragraph", "children": [content]}]});
+        json!({"type": "table_row", "children": [cell]})
+    };
+    let body = json!({"type": "table_body", "children": [row(lost), row(text(&"v".repeat(22)))]});
+    let tree = json!({"type": "document", "astVersion": "3.0", "children": [
+        {"type": "table", "columns": [{"type": "table_column"}], "children": [body]}]});
+    let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
+    let mut options = WriteOptions::default();
+    options.align_tables = true;
+    let written = Carve::new().write_with_diagnostics(&tree, &options)?;
+    let wide = "v".repeat(22);
+    assert_eq!(
+        written.source,
+        format!("| {{*{{% *}} %}} z`y`*a*}}    |\n| {wide} |\n")
+    );
+    Ok(())
+}
+
+/// The reference takes the spelling of its key, so the emphasis in it has no place of its own.
+#[test]
+fn an_emphasis_in_a_respelled_reference_does_not_hide_a_whole_strong() -> Result<(), Error> {
+    let emphasis = block("emphasis", &json!([text("b-")]));
+    let link = json!({"type": "link", "href": "/u", "namespace": "link", "refForm": "collapsed",
+        "key": "/b\\-/", "children": [emphasis]});
+    let definition = json!({"type": "link_reference_definition", "namespace": "link",
+        "key": "/b\\-/", "href": "/u"});
+    let image = json!({"type": "image", "alt": "%}", "src": "a #} b"});
+    let lost = block("strong", &json!([text("c*"), link, image]));
+    check(
+        &[block("paragraph", &json!([lost])), definition],
+        "{*c*[/b\\-/][]![%}](a #} b)*}\n\n[/b\\-/]: /u\n",
+        &[(NODE, "/0/0/2")],
+    )
+}
+
+/// The last write escapes the bare opener here, which moves no node behind it.
+#[test]
+fn an_escaped_opener_moves_no_node() -> Result<(), Error> {
+    let pair = json!({"type": "ruby_pair", "base": [text("^")], "annotation": [text("*}")]});
+    let ruby = json!({"type": "ruby", "pairs": [pair]});
+    let raised = block("superscript", &json!([text("q")]));
+    let lost = block("strong", &json!([cited("[*"), ruby, text("a`b"), raised]));
+    check(
+        &[block("paragraph", &json!([lost, text(" z")]))],
+        "{*[*^(\\*})a`b{^q^}*} z\n",
+        &[(NODE, "/0/0/0"), (NODE, "/0/0/1")],
     )
 }

@@ -173,7 +173,8 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         reset_lines(self.w);
         blocks::write_blocks(self.w, self.group, "", 0, false);
         self.write_work = self.w.work_chars.saturating_sub(before);
-        self.w.pair_forms.write_work = self.write_work;
+        let most = &mut self.w.pair_forms.write_work;
+        *most = self.write_work.max(*most);
     }
 
     fn may_parse(&mut self) -> bool {
