@@ -1,10 +1,12 @@
 //! The fixes of `lint --fix` and `fix` (C2-T-049). A fix that adds a finding is left out, and so is one in the label of
 //! a reference that would be lost or in text that the other fixes turn into code.
+use super::fence_options_fix::{self, FenceEdits};
 use super::fix_code::CodeText;
 use super::fix_map::{EditMap, Span, fence_spans, line_spans, spans_of};
 use super::fix_references::{KeptLabels, KeptText, LostUse, References, lost_uses};
-use super::{api_fail, fence_options_fix, semantic_fix};
+use super::{api_fail, semantic_fix};
 use crate::api::{self, Entry, LintOptions, LintResult, PreparedLint};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -82,21 +84,40 @@ struct Linted {
     prepared: PreparedLint,
     record: LintResult,
     line_starts: Vec<usize>,
+    fences: OnceCell<FenceEdits>,
 }
 
 impl Linted {
     fn new(source: String, options: &LintOptions) -> Result<Self, i32> {
         let prepared = api::prepare_lint(source.as_bytes(), options).map_err(api_fail)?;
+        Ok(Self::prepared(source, prepared))
+    }
+
+    fn prepared(source: String, prepared: PreparedLint) -> Self {
         let record = prepared.lint();
         let line_starts = std::iter::once(0)
             .chain(memchr::memchr_iter(b'\n', source.as_bytes()).map(|at| at + 1))
             .collect();
-        Ok(Self {
+        Self {
             source,
             prepared,
             record,
             line_starts,
-        })
+            fences: OnceCell::new(),
+        }
+    }
+
+    /// The edit that moves the line options of a fence to an attribute line.
+    fn fence_edit(&self, finding: usize, options: &LintOptions) -> Option<fence_options_fix::Edit> {
+        let edits = self.fences.get_or_init(|| {
+            let titles = self
+                .entries()
+                .filter(|own| own.code.as_str() == FENCE_TITLE);
+            let ranges =
+                titles.filter_map(|own| Some((own.range?.start_offset, own.range?.end_offset)));
+            FenceEdits::read(&self.source, self.prepared.document(), ranges, options)
+        });
+        edits.get(finding)
     }
 
     /// The findings of the source itself: the range of an included one is local to its file.
@@ -501,7 +522,11 @@ impl Fixer<'_> {
             run.left = run.left.iter().map(|at| map.before(*at)).collect();
             run.maps.push(map);
             let repeated = !seen.insert(pass.source.clone());
-            let next = Linted::new(pass.source, self.options)?;
+            let checked = current.fences.get();
+            let next = match checked.and_then(|own| own.take_lint(&pass.source)) {
+                Some(prepared) => Linted::prepared(pass.source, prepared),
+                None => Linted::new(pass.source, self.options)?,
+            };
             origins = if bullets {
                 next.origins(current, &origins, &places)
             } else {
@@ -602,20 +627,14 @@ impl Fixer<'_> {
         let source = linted.source.as_str();
         let mut plan = Plan::default();
         let mut ordinals = HashMap::<(&str, usize), usize>::new();
-        let fences = std::cell::OnceCell::new();
-        let plus = std::cell::OnceCell::new();
+        let plus = OnceCell::new();
         for entry in linted.entries() {
             let Some(range) = entry.range else { continue };
             let (start, end) = (range.start_offset, range.end_offset);
             let rule = entry.code.as_str();
             let replacement = match rule {
                 HEADING_IDS | SEMANTIC_NAMES => None,
-                FENCE_TITLE => {
-                    let document = || linted.prepared.document().document();
-                    let blocks =
-                        fences.get_or_init(|| fence_options_fix::Fences::collect(document()));
-                    fence_options_fix::candidate(source, blocks, start, end)
-                }
+                FENCE_TITLE => linted.fence_edit(start, self.options),
                 PLUS_ATTACH => {
                     plus_replacement(plus.get_or_init(|| crate::lint::plus_fixes(source)), start)
                 }

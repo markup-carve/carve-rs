@@ -46,6 +46,12 @@ pub(crate) mod deep_view;
 mod error;
 pub mod extension;
 pub mod extensions;
+#[cfg(feature = "fs")]
+mod fix_tree;
+#[cfg(feature = "fs")]
+pub(crate) use fix_tree::adds_only_code_attrs;
+#[cfg(feature = "fs")]
+pub(crate) use prepared_lint::parse_for_lint;
 mod gfm;
 #[cfg(any(feature = "unstable-incremental", carve_internal))]
 mod host_identity;
