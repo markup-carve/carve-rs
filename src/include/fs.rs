@@ -204,19 +204,7 @@ fn read_file(
     if !file.metadata().is_ok_and(|m| m.is_file()) {
         return Err(Cause::Unreadable);
     }
-    let mut bytes = Vec::new();
-    // C2-N-065: past the limit the expansion refuses the text, so reading more is no use. The rest of a character of up
-    // to four bytes is cut off, and what stays is still over the limit.
-    let cap = crate::tables::INCLUDE_BYTES + 4;
-    file.take(u64::try_from(cap).unwrap_or(u64::MAX))
-        .read_to_end(&mut bytes)
-        .map_err(|_| Cause::Unreadable)?;
-    if bytes.len() == cap
-        && let Err(error) = std::str::from_utf8(&bytes)
-        && error.error_len().is_none()
-    {
-        bytes.truncate(error.valid_up_to());
-    }
+    let text = read_text(file)?;
     let id = target
         .strip_prefix(root)
         .map_err(|_| Cause::OutsideRoot)?
@@ -224,7 +212,27 @@ fn read_file(
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/");
-    Ok((super::IncludeAnswer::new(super::text_of(bytes)?, id), target))
+    Ok((super::IncludeAnswer::new(text, id), target))
+}
+
+/// C2-N-065: past the limit the expansion refuses the text, so reading more is no use. The rest of a character of up to
+/// four bytes is cut off, and what stays is still over the limit.
+fn read_text(file: std::fs::File) -> Result<String, Cause> {
+    let cap = crate::tables::INCLUDE_BYTES + 4;
+    let mut bytes = Vec::new();
+    let mut start = file.take(u64::try_from(cap).unwrap_or(u64::MAX));
+    start
+        .read_to_end(&mut bytes)
+        .map_err(|_| Cause::Unreadable)?;
+    // Where the file ends at the cap, a part of a character at its end is no text.
+    let goes_on = bytes.len() == cap && matches!(start.into_inner().read(&mut [0]), Ok(1));
+    if goes_on
+        && let Err(error) = std::str::from_utf8(&bytes)
+        && error.error_len().is_none()
+    {
+        bytes.truncate(error.valid_up_to());
+    }
+    super::text_of(bytes)
 }
 
 #[cfg(unix)]

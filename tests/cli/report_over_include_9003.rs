@@ -188,7 +188,14 @@ fn a_hard_link_to_a_file_of_the_run_is_that_file() {
 /// C2-N-083: such a target is not read, so the report says `read: false` of it and can replace it.
 #[test]
 fn a_target_that_is_no_text_takes_the_report() {
-    for (name, bytes) in [("nul", &b"a\0b\n"[..]), ("latin", b"a\xffb\n")] {
+    // The read stops four bytes behind the size limit, where this file ends too.
+    let mut broken_end = vec![b'a'; 8_388_608];
+    broken_end.extend(b"\xc3\xa9\xe2\x82");
+    for (name, bytes) in [
+        ("nul", &b"a\0b\n"[..]),
+        ("latin", b"a\xffb\n"),
+        ("end", &broken_end),
+    ] {
         let dir = folder(name);
         std::fs::write(dir.join("data.bin"), bytes).unwrap();
         std::fs::write(dir.join("top.crv"), "{{ data.bin }}\n").unwrap();
