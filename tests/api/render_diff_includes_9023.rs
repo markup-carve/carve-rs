@@ -24,7 +24,7 @@ const NEW: Files<'static> = &[
 ];
 
 fn read(source: &str, files: Files<'_>) -> Tree {
-    let owned = |(name, text): &(&str, &str)| (name.to_string(), text.to_string());
+    let owned = |(name, text): &(&str, &str)| ((*name).to_string(), (*text).to_string());
     let files: std::collections::HashMap<_, _> = files.iter().map(owned).collect();
     let mut options = RenderOptions::default().parse_options();
     options.includes = Some(Includes::new(Arc::new(move |request: &Request<'_>| {
