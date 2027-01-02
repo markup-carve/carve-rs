@@ -460,7 +460,13 @@ impl Diff<'_> {
         let Some(found) = own_caption(html, table) else {
             return Ok(html.to_string());
         };
-        let text = if let ([old], [next]) = (children(old), children(next)) {
+        let paragraphs = match (children(old), children(next)) {
+            ([old], [next]) if kind(old) == "paragraph" && kind(next) == "paragraph" => {
+                Some((old, next))
+            }
+            _ => None,
+        };
+        let text = if let Some((old, next)) = paragraphs {
             self.inlines(children(old), children(next))?
         } else {
             let text = |html: &str| {

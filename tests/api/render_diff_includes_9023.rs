@@ -929,3 +929,53 @@ fn a_deleted_value_that_reads_like_an_attribute_keeps_the_next_one() {
         "{html}"
     );
 }
+
+#[test]
+fn a_changed_code_block_that_is_a_whole_caption_keeps_both_sides() {
+    let options = RenderOptions::default();
+    let code = |text: &str| serde_json::json!({"type": "code_block", "value": text});
+    let words = |text: &str| serde_json::json!({"type": "paragraph", "children": [{"type": "text", "value": text}]});
+    for block in ["> q", "![a](/x)", "| a |"] {
+        let tree = |caption: serde_json::Value| {
+            let parsed = read("{{ f }}\n", &[("f", &format!("{block}\n^ c\n"))]);
+            let mut doc: serde_json::Value =
+                serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+            doc["children"][0]["children"][0]["caption"]["children"] = serde_json::json!([caption]);
+            api::decode_tree(&doc.to_string(), &api::TreeReadOptions::default()).unwrap()
+        };
+        for (old, next) in [
+            (code("old\n"), code("new\n")),
+            (words("old"), code("new\n")),
+            (code("old\n"), words("new")),
+        ] {
+            let html = between(&tree(old), &tree(next), &options);
+            let caption = html.split("caption>").nth(1).unwrap();
+            let (deleted, inserted) = caption.split_once(INS).unwrap();
+            assert!(deleted.contains(DEL) && deleted.contains("old"), "{html}");
+            assert!(inserted.contains("new"), "{html}");
+        }
+    }
+}
+
+#[test]
+fn a_changed_caption_keeps_the_carrier_of_its_number_under_roundtrip() {
+    let number = "<span data-carve-caption-number>1</span>";
+    for (block, caption) in [
+        ("![a](/x)", "Figure #: "),
+        ("> q\n>\n> r", "Figure #: "),
+        ("| a |", "Table #: "),
+    ] {
+        let text = |word: &str| format!("{block}\n^ {caption}{word}\n");
+        let (old, next) = (text("old"), text("new"));
+        let (old, next): (Files<'_>, Files<'_>) = (&[("f", &old)], &[("f", &next)]);
+        let html = diff("{{ f }}\n", old, next, &roundtrip());
+        assert_eq!(html, marked_render(&read("{{ f }}\n", next), &roundtrip()));
+        assert!(html.contains(number), "{html}");
+    }
+    let old = "![a](/x)\n^ c\n";
+    let next = "![a](/x)\n^ Figure #: c\n";
+    for (old, next, tag) in [(old, next, INS), (next, old, DEL)] {
+        let html = diff("{{ f }}\n", &[("f", old)], &[("f", next)], &roundtrip());
+        assert_eq!(html.contains(number), tag == INS, "{html}");
+    }
+}

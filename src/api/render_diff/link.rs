@@ -94,9 +94,12 @@ impl Diff<'_> {
     pub(super) fn inline_html(&self, source: Source, node: &Value) -> Result<InlineHtml, Error> {
         // Text has one form, so it needs no carrier.
         let in_link = kind(node) != "text" && self.link_notes.borrow().is_some();
-        let number = self.side(source).number(node);
-        let number = number.map(|number| json!({"type": "text", "value": number.to_string()}));
-        let node = number.as_ref().unwrap_or(node);
+        if let Some(number) = self.side(source).number(node) {
+            return Ok(InlineHtml {
+                html: self.caption_number(source, number),
+                notes: String::new(),
+            });
+        }
         let para = if in_link {
             json!({"type":"paragraph", "children": [{"type":"link", "href":"#", "children": [node]}]})
         } else {
@@ -112,6 +115,15 @@ impl Diff<'_> {
                 notes: String::new(),
             }
         })
+    }
+
+    /// C2-H-186: a live number keeps the carrier that the importer reads.
+    fn caption_number(&self, source: Source, number: i64) -> String {
+        if self.opts.roundtrip && !matches!(source, Source::Deleted) {
+            format!("<span data-carve-caption-number>{number}</span>")
+        } else {
+            number.to_string()
+        }
     }
 
     /// C2-H-130: the fragments no longer hold what the old side lost to the profile, so each node renders here once.
