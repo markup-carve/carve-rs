@@ -51,23 +51,24 @@ pub(super) fn visit_read(value: &Value, f: &mut impl FnMut(&Map<String, Value>))
     }
 }
 
-/// Puts the nodes that `f` gives for a list item in its place. `f` gets the types of the nodes around the item too, and
-/// is not called for the nodes it gives.
-pub(super) fn rewrite(value: &mut Value, f: &mut impl FnMut(&Value, &[&str]) -> Option<Nodes>) {
-    let replaced = replacements(value, &mut |node, around, _| f(node, around));
-    replace(value, replaced);
+/// What stands around an item: the types of the nodes, outermost first.
+pub(super) struct Around<'v> {
+    types: Vec<&'v str>,
+    pub(super) place: Place,
 }
 
-/// [`rewrite`] where `f` gets the place of the item instead.
-pub(super) fn rewrite_placed(
-    value: &mut Value,
-    f: &mut impl FnMut(&Value, Place) -> Option<Nodes>,
-) {
-    let replaced = replacements(value, &mut |node, _, place| f(node, place));
-    replace(value, replaced);
+impl<'v> std::ops::Deref for Around<'v> {
+    type Target = [&'v str];
+
+    fn deref(&self) -> &Self::Target {
+        &self.types
+    }
 }
 
-fn replace(value: &mut Value, mut replaced: Replaced) {
+/// Puts the nodes that `f` gives for a list item in its place. `f` gets what stands around the item too, and is not
+/// called for the nodes it gives.
+pub(super) fn rewrite(value: &mut Value, f: &mut impl FnMut(&Value, &Around<'_>) -> Option<Nodes>) {
+    let mut replaced = replacements(value, f);
     let mut open = vec![value];
     while !replaced.is_empty()
         && let Some(value) = open.pop()
@@ -91,14 +92,18 @@ fn addr(item: &Value) -> usize {
 
 fn replacements(
     value: &Value,
-    f: &mut impl FnMut(&Value, &[&str], Place) -> Option<Nodes>,
+    f: &mut impl FnMut(&Value, &Around<'_>) -> Option<Nodes>,
 ) -> Replaced {
     let mut replaced = Replaced::default();
-    let mut around = Vec::new();
+    let mut around = Around {
+        types: Vec::new(),
+        place: Place::Shown,
+    };
     let mut open = vec![(value, 0, false, Place::Shown)];
     while let Some((value, level, is_item, place)) = open.pop() {
-        around.truncate(level);
-        if is_item && let Some(nodes) = f(value, &around, place) {
+        around.types.truncate(level);
+        around.place = place;
+        if is_item && let Some(nodes) = f(value, &around) {
             replaced.insert(addr(value), nodes);
             continue;
         }
@@ -107,7 +112,7 @@ fn replacements(
             open.extend(items.iter().map(|item| (item, level, true, place)));
         } else if let Some(map) = value.as_object() {
             let ty = map.get("type").and_then(|ty| ty.as_str());
-            around.push(ty.unwrap_or_default());
+            around.types.push(ty.unwrap_or_default());
             let inner = map.iter().filter(|(key, _)| !is_inert(key));
             open.extend(inner.map(|(key, child)| {
                 // A slot may have the name `fallback` too, in a map without a type.
@@ -153,7 +158,7 @@ fn replace_in<'v>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, rewrite, rewrite_placed, visit, visit_read};
+    use super::{Place, rewrite, visit, visit_read};
     use serde_json::{Value, json};
 
     fn tree() -> Value {
@@ -201,22 +206,20 @@ mod tests {
             "slots": {"fallback": [{"type": "y"}], "type": [{"type": "y"}]}
         }]});
         let mut seen = Vec::new();
-        rewrite_placed(&mut doc, &mut |node, place| {
-            let name = node.get("type").and_then(Value::as_str)?.to_string();
-            seen.push((name, place == Place::Fallback));
+        rewrite(&mut doc, &mut |node, around| {
+            let is_fallback = around.place == Place::Fallback;
+            seen.push((node["type"].to_string(), is_fallback));
             None
         });
-        let seen: Vec<_> = seen.iter().map(|(name, at)| (name.as_str(), *at)).collect();
-        assert_eq!(
-            seen,
-            [
-                ("b", false),
-                ("x", true),
-                ("x", true),
-                ("y", false),
-                ("y", false)
-            ]
-        );
+        let expected = [
+            ("b", false),
+            ("x", true),
+            ("x", true),
+            ("y", false),
+            ("y", false),
+        ];
+        let expected = expected.map(|(name, at)| (format!("\"{name}\""), at));
+        assert_eq!(seen, expected);
     }
 
     #[test]

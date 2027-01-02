@@ -6,7 +6,7 @@ use crate::api::extension::{ArenaRenderer, EngineTransform, engine_transform, pl
 use crate::api::{Channel, DocumentTransform, Error, Extension, Tree};
 use crate::ast::owned;
 use crate::html::frozen_use::{FrozenUse, HEADING_NUMBERS, HEADING_PERMALINKS};
-use json_walk::{rewrite, rewrite_placed, visit, visit_read};
+use json_walk::{rewrite, visit, visit_read};
 pub(super) use references::unplace_copied_marks;
 use references::{Reference, marked_data};
 use serde_json::{Map, Value, json};
@@ -82,9 +82,9 @@ fn freeze_xrefs(doc: &mut Value, owner: &str) {
             })
             .collect(),
     );
-    rewrite_placed(doc, &mut |node, place| {
+    rewrite(doc, &mut |node, around| {
         let key = title_xref_key(node)?;
-        let children = titles.frozen_json(key, place, owner)?.to_vec();
+        let children = titles.frozen_json(key, around.place, owner)?.to_vec();
         Some(vec![frozen_xref_link(node, key, children, owner)])
     });
 }
