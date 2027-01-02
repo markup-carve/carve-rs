@@ -124,3 +124,63 @@ fn a_raw_opener_keeps_the_braces() -> Result<(), Error> {
         &[(NODE, "/0/0/0")],
     )
 }
+
+/// C2-W-117: the other form gives the strong its class back, so no report names its attributes.
+#[test]
+fn a_class_that_reads_back_has_no_report() -> Result<(), Error> {
+    for (attrs, source) in [
+        (json!({"classes": ["c"]}), "*a**}\\*}a*{.c}\n"),
+        (json!({"id": "i"}), "*a**}\\*}a*{#i}\n"),
+        (json!({"keyValues": [["k", "v"]]}), "*a**}\\*}a*{k=v}\n"),
+    ] {
+        let mut pair = block("strong", &json!([cited("a**}"), text("*}a")]));
+        pair["attrs"] = attrs;
+        let paragraph = block("paragraph", &json!([pair]));
+        check(&[paragraph], source, &[(NODE, "/0/0/0")])?;
+    }
+    Ok(())
+}
+
+/// A private-use character of the tree, as an icon font has them, is no escape of the writer.
+#[test]
+fn a_private_use_character_changes_no_form() -> Result<(), Error> {
+    for icon in [
+        "\u{E099}",
+        "\u{E100}",
+        "\u{F8FF}",
+        "\u{F0000}",
+        "\u{10FFFD}",
+    ] {
+        let nodes = [cited("{% *} %} z"), code("y"), text("*a")];
+        let strong = block("strong", &json!(nodes));
+        let icon = format!(" {icon}");
+        check(
+            &[block("paragraph", &json!([strong, text(&icon)]))],
+            &format!("{{*{{% *}} %}} z`y`*a*}}{icon}\n"),
+            &[(NODE, "/0/0/0")],
+        )?;
+    }
+    Ok(())
+}
+
+/// Each level of a deep tree is found by its place, not by its text.
+#[test]
+fn a_deep_strong_takes_the_form_that_reads_back() -> Result<(), Error> {
+    let mut node = block(
+        "strong",
+        &json!([cited("{% *} %} z"), code("y"), text("*a")]),
+    );
+    let (mut open, mut close, mut path) = (String::new(), String::new(), "/0/0".to_string());
+    for _ in 0..20 {
+        let emphasis = block("emphasis", &json!([text("b"), node]));
+        node = block("strong", &json!([text("c"), emphasis]));
+        open += "{*c{/b";
+        close = format!("/}}*}}{close}");
+        path += "/1/1";
+    }
+    check(
+        &[block("paragraph", &json!([node]))],
+        &format!("{open}{{*{{% *}} %}} z`y`*a*}}{close}\n"),
+        &[(NODE, &format!("{path}/0"))],
+    )
+}

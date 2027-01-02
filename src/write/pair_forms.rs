@@ -4,10 +4,12 @@
 use super::groups::{group_source, node_differences, write_group_rounds};
 use super::node::{N, children, for_each_slot, id};
 use super::pair_losses::KnownLosses;
-use super::pair_spans::{Fit, Pair, fits, has_twin};
-use super::repair::SavedGroup;
+use super::pair_places::{Places, Signs};
+use super::pair_spans::{Fit, Held, Pair, fits, seem_whole};
+use super::repair::{SavedGroup, WORK_FACTOR};
 use super::source_places::opens_all_sources;
 use super::state::{Loss, Settlement, Writer};
+use super::stray_code::holds_stand_in;
 use super::{
     Entry, GroupReads, blocks, loss_entry, reset_lines, selected_edges, stage_b, without_live_text,
 };
@@ -20,13 +22,10 @@ use std::collections::HashMap;
 /// How often the pairs that still misread get their other form: a pair inside another shows its own fault only once
 /// the outer one reads back.
 const MAX_STEPS: usize = 3;
-/// C2-W-133: the part of the document's repair budget that these trials may spend. It is theirs alone, so they leave
-/// no later group without a repair.
+/// C2-W-133: these trials may spend one part in this many of the document's repair budget.
 const WORK_SHARE: usize = 4;
-/// The characters that stand for escapes in a second write of the document, whose parse therefore proves nothing.
-const STAND_INS: std::ops::RangeInclusive<char> = '\u{E100}'..='\u{F8FF}';
 /// A trial parses its group at least this often.
-const TRIAL_READS: usize = 4;
+const TRIAL_READS: usize = 5;
 
 /// The group under trial and where its losses start.
 #[derive(Clone, Copy)]
@@ -44,6 +43,7 @@ struct Written<'t> {
     saved: SavedGroup<'t>,
     losses: Vec<Loss>,
     pairs: AddrMap<usize, Pair>,
+    places: Places<'t>,
 }
 
 /// One spelling of the group and how it reads back.
@@ -52,8 +52,6 @@ struct Spelled<'t> {
     losses: Vec<Loss>,
     braces: AddrMap<usize, bool>,
     fits: AddrMap<usize, Fit>,
-    /// Whether no value can stand in for a pair in `fits`.
-    is_proven: bool,
     /// The nodes that the parse misses, or adds below zero, by [`node_differences`].
     differences: HashMap<u64, i64>,
     settlement: Settlement,
@@ -64,12 +62,11 @@ impl Spelled<'_> {
     fn keeps_all_of(&self, other: &Self) -> bool {
         let refused = self.losses.iter().any(|loss| loss.code == "writer-refused");
         !refused
-            && self.is_proven
             && self.losses.len() <= other.losses.len()
             && self.changes() <= other.changes()
             && (self.differences.iter())
                 .all(|(node, count)| *count <= 0 || other.differences.get(node) >= Some(count))
-            && (other.fits.iter()).all(|(pair, fit)| !fit.is_whole || self.is_whole(*pair))
+            && (other.fits.iter()).all(|(pair, fit)| self.keeps(*pair, *fit))
     }
 
     fn changes(&self) -> u64 {
@@ -86,18 +83,20 @@ impl Spelled<'_> {
                     .get(&key)
                     .is_none_or(|missing| *missing <= 0)
             },
-            |fit| fit.is_whole,
+            |fit| fit.is_whole(),
         )
     }
 
     fn lost_pairs(&self) -> impl Iterator<Item = usize> {
         (self.fits.iter())
-            .filter(|(_, fit)| !fit.is_whole)
+            .filter(|(_, fit)| !fit.is_whole())
             .map(|(pair, _)| *pair)
     }
 
-    fn is_whole(&self, pair: usize) -> bool {
-        self.fits.get(&pair).is_some_and(|fit| fit.is_whole)
+    /// Whether `pair` is as whole as with `other`. One that no form mends still holds the content behind its opener.
+    fn keeps(&self, pair: usize, other: Fit) -> bool {
+        let fit = self.fits.get(&pair);
+        fit.is_some_and(|fit| fit.held >= other.held.min(Held::Whole))
     }
 }
 
@@ -110,7 +109,11 @@ pub(super) fn settle_pair_forms<'t>(
     reads: GroupReads<'_>,
 ) {
     let pairs = w.pair_forms.take_written();
-    if pairs.is_empty() || w.authored.is_some() || w.sp.losses.len() <= reported {
+    if pairs.is_empty()
+        || w.authored.is_some()
+        || w.pair_forms.is_fallback
+        || w.sp.losses.len() <= reported
+    {
         return;
     }
     let group = children(doc).slice(from, to).unwrap_or_else(Arr::empty);
@@ -122,24 +125,34 @@ pub(super) fn settle_pair_forms<'t>(
         reported,
         reads,
     };
-    let spent = w.work_chars;
-    let limit = w.work_limit.min(w.work_cap);
-    let before = (limit - limit / WORK_SHARE).saturating_add(w.pair_forms.work);
-    w.work_chars = before;
     let source = place.source(w);
-    let is_read = !source.contains(|sign| STAND_INS.contains(&sign))
-        && stage_b::budget_covers(w, source.len());
-    if is_read && !place.reads_back(w, &pairs, source) {
+    if holds_stand_in(&source) {
+        return;
+    }
+    let (spent, cap) = (w.work_chars, w.work_cap);
+    w.work_cap = trial_cap(w, source.len());
+    if stage_b::budget_covers(w, source.len()) && !place.seems_whole(w, &pairs, source) {
         place.settle(w);
     }
-    w.pair_forms.work += w.work_chars.saturating_sub(before);
-    w.work_chars = spent;
+    w.pair_forms.work += w.work_chars.saturating_sub(spent);
+    w.work_cap = cap;
     w.pair_forms.take_written();
+}
+
+/// C2-W-133: how far the trials of a group of `chars` characters may bring the repair work of the document. Beside their
+/// own share they keep to the budget of the characters written so far, so each later group still has its own.
+fn trial_cap(w: &Writer<'_>, chars: usize) -> usize {
+    let limit = w.work_limit.min(w.work_cap);
+    let share = (limit / WORK_SHARE).saturating_sub(w.pair_forms.work);
+    let so_far = w.written_chars.saturating_add(chars);
+    limit
+        .min(w.work_chars.saturating_add(share))
+        .min(so_far.saturating_mul(WORK_FACTOR))
 }
 
 impl<'t> Place<'t, '_> {
     fn settle(self, w: &mut Writer<'t>) {
-        let Some(mut best) = self.read(w) else {
+        let Some(mut best) = self.read(w, false) else {
             return;
         };
         let known = KnownLosses::of(&best.losses, self.group);
@@ -159,7 +172,7 @@ impl<'t> Place<'t, '_> {
                     break;
                 };
                 let asked = switched.len();
-                switched.retain(|pair| trial.is_whole(*pair));
+                switched.retain(|pair| trial.fits.get(pair).is_some_and(|fit| fit.is_like_whole));
                 is_settled = switched.len() == asked
                     && trial.keeps_all_of(&best)
                     && known.still_names(&trial.losses, self.group, trial.lost_pairs())
@@ -186,10 +199,10 @@ impl<'t> Place<'t, '_> {
         selected_edges::record(w, self.group);
     }
 
-    /// Whether the settled spelling holds `pairs`, as the last write of each gave it. Most groups need no more.
-    fn reads_back(self, w: &mut Writer<'t>, pairs: &AddrMap<usize, Pair>, source: String) -> bool {
-        pairs.values().all(|pair| pair.spelling.is_some())
-            && (self.fits(w, pairs, source).values()).all(|fit| fit.is_whole)
+    /// Whether the settled spelling seems to hold `pairs`. Most groups need no more.
+    fn seems_whole(self, w: &mut Writer<'t>, pairs: &AddrMap<usize, Pair>, source: String) -> bool {
+        let text = source.clone();
+        (self.reads).read(w, source, |_, parsed| seem_whole(pairs, parsed, &text))
     }
 
     /// C2-X-023: whether each inline source of the spelling in `w` still opens at its place.
@@ -223,24 +236,33 @@ impl<'t> Place<'t, '_> {
             self.reported,
             self.reads,
         );
-        self.read(w)
+        self.read(w, true)
     }
 
-    /// Reads the spelling in `w` back as the document will hold it: the last step of a write with a loss escapes what
-    /// no node of the tree stands for.
-    fn read(self, w: &mut Writer<'t>) -> Option<Spelled<'t>> {
+    /// Reads the spelling in `w` back as the document will hold it. With `is_switched` the reports of attributes that the
+    /// parse holds go.
+    fn read(self, w: &mut Writer<'t>, is_switched: bool) -> Option<Spelled<'t>> {
         let Written {
-            saved,
-            losses,
+            mut saved,
+            mut losses,
             pairs,
+            places,
         } = self.written(w)?;
-        let source = self.source(w);
-        let blocks: Vec<_> = self.group.iter().map(V::to_value).collect();
-        let tree = json!({"type": "document", "children": blocks});
-        let source = without_live_text(V::Json(&tree), source, &self.entries(&losses));
+        let written = self.source(w);
+        let source = self.finished(w, written.clone(), &losses);
+        let places = places.moved(&written, &source);
+        let text = source.clone();
+        let fits = (self.reads).read(w, source.clone(), |_, parsed| {
+            fits(&pairs, &places, parsed, &text)
+        });
+        let left = without_kept_attrs(&losses, &fits);
+        if is_switched && left.len() < losses.len() && self.finished(w, written, &left) == source {
+            losses = left;
+            self.take_losses(w, &losses);
+            saved = SavedGroup::new(w, self.group);
+        }
         Some(Spelled {
-            is_proven: !has_twin(&pairs, self.group, source.len()),
-            fits: self.fits(w, &pairs, source.clone()),
+            fits,
             differences: node_differences(w, self.group, source, self.reads),
             settlement: w.settlement,
             braces: w.pair_forms.braces.clone(),
@@ -249,14 +271,28 @@ impl<'t> Place<'t, '_> {
         })
     }
 
-    fn fits(
-        self,
-        w: &mut Writer<'t>,
-        pairs: &AddrMap<usize, Pair>,
-        source: String,
-    ) -> AddrMap<usize, Fit> {
-        let text = source.clone();
-        (self.reads).read(w, source, |_, parsed| fits(pairs, parsed, &text))
+    /// `source` after the last step of a write with `losses`, which escapes what no node of the tree stands for.
+    fn finished(self, w: &mut Writer<'t>, source: String, losses: &[Loss]) -> String {
+        let blocks: Vec<_> = self.group.iter().map(V::to_value).collect();
+        let tree = json!({"type": "document", "children": blocks});
+        w.work_chars = w.work_chars.saturating_add(source.len());
+        without_live_text(V::Json(&tree), source, &self.entries(losses))
+    }
+
+    /// Leaves `losses` as those of the group.
+    fn take_losses(self, w: &mut Writer<'t>, losses: &[Loss]) {
+        let kept: AddrSet<_> = (losses.iter().filter(|loss| names_attrs(loss)))
+            .filter_map(|loss| loss.node)
+            .collect();
+        for loss in w.sp.losses.split_off(self.reported) {
+            if let Some(node) = loss.node.filter(|node| !kept.contains(node))
+                && names_attrs(&loss)
+            {
+                w.sp.lost.remove_place(node, Some("attrs"));
+                w.sp.lost_keys.remove(&node);
+            }
+        }
+        w.sp.losses.extend_from_slice(losses);
     }
 
     /// `losses` with their paths in a document of the group alone.
@@ -281,13 +317,15 @@ impl<'t> Place<'t, '_> {
         losses.iter().filter_map(entry).collect()
     }
 
-    /// The spelling in `w`, with that of each pair that holds its own mark. `None` past the budget, or where a write of
-    /// the tree does not give its lines.
+    /// The spelling in `w` with the place of each pair. `None` past the budget, or where a write of the tree with the signs
+    /// does not give its lines.
     fn written(self, w: &mut Writer<'t>) -> Option<Written<'t>> {
         let chars: usize = w.lines.iter().map(|line| line.len() + 1).sum();
         if !stage_b::budget_covers(w, chars.saturating_mul(TRIAL_READS)) {
             return None;
         }
+        let plain = self.source(w);
+        let signs = Signs::of(self.group, &plain)?;
         let saved = SavedGroup::new(w, self.group);
         let losses =
             w.sp.losses
@@ -297,18 +335,20 @@ impl<'t> Place<'t, '_> {
         let earlier = w.boundaries.take();
         w.pair_forms.take_written();
         reset_lines(w);
-        w.pair_forms.is_trial = true;
+        w.pair_forms.signs = Some(signs);
         blocks::write_blocks(w, self.group, "", 0, false);
-        w.pair_forms.is_trial = false;
+        let signs = w.pair_forms.signs.take()?;
         let pairs = w.pair_forms.take_written();
-        let is_same = w.lines == saved.lines();
+        let delimiter = |pair: usize| pairs.get(&pair).map(Pair::delimiter);
+        let (source, places) = signs.places(&self.source(w), delimiter);
         saved.clone().restore(w, self.reported, self.group);
         w.sp.losses.extend_from_slice(&losses);
         w.boundaries = earlier;
-        is_same.then_some(Written {
+        (source == plain).then_some(Written {
             saved,
             losses,
             pairs,
+            places,
         })
     }
 
@@ -322,7 +362,7 @@ impl<'t> Place<'t, '_> {
             if spelled
                 .fits
                 .get(&pair)
-                .is_some_and(|fit| fit.holds_mark && !fit.is_whole)
+                .is_some_and(|fit| fit.holds_mark && !fit.is_like_whole)
             {
                 wrong.extend((!tried.contains(&pair)).then_some(pair));
                 continue;
@@ -331,4 +371,18 @@ impl<'t> Place<'t, '_> {
         }
         wrong
     }
+}
+
+fn names_attrs(loss: &Loss) -> bool {
+    let step = loss.step.as_deref().unwrap_or_default();
+    step == "/attrs" || step.starts_with("/attrs/")
+}
+
+/// C2-W-117: `losses` without those of attributes that the parse holds.
+fn without_kept_attrs(losses: &[Loss], fits: &AddrMap<usize, Fit>) -> Vec<Loss> {
+    let is_kept = |loss: &&Loss| {
+        let fit = loss.node.and_then(|node| fits.get(&node));
+        !names_attrs(loss) || fit.is_none_or(|fit| fit.held < Held::WithAttrs)
+    };
+    losses.iter().filter(is_kept).cloned().collect()
 }

@@ -383,3 +383,44 @@ fn a_form_that_hides_a_lost_strong_is_not_taken() -> Result<(), Error> {
         ],
     )
 }
+
+/// The code span takes the strong in, and the two raw values behind it spell its other form between them.
+#[test]
+fn raw_values_that_spell_the_strong_together_prove_nothing() -> Result<(), Error> {
+    let pair = block("strong", &json!([cited("x**}"), text("a*b")]));
+    for twin in [
+        vec![cited("` *x*"), cited("*}a\\*b*")],
+        vec![cited("` *x**}a\\*b*")],
+    ] {
+        let nodes = [&[cited("`"), pair.clone()], &twin[..]].concat();
+        let mut losses = vec![(NODE, "/0/0"), (NODE, "/0/1/0")];
+        losses.extend([(NODE, "/0/2"), (NODE, "/0/3")].iter().take(twin.len()));
+        check(
+            &[block("paragraph", &json!(nodes))],
+            "`{*x**}a*b*}` *x**}a\\*b*\n",
+            &losses,
+        )?;
+    }
+    Ok(())
+}
+
+/// The bare form of the first strong would read back and keep the third one from opening, which holds its content in part.
+#[test]
+fn a_form_that_closes_the_opener_of_another_strong_is_not_taken() -> Result<(), Error> {
+    let note = json!({"type": "critic_comment", "value": "b*c"});
+    let pair = || {
+        let nodes = json!([
+            text("b*}"),
+            cited("x**} {# *"),
+            block("underline", &json!([note])),
+            text("x\\"),
+        ]);
+        block("strong", &nodes)
+    };
+    let nodes = json!([pair(), text(" , "), pair(), text(" , "), pair()]);
+    check(
+        &[block("paragraph", &nodes)],
+        "{*b\\*}x**} {# *{_{#b*c#}_}x\\\\*} \\, {*b*}x**} {# *{_{#b*c#}_}x\\\\*} , {*b*}x**} {# *{_{#b*c#}_}x\\\\*}\n",
+        &[(NODE, "/0/0/1"), (NODE, "/0/2/1"), (NODE, "/0/4/1")],
+    )
+}

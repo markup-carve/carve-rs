@@ -82,6 +82,7 @@ pub(crate) mod lost_declarations;
 mod lost_names;
 mod pair_forms;
 mod pair_losses;
+mod pair_places;
 mod pair_spans;
 mod read_form;
 mod repair;
@@ -459,6 +460,10 @@ mod partly_lost_comment_cost_test;
 #[cfg(test)]
 #[path = "tests/authored_fallback_test.rs"]
 mod authored_fallback_test;
+
+#[cfg(test)]
+#[path = "tests/pair_trial_work_test.rs"]
+mod pair_trial_work_test;
 
 #[cfg(test)]
 #[path = "tests/repair_limit_test.rs"]

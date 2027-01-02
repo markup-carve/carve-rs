@@ -257,7 +257,7 @@ pub struct Writer<'t> {
     pub glued: AddrSet<usize>,
     /// C2-W-069: the pairs braced for their content or place, which have no bare form to ask for.
     pub braced_anyway: AddrSet<usize>,
-    pub(super) pair_forms: super::pair_spans::PairForms,
+    pub(super) pair_forms: super::pair_spans::PairForms<'t>,
     /// The nodes given a form since the log was last cleared.
     pub new_forms: Vec<usize>,
     pub starts: Vec<(N<'t>, usize)>,

@@ -5,6 +5,7 @@ use crate::hash::AddrMap;
 use crate::write::check::Chunk;
 use crate::write::node::lists_equal;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// The spelling each content of a collapsed reference took, by node: every write of a nested reference asks again
@@ -53,6 +54,10 @@ pub(in crate::write) fn collapsed_content(
     };
     if s(node, "refForm") != Some("collapsed") || flags & IN_CELL != 0 {
         return content;
+    }
+    if let Cow::Owned(unsigned) = w.pair_forms.unsigned(&content) {
+        let form = collapsed_content(w, node, unsigned.clone(), flags);
+        return if form == unsigned { content } else { form };
     }
     if let Some(known) = w.collapsed_forms.get(id(node), &content) {
         return known.clone().unwrap_or(content);

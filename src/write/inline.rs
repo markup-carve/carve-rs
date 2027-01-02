@@ -1416,6 +1416,10 @@ fn paired_into<'t>(
     let start = out.len();
     let first_inner = w.pair_forms.mark();
     write_kids_into(w, c, flags | inside | AT_PAIRED_END, out);
+    if let Some(sign) = w.pair_forms.sign(id(node)) {
+        out.insert(start, sign);
+        out.push(sign);
+    }
     if braced_pair(w, node, flags, bit, inside) {
         out.insert(start, mark);
         out.insert(start, ch::LBRACE);
