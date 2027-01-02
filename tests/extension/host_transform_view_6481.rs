@@ -333,16 +333,25 @@ fn a_frozen_title_is_core_in_the_fallbacks_of_metadata() {
     }
 }
 
-/// A tree may declare the extension of the table without the slot that the transform fills.
+/// C2-X-020: a tree may declare the extension of a table without all slots that the transform fills.
 #[test]
-fn an_inserted_table_adds_its_slot_to_the_declaration() {
-    let tree = declaring("= A\n", ("carve.toc", "1"), |_| ());
-    let seen = Arc::default();
-    let out = with_reread(&host([toc()]), &seen)
-        .render_tree_with_diagnostics(&tree, &RenderOptions::default())
-        .unwrap();
-    assert_eq!(out.diagnostics, []);
-    assert_eq!(*seen.lock().unwrap(), [declared("carve.toc", &["list"])]);
+fn an_inserted_table_adds_its_slots_to_the_declaration() {
+    for (name, before, after) in [
+        ("carve.toc", &["own"][..], &["list", "own"][..]),
+        ("carve.tocPlacement", &["list"], &["title", "body", "list"]),
+    ] {
+        let tree = declaring("= A\n\n::: toc\n:::\n", (name, "1"), |wire| {
+            wire["extensions"] = serde_json::json!([declared(name, before)]);
+        });
+        let mut carve = Carve::new();
+        enable(&mut carve, name);
+        let seen = Arc::default();
+        let out = with_reread(&carve, &seen)
+            .render_tree_with_diagnostics(&tree, &RenderOptions::default())
+            .unwrap();
+        assert_eq!(out.diagnostics, []);
+        assert_eq!(*seen.lock().unwrap(), [declared(name, after)]);
+    }
 }
 
 /// C2-H-083: a reference that still has its key is not frozen, so a mark in its `data` is stale.
