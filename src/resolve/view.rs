@@ -17,8 +17,38 @@ pub(crate) struct Renderers {
     pub(crate) names: Vec<(String, String)>,
     /// The `names` whose renderer hands its content lists back to the core.
     pub(crate) forwarding: Vec<(String, String)>,
+    /// How each of the `names` uses the slots of its nodes.
+    pub(crate) readings: Vec<(String, String, Reading)>,
     pub(crate) block: bool,
     pub(crate) inline: bool,
+}
+
+/// How the HTML of a block extension uses the slots of its node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reading {
+    /// The renderer receives the node and reads any of it.
+    Node,
+    /// The renderer hands the lists of the slots back as they stand.
+    Lists,
+    /// It reads the rows and cells of a list and hands back the blocks of each cell.
+    Rows,
+    /// It hands back the lists in the slots of the tabs it holds.
+    Tabs,
+    /// No renderer: the core writes the fallback.
+    Fallback,
+}
+
+/// The reading of the renderer that takes `x` in the running render.
+pub(crate) fn reading(x: &BlockExtension<'_>) -> Reading {
+    RENDERERS.with(|renderers| {
+        let renderers = renderers.borrow();
+        let found = renderers.as_ref().filter(|r| r.block).and_then(|r| {
+            r.readings
+                .iter()
+                .find(|(name, version, _)| name == x.name && version == x.version)
+        });
+        found.map_or(Reading::Fallback, |(.., reading)| *reading)
+    })
 }
 
 impl Renderers {
@@ -189,6 +219,7 @@ mod tests {
         Renderers {
             names: vec![("carve.tabs".into(), "1".into())],
             forwarding: Vec::new(),
+            readings: Vec::new(),
             block,
             inline: true,
         }

@@ -590,18 +590,13 @@ pub(crate) fn budget_of(source_len: usize) -> usize {
 struct Registry {
     entries: Vec<Entry>,
     names: std::collections::HashMap<String, usize>,
-    included_defs: crate::hash::AddrSet<usize>,
 }
 
 impl Registry {
     fn collect(nodes: &[Node<'_>]) -> Self {
         let mut entries = Vec::new();
         let mut names = std::collections::HashMap::new();
-        let mut included_defs = crate::hash::AddrSet::default();
         registry_walk(nodes, 0, None, &mut |d, include, file| {
-            if include != 0 {
-                included_defs.insert(std::ptr::from_ref(d).addr());
-            }
             if names.contains_key(d.name) {
                 return;
             }
@@ -620,11 +615,7 @@ impl Registry {
                 core_copy: None,
             });
         });
-        Self {
-            entries,
-            names,
-            included_defs,
-        }
+        Self { entries, names }
     }
 }
 
@@ -649,11 +640,8 @@ pub(crate) fn expand<'a>(
             .then(|| install(included_side(doc.children)))
             .flatten();
     }
-    let Registry {
-        entries,
-        names,
-        included_defs,
-    } = Registry::collect(doc.children);
+    let Registry { entries, names } = Registry::collect(doc.children);
+    let included_defs = included_definitions(doc.children, settings.roundtrip);
     let budget = budget_of(settings.source_len);
     let limits = LIMITS.with(Cell::get);
     let mut pass = Pass {
@@ -695,14 +683,34 @@ pub(crate) fn expand<'a>(
     install(Some(side))
 }
 
+/// The definitions of included files, those in the slots of an extension too. Only a template reads them.
+fn included_definitions(nodes: &[Node<'_>], roundtrip: bool) -> crate::hash::AddrSet<usize> {
+    let mut found = crate::hash::AddrSet::default();
+    if !roundtrip {
+        return found;
+    }
+    let mut walk = crate::ast::preorder::Walk::new(nodes, false);
+    while let Some((n, included)) = walk.next() {
+        match n {
+            Node::SnippetDefinition(_) if included => {
+                found.insert(n.payload_addr());
+            }
+            Node::Include(i) => walk.list(i.children.as_deref().unwrap_or_default(), true),
+            _ if crate::include::holds_blocks(n) => {
+                walk.enter(n, crate::ast::preorder::View::All, &included);
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// The side tables of a render that expanded no use: the definitions of included files.
 fn included_side(nodes: &[Node<'_>]) -> Option<Side> {
-    let mut side = Side::default();
-    registry_walk(nodes, 0, None, &mut |d, include, _| {
-        if include != 0 {
-            side.included_defs.insert(std::ptr::from_ref(d).addr());
-        }
-    });
+    let side = Side {
+        included_defs: included_definitions(nodes, true),
+        ..Side::default()
+    };
     (!side.included_defs.is_empty()).then_some(side)
 }
 

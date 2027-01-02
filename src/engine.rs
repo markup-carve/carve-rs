@@ -301,7 +301,7 @@ fn resolve_kept_of<'a>(
     ) || resolve::fragment::profiled().is_some()
     {
         // The includes of a fragment that has the form of its profile hold only definitions.
-        files.flat = include::flatten(doc, arena);
+        include::flatten(doc, arena, &mut files);
     } else if doc.extensions.is_some() {
         // The profile writes the source text of every include that is left.
         include::drop_restored(doc);
@@ -915,7 +915,7 @@ impl RenderDetails {
             options::Profile::Full | options::Profile::Article
         );
         if flattened {
-            files.flat = include::flatten(doc, arena);
+            include::flatten(doc, arena, &mut files);
         }
         let rendered = html::render_files(
             doc,

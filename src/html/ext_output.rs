@@ -8,7 +8,6 @@ use crate::api::extension::places::Place;
 use crate::api::{AttributeValue, Content, Element, Output};
 use crate::ast::deep::nodes_in_arena;
 use crate::ast::Node;
-use crate::resolve::order::addr;
 use crate::snippet::expand::Kept;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -126,11 +125,16 @@ pub(crate) fn filtered_by_host(name: &str) -> bool {
             .any(|(n, _)| n.eq_ignore_ascii_case(name))
 }
 
+/// Writes the tags of a checked output under the core attribute filters.
+pub(super) struct Tags<'s, 'o, 'r, 'a> {
+    pub renderer: &'s mut Renderer<'r, 'a>,
+    pub node: &'o Node<'a>,
+}
+
 /// Writes one checked output with the renderer of the extension node.
 struct Sink<'s, 'o, 'r, 'a> {
-    renderer: &'s mut Renderer<'r, 'a>,
+    tags: Tags<'s, 'o, 'r, 'a>,
     hook: &'r dyn ExtensionHook,
-    node: &'o Node<'a>,
     places: &'o [Place<'r, 'a>],
     raw_as_text: bool,
     /// What the snippet copies below the node carry, for the copies in owned content.
@@ -157,37 +161,48 @@ impl<'o> Sink<'_, 'o, '_, '_> {
     }
 
     fn content(&mut self, content: &'o Content, out: &mut String) {
-        if let Some(report) = &content.report {
-            self.renderer.core_output_loss(self.node, report);
-            // The line of the node is indented already, and the core indents its first line too.
-            let indent = "  ".repeat(content.depth.unwrap_or(0));
-            if out.ends_with(&indent) {
-                out.truncate(out.len() - indent.len());
-            }
-        }
+        self.tags.renderer.reported_content(self.tags.node, content, out);
         if let Some(place) = content.place.and_then(|at| self.places.get(at)) {
-            self.renderer.place(place, out);
+            self.tags.renderer.place(place, out);
             return;
         }
-        if self.renderer.snippets.is_some() && self.kept.is_none() {
-            self.kept = Some(crate::snippet::expand::keep_rendered(self.node));
+        if self.tags.renderer.snippets.is_some() && self.kept.is_none() {
+            self.kept = Some(crate::snippet::expand::keep_rendered(self.tags.node));
         }
         let mut parts = self.hook.content(content, self.kept.as_mut());
         out.push_str(&std::mem::take(&mut parts.html));
-        self.renderer
+        self.tags.renderer
             .pending
             .push_str(&std::mem::take(&mut parts.pending));
         if parts.losses.is_empty() {
             return;
         }
         let arena = self.arena;
-        let copy = || &*nodes_in_arena(&[self.renderer.origin().node(self.node)], arena);
+        let copy = || &*nodes_in_arena(&[self.tags.renderer.origin().node(self.tags.node)], arena);
         let returned = self.returned.get_or_insert_with(|| Returned::new(copy()));
         let nodes = &*nodes_in_arena(&content.nodes, arena);
         let paths = returned.paths(content, nodes, &parts.paths);
-        self.renderer.nested_losses(self.node, paths, parts);
+        self.tags.renderer.nested_losses(self.tags.node, paths, parts);
     }
 
+    fn element(&mut self, element: &'o Element, out: &mut String) {
+        if !self.tags.open(element, out) {
+            return;
+        }
+        for child in &element.children {
+            self.write(child, out);
+        }
+        close(element.name.as_str(), out);
+    }
+}
+
+pub(super) fn close(name: &str, out: &mut String) {
+    out.push_str("</");
+    out.push_str(name);
+    out.push('>');
+}
+
+impl Tags<'_, '_, '_, '_> {
     /// A value that a URL test blanked is a loss on the extension node: an entry of a list or `style`, or the whole
     /// value.
     fn denied(&mut self, origin: DestinationOrigin) {
@@ -204,7 +219,8 @@ impl<'o> Sink<'_, 'o, '_, '_> {
         });
     }
 
-    fn element(&mut self, element: &'o Element, out: &mut String) {
+    /// Writes the start tag; false where the element has no content and no end tag.
+    pub(super) fn open(&mut self, element: &Element, out: &mut String) -> bool {
         let name = element.name.as_str();
         out.push('<');
         out.push_str(name);
@@ -227,15 +243,7 @@ impl<'o> Sink<'_, 'o, '_, '_> {
             }
         }
         out.push('>');
-        if crate::api::extension::is_void_element(name) {
-            return;
-        }
-        for child in &element.children {
-            self.write(child, out);
-        }
-        out.push_str("</");
-        out.push_str(name);
-        out.push('>');
+        !crate::api::extension::is_void_element(name)
     }
 
     /// The value an output attribute is written with: URL sinks under the
@@ -292,9 +300,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
         };
         let arena = crate::Arena::new();
         Sink {
-            renderer: self,
+            tags: Tags {
+                renderer: self,
+                node: n,
+            },
             hook,
-            node: n,
             places: &hooked.places,
             raw_as_text: hooked.raw_as_text,
             kept: None,
@@ -304,37 +314,27 @@ impl<'r, 'a> Renderer<'r, 'a> {
         .write(&hooked.output, out);
     }
 
+    /// The loss that says why a renderer kept the core output of `n`, before that output.
+    pub(super) fn reported_content(&mut self, n: &Node<'a>, content: &Content, out: &mut String) {
+        let Some(report) = &content.report else { return };
+        self.core_output_loss(n, report);
+        // The line of the node is indented already, and the core indents its first line too.
+        let indent = "  ".repeat(content.depth.unwrap_or(0));
+        if out.ends_with(&indent) {
+            out.truncate(out.len() - indent.len());
+        }
+    }
+
     /// Writes a list of the tree as the core renders it in a body of its own.
     fn place(&mut self, place: &Place<'r, 'a>, out: &mut String) {
-        // The bounds of a profile and the state of a verse line start again in a slot.
-        let (profile_depth, verse) = (self.profile_depth, self.verse.take());
-        self.profile_depth = 0;
-        let bare = place.bare.then(|| place.nodes.first().map(addr)).flatten();
-        let bare = std::mem::replace(&mut self.bare_table, bare);
-        self.reserved_attributes(place.nodes);
-        if place.block {
-            self.block_place(place, out);
-        } else {
-            self.inline_place(place, out);
-        }
-        self.bare_table = bare;
-        (self.profile_depth, self.verse) = (profile_depth, verse);
-    }
-
-    /// No block of a slot is a top-level block, so no heading of it opens a section (C2-H-026).
-    fn block_place(&mut self, place: &Place<'r, 'a>, out: &mut String) {
         std::mem::swap(&mut self.out, out);
-        let started = std::mem::replace(&mut self.started, false);
-        let described = std::mem::take(&mut self.long_desc);
-        let body_depth = self.body_depth.replace(place.depth.unwrap_or(0));
-        self.body(place.nodes);
-        self.body_depth = body_depth;
-        self.long_desc = described;
-        self.started = started;
+        let base = self.steps.len();
+        self.open_place(place);
+        self.drain(base);
         std::mem::swap(&mut self.out, out);
     }
 
-    fn inline_place(&mut self, place: &Place<'r, 'a>, out: &mut String) {
+    pub(super) fn inline_place(&mut self, place: &Place<'r, 'a>, out: &mut String) {
         if self.only_comments(place.nodes) {
             self.report_comments(place.nodes);
             return;

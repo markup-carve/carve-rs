@@ -6,6 +6,7 @@ mod extension;
 mod figure;
 mod image_run;
 mod list;
+mod output;
 mod walk;
 
 use super::Renderer;
@@ -15,6 +16,7 @@ use crate::ast::{self, Attrs, ListSpacing, Node, ParagraphRole};
 use crate::resolve::order::{addr, caption_of, captioned_fence};
 use crate::tables::TASK_STATES;
 use std::borrow::Cow;
+pub(super) use output::{Around, OpenOutput};
 pub(super) use walk::{CaptionTag, Step};
 
 /// True when a block writes something (C2-H-008, C2-H-019, C2-H-070, C2-H-071).
