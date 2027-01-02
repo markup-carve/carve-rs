@@ -6,6 +6,7 @@
 mod blocks;
 mod bodies;
 mod compare;
+mod copies;
 mod document;
 mod fragment_context;
 mod identity;
@@ -32,6 +33,7 @@ use side::Side;
 
 use super::deep_view::{grows, on_deep_stack};
 use super::{Carve, Error, RenderOptions, Tree};
+use crate::resolve::files::COPY_FILE;
 use crate::snippet::expand::Kept;
 use crate::snippet::expand::fragment::{self, Carriers};
 use serde_json::Value;
@@ -116,6 +118,10 @@ impl Carve {
         let (after_view, next_kept) = self.diff_view(after, opts)?;
         let (before_tree, old_internal_positions) = stable_fragment_positions(before_view);
         let (after_tree, next_internal_positions) = stable_fragment_positions(after_view);
+        let (before_tree, after_tree) = (
+            copies::name_files(before_tree),
+            copies::name_files(after_tree),
+        );
         let (before_json, after_json) = (
             super::encode_tree(&before_tree),
             super::encode_tree(&after_tree),
@@ -157,10 +163,21 @@ impl Carve {
         let old_base = fragment_base(&old);
         let next_base = fragment_base(&next);
         let changed = compare::ChangedDefinitions::between([&old, &next], has_files);
-        let old_carriers = snippet_carriers(&before_tree, old_kept, &mut old, !opts.roundtrip);
-        let next_carriers = snippet_carriers(&after_tree, next_kept, &mut next, !opts.roundtrip);
-        let old_authored = old_carriers.as_ref().map(|_| Files::of(&old, has_files));
-        let next_authored = next_carriers.as_ref().map(|_| Files::of(&next, has_files));
+        // The profile can write includes as text, and the definitions that a copy reads go with them.
+        let authored = |doc: &Value, json: &str| {
+            (has_files && json.contains(COPY_FILE)).then(|| Files::of(doc, true))
+        };
+        let old_authored = authored(&old, &before_json);
+        let next_authored = authored(&next, &after_json);
+        let carried = |view: &Tree, kept, doc: &mut Value| {
+            opts.roundtrip
+                .then(|| snippet_carriers(view, kept, doc))
+                .flatten()
+        };
+        let old_carriers = carried(&before_tree, old_kept, &mut old);
+        let next_carriers = carried(&after_tree, next_kept, &mut next);
+        copies::drop_restored(&mut old, &before_tree);
+        copies::drop_restored(&mut next, &after_tree);
         // C2-H-219: the trees are compared in the form the profile writes them (C2-H-165).
         let next_view = self.profile_view(
             &mut next,
@@ -238,19 +255,14 @@ fn expanded(tree: &Tree, opts: &RenderOptions) -> Result<(Tree, Kept), Error> {
 }
 
 /// Enters the snippet carriers that the expansion of `view` left into its JSON (C2-H-215).
-fn snippet_carriers(
-    view: &Tree,
-    kept: Kept,
-    json: &mut Value,
-    scopes_only: bool,
-) -> Option<std::rc::Rc<Carriers>> {
+fn snippet_carriers(view: &Tree, kept: Kept, json: &mut Value) -> Option<std::rc::Rc<Carriers>> {
     if kept.is_empty() {
         return None;
     }
     let arena = crate::Arena::new();
     let nodes: &[_] = view.document().in_arena_deep(&arena).children;
     let _side = crate::snippet::expand::restore(nodes, kept);
-    Carriers::enter(nodes, json, scopes_only)
+    Carriers::enter(nodes, json)
 }
 
 fn children(node: &Value) -> &[Value] {

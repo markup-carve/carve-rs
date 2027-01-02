@@ -2,6 +2,7 @@ impl<'a> Records<'a> {
     /// The first item's content column when a quoted line belongs to a list item
     /// that also contains the following line.
     pub fn quote_item_column(&self, previous: usize, current: usize) -> Option<usize> {
+        let line = self.lines.get(current)?;
         let mut holder = self.lines.get(previous)?.leaf.and_then(|leaf| {
             self.ranges
                 .get(leaf as usize)
@@ -11,6 +12,8 @@ impl<'a> Records<'a> {
             let entry = self.holders.get(at as usize)?;
             if let Some(range) = entry.range.and_then(|id| self.ranges.get(id as usize))
                 && range.kind == "list_item"
+                // A column inside the quote counts from its mark (C2-B-003), so the owner is the item around the quote.
+                && self.quotes_at(entry.up) <= line.quote_depth()
             {
                 return (range.start_line <= current + 1 && range.end_line > current)
                     .then(|| self.owner(Some(at)).content);

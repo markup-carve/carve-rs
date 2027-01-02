@@ -1,5 +1,6 @@
 //! What the fragments of one side of a diff read besides their own nodes.
 
+use super::copies::named_files;
 use super::fragment_context::FragmentContext;
 use super::includes::Files;
 use super::{Tree, Value};
@@ -13,30 +14,33 @@ pub(super) struct Side {
     /// The definitions of the document.
     pub(super) base: FragmentContext,
     pub(super) files: Files,
-    /// The files before the profile, which can write includes as text, where the tree holds snippet copies.
+    /// The files before the profile, which can write includes as text, where the tree holds copies that name them.
     pub(super) authored: Option<Files>,
     /// The whole-tree resolution.
     pub(super) facts: Option<Rc<Facts>>,
     pub(super) internal_positions: bool,
     /// The headings that the profile degraded, `None` without a profile.
     pub(super) hidden: Option<Rc<HashSet<String>>>,
-    /// C2-H-215, C2-N-092: what the snippet copies carry.
+    /// C2-H-215: what the snippet copies carry under `roundtrip`.
     pub(super) carriers: Option<Rc<Carriers>>,
 }
 
 impl Side {
     /// The document with `part`, which stands for `node`, and the definitions that `part` may read.
     pub(super) fn around<T: JsonTree>(&self, node: &T, part: Value) -> Value {
-        let scopes = self.carriers.as_ref().map(|one| one.scopes(&part));
+        let named = self.authored.as_ref().map(|_| named_files(&part));
         let authored = self.authored.as_ref().unwrap_or(&self.files);
-        let scopes = scopes.unwrap_or_default();
-        self.files.view(&self.base, authored, node, part, &scopes)
+        let named = named.unwrap_or_default();
+        self.files.view(&self.base, authored, node, part, &named)
     }
 
-    /// The places of the includes that the snippet copies in `node` read, among all includes of the tree.
+    /// The places of the files that the copies in `node` name, among all files of the tree.
     pub(super) fn places<T: JsonTree>(&self, node: &T) -> Vec<usize> {
-        let carriers = self.carriers.as_ref();
-        carriers.map_or_else(Vec::new, |carriers| carriers.places(node))
+        let Some(authored) = &self.authored else {
+            return Vec::new();
+        };
+        let named = named_files(node).into_iter();
+        named.filter_map(|number| authored.place(number)).collect()
     }
 
     /// The tree of `view`, and what its nodes carry. A deleted region has no roundtrip attributes.
@@ -49,8 +53,8 @@ impl Side {
             return Ok((Tree::trusted_view(view, None)?, None));
         };
         let tree = Tree::trusted_view(plain(&view), None)?;
-        let carried = carriers.fragment(&view, tree.document(), deleted);
-        Ok((tree, Some(carried)))
+        let carried = (!deleted).then(|| carriers.fragment(&view, tree.document()));
+        Ok((tree, carried))
     }
 
     /// The number of a caption mark, which renders as `#` outside its caption.

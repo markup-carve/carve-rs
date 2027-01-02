@@ -12,12 +12,14 @@ use serde_json::Value;
 /// C2-N-046: for each line, whether it starts inside a quoted field of the
 /// table's records, where a marker line is data.
 pub(super) fn quoted_lines(text: &str, lines: &FileLines, node: &ast::Include<'_>) -> Vec<bool> {
-    let sep = if option(node, "code").and_then(Value::as_str) == Some("tsv") {
-        '\t'
-    } else {
-        ','
-    };
-    quoted_by(text, lines, sep)
+    quoted_by(text, lines, separator(node))
+}
+
+fn separator(node: &ast::Include<'_>) -> char {
+    match option(node, "code").and_then(Value::as_str) {
+        Some("tsv") => '\t',
+        _ => ',',
+    }
 }
 
 /// [`quoted_lines`] for records separated by `sep`.
@@ -101,25 +103,37 @@ fn longest_backticks(s: &str) -> usize {
 }
 
 /// The block a fence with the include's attribute line, language and payload
-/// gives, and whether its quoting is malformed (C2-B-181).
-fn fenced<'a>(
-    node: &ast::Include<'_>,
-    payload: &str,
-    arena: &'a Arena,
-) -> Option<(Node<'a>, bool)> {
+/// gives.
+fn fenced<'a>(node: &ast::Include<'_>, payload: &str, arena: &'a Arena) -> Option<Node<'a>> {
     let fence = "`".repeat(3.max(longest_backticks(payload) + 1));
     let lang = option(node, "code").and_then(Value::as_str).unwrap_or("");
     let source = format!("{}{fence}{lang}\n{payload}{fence}\n", brace(node));
-    let (doc, scope) = parse_file(&source, &Scope::default(), arena, None, 0);
+    let (doc, _) = parse_file(&source, &Scope::default(), arena, None, 0);
     let first = doc.children.first_mut()?;
     if !matches!(first, Node::CodeBlock(_) | Node::Table(_)) {
         return None;
     }
-    let node = std::mem::replace(
-        first,
-        Node::SoftBreak(arena.alloc(ast::SoftBreak::default())),
-    );
-    Some((node, !scope.findings.is_empty()))
+    Some(take(first, arena))
+}
+
+/// C2-B-181, C2-N-063: where the quote that `payload` leaves open stands in the file, whose lines
+/// `read` are those of the payload.
+fn unclosed_quote(lines: &FileLines, read: &[usize], payload: &str, sep: char) -> Option<Pos> {
+    let quote = crate::tree::unclosed_quote_offset(payload, sep)?;
+    let before = payload.get(..quote)?;
+    let line = *read.get(before.matches('\n').count())?;
+    let in_line = before.rsplit('\n').next().unwrap_or_default();
+    let start = lines.starts.get(line)? + in_line.len();
+    let column = Pos::at(1 + in_line.chars().count());
+    Some(Pos {
+        start_line: Pos::at(line + 1),
+        end_line: Pos::at(line + 1),
+        start_column: column,
+        end_column: column + 1,
+        start_offset: Pos::at(start),
+        end_offset: Pos::at(start + 1),
+        file: None,
+    })
 }
 
 fn strip_positions(n: &mut Node<'_>) {
@@ -159,14 +173,15 @@ fn payload_pos(text: &str, lines: &FileLines, range: LineRange) -> Pos {
     }
 }
 
-/// C2-N-042 to C2-N-047: the one child of a code include.
+/// C2-N-042 to C2-N-047: the one child of a code include, and the place of the quote that its
+/// table leaves open.
 pub(super) fn child<'a>(
     node: &ast::Include<'a>,
     text: &str,
     lines: &FileLines,
     range: LineRange,
     arena: &'a Arena,
-) -> Result<Option<(Node<'a>, bool)>, Failure> {
+) -> Result<Option<(Node<'a>, Option<Pos>)>, Failure> {
     let table = is_table(node);
     let quoted = if table {
         quoted_lines(text, lines, node)
@@ -185,16 +200,19 @@ pub(super) fn child<'a>(
     } else {
         range
     };
+    let read: Vec<usize> = (read.from..read.to).filter(|&i| !skip(i)).collect();
     let mut payload = String::new();
-    for i in (read.from..read.to).filter(|&i| !skip(i)) {
+    for &i in &read {
         payload.push_str(lines.line(text, i));
         payload.push('\n');
     }
-    let Some((mut child, malformed)) = fenced(node, &payload, arena) else {
+    let Some(mut child) = fenced(node, &payload, arena) else {
         return Ok(None);
     };
     strip_positions(&mut child);
+    let mut unclosed = None;
     if let Node::Table(t) = &mut child {
+        unclosed = unclosed_quote(lines, &read, &payload, separator(node));
         let starts: Vec<usize> = (0..lines.len())
             .filter(|&i| !skip(i) && !quoted.get(i).copied().unwrap_or(false))
             .collect();
@@ -213,7 +231,7 @@ pub(super) fn child<'a>(
             _ => {}
         }
     }
-    Ok(Some((child, malformed)))
+    Ok(Some((child, unclosed)))
 }
 
 fn take<'a>(n: &mut Node<'a>, arena: &'a Arena) -> Node<'a> {

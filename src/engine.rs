@@ -213,8 +213,8 @@ pub(crate) fn expanded_owned(
     let arena = Arena::new();
     let mut doc = tree.in_arena_deep(&arena);
     let snippets = snippets::expand_for(&mut doc, opts, &arena, &mut Vec::new(), snippet::expand::TreeKind::OwnedView);
-    let scoped = opts.roundtrip || snippet::expand::fragment::has_files(doc.children);
-    let kept = if scoped && snippets.is_some() {
+    crate::api::extensions::name_snippets(&mut doc, &arena);
+    let kept = if opts.roundtrip && snippets.is_some() {
         snippet::expand::keep(doc.children)
     } else {
         snippet::expand::Kept::default()
@@ -239,6 +239,7 @@ pub(crate) fn resolved_owned_expanded(
     let snippets = snippets::expand_for(&mut doc, opts, &arena, diags, snippet::expand::TreeKind::OwnedView);
     let marks = snippet::expand::definition_marks(doc.children);
     let _ = resolve_tree_unflattened(&mut doc, opts, &arena);
+    crate::api::extensions::name_snippets(&mut doc, &arena);
     let kept = if snippets.is_some() {
         snippet::expand::keep(doc.children)
     } else {
@@ -297,8 +298,13 @@ fn resolve_kept_of<'a>(
     if matches!(
         opts.profile,
         options::Profile::Full | options::Profile::Article
-    ) {
+    ) || resolve::fragment::profiled().is_some()
+    {
+        // The includes of a fragment that has the form of its profile hold only definitions.
         files.flat = include::flatten(doc, arena);
+    } else if doc.extensions.is_some() {
+        // The profile writes the source text of every include that is left.
+        include::drop_restored(doc);
     }
     Some(files)
 }

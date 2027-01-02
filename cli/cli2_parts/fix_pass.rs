@@ -5,16 +5,21 @@ use super::fix_map::{EditMap, Span, fence_spans, line_spans, spans_of};
 use super::fix_references::{KeptLabels, KeptText, LostUse, References, lost_uses};
 use super::{api_fail, fence_options_fix, semantic_fix};
 use crate::api::{self, Entry, LintOptions, LintResult, PreparedLint};
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
 #[path = "fix_hold.rs"]
 mod fix_hold;
+#[path = "fix_marks.rs"]
+mod fix_marks;
+#[path = "fix_replace.rs"]
+mod fix_replace;
 #[path = "fix_text.rs"]
 mod fix_text;
 use fix_hold::allowed_codes;
+use fix_marks::replaced_spans;
+use fix_replace::{Replaced, replaced};
 use fix_text::{fragment_candidate, plus_replacement};
 
 const MAX_PASSES: usize = 10;
@@ -106,13 +111,14 @@ impl Linted {
         self.entries().any(|entry| entry.code.as_str() == rule)
     }
 
-    /// Whether a finding of the rule stands outside the text that no fix may touch.
-    fn has_outside(&self, rule: &str, kept: &KeptText) -> bool {
+    /// Whether a finding of the rule stands outside the text that no fix may touch and is none of `left`.
+    fn has_outside(&self, rule: &str, kept: &KeptText, left: &BTreeSet<usize>) -> bool {
         self.entries().any(|entry| {
             entry.code.as_str() == rule
-                && entry
-                    .range
-                    .is_none_or(|range| !kept.meets(rule, range.start_offset, range.end_offset))
+                && entry.range.is_none_or(|range| {
+                    !left.contains(&range.start_offset)
+                        && !kept.meets(rule, range.start_offset, range.end_offset)
+                })
         })
     }
 
@@ -213,6 +219,8 @@ struct Run {
     /// The text no fix may touch, at its place in the fixed source. `None` where a pass rewrote a block around it,
     /// which ends the run.
     kept: Option<KeptText>,
+    /// The starts of the findings of the fixed source that make no span in either form.
+    left: BTreeSet<usize>,
 }
 
 /// What one pass leaves.
@@ -414,6 +422,7 @@ impl Fixer<'_> {
                     maps: Vec::new(),
                     places: Vec::new(),
                     kept: Some(self.kept.clone()),
+                    left: BTreeSet::new(),
                 });
             }
             self.recheck_code(&run, &mut code_rounds);
@@ -461,6 +470,7 @@ impl Fixer<'_> {
             maps: Vec::new(),
             places: Vec::new(),
             kept: Some(self.kept.clone()),
+            left: BTreeSet::new(),
         };
         let mut seen = HashSet::from([original.source.clone()]);
         // Only an edit held back because of a bullet needs the line it comes from.
@@ -471,7 +481,7 @@ impl Fixer<'_> {
             let Some(pass) = run
                 .kept
                 .as_ref()
-                .and_then(|kept| self.pass(current, kept, &origins))
+                .and_then(|kept| self.pass(current, kept, &origins, &mut run.left))
             else {
                 break;
             };
@@ -488,6 +498,7 @@ impl Fixer<'_> {
             let places = EditMap::new(places);
             let map = EditMap::new(pass.spans);
             run.kept = run.kept.and_then(|kept| kept.moved(&map));
+            run.left = run.left.iter().map(|at| map.before(*at)).collect();
             run.maps.push(map);
             let repeated = !seen.insert(pass.source.clone());
             let next = Linted::new(pass.source, self.options)?;
@@ -506,9 +517,32 @@ impl Fixer<'_> {
     }
 
     /// The source after one pass, or `None` where it has nothing to fix.
-    fn pass(&self, linted: &Linted, kept: &KeptText, origins: &[usize]) -> Option<Pass> {
+    fn pass(
+        &self,
+        linted: &Linted,
+        kept: &KeptText,
+        origins: &[usize],
+        left: &mut BTreeSet<usize>,
+    ) -> Option<Pass> {
+        loop {
+            let before = left.len();
+            let pass = self.pass_once(linted, kept, origins, left);
+            // The fixes that met a pair left out here can still hold.
+            if pass.is_some() || left.len() == before {
+                return pass;
+            }
+        }
+    }
+
+    fn pass_once(
+        &self,
+        linted: &Linted,
+        kept: &KeptText,
+        origins: &[usize],
+        left: &mut BTreeSet<usize>,
+    ) -> Option<Pass> {
         let source = &linted.source;
-        let plan = self.plan(linted, kept, origins);
+        let plan = self.plan(linted, kept, origins, left);
         let mut counts = Counts::new();
         let semantic: Vec<_> = plan.semantic.keys().copied().collect();
         if let Some(fixed) = semantic_fix::apply(source, &semantic) {
@@ -521,7 +555,9 @@ impl Fixer<'_> {
                 line_spans: None,
             });
         }
-        if let Some((fixed, findings, spans, line_spans)) = replaced(source, plan.replacements) {
+        if let Some((fixed, findings, spans, line_spans)) =
+            replaced_spans(source, plan.replacements, left)
+        {
             for rule in &plan.order {
                 let count = findings
                     .iter()
@@ -556,7 +592,13 @@ impl Fixer<'_> {
             && (rule == HEADING_IDS || !kept.meets(rule, range.0, range.1))
     }
 
-    fn plan(&self, linted: &Linted, kept: &KeptText, origins: &[usize]) -> Plan {
+    fn plan(
+        &self,
+        linted: &Linted,
+        kept: &KeptText,
+        origins: &[usize],
+        left: &BTreeSet<usize>,
+    ) -> Plan {
         let source = linted.source.as_str();
         let mut plan = Plan::default();
         let mut ordinals = HashMap::<(&str, usize), usize>::new();
@@ -591,7 +633,9 @@ impl Fixer<'_> {
                 ordinal: *ordinal,
             };
             *ordinal += 1;
-            let held = self.excluded.contains(&key) || self.in_code.contains_key(&key);
+            let held = self.excluded.contains(&key)
+                || self.in_code.contains_key(&key)
+                || left.contains(&start);
             if !held && self.may_fix(rule, (start, end), kept) {
                 let (from, to) = replacement
                     .as_ref()
@@ -703,49 +747,6 @@ fn blank_end(text: &str) -> bool {
     text.rsplit('\n')
         .next()
         .is_none_or(|line| line.trim().is_empty())
-}
-
-type Replaced = (String, Vec<Finding>, Vec<Span>, Option<Vec<Span>>);
-
-/// The source with every replacement that meets no other, or `None` without one. Of two nested ones the outer goes first.
-/// Two rules that report one range with different replacements leave it to the author.
-fn replaced(source: &str, replacements: Replacements) -> Option<Replaced> {
-    let mut changes: Vec<_> = replacements
-        .into_iter()
-        .filter(|(_, found)| found.iter().all(|other| other.text == found[0].text))
-        .collect();
-    changes.sort_by_key(|((start, end), _)| (*start, Reverse(*end)));
-    let mut fixed = String::with_capacity(source.len());
-    let mut at = 0;
-    let mut findings = Vec::new();
-    let (mut spans, mut lines) = (Vec::new(), Vec::new());
-    let mut rewritten = false;
-    for ((start, end), found) in changes {
-        let (Some(before), Some(own)) = (source.get(at..start), source.get(start..end)) else {
-            continue;
-        };
-        let Some(replacement) = found.into_iter().next() else {
-            continue;
-        };
-        let own_spans = if replacement.finding.key.rule == FENCE_TITLE {
-            fence_spans(start, own, &replacement.text)
-        } else {
-            spans_of(start, own, &replacement.text)
-        };
-        if replacement.finding.key.rule == PLUS_ATTACH {
-            rewritten = true;
-            lines.extend(line_spans(start, own, &replacement.text));
-        } else {
-            lines.extend(own_spans.iter().copied());
-        }
-        spans.extend(own_spans);
-        fixed.push_str(before);
-        fixed.push_str(&replacement.text);
-        findings.push(replacement.finding);
-        at = end;
-    }
-    fixed.push_str(source.get(at..).unwrap_or_default());
-    (!findings.is_empty()).then_some((fixed, findings, spans, rewritten.then_some(lines)))
 }
 
 fn lost(references: &References, fixed: &Linted, maps: &[EditMap]) -> Vec<LostUse> {

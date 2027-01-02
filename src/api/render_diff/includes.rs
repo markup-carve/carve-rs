@@ -2,10 +2,10 @@
 
 use super::Value;
 use super::compare::address;
+use super::copies::file_number;
 use super::fragment_context::{FragmentContext, fragment_base};
-use crate::snippet::expand::fragment::entry_of;
+use crate::resolve::files::INCLUDE;
 use crate::view::JsonTree;
-use serde_json::json;
 use std::cell::Cell;
 use std::collections::HashMap;
 
@@ -75,8 +75,8 @@ fn parts<T: JsonTree>(node: &T) -> Vec<&T> {
 /// An included file: the include that reads it, with its definitions, and the file around it.
 struct File {
     context: FragmentContext,
-    /// What names the include in the scope of a snippet copy.
-    entry: Option<usize>,
+    /// The number that a copy names the include by.
+    number: Option<usize>,
     around: Option<usize>,
 }
 
@@ -86,8 +86,8 @@ pub(super) struct Files {
     list: Vec<File>,
     /// The file of each block that stands directly in an expanded include, by address.
     of: HashMap<usize, usize>,
-    /// The file of each include that snippet copies name, by its entry.
-    scopes: HashMap<usize, usize>,
+    /// The file of each number.
+    numbered: HashMap<usize, usize>,
     /// The file of the paired block whose parts are compared now.
     current: Cell<Option<usize>>,
 }
@@ -105,14 +105,17 @@ impl Files {
                 files
                     .of
                     .extend(blocks.iter().map(|block| (address(block), file)));
+                let number = node
+                    .field("data")
+                    .and_then(|data| file_number(data, INCLUDE));
+                if let Some(number) = number {
+                    files.numbered.entry(number).or_insert(file);
+                }
                 files.list.push(File {
                     context: FragmentContext::new(fragment_base(node)),
-                    entry: entry_of(node),
+                    number,
                     around,
                 });
-                files
-                    .scopes
-                    .extend(entry_of(node).map(|entry| (entry, file)));
             }
             pending.extend(parts(node).into_iter().map(|part| (part, inside)));
         }
@@ -135,37 +138,34 @@ impl Files {
         std::iter::successors(at.and_then(file), move |inner| inner.around.and_then(file))
     }
 
+    /// The place of the file with `number` among the files.
+    pub(super) fn place(&self, number: usize) -> Option<usize> {
+        self.numbered.get(&number).copied()
+    }
+
     /// The document of `base` with `part`, which stands for `node`, inside the includes that `node` came from, so that
-    /// it resolves in the scope of its file (C2-N-054). Behind it stand the other includes of `scopes`, with the
-    /// definitions that the snippet copies in `part` read there (C2-N-092). `authored` holds them where the profile
-    /// wrote the includes as text.
+    /// it resolves in the scope of its file (C2-N-054). Behind it stand the other includes of `named`, with the
+    /// definitions that the copies in `part` read there (C2-N-092). `authored` holds them where the profile wrote the
+    /// includes as text.
     pub(super) fn view<T: JsonTree>(
         &self,
         base: &FragmentContext,
         authored: &Self,
         node: &T,
         part: Value,
-        scopes: &[usize],
+        named: &[usize],
     ) -> Value {
         let own = self.file(node);
-        let entries: Vec<_> = self.outward(own).filter_map(|file| file.entry).collect();
-        let others = scopes.iter().filter(|scope| !entries.contains(scope));
+        let numbers: Vec<_> = self.outward(own).filter_map(|file| file.number).collect();
+        let others = named.iter().filter(|number| !numbers.contains(number));
         let others: Vec<_> = others
-            .filter_map(|scope| {
-                let files = authored.outward(authored.scopes.get(scope).copied());
+            .filter_map(|number| {
+                let files = authored.outward(authored.place(*number));
                 files.fold(None, |inside, file| {
                     Some(file.context.holding(Some(&part), inside))
                 })
             })
             .collect();
-        // A profile without includes would write these as text, so they stand in a note that nothing refers to.
-        let others = if self.list.is_empty() && !others.is_empty() {
-            vec![
-                json!({"type": "footnote", "key": "\0", "namespace": "footnote", "children": others}),
-            ]
-        } else {
-            others
-        };
         let wrapped = self
             .outward(own)
             .fold(part, |inside, file| file.context.around(inside));

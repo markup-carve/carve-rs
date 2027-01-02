@@ -4,6 +4,7 @@
 use super::fragment_context::names_target;
 use super::includes::{expanded_includes, in_place, included_blocks, is_include};
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
+use crate::resolve::files::COPY_FILE;
 use crate::snippet::expand::fragment::FIELD as CARRIER;
 use crate::view::JsonTree;
 use std::cell::{Cell, OnceCell};
@@ -40,11 +41,23 @@ fn blocks_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Comp
     }
 }
 
+/// Whether `data` holds only the numbers of files, which count the includes of one side.
+fn only_files<T: JsonTree>(data: &T) -> bool {
+    let mut keys = data.entries().into_iter().flatten().map(|(key, _)| key);
+    keys.next() == Some(COPY_FILE) && keys.next().is_none()
+}
+
 fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
     if matches!(
         key,
         "pos" | "segments" | "srcByteLength" | "generatedId" | CARRIER
     ) {
+        return false;
+    }
+    // Another number can mean another file, so the renders of the two decide then.
+    if matches!(compared, Compared::Authored | Compared::Shape)
+        && (key == COPY_FILE || key == "data" && node.field(key).is_some_and(only_files))
+    {
         return false;
     }
     let view = node.view();
@@ -460,8 +473,8 @@ fn same_rendered(before: &str, after: &str) -> bool {
 }
 
 impl Diff<'_> {
-    /// Whether an anchored pair may render differently: through a changed definition, or as a snippet copy whose
-    /// definition moved to another file.
+    /// Whether an anchored pair may render differently: through a changed definition, or as a copy from a file at
+    /// another place.
     pub(super) fn reads_change<T: JsonTree>(&self, old: &T, next: &T) -> bool {
         self.changed.used_by(old, next) || self.old_side.places(old) != self.next_side.places(next)
     }

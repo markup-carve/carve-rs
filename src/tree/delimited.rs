@@ -59,7 +59,7 @@ pub(crate) fn records(body: &str, sep: char) -> Vec<Vec<String>> {
 }
 
 /// C2-B-181: whether a quote of the body is left open, which runs to the end.
-pub(super) fn unclosed_quote_offset(body: &str, sep: char) -> Option<usize> {
+pub(crate) fn unclosed_quote_offset(body: &str, sep: char) -> Option<usize> {
     let mut inside = false;
     let mut at_start = true;
     let mut opened = None;

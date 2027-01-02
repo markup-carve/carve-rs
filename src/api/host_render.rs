@@ -543,15 +543,19 @@ impl Carve {
             };
         let arena = crate::Arena::new();
         let mut doc = view.document().in_arena_deep(&arena);
-        let _guard = match &authored {
+        let _guard = if let Some(marks) = &authored {
             // C2-N-095: a view a transform returned is not expanded.
-            Some(marks) => {
-                let found = crate::snippet::expand::refuse_transformed(&mut doc, &arena, marks);
-                snippets.extend(crate::snippet_diagnostics(&doc, &found));
-                // C2-H-215: the nodes a transform kept still carry their snippet carriers.
-                crate::snippet::expand::restore(doc.children, kept)
+            let found = crate::snippet::expand::refuse_transformed(&mut doc, &arena, marks);
+            snippets.extend(crate::snippet_diagnostics(&doc, &found));
+            // C2-H-215: the nodes a transform kept still carry their snippet carriers.
+            crate::snippet::expand::restore(doc.children, kept)
+        } else {
+            let guard = crate::expand_tree(&mut doc, opts, &arena, &mut snippets);
+            // A renderer gets the nodes of an extension without their addresses.
+            if crate::snippet::expand::holds_extension() {
+                super::extensions::name_snippets(&mut doc, &arena);
             }
-            None => crate::expand_tree(&mut doc, opts, &arena, &mut snippets),
+            guard
         };
         if !snippets.is_empty() {
             let (mut entries, _) = record::cap_includes(&snippets);
