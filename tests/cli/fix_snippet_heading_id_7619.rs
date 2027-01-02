@@ -73,11 +73,16 @@ fn only_an_id_that_the_render_gives_blocks_a_fix() {
         ("fn1", "fn1", "{$n}: x^[k]"),
         ("fn1", "fn1", "[^k]: x^[k]"),
         ("adm 1", "adm-1", "::: toc \"T\"\n:::"),
+        ("adm", "adm", "::: note \"T\"\nb\n:::"),
+        ("fn5", "fn5", "::: note\n`<a id=\"fn5\">`\n:::"),
     ] {
         let source = format!("{{$v}}: B\n\n= {heading} {{{{ $v }}}}\n\n{body}\n");
         let output = format!("{{$v}}: B\n\n{{#{id}}}\n= {heading} {{{{ $v }}}}\n\n{body}\n");
         assert_eq!(fixed(&source, &[]), output);
     }
+    let source = "{$v}: m\n\n= ad{{ $v }}\n\n::: note \"T\"\nb\n:::\n\n[h](#adm)\n";
+    let output = "{$v}: m\n\n{#ad}\n= ad{{ $v }}\n\n::: note \"T\"\nb\n:::\n\n[h](#ad)\n";
+    assert_eq!(fixed(source, &[]), output);
     // The fix would free `fn1` and `adm-1`, and the id of the note or title would move there.
     for source in [
         "{$v}: 1\n\n= fn{{ $v }}\n\na^[k] [n](#fn1-2) [h](#fn1)\n",

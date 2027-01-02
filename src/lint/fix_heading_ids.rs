@@ -261,9 +261,10 @@ fn allocated_ids(source: &str, resolved: &[&Value], options: &RenderOptions) -> 
         return Vec::new();
     }
     let html = api::render(source, options).unwrap_or_default();
-    html.split(" id=\"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
+    // Text writes its `<` escaped, so each one opens a tag.
+    html.split('<')
+        .filter_map(|tag| tag.split('>').next()?.split_once(" id=\""))
+        .filter_map(|(_, rest)| rest.split('"').next())
         .filter(|id| id.starts_with("fn") || id.starts_with("adm-"))
         .map(str::to_string)
         .collect()
@@ -307,7 +308,9 @@ fn resolved_ids(resolved: &[&Value], authored: &[&Value], allocated: Vec<String>
         }
     }
     for id in allocated {
-        ids.stems.extend(stem(&id).map(str::to_string));
+        // `adm-1` has no counter behind its number, as `adm-1-2` has.
+        let counted = stem(&id).filter(|stem| stem.ends_with(|c: char| c.is_ascii_digit()));
+        ids.stems.extend(counted.map(str::to_string));
         ids.taken.insert(id);
     }
     for node in authored.iter().filter(|n| is_raw(n)) {
