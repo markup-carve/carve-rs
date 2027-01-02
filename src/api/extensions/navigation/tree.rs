@@ -2,13 +2,14 @@
 //! The walks visit what the JSON `visit` and `rewrite` of the parent module
 //! visit, extension slots included.
 
-use super::references::{frozen_xref, marked_data};
+use super::references::marked_data;
 use super::{CrossrefStyle, HeadingNumbersOptions, count_heading, nest};
-use crate::api::extensions::core_fallback;
+use crate::api::extensions::{core_fallback, declarations::declare};
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Attrs, Node};
 use crate::ast::preorder::{View, Walk, WalkMut, visit_mut};
 use crate::ast::{DirectiveKind, XrefDisplay, XrefNamespace};
+use crate::html::frozen_use::{FrozenUse, HEADING_NUMBERS};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
@@ -103,7 +104,7 @@ pub(super) fn number_headings(
                 h.attrs.get_or_insert_with(Box::default).id = Some(id);
             }
         }
-        let chrome = || Some(json!({"carve.headingNumbers":"chrome"}));
+        let chrome = || Some(json!({HEADING_NUMBERS:"chrome"}));
         h.children.insert(0, text(" ".into(), chrome()));
         h.children.insert(
             0,
@@ -165,7 +166,7 @@ impl Numbering<'_> {
                     let titles = &mut *self.titles;
                     self.copies
                         .entry(x.key.to_string())
-                        .or_insert_with(|| titles.copy(title, "carve.headingNumbers"))
+                        .or_insert_with(|| titles.copy(title, HEADING_NUMBERS))
                         .as_slice()
                 }
                 _ => &[],
@@ -199,8 +200,10 @@ pub(super) fn numbered(
         attrs: x.attrs.take(),
         data: Some(Box::new(marked_data(
             x.data.take(),
-            "carve.headingNumbers",
-            frozen_xref(x.key.as_str()),
+            HEADING_NUMBERS,
+            FrozenUse::Xref {
+                key: x.key.as_str(),
+            },
         ))),
         dir: x.dir.take(),
         href: x.href.take(),
@@ -228,12 +231,19 @@ pub(super) fn heading_texts(doc: &mut owned::Document) -> Titles {
     Titles::new(by_id)
 }
 
+/// Where a copy of a title goes. A fallback takes core content only (C2-X-022).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Place {
+    Shown,
+    Fallback,
+}
+
 /// Heading titles by id and the copies a cross-reference writes of them.
 pub(super) struct Titles {
     texts: BTreeMap<String, Vec<Node>>,
     plain: HashMap<String, String>,
-    frozen: HashMap<String, Vec<Node>>,
-    frozen_json: HashMap<String, Vec<Value>>,
+    frozen: BTreeMap<Place, HashMap<String, Vec<Node>>>,
+    frozen_json: BTreeMap<Place, HashMap<String, Vec<Value>>>,
 }
 
 impl Titles {
@@ -241,8 +251,8 @@ impl Titles {
         Self {
             texts,
             plain: HashMap::new(),
-            frozen: HashMap::new(),
-            frozen_json: HashMap::new(),
+            frozen: BTreeMap::new(),
+            frozen_json: BTreeMap::new(),
         }
     }
 
@@ -280,7 +290,9 @@ impl Titles {
                 data: Some(Box::new(marked_data(
                     x.data.clone(),
                     owner,
-                    frozen_xref(x.key.as_str()),
+                    FrozenUse::Xref {
+                        key: x.key.as_str(),
+                    },
                 ))),
                 children: std::iter::once(text(plain, None)).collect(),
                 ..Default::default()
@@ -291,25 +303,36 @@ impl Titles {
     }
 
     /// The children of the link a title cross-reference to `key` becomes.
-    pub(super) fn frozen(&mut self, key: &str, owner: &str) -> Option<&[Node]> {
-        if !self.frozen.contains_key(key) {
+    fn frozen(&mut self, key: &str, place: Place, owner: &str) -> Option<&[Node]> {
+        if !self.frozen.entry(place).or_default().contains_key(key) {
             let title = self.texts.get(key)?.clone();
-            let copy = self.copy(&title, owner);
-            self.frozen.insert(key.to_string(), copy);
+            let mut copy = self.copy(&title, owner);
+            if place == Place::Fallback {
+                let mut core = owned::Children::from(copy);
+                core_fallback::lower(&mut core);
+                copy = core.into_iter().collect();
+            }
+            self.frozen
+                .entry(place)
+                .or_default()
+                .insert(key.to_string(), copy);
         }
-        self.frozen.get(key).map(Vec::as_slice)
+        self.frozen.get(&place)?.get(key).map(Vec::as_slice)
     }
 
-    pub(super) fn frozen_json(&mut self, key: &str, owner: &str) -> Option<&[Value]> {
-        if !self.frozen_json.contains_key(key) {
+    pub(super) fn frozen_json(&mut self, key: &str, place: Place, owner: &str) -> Option<&[Value]> {
+        if !self.frozen_json.entry(place).or_default().contains_key(key) {
             let json = self
-                .frozen(key, owner)?
+                .frozen(key, place, owner)?
                 .iter()
                 .filter_map(|n| crate::ast::owned::to_value(n).ok())
                 .collect();
-            self.frozen_json.insert(key.to_string(), json);
+            self.frozen_json
+                .entry(place)
+                .or_default()
+                .insert(key.to_string(), json);
         }
-        self.frozen_json.get(key).map(Vec::as_slice)
+        self.frozen_json.get(&place)?.get(key).map(Vec::as_slice)
     }
 }
 
@@ -317,30 +340,45 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner
     if titles.is_empty() {
         return;
     }
-    visit_mut(&mut doc.children, View::All, |node| {
-        let Node::Xref(x) = &*node else {
-            return true;
+    visit_mut(&mut doc.children, View::Shown, |node| {
+        let fallback = match node {
+            Node::BlockExtension(ext) => Some(&mut ext.fallback),
+            Node::InlineExtension(ext) => ext.fallback.as_mut(),
+            _ => None,
         };
-        if !is_title_xref(x) {
-            return true;
+        if let Some(fallback) = fallback {
+            visit_mut(fallback, View::All, |node| {
+                !freeze_xref(node, titles, Place::Fallback, owner)
+            });
         }
-        let key = x.key.to_string();
-        let Some(children) = titles.frozen(&key, owner) else {
-            return true;
-        };
-        *node = Node::Link(Box::new(owned::Link {
-            href: Some(format!("#{key}").into()),
-            attrs: x.attrs.clone(),
-            data: Some(Box::new(marked_data(
-                x.data.clone(),
-                owner,
-                frozen_xref(&key),
-            ))),
-            children: children.iter().cloned().collect(),
-            ..Default::default()
-        }));
-        false
+        !freeze_xref(node, titles, Place::Shown, owner)
     });
+}
+
+/// Whether `node` was a cross-reference to a title and is now a link.
+fn freeze_xref(node: &mut Node, titles: &mut Titles, place: Place, owner: &str) -> bool {
+    let Node::Xref(x) = &*node else {
+        return false;
+    };
+    if !is_title_xref(x) {
+        return false;
+    }
+    let key = x.key.to_string();
+    let Some(children) = titles.frozen(&key, place, owner) else {
+        return false;
+    };
+    *node = Node::Link(Box::new(owned::Link {
+        href: Some(format!("#{key}").into()),
+        attrs: x.attrs.clone(),
+        data: Some(Box::new(marked_data(
+            x.data.clone(),
+            owner,
+            FrozenUse::Xref { key: &key },
+        ))),
+        children: children.iter().cloned().collect(),
+        ..Default::default()
+    }));
+    true
 }
 
 type Entry = (u8, String, Vec<Node>);
@@ -350,7 +388,7 @@ pub(super) const PLACEMENT: &str = "carve.tocPlacement";
 pub(super) const PLACEMENT_SLOTS: &[&str] = &["title", "body", "list"];
 const PLACEMENT_BUDGET_BYTES: usize = 1_000_000;
 const PLACEMENT_BUDGET_FACTOR: usize = 8;
-/// What `declare` adds to the carve-js view before it measures it.
+/// What its declaration adds to the carve-js view before it measures it.
 const PLACEMENT_DECLARATION: &str = r#"{"name":"carve.tocPlacement","version":"1","required":false,"slots":["title","body","list"]}"#;
 
 /// One window's list, shared by every placement of that window, and what
@@ -394,16 +432,7 @@ pub(super) fn place_tocs(doc: &mut owned::Document) {
         open_levels: Vec::new(),
     };
     placer.place(&mut doc.children, 1);
-    declare_placement(doc);
-}
-
-/// C2-A-017: a later transform reads the slot order of the placed tables from the root.
-fn declare_placement(doc: &mut owned::Document) {
-    let list = doc.extensions.get_or_insert_default();
-    if !list.iter().any(|e| e.name == PLACEMENT) {
-        list.push(super::super::declaration(PLACEMENT, PLACEMENT_SLOTS));
-        list.sort_by(|a, b| a.name.cmp(&b.name));
-    }
+    declare(doc, PLACEMENT, PLACEMENT_SLOTS);
 }
 
 /// carve-js bounds repeated placements by the smaller of the claimed source

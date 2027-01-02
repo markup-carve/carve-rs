@@ -1,11 +1,14 @@
 //! Opt-in navigation and link transforms carried forward from the 0.1 host.
 
-use super::{Bundle, declaration};
+use super::declarations::declare;
+use super::{Bundle, core_fallback, declaration};
 use crate::api::extension::{ArenaRenderer, EngineTransform, engine_transform, places::InPlace};
 use crate::api::{Channel, DocumentTransform, Error, Extension, Tree};
+use crate::ast::owned;
+use crate::html::frozen_use::{FrozenUse, HEADING_NUMBERS, HEADING_PERMALINKS};
 use json_walk::{rewrite, visit, visit_read};
 pub(super) use references::unplace_copied_marks;
-use references::{Reference, frozen_xref, marked_data};
+use references::{Reference, marked_data};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -79,9 +82,9 @@ fn freeze_xrefs(doc: &mut Value, owner: &str) {
             })
             .collect(),
     );
-    rewrite(doc, &mut |node, _| {
+    rewrite(doc, &mut |node, around| {
         let key = title_xref_key(node)?;
-        let children = titles.frozen_json(key, owner)?.to_vec();
+        let children = titles.frozen_json(key, around.place, owner)?.to_vec();
         Some(vec![frozen_xref_link(node, key, children, owner)])
     });
 }
@@ -99,7 +102,7 @@ fn frozen_xref_link(node: &Value, key: &str, children: Vec<Value>, owner: &str) 
         marked_data(
             node.get("data").cloned().map(Box::new),
             owner,
-            frozen_xref(key),
+            FrozenUse::Xref { key },
         ),
     );
     Value::Object(link)
@@ -290,9 +293,10 @@ impl DocumentTransform for HeadingPermalinks {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         let top = view.top.clone();
         let mut doc = view.into_document();
-        references::freeze(&mut doc, "carve.headingPermalinks");
+        declare(&mut doc, HEADING_PERMALINKS, &[]);
+        references::freeze(&mut doc, HEADING_PERMALINKS);
         edit(&Tree::lazy_view(doc, top), |doc| {
-            freeze_xrefs(doc, "carve.headingPermalinks");
+            freeze_xrefs(doc, HEADING_PERMALINKS);
             if self.0.lowercase_ids {
                 retarget_lowered_ids(doc, &self.0.levels);
             }
@@ -322,20 +326,25 @@ impl DocumentTransform for HeadingPermalinks {
                 if self.0.copy_to_clipboard {
                     keys.push(json!(["data-permalink-copy", ""]));
                 }
-                let anchor = json!({"type":"link", "href":format!("#{id}"), "data":{"carve.headingPermalinks":"chrome"},
+                let anchor = json!({"type":"link", "href":format!("#{id}"), "data":{HEADING_PERMALINKS:"chrome"},
                 "attrs":{"classes":[self.0.css_class],"keyValues":keys},
                 "children":[{"type":"text","value":self.0.symbol}]});
                 let anchor = if self.0.show_on_hover {
-                    json!({"type":"span","data":{"carve.headingPermalinks":"chrome"},"attrs":{"classes":["permalink-wrapper","permalink-hover"]},"children":[anchor]})
+                    json!({"type":"span","data":{HEADING_PERMALINKS:"chrome"},"attrs":{"classes":["permalink-wrapper","permalink-hover"]},"children":[anchor]})
                 } else {
                     anchor
                 };
                 if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
                     if self.0.prepend {
-                        children.insert(0, json!({"type":"text","value":" ","data":{"carve.headingPermalinks":"chrome"}}));
+                        children.insert(
+                            0,
+                            json!({"type":"text","value":" ","data":{HEADING_PERMALINKS:"chrome"}}),
+                        );
                         children.insert(0, anchor);
                     } else {
-                        children.push(json!({"type":"text","value":" ","data":{"carve.headingPermalinks":"chrome"}}));
+                        children.push(
+                            json!({"type":"text","value":" ","data":{HEADING_PERMALINKS:"chrome"}}),
+                        );
                         children.push(anchor);
                     }
                 }
@@ -348,7 +357,7 @@ impl EngineTransform for HeadingPermalinks {}
 /// Creates the `heading_permalinks` extension bundle.
 #[must_use]
 pub fn heading_permalinks(options: HeadingPermalinksOptions) -> Bundle {
-    bundle("carve.headingPermalinks", HeadingPermalinks(options))
+    bundle(HEADING_PERMALINKS, HeadingPermalinks(options))
 }
 
 /// The display form of a heading cross reference.
@@ -422,17 +431,18 @@ impl EngineTransform for HeadingNumbers {
     }
 
     fn transform_owned(&self, doc: &mut crate::ast::owned::Document) {
-        references::freeze(doc, "carve.headingNumbers");
+        declare(doc, HEADING_NUMBERS, &[]);
+        references::freeze(doc, HEADING_NUMBERS);
         let mut titles = tree::heading_texts(doc);
         let labels = tree::number_headings(doc, self.0.min_level);
         tree::number_xrefs(doc, &labels, &mut titles, &self.0);
-        tree::freeze_xrefs(doc, &mut titles, "carve.headingNumbers");
+        tree::freeze_xrefs(doc, &mut titles, HEADING_NUMBERS);
     }
 }
 /// Creates the `heading_numbers` extension bundle.
 #[must_use]
 pub fn heading_numbers(options: HeadingNumbersOptions) -> Bundle {
-    bundle("carve.headingNumbers", HeadingNumbers(options))
+    bundle(HEADING_NUMBERS, HeadingNumbers(options))
 }
 
 /// The list element for the table of contents.
@@ -596,10 +606,14 @@ fn toc_entries(doc: &Value) -> Vec<(u8, String, Vec<Value>)> {
     }
     entries
 }
+const TOC: &str = "carve.toc";
+const TOC_SLOTS: &[&str] = &["list"];
+
 struct TableOfContents(TableOfContentsOptions);
 impl DocumentTransform for TableOfContents {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
-        edit(&view, |doc| {
+        let mut inserted = false;
+        let mut view = edit(&view, |doc| {
             let entries: Vec<_> = toc_entries(doc)
                 .into_iter()
                 .filter(|(level, _, _)| *level >= self.0.min_level && *level <= self.0.max_level)
@@ -607,7 +621,7 @@ impl DocumentTransform for TableOfContents {
             let Some(list) = list_node(&entries, matches!(self.0.list_type, ListType::Ol)) else {
                 return;
             };
-            let mut node = json!({"type":"block_extension","name":"carve.toc","version":"1",
+            let mut node = json!({"type":"block_extension","name":TOC,"version":"1",
                 "children":[],"attrs":{"classes":[self.0.css_class]},"slots":{"list":[list.clone()]},
                 "fallback":[list]});
             if self.0.collapsible
@@ -624,8 +638,27 @@ impl DocumentTransform for TableOfContents {
                 } else {
                     children.push(node);
                 }
+                inserted = true;
             }
-        })
+        })?;
+        if inserted {
+            view.document.with_mut(|doc| self.declare_inserted(doc));
+        }
+        Ok(view)
+    }
+}
+
+impl TableOfContents {
+    /// Declares the inserted table and gives its fallback core content (C2-X-022).
+    fn declare_inserted(&self, doc: &mut owned::Document) {
+        let table = match self.0.position {
+            Position::Top => doc.children.first_mut(),
+            Position::Bottom => doc.children.last_mut(),
+        };
+        if let Some(owned::Node::BlockExtension(table)) = table {
+            core_fallback::lower(&mut table.fallback);
+        }
+        declare(doc, TOC, TOC_SLOTS);
     }
 }
 
@@ -633,7 +666,7 @@ impl EngineTransform for TableOfContents {}
 /// Creates the `table_of_contents` extension bundle.
 #[must_use]
 pub fn table_of_contents(options: TableOfContentsOptions) -> Bundle {
-    toc_bundle("carve.toc", TableOfContents(options), false)
+    toc_bundle(TOC, TableOfContents(options), false)
 }
 
 struct TocPlacement;
@@ -685,7 +718,7 @@ fn toc_bundle(name: &str, transform: impl EngineTransform + 'static, placed: boo
                 if placed {
                     tree::PLACEMENT_SLOTS
                 } else {
-                    &["list"]
+                    TOC_SLOTS
                 },
             ),
             renderers: vec![
@@ -787,7 +820,12 @@ fn linkify_text(source: &str, url: &regex::Regex, allowed: &[String]) -> Option<
         } else {
             format!("mailto:{word}")
         };
-        result.push(json!({"type":"autolink","href":href,"text":word}));
+        // C2-A-216: a text equal to the destination is not written.
+        result.push(if href == word {
+            json!({"type":"autolink","href":href})
+        } else {
+            json!({"type":"autolink","href":href,"text":word})
+        });
         last = found.start() + word.len();
     }
     if result.is_empty() {
@@ -1085,13 +1123,13 @@ mod tests {
             &xref,
             "Foo",
             vec![json!({"type": "text", "value": "Foo"})],
-            "carve.headingPermalinks",
+            HEADING_PERMALINKS,
         );
         assert_eq!(link.get("attrs"), xref.get("attrs"));
         assert_eq!(link.pointer("/data/host"), Some(&json!("annotation")));
         assert_eq!(
             link.pointer("/data/carve.headingPermalinks"),
-            Some(&json!(frozen_xref("Foo")))
+            Some(&json!("heading-xref\u{1f}Foo"))
         );
 
         let mut slot = match crate::ast::owned::from_value(xref.clone()) {

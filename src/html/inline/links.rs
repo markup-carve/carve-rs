@@ -1,6 +1,7 @@
 //! Inline links, image references and roundtrip attributes.
 use super::{Attrs, El, Node, Renderer, Step, Work, ast, esc, url};
 use crate::ast::{ImageRefForm, LinkRefForm};
+use crate::html::frozen_use::FrozenUse;
 use crate::options::Profile;
 use crate::tables::PROFILES;
 use std::fmt::Write as _;
@@ -98,27 +99,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if !self.hidden_heading(href) {
             return false;
         }
-        let Some(marker) = l.data.and_then(|data| data.as_object()).and_then(|data| {
-            data.values()
-                .filter_map(|v| v.as_str())
-                .find(|v| v.starts_with("heading-reference\0") || v.starts_with("heading-xref\0"))
-        }) else {
-            return false;
-        };
-        if let Some(key) = marker.strip_prefix("heading-xref\0") {
-            esc::text(&format!("</#{key}>"), out);
-        } else if let Some(rest) = marker.strip_prefix("heading-reference\0") {
-            let Some((form, key)) = rest.split_at_checked(1) else {
-                return false;
-            };
-            out.push('[');
-            let suffix = match form {
-                "c" => LinkRefForm::Collapsed,
-                "s" => LinkRefForm::Shortcut,
-                _ => LinkRefForm::Full,
-            };
-            work.push(Step::Label(l, Some(suffix), key));
-            work.children(l.children);
+        match FrozenUse::of(l.key, l.data) {
+            None => return false,
+            Some(FrozenUse::Xref { key }) => esc::text(&format!("</#{key}>"), out),
+            Some(FrozenUse::Reference { form, key }) => {
+                out.push('[');
+                work.push(Step::Label(l, Some(form), key));
+                work.children(l.children);
+            }
         }
         true
     }

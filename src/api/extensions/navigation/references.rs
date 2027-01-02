@@ -5,6 +5,7 @@ use super::{Value, tree};
 use crate::ast::LinkRefForm;
 use crate::ast::owned::{self, Node};
 use crate::ast::preorder::{View, WalkMut};
+use crate::html::frozen_use::FrozenUse;
 use crate::snippet::expand::{copy_files, has_copies};
 use std::collections::{HashMap, HashSet};
 
@@ -132,12 +133,10 @@ impl Targets {
         href.and_then(|href| href.strip_prefix('#'))
             .is_some_and(|id| self.ids.contains(id))
             && (key.is_some_and(|key| namespace == Some("link") && !self.defines(key, file))
-                || frozen.and_then(Value::as_object).is_some_and(|data| {
-                    data.values().any(|v| {
-                        v.as_str()
-                            .is_some_and(|s| s.starts_with("heading-reference\0"))
-                    })
-                }))
+                || matches!(
+                    FrozenUse::of(key, frozen),
+                    Some(FrozenUse::Reference { .. })
+                ))
     }
 }
 
@@ -191,39 +190,22 @@ pub(super) fn freeze(doc: &mut owned::Document, owner: &str) {
     heading_references(doc, &mut |reference| match reference {
         Reference::Link(link) if link.key.is_some() => {
             let key = link.key.as_deref().unwrap_or_default();
-            let marker = frozen_reference(key, link.ref_form);
-            let mut data = link
-                .data
-                .take()
-                .and_then(|v| v.as_object().cloned())
-                .unwrap_or_default();
-            data.insert(owner.into(), marker.into());
+            let form = link.ref_form.unwrap_or(LinkRefForm::Full);
+            let mark = FrozenUse::Reference { form, key };
+            let data = marked_data(link.data.take(), owner, mark);
             link.key = None;
             link.namespace = None;
             link.ref_form = None;
-            link.data = Some(Box::new(Value::Object(data)));
+            link.data = Some(Box::new(data));
         }
         Reference::Link(_) => {}
     });
 }
 
-fn frozen_reference(key: &str, form: Option<LinkRefForm>) -> String {
-    let form = match form {
-        Some(LinkRefForm::Collapsed) => 'c',
-        Some(LinkRefForm::Shortcut) => 's',
-        _ => 'f',
-    };
-    format!("heading-reference\0{form}{key}")
-}
-
-pub(super) fn frozen_xref(key: &str) -> String {
-    format!("heading-xref\0{key}")
-}
-
-pub(super) fn marked_data(data: Option<Box<Value>>, owner: &str, marker: String) -> Value {
+pub(super) fn marked_data(data: Option<Box<Value>>, owner: &str, mark: FrozenUse<'_>) -> Value {
     let mut data = data
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    data.insert(owner.into(), marker.into());
+    mark.store(owner, &mut data);
     Value::Object(data)
 }

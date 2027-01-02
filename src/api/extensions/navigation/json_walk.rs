@@ -1,6 +1,7 @@
 //! Walks of a tree in JSON form in document order. The open values wait in a `Vec`: a chain of includes nests past the
 //! depth of one file, and the host sizes the stack on WASM.
 
+use super::tree::Place;
 use crate::ast::preorder::reverse_from;
 use crate::hash::AddrMap;
 use serde_json::{Map, Value};
@@ -50,9 +51,23 @@ pub(super) fn visit_read(value: &Value, f: &mut impl FnMut(&Map<String, Value>))
     }
 }
 
-/// Puts the nodes that `f` gives for a list item in its place. `f` gets the types of the nodes around the item too, and
-/// is not called for the nodes it gives.
-pub(super) fn rewrite(value: &mut Value, f: &mut impl FnMut(&Value, &[&str]) -> Option<Nodes>) {
+/// What stands around an item: the types of the nodes, outermost first.
+pub(super) struct Around<'v> {
+    types: Vec<&'v str>,
+    pub(super) place: Place,
+}
+
+impl<'v> std::ops::Deref for Around<'v> {
+    type Target = [&'v str];
+
+    fn deref(&self) -> &Self::Target {
+        &self.types
+    }
+}
+
+/// Puts the nodes that `f` gives for a list item in its place. `f` gets what stands around the item too, and is not
+/// called for the nodes it gives.
+pub(super) fn rewrite(value: &mut Value, f: &mut impl FnMut(&Value, &Around<'_>) -> Option<Nodes>) {
     let mut replaced = replacements(value, f);
     let mut open = vec![value];
     while !replaced.is_empty()
@@ -75,24 +90,39 @@ fn addr(item: &Value) -> usize {
     std::ptr::from_ref(item).addr()
 }
 
-fn replacements(value: &Value, f: &mut impl FnMut(&Value, &[&str]) -> Option<Nodes>) -> Replaced {
+fn replacements(
+    value: &Value,
+    f: &mut impl FnMut(&Value, &Around<'_>) -> Option<Nodes>,
+) -> Replaced {
     let mut replaced = Replaced::default();
-    let mut around = Vec::new();
-    let mut open = vec![(value, 0, false)];
-    while let Some((value, level, is_item)) = open.pop() {
-        around.truncate(level);
+    let mut around = Around {
+        types: Vec::new(),
+        place: Place::Shown,
+    };
+    let mut open = vec![(value, 0, false, Place::Shown)];
+    while let Some((value, level, is_item, place)) = open.pop() {
+        around.types.truncate(level);
+        around.place = place;
         if is_item && let Some(nodes) = f(value, &around) {
             replaced.insert(addr(value), nodes);
             continue;
         }
         let first = open.len();
         if let Some(items) = value.as_array() {
-            open.extend(items.iter().map(|item| (item, level, true)));
+            open.extend(items.iter().map(|item| (item, level, true, place)));
         } else if let Some(map) = value.as_object() {
             let ty = map.get("type").and_then(|ty| ty.as_str());
-            around.push(ty.unwrap_or_default());
+            around.types.push(ty.unwrap_or_default());
             let inner = map.iter().filter(|(key, _)| !is_inert(key));
-            open.extend(inner.map(|(_, child)| (child, level + 1, false)));
+            open.extend(inner.map(|(key, child)| {
+                // A slot may have the name `fallback` too, in a map without a type.
+                let place = if ty.is_some() && key == "fallback" {
+                    Place::Fallback
+                } else {
+                    place
+                };
+                (child, level + 1, false, place)
+            }));
         }
         reverse_from(&mut open, first);
     }
@@ -128,7 +158,7 @@ fn replace_in<'v>(
 
 #[cfg(test)]
 mod tests {
-    use super::{rewrite, visit, visit_read};
+    use super::{Place, rewrite, visit, visit_read};
     use serde_json::{Value, json};
 
     fn tree() -> Value {
@@ -166,6 +196,30 @@ mod tests {
                 {"type": "c", "attrs": [{"type": "x", "n": 5}], "children": []}
             ]})
         );
+    }
+
+    #[test]
+    fn only_the_fallback_of_a_node_is_a_fallback() {
+        let mut doc = json!({"type": "document", "children": [{
+            "type": "b",
+            "fallback": [{"type": "x", "children": [{"type": "x"}]}],
+            "slots": {"fallback": [{"type": "y"}], "type": [{"type": "y"}]}
+        }]});
+        let mut seen = Vec::new();
+        rewrite(&mut doc, &mut |node, around| {
+            let is_fallback = around.place == Place::Fallback;
+            seen.push((node["type"].to_string(), is_fallback));
+            None
+        });
+        let expected = [
+            ("b", false),
+            ("x", true),
+            ("x", true),
+            ("y", false),
+            ("y", false),
+        ];
+        let expected = expected.map(|(name, at)| (format!("\"{name}\""), at));
+        assert_eq!(seen, expected);
     }
 
     #[test]
