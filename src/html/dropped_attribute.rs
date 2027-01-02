@@ -17,6 +17,14 @@ pub(crate) struct OwnSource {
 }
 
 impl OwnSource {
+    /// The source of a node without children, as a link definition.
+    pub(crate) fn leaf(pos: Option<&Pos>) -> Self {
+        Self {
+            gaps: pos.map(|pos| (pos.start_offset, pos.end_offset)).into_iter().collect(),
+            literal: false,
+        }
+    }
+
     pub(crate) fn of(node: &Node<'_>) -> Self {
         let Some(span) = node.pos() else {
             return Self::default();

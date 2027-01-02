@@ -39,7 +39,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             el.base.push("task-list".into());
         }
         let tag = if ordered { "ol" } else { "ul" };
-        let f = self.filter();
+        let f = self.filter_of(n);
         self.line_with(depth, |_, out| {
             out.push('<');
             out.push_str(tag);
@@ -110,7 +110,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             let mut el = self.el(i.attrs, i.lang, n);
             let head = self.item_task(i, ordered, &mut el);
             let mut open = String::from("<li");
-            el.write_into(self.filter(), &mut open);
+            el.write_into(self.filter_of(n), &mut open);
             open.push('>');
             open.push_str(&head);
             Cow::Owned(open)
@@ -326,7 +326,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn definition_list(&mut self, n: &'r Node<'a>, depth: usize) {
         let Node::DefinitionList(d) = n else { return };
         let el = self.el(d.attrs, d.lang, n);
-        let open = format!("<dl{}>", el.write(self.filter()));
+        let open = format!("<dl{}>", el.write(self.filter_of(n)));
         self.line(depth, &open);
         let base = self.steps.len();
         self.definitions(d.children, depth + 1);
@@ -338,9 +338,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
             nodes,
             |r, c| match c {
                 Node::DefinitionTerm(t) => {
-                    let el = r.el(t.attrs, t.lang, c);
+                    let f = r.filter_of(c);
                     let inner = r.leaf(t.children);
-                    let s = format!("<dt{}>{inner}</dt>", el.write(r.filter()));
+                    let el = r.el(t.attrs, t.lang, c);
+                    let s = format!("<dt{}>{inner}</dt>", el.write(f));
                     r.line(depth, &s);
                 }
                 Node::DefinitionDescription(x) => r.description(c, x.children, depth),
@@ -355,7 +356,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         };
         let el = self.el(x.attrs, x.lang, n);
-        let open = format!("<dd{}>", el.write(self.filter()));
+        let open = format!("<dd{}>", el.write(self.filter_of(n)));
         let vis: Vec<&'r Node<'a>> = children.iter().filter(|c| visible(c)).collect();
         match vis.as_slice() {
             [] => self.line(depth, &format!("{open}</dd>")),

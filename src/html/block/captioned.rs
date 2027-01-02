@@ -26,6 +26,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             .and_then(|hook| hook.render_owned(&inner, true, depth, true))
         {
             Some(Ok(hooked)) => {
+                // The figure around it reported the attributes of the fence.
                 let mut html = String::new();
                 self.hooked_into(n, &hooked, &mut html);
                 Some(html)

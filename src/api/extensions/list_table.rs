@@ -238,7 +238,7 @@ fn author_attrs(
     omit_source_line: bool,
     cx: &RenderContext<'_>,
 ) -> Vec<Attribute> {
-    let mut attrs = RenderContext::authored_attributes(node);
+    let mut attrs = cx.authored_attributes(node);
     attrs.retain(|a| {
         !(drop.iter().any(|k| a.name.eq_ignore_ascii_case(k))
             || omit_source_line && cx.source_lines() && a.name == "data-source-line")

@@ -142,7 +142,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
             body_depth: self.body_depth,
         });
         if !place.block {
-            self.reserved_attributes(place.nodes);
             let mut out = std::mem::take(&mut self.out);
             self.inline_place(place, &mut out);
             self.out = out;
@@ -150,9 +149,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         }
         let segments = segments(place.nodes);
-        for (nodes, _) in &segments {
-            self.reserved_attributes(nodes);
-        }
         // No block of a slot is a top-level block, so no heading of it opens a section (C2-H-026).
         let depth = place.depth.unwrap_or(0);
         self.started = false;

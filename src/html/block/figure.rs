@@ -16,6 +16,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Node::BlockExtension(e) => e.lang,
             _ => None,
         };
+        let f = self.filter_of(n);
         // C2-X-082: only a successful renderer consumes image options.
         let rendered = self.captioned_extension_html(n, depth + 1);
         let (classes, keys) = match (n, n.attrs()) {
@@ -38,7 +39,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if panel {
             el.base.push("carve-figure-panel".into());
         }
-        let open = format!("<figure{}>", el.write(self.filter()));
+        let open = format!("<figure{}>", el.write(f));
         self.line(depth, &open);
         self.caption_inner = Some(crate::resolve::order::addr(n));
         self.steps.push(Step::Line("</figure>", depth));
@@ -58,7 +59,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let Node::FigureGroup(g) = n else { return };
         let mut el = self.el(g.attrs, g.lang, n);
         el.base.push("carve-figure-group".into());
-        let open = format!("<figure{}>", el.write(self.filter()));
+        let open = format!("<figure{}>", el.write(self.filter_of(n)));
         self.line(depth, &open);
         let any = g.children.iter().any(visible) || g.caption.is_some();
         self.steps.push(Step::GroupEnd { empty: !any, depth });

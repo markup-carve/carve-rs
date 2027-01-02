@@ -95,6 +95,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
             return;
         }
+        // C2-H-116: no element takes the attributes of a footnote.
+        if matches!(n, Node::Footnote(_)) {
+            self.carrier_losses_of(n);
+        }
         let base = self.steps.len();
         let mut levels = 0;
         if super::profile::captioned(n) {
@@ -137,7 +141,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         match n {
             Node::ThematicBreak(t) => {
                 let el = self.el(t.attrs, t.lang, n);
-                let s = format!("<hr{}>", el.write(self.filter()));
+                let s = format!("<hr{}>", el.write(self.filter_of(n)));
                 self.line(depth, &s);
             }
             Node::Table(_) => self.table(n, depth),
@@ -145,7 +149,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Node::LeafExtension(x) => {
                 let mut el = self.el(x.attrs, x.lang, n);
                 el.base.push(format!("ext-{}", x.name));
-                let mut s = format!("<div{}>", el.write(self.filter()));
+                let mut s = format!("<div{}>", el.write(self.filter_of(n)));
                 self.inlines(x.children, &mut s);
                 s.push_str("</div>");
                 self.line(depth, &s);
@@ -165,7 +169,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
             Node::Section(s) => {
                 let el = self.el(s.attrs, s.lang, n);
-                let open = format!("<section{}>", el.write(self.filter()));
+                let open = format!("<section{}>", el.write(self.filter_of(n)));
                 self.container(&open, "</section>", Vec::new(), &*s.children, depth);
             }
             Node::BlockExtension(e) => self.extension_block(n, e, depth),
@@ -272,7 +276,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             {
                 for child in p.children.iter() {
                     if let Node::Image(image) = child {
-                        self.image(child, image, p.attrs, p.lang, out);
+                        self.image(child, image, Some(n), out);
                     }
                 }
             } else {
@@ -299,7 +303,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         el.snippet = snippet;
         el.align_style = true;
         out.push_str("<p");
-        el.write_into(self.filter(), out);
+        el.write_into(self.filter_of(n), out);
         out.push('>');
         self.leaf_into(&*p.children, out);
         out.push_str("</p>");
@@ -387,7 +391,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 "div"
             }
         };
-        let f = self.filter();
+        let f = self.filter_of(n);
         self.line_with(depth, |r, out| {
             out.push('<');
             out.push_str(tag);
@@ -434,7 +438,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn quote(&mut self, n: &'r Node<'a>, children: &'r [Node<'a>], depth: usize) {
         let Node::BlockQuote(q) = n else { return };
         let el = self.el(q.attrs, q.lang, n);
-        let open = format!("<blockquote{}>", el.write(self.filter()));
+        let open = format!("<blockquote{}>", el.write(self.filter_of(n)));
         // C2-H-054: a raw block of another format writes nothing, so it is no visible child.
         let mut vis = children
             .iter()
@@ -444,20 +448,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
             // Dropped raw blocks still report `raw-format-dropped`, in source order.
             let at = children.iter().position(|c| std::ptr::eq(c, only));
             let (head, tail) = children.split_at(at.unwrap_or(children.len()));
-            let saved = (
-                self.losses.len(),
-                self.raw_losses.len(),
-                self.profile_losses.len(),
-            );
+            let saved = self.loss_mark();
             self.report_unwritten(head, depth);
             if let Some(line) = self.compact_quote(&open, only, paragraphs) {
                 self.report_unwritten(tail.get(1..).unwrap_or_default(), depth);
                 self.line(depth, &line);
                 return;
             }
-            self.losses.truncate(saved.0);
-            self.raw_losses.truncate(saved.1);
-            self.profile_losses.truncate(saved.2);
+            self.rewind_losses(saved);
         }
         self.container(&open, "</blockquote>", Vec::new(), children, depth);
     }
@@ -549,8 +547,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 ("div", "</div>")
             }
         };
+        let open = format!("<{tag}{}>", el.write(self.filter_of(n)));
         let first = self.title_lines(title, label, self.adm_ids.get(&addr(n)).cloned());
-        let open = format!("<{tag}{}>", el.write(self.filter()));
         self.container(&open, close, first, children, depth);
     }
 
@@ -589,7 +587,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if self.opts.roundtrip {
             el.carriers.push(("data-carve-line-block", None));
         }
-        let open = format!("<div{}>", el.write(self.filter()));
+        let open = format!("<div{}>", el.write(self.filter_of(n)));
         let mut stanzas: Vec<Vec<String>> = vec![Vec::new()];
         let mut previous_hard = false;
         for l in lb.children.iter() {
@@ -662,6 +660,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
             key_values: &keys,
         };
         let kept = inner.or_else(|| (!kept.is_empty()).then_some(&kept));
+        // The figure wrote the attributes of a captioned block.
+        let f = if inner.is_some() {
+            self.filter()
+        } else {
+            self.filter_of(n)
+        };
         let mut el = self.el(c.attrs, c.lang, n);
         if self.opts.source_lines && source_line.is_some() {
             el.source_line = source_line;
@@ -685,7 +689,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             .unwrap_or_default();
         let s = format!(
             "<pre{}><code{class}>{}</code></pre>",
-            el.write(self.filter()),
+            el.write(f),
             esc::text_str(c.value)
         );
         // C2-H-206, C2-H-207: the host's HTML, unfiltered, or the default.
@@ -720,9 +724,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         }
         self.opts.note_escaped_raw_html();
+        let f = self.filter_of(n);
         let s = format!(
             "<pre{}><code class=\"language-html\">{}</code></pre>",
-            self.el(r.attrs, r.lang, n).write(self.filter()),
+            self.el(r.attrs, r.lang, n).write(f),
             esc::text_str(r.value)
         );
         self.line(depth, &s);

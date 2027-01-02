@@ -19,18 +19,21 @@ pub(crate) struct Hooked<'n, 'a> {
     /// The lists in the tree the output refers to.
     pub places: Vec<Place<'n, 'a>>,
     pub raw_as_text: bool,
+    /// The nodes with a reserved key whose attributes the renderer took for its elements.
+    pub carriers: Vec<Taken>,
+}
+
+/// A node whose attributes a renderer took.
+pub(crate) enum Taken {
+    /// A node of the tree, by address.
+    Node(usize),
+    /// The keys and values of an owned copy, in source order.
+    Keys(Vec<(String, String)>),
 }
 
 /// A host's extension renderers (C2-X-033, C2-X-052), asked before the
 /// fallback of a qualified extension node is written.
 pub(crate) trait ExtensionHook {
-    /// Whether the host has a renderer for the node, so the core writes its fallback only when that fails.
-    fn takes(&self, node: &Node<'_>) -> bool;
-    /// Whether the standard tabs renderer takes the node.
-    fn writes_tabs(&self, _node: &Node<'_>) -> bool {
-        false
-    }
-
     /// The checked output of a node that stands in no tree of the render;
     /// `None` when no renderer of the selected channel takes it, `Some(Err)`
     /// when the renderer or the check failed (C2-X-050, C2-X-084).

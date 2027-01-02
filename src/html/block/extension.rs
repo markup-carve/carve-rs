@@ -17,7 +17,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let wrapped = wraps_fallback(n);
         if wrapped {
             let el = self.el(e.attrs, e.lang, n);
-            self.line(depth, &format!("<div{}>", el.write(self.filter())));
+            let open = format!("<div{}>", el.write(self.filter_of(n)));
+            self.line(depth, &open);
         }
         self.steps.push(Step::Fallback(self.fallback_file));
         self.enter_fallback(n);

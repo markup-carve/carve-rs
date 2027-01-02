@@ -1,148 +1,211 @@
-//! Reserved attributes and denied destinations (C2-H-116).
+//! Reserved attributes and denied destinations (C2-H-116), reported where the render writes the
+//! attributes of a node (C2-H-205).
+use super::attrs::Filter;
+use super::ext_output::{Hooked, Taken};
+use super::inline::{KeyOrigin, Merged};
 use super::{
-    CarrierLoss, DestinationLoss, DestinationOrigin, Node, OwnSource, Renderer, attrs, destination, url,
+    CarrierLoss, DestinationLoss, DestinationOrigin, Node, OwnSource, Renderer, attrs, destination,
+    url,
 };
-use crate::resolve::order::{caption_of, captioned_fence};
+use crate::ast::Pos;
+use crate::hash::{AddrMap, AddrSet};
+use crate::resolve::files::LinkDefinition;
+use crate::resolve::order::{addr, all_slots};
 
-impl Renderer<'_, '_> {
-    /// Reports the attributes of `nodes` and of what the core writes below them. The slots of a node with a renderer
-    /// are reported where the renderer places them, and its fallback only when the renderer fails.
-    pub(super) fn reserved_attributes(&mut self, nodes: &[Node<'_>]) {
-        let hook = self.hook;
-        let bare = self.bare_table;
-        let block = self.profile_allows_type("block_extension", true);
-        let inline = self.profile_allows_type("inline_extension", false);
-        let hooked = |node: &Node<'_>| {
-            let admitted = match node {
-                Node::BlockExtension(_) => block,
-                Node::InlineExtension(_) => inline,
-                _ => false,
-            };
-            admitted && hook.is_some_and(|hook| hook.takes(node))
-        };
-        let mut walk = Reserved {
-            losses: &mut self.losses,
-            destinations: &mut self.destination_losses,
-            carriers: &mut self.carrier_losses,
-            policy: &self.opts.url_policy,
-            files: self.files,
-            arena: self.arena,
-        };
-        let mut pending = Vec::new();
-        for root in nodes {
-            pending.push(root);
-            while let Some(node) = pending.pop() {
-                // A definition renders only through its copies (C2-N-091).
-                if matches!(node, Node::SnippetDefinition(_)) {
-                    continue;
+/// Whether a `roundtrip` render reserves `key`, in any letter case.
+pub(crate) fn reserved(key: &str) -> bool {
+    attrs::RESERVED
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(key))
+}
+
+/// Whether the keys and values of `n` are `keys`.
+fn has_keys(n: &Node<'_>, keys: &[(String, String)]) -> bool {
+    let own = n.attrs().map_or(&[][..], |attrs| attrs.key_values);
+    let pairs = keys.iter().map(|(key, value)| (key.as_str(), value.as_str()));
+    own.iter().copied().eq(pairs)
+}
+
+/// The nodes of `taken` in `n` and what it holds, by address.
+fn taken_nodes<'n, 'a>(n: &'n Node<'a>, taken: &[Taken]) -> AddrMap<usize, &'n Node<'a>> {
+    let wanted: AddrSet<usize> = taken
+        .iter()
+        .filter_map(|taken| match taken {
+            Taken::Node(at) => Some(*at),
+            Taken::Keys(_) => None,
+        })
+        .collect();
+    let mut found = AddrMap::default();
+    let mut pending = vec![n];
+    while let Some(node) = pending.pop().filter(|_| found.len() < wanted.len()) {
+        if wanted.contains(&addr(node)) {
+            found.insert(addr(node), node);
+        }
+        pending.extend(all_slots(node));
+    }
+    found
+}
+
+/// Where the key of a loss stands in the source.
+struct Written {
+    pos: Option<Pos>,
+    own: OwnSource,
+    file: Option<String>,
+}
+
+/// The number of losses of each kind, to go back to.
+pub(super) struct LossMark {
+    losses: usize,
+    extensions: usize,
+    destinations: usize,
+    raws: usize,
+    includes: usize,
+    carriers: usize,
+    profiles: usize,
+}
+
+impl<'r> Renderer<'r, '_> {
+    /// The filter for the element that carries the attributes of `n`, whose losses it reports.
+    pub(super) fn filter_of(&mut self, n: &Node<'_>) -> Filter<'r> {
+        // The figure around a captioned block carries its attributes.
+        if self.caption_inner != Some(addr(n)) {
+            self.authored_losses(n);
+        }
+        self.filter()
+    }
+
+    /// Reports the reserved keys and denied values of `n`, whose attributes are written here.
+    pub(super) fn authored_losses(&mut self, n: &Node<'_>) {
+        let keys = n.attrs().map_or(&[][..], |attrs| attrs.key_values);
+        for (index, (key, value)) in keys.iter().enumerate() {
+            self.authored_key(n, index, key, value);
+        }
+    }
+
+    fn authored_key(&mut self, n: &Node<'_>, index: usize, key: &str, value: &str) {
+        self.carrier(n, key, value, None);
+        self.denied_key(n, index, key, value);
+    }
+
+    /// The reserved keys of `n` alone: the output of a renderer reports a denied value itself.
+    pub(super) fn carrier_losses_of(&mut self, n: &Node<'_>) {
+        for (key, value) in n.attrs().map_or(&[][..], |attrs| attrs.key_values) {
+            self.carrier(n, key, value, None);
+        }
+    }
+
+    /// [`Renderer::filter_of`] for the reference `n`, whose element also carries the attributes of its
+    /// definition and of the paragraph of a block image. A use supplies the path of a key of its
+    /// definition, which supplies the range (C2-W-138).
+    pub(super) fn merged_filter(
+        &mut self,
+        n: &Node<'_>,
+        paragraph: Option<&Node<'_>>,
+        definition: Option<&LinkDefinition<'_>>,
+        merged: Option<&Merged<'_>>,
+    ) -> Filter<'r> {
+        let keys = merged.map_or(&[][..], |merged| &merged.key_values);
+        let origins = merged.map_or(&[][..], |merged| &merged.origins);
+        for ((key, value), origin) in keys.iter().zip(origins) {
+            match (*origin, paragraph) {
+                (KeyOrigin::Definition, _) => self.carrier(n, key, value, definition),
+                (KeyOrigin::Paragraph(index), Some(paragraph)) => {
+                    self.authored_key(paragraph, index, key, value);
                 }
-                walk.node(node);
-                if hooked(node) {
-                    if hook.is_some_and(|hook| hook.writes_tabs(node)) {
-                        walk.tabs(node);
+                (KeyOrigin::Own(index) | KeyOrigin::Paragraph(index), _) => {
+                    self.authored_key(n, index, key, value);
+                }
+            }
+        }
+        self.filter()
+    }
+
+    /// The reserved keys of the nodes whose attributes the renderer of `n` took.
+    pub(super) fn renderer_carriers(&mut self, n: &Node<'_>, hooked: &Hooked<'_, '_>) {
+        let nodes = taken_nodes(n, &hooked.carriers);
+        for taken in &hooked.carriers {
+            match taken {
+                Taken::Node(at) => {
+                    if let Some(node) = nodes.get(at) {
+                        self.carrier_losses_of(node);
                     }
-                    pending.extend(caption_of(node));
-                    continue;
                 }
-                let start = pending.len();
-                match node {
-                    // The core writes the fallback, not the children it stands for.
-                    Node::InlineExtension(e) if e.fallback.is_some() => pending.extend(e.fallback.as_deref().unwrap_or_default()),
-                    // The renderer writes the caption apart, where it is reported.
-                    Node::Table(t) if bare == Some(crate::resolve::order::addr(node)) => pending.extend(t.children.iter()),
-                    _ => node.for_each_child(&mut |child| pending.push(child)),
-                }
-                if let Some(children) = pending.get_mut(start..) {
-                    children.reverse();
-                }
+                Taken::Keys(keys) if has_keys(n, keys) => self.carrier_losses_of(n),
+                Taken::Keys(_) => {}
             }
         }
     }
 
-    /// The attributes of the fallback a failed renderer leaves to the core. The caption of a fence is reported already.
-    pub(super) fn fallback_attributes(&mut self, node: &Node<'_>) {
-        if captioned_fence(node).is_some() {
+    fn carrier(
+        &mut self,
+        node: &Node<'_>,
+        key: &str,
+        value: &str,
+        definition: Option<&LinkDefinition<'_>>,
+    ) {
+        if !reserved(key) {
             return;
         }
-        match node {
-            Node::BlockExtension(e) => self.reserved_attributes(e.fallback),
-            Node::InlineExtension(e) => self.reserved_attributes(e.fallback.as_deref().unwrap_or_default()),
-            _ => {}
-        }
-    }
-}
-
-/// C2-H-116: each authored reserved carrier is a render loss.
-struct Reserved<'w, 'f> {
-    losses: &'w mut Vec<&'static str>,
-    destinations: &'w mut Vec<DestinationLoss>,
-    carriers: &'w mut Vec<CarrierLoss>,
-    policy: &'w crate::options::UrlPolicy,
-    files: Option<&'w crate::resolve::files::Files<'f>>,
-    arena: Option<&'w crate::Arena>,
-}
-
-impl Reserved<'_, '_> {
-    fn node(&mut self, node: &Node<'_>) {
-        if let Some(attrs) = node
-            .attrs()
-            .filter(|_| !matches!(node, Node::AbbreviationDef(_) | Node::Frontmatter(_)))
-        {
-            for (index, (key, value)) in attrs.key_values.iter().enumerate() {
-                self.key_value(node, index, key, value);
-            }
-        }
-    }
-
-    /// The carriers of each tab, whose panel takes its attributes (C2-X-047). The output of the
-    /// renderer reports a denied destination.
-    fn tabs(&mut self, node: &Node<'_>) {
-        for tab in crate::api::extension::places::slot(node, "tabs").unwrap_or_default() {
-            if let (Node::BlockExtension(_), Some(attrs)) = (tab, tab.attrs()) {
-                for (key, value) in attrs.key_values {
-                    self.carrier(tab, key, value);
-                }
-            }
-        }
-    }
-
-    fn carrier(&mut self, node: &Node<'_>, key: &str, value: &str) {
-        if attrs::RESERVED
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(key))
-        {
-            self.losses.push("carrier-attribute-dropped");
-            self.carriers.push(CarrierLoss {
-                key: key.to_string(),
+        let written = match definition {
+            Some(definition) => Written {
+                pos: definition.pos,
+                own: OwnSource::leaf(definition.pos.as_ref()),
+                file: definition.file.map(str::to_owned),
+            },
+            None => Written {
                 pos: node.pos().copied(),
-                value: value.to_string(),
                 own: OwnSource::of(node),
-                file: self.file_of(node),
-                site: Some(crate::resolve::order::addr(node)),
-                path: None,
-            });
-        }
+                file: self.file_of(node.pos()),
+            },
+        };
+        self.losses.push("carrier-attribute-dropped");
+        self.carrier_losses.push(CarrierLoss {
+            key: key.to_string(),
+            pos: written.pos,
+            value: value.to_string(),
+            own: written.own,
+            file: written.file,
+            site: Some(addr(node)),
+            path: None,
+        });
     }
 
-    fn file_of(&self, node: &Node<'_>) -> Option<String> {
-        super::file_name(self.files, self.arena, node.pos())
-    }
-
-    fn key_value(&mut self, node: &Node<'_>, index: usize, key: &str, value: &str) {
-        let site = crate::resolve::order::addr(node);
-        self.carrier(node, key, value);
+    fn denied_key(&mut self, node: &Node<'_>, index: usize, key: &str, value: &str) {
         if !url::filter_value_in(key, value, None).is_empty()
-            && url::filter_value_in(key, value, Some(self.policy)).is_empty()
+            && url::filter_value_in(key, value, Some(&self.opts.url_policy)).is_empty()
         {
             self.losses.push("destination-denied");
-            self.destinations.push(DestinationLoss {
+            self.destination_losses.push(DestinationLoss {
                 image: false,
                 origin: DestinationOrigin::Attribute(value.to_owned()),
                 pos: node.pos().copied(),
-                file: self.file_of(node),
-                site: Some((site, destination::DestinationField::Attribute(index))),
+                file: self.file_of(node.pos()),
+                site: Some((addr(node), destination::DestinationField::Attribute(index))),
                 path: None,
             });
         }
+    }
+
+    pub(super) fn loss_mark(&self) -> LossMark {
+        LossMark {
+            losses: self.losses.len(),
+            extensions: self.extension_losses.len(),
+            destinations: self.destination_losses.len(),
+            raws: self.raw_losses.len(),
+            includes: self.include_losses.len(),
+            carriers: self.carrier_losses.len(),
+            profiles: self.profile_losses.len(),
+        }
+    }
+
+    /// Takes back every loss reported since `mark`.
+    pub(super) fn rewind_losses(&mut self, mark: LossMark) {
+        self.losses.truncate(mark.losses);
+        self.extension_losses.truncate(mark.extensions);
+        self.destination_losses.truncate(mark.destinations);
+        self.raw_losses.truncate(mark.raws);
+        self.include_losses.truncate(mark.includes);
+        self.carrier_losses.truncate(mark.carriers);
+        self.profile_losses.truncate(mark.profiles);
     }
 }
