@@ -22,6 +22,7 @@ pub(crate) fn abbreviation_hits(
         },
     )
 }
+mod atom_ends;
 mod atoms;
 pub(crate) use atoms::sigil_name;
 
