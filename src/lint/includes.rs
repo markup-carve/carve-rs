@@ -183,25 +183,23 @@ pub(super) fn collect(
 /// Adds the include findings an entry finding does not already report, then reconciles snippets.
 pub(super) fn finish(scanned: Scanned, options: &LintOptions, output: &mut Vec<Diagnostic>) {
     let file = options.includes.as_ref().and_then(|c| c.file.as_deref());
-    let mut seen = HashSet::new();
-    if let Some(file) = file {
-        for finding in output.iter() {
-            if let Some(pos) = finding.pos {
-                seen.insert(finding_key(file, pos.start_offset, pos.end_offset, finding));
-            }
+    let mut seen = HashMap::new();
+    for (at, finding) in output.iter().enumerate() {
+        if let (Some(file), Some(pos)) = (finding.file.as_deref().or(file), finding.pos) {
+            seen.entry(finding_key(file, pos.start_offset, pos.end_offset, finding))
+                .or_insert(at);
         }
     }
     for finding in scanned.findings {
-        let entry = finding.pos.is_some_and(|pos| {
-            seen.contains(&finding_key(
-                finding.file.as_deref().unwrap_or_default(),
-                pos.start_offset,
-                pos.end_offset,
-                &finding,
-            ))
+        let first = finding.pos.and_then(|pos| {
+            let file = finding.file.as_deref().unwrap_or_default();
+            seen.get(&finding_key(file, pos.start_offset, pos.end_offset, &finding))
         });
-        if !entry {
-            output.push(finding);
+        match first.and_then(|&at| output.get_mut(at)) {
+            // C2-N-087: the first reach in document order supplies the path.
+            Some(held) if is_reached_before(&finding, held) => *held = finding,
+            Some(_) => {}
+            None => output.push(finding),
         }
     }
     if let Some(snippets) = scanned.snippets {
@@ -211,6 +209,11 @@ pub(super) fn finish(scanned: Scanned, options: &LintOptions, output: &mut Vec<D
         references.reconcile(output);
     }
     copied_notes::retain_used(output, &scanned.copied_notes);
+}
+
+fn is_reached_before(finding: &Diagnostic, held: &Diagnostic) -> bool {
+    let places = |d: &Diagnostic| -> Vec<_> { d.included_by.iter().map(|s| s.start_offset).collect() };
+    held.file.is_some() && places(finding) < places(held)
 }
 
 const REFERENCE_CODES: [&str; 4] = [
