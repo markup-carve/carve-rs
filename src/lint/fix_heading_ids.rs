@@ -247,6 +247,23 @@ struct Ids {
     taken: HashSet<String>,
     /// Generated ids without their last number: such an id may be the `-2` of a repeated one and shift with it.
     stems: HashSet<String>,
+    /// Whether the document has notes, whose ids are `fnN` and `fnrefN` (C2-H-202).
+    notes: bool,
+    /// Whether a titled block can take an id `adm-N` (C2-H-156).
+    titles: bool,
+}
+
+impl Ids {
+    fn has(&self, id: &str) -> bool {
+        let counter = |rest: &str| {
+            rest.starts_with(|c: char| c.is_ascii_digit())
+                && rest.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+        };
+        let note = id.strip_prefix("fnref").or_else(|| id.strip_prefix("fn"));
+        self.taken.contains(id)
+            || self.notes && note.is_some_and(counter)
+            || self.titles && id.strip_prefix("adm-").is_some_and(counter)
+    }
 }
 
 fn kind(node: &Value) -> Option<&str> {
@@ -258,6 +275,10 @@ fn resolved_ids(resolved: &[&Value], authored: &[&Value]) -> Ids {
         generated: HashMap::new(),
         taken: HashSet::new(),
         stems: HashSet::new(),
+        notes: resolved.iter().any(|n| matches!(kind(n), Some("footnote_ref" | "inline_footnote"))),
+        titles: resolved.iter().any(|n| {
+            matches!(kind(n), Some("admonition" | "directive")) && n.get("title").is_some()
+        }),
     };
     // C2-A-039: an id in the value of a snippet definition is no anchor.
     let mut values = Vec::new();
@@ -326,7 +347,7 @@ fn new_id(heading: &Value, old: &str, context: &Context) -> Option<String> {
         return None;
     }
     let id = api::heading_id(text.trim(), context.mode)?;
-    if ids.taken.contains(&id) && id != old {
+    if ids.has(&id) && id != old {
         return None;
     }
     id_block(&id).map(|_| id)

@@ -396,9 +396,7 @@ fn render_input(
             Some(tree),
         ))
     } else {
-        let rendered = host.render_with_diagnostics(bytes, opts).map_err(api_fail)?;
-        refuse_replaced_include(args)?;
-        Ok((rendered, None))
+        Ok((host.render_with_diagnostics(bytes, opts).map_err(api_fail)?, None))
     }
 }
 fn tree_if_needed(
@@ -410,13 +408,13 @@ fn tree_if_needed(
 ) -> Result<Option<api::ParseResult>, i32> {
     let needs_tree = str_value(args, "report-includes").is_some()
         || str_value(args, "to").is_some_and(|target| target != "html");
-    if needs_tree && existing.is_none() {
-        Ok(Some(
-            host.parse_with_diagnostics(bytes, &opts.parse_options()).map_err(api_fail)?,
-        ))
+    let parsed = if needs_tree && existing.is_none() {
+        Some(host.parse_with_diagnostics(bytes, &opts.parse_options()).map_err(api_fail)?)
     } else {
-        Ok(None)
-    }
+        None
+    };
+    refuse_replaced_include(args)?;
+    Ok(parsed)
 }
 
 const HELP_COLUMN: usize = 30;

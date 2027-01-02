@@ -284,7 +284,8 @@ fn platform_names(v: &Value) -> Result<Vec<api::Platform>, i32> {
         .collect()
 }
 
-fn same_output_file(input: &str, output: &str) -> bool {
+fn same_output_file(input: impl AsRef<Path>, output: impl AsRef<Path>) -> bool {
+    let (input, output) = (input.as_ref(), output.as_ref());
     let (Ok(input_meta), Ok(output_meta)) = (std::fs::metadata(input), std::fs::metadata(output)) else {
         return absolute(input) == absolute(output);
     };
@@ -301,7 +302,7 @@ fn same_output_file(input: &str, output: &str) -> bool {
 }
 
 /// Whether both paths lead to one regular file, or to one place where no file is yet.
-fn leads_to_one_file(a: &str, b: &str) -> bool {
+fn leads_to_one_file(a: &Path, b: &Path) -> bool {
     match (std::fs::metadata(a), std::fs::metadata(b)) {
         (Ok(a_meta), Ok(b_meta)) => a_meta.is_file() && b_meta.is_file() && same_output_file(a, b),
         (Err(_), Err(_)) => link_target(a) == link_target(b),
@@ -310,8 +311,8 @@ fn leads_to_one_file(a: &str, b: &str) -> bool {
 }
 
 /// The path with every link resolved, also where the last target does not exist.
-fn link_target(path: &str) -> std::path::PathBuf {
-    let mut path = Path::new(path).to_path_buf();
+fn link_target(path: &Path) -> std::path::PathBuf {
+    let mut path = path.to_path_buf();
     // The bound ends a loop of links.
     for _ in 0..40 {
         if let Ok(found) = std::fs::canonicalize(&path) {

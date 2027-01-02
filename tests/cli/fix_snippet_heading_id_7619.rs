@@ -47,6 +47,25 @@ fn an_id_in_a_snippet_value_blocks_no_fix() {
 }
 
 #[test]
+fn a_fix_takes_no_id_of_a_note_or_a_title() {
+    for (id, body) in [
+        ("fn1", "a^[n] [go](#fn1)"),
+        ("fnref1", "a[^k]\n\n[^k]: n"),
+        ("adm-1", "::: note \"T\"\nb\n:::"),
+    ] {
+        for value in ["B".to_string(), format!("[B]{{#{id}}}")] {
+            let heading = format!("= {} {{{{ $v }}}}", id.replace('-', " "));
+            let source = format!("{{$v}}: {value}\n\n{heading}\n\n{body}\n");
+            assert_eq!(fixed(&source, &[]), source);
+            // Nothing else in the document takes the id.
+            let free = format!("{{$v}}: {value}\n\n{heading}\n");
+            let output = format!("{{$v}}: {value}\n\n{{#{id}}}\n{heading}\n");
+            assert_eq!(fixed(&free, &[]), output);
+        }
+    }
+}
+
+#[test]
 fn snippet_heading_five_cli_regressions() {
     let cases = [
         (

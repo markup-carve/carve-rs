@@ -152,6 +152,30 @@ fn a_link_to_an_included_file_is_that_file() {
     }
 }
 
+// Other systems refuse such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_outside_utf_8_is_compared_too() {
+    use std::os::unix::ffi::OsStrExt;
+    let name = |bytes: &[u8]| std::ffi::OsStr::from_bytes(bytes).to_os_string();
+    let dir = folder("bytes").join(name(b"d\xff"));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("main.crv"), "{{ child.crv }}\n").unwrap();
+    std::fs::write(dir.join("child.crv"), "b\n").unwrap();
+    refused(
+        &dir,
+        &["render", "--report-includes", "child.crv", "main.crv"],
+    );
+
+    std::fs::write(dir.join(name(b"n\xff.crv")), "c\n").unwrap();
+    std::os::unix::fs::symlink(name(b"n\xff.crv"), dir.join("link.crv")).unwrap();
+    std::fs::write(dir.join("other.crv"), "{{ link.crv }}\n").unwrap();
+    refused(
+        &dir,
+        &["render", "--report-losses", "link.crv", "other.crv"],
+    );
+}
+
 #[test]
 fn a_file_that_no_include_read_takes_the_report() {
     let dir = folder("unread");

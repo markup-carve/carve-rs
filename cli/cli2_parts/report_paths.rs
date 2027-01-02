@@ -30,34 +30,25 @@ fn validate_report_paths(parsed: &Args) -> Result<(), String> {
     Ok(())
 }
 
-fn report_replaces(report: &str, path: &str) -> bool {
+fn report_replaces(report: impl AsRef<Path>, path: impl AsRef<Path>) -> bool {
+    let (report, path) = (report.as_ref(), path.as_ref());
     absolute(report) == absolute(path) || !is_open_stream(report) && leads_to_one_file(report, path)
 }
 
-/// The resolver, which notes the first report path that leads to a file it read.
-fn watch_reports(args: &Args, root: &Path, read: crate::include::Resolver) -> crate::include::Resolver {
+/// Notes the first report path that leads to a file an include read.
+fn watch_reports(args: &Args) -> impl Fn(&Path) + Send + Sync + 'static {
     let reports: Vec<String> = report_paths(args).into_iter().map(str::to_string).collect();
-    if reports.is_empty() {
-        return read;
-    }
-    let root = root.to_path_buf();
     let replaced = Arc::clone(&args.replaced_include);
-    Arc::new(move |request: &crate::include::Request<'_>| {
-        let answer = read(request)?;
-        let file = root.join(&answer.id);
-        if let Some(report) = file
-            .to_str()
-            .and_then(|file| reports.iter().find(|report| report_replaces(report, file)))
-        {
+    move |file| {
+        if let Some(report) = reports.iter().find(|report| report_replaces(report, file)) {
             // Only the first one is named.
             let _ = replaced.set(report.clone());
         }
-        Ok(answer)
-    })
+    }
 }
 
-/// C2-T-015: a report never replaces a file that an include read. The includes of the input are resolved by now, and
-/// its product is not written yet.
+/// C2-T-015: a report never replaces a file that an include read. Every parse of the input is over by now, and its
+/// product is not written yet.
 fn refuse_replaced_include(args: &Args) -> Result<(), i32> {
     args.replaced_include.get().map_or(Ok(()), |report| {
         Err(usage(format!("a report cannot replace an included file: {report}")))
@@ -69,9 +60,9 @@ fn written_to_one_file(a: &str, b: &str) -> bool {
     report_replaces(a, b) && report_replaces(b, a)
 }
 
-fn is_open_stream(path: &str) -> bool {
+fn is_open_stream(path: &Path) -> bool {
     // Behind the descriptor of a folder, `..` leads elsewhere than the text says.
-    if Path::new(path)
+    if path
         .components()
         .any(|part| part == std::path::Component::ParentDir)
     {

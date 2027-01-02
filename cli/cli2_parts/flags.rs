@@ -474,13 +474,13 @@ fn includes(path: &str, args: &Args, options: &mut RenderOptions) -> Result<(), 
     };
     let root = std::fs::canonicalize(&root)
         .map_err(|e| usage(format!("the include root cannot be read: {e}")))?;
-    let resolver = crate::include::fs::resolver(&root).map_err(|_| {
+    let resolver = crate::include::fs::watched(&root, true, watch_reports(args)).map_err(|_| {
         usage(format!(
             "the include root is not a directory: {}",
             root.display()
         ))
     })?;
-    let mut inc = crate::include::Includes::new(watch_reports(args, &root, resolver));
+    let mut inc = crate::include::Includes::new(resolver);
     if path != "-" {
         inc.file = std::fs::canonicalize(path)
             .ok()

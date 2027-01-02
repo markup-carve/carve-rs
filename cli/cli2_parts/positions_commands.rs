@@ -387,12 +387,12 @@ fn ast_file(
     if str_value(args, "view") == Some("render") {
         let positions = bool_value(args, "positions", true);
         let view = render_view_text(host, bytes, opts, positions).map_err(api_fail)?;
+        let tree = str_value(args, "report-includes")
+            .map(|_| host.parse(bytes, &opts.parse_options()).map_err(api_fail))
+            .transpose()?;
         refuse_replaced_include(args)?;
         output(&view)?;
-        if str_value(args, "report-includes").is_some() {
-            let tree = host.parse(bytes, &opts.parse_options()).map_err(api_fail)?;
-            include_reports.push(include_report(path, opts, &tree));
-        }
+        include_reports.extend(tree.map(|tree| include_report(path, opts, &tree)));
         return Ok(0);
     }
     let tree = host.parse(bytes, &opts.parse_options()).map_err(api_fail)?;
