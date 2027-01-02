@@ -11,8 +11,14 @@ use std::process::{Command, Stdio};
 const OPTIONS: &str = " {1} showLineNumbers";
 
 fn fix(input: &str) -> (String, String) {
+    fix_with(&[], input)
+}
+
+fn fix_with(flags: &[&str], input: &str) -> (String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))
-        .args(["lint", "--fix", "-"])
+        .args(["lint", "--fix"])
+        .args(flags)
+        .arg("-")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -456,5 +462,31 @@ fn a_last_fence_without_a_fix_does_not_hold_back_those_in_front_of_it() {
             let (fixed, _) = fix(&format!("{open}{between}{held}"));
             assert_eq!(fixed, format!("{open}{moved}{held}"));
         }
+        for count in [5, 8, 20] {
+            let behind = open.repeat(count);
+            let (fixed, _) = fix(&format!("{open}{between}{behind}"));
+            assert_eq!(fixed, format!("{open}{moved}{behind}"));
+        }
+    }
+}
+
+#[test]
+fn options_move_in_the_body_of_an_extension() {
+    let flags = [
+        "--extensions",
+        r#"["carve.details","carve.spoiler","carve.tabs"]"#,
+    ];
+    let fence = "```js {1}\nx\n```\n";
+    let moved = "{data-highlight=1}\n```js\nx\n```\n";
+    for (open, close) in [
+        ("::: details \"T\"\n", ":::\n"),
+        ("::: spoiler\n", ":::\n"),
+        ("::: spoiler\ntext\n\n%% c\n\n", "\n:::\n"),
+        (":::: details\n::: spoiler\n", ":::\n::::\n"),
+        ("::::: tabs\n:::: tab \"A\"\n", "::::\n:::::\n"),
+    ] {
+        let (fixed, _) = fix_with(&flags, &format!("{open}{fence}{close}"));
+        let blank = if open.ends_with("\n\n") { "" } else { "\n" };
+        assert_eq!(fixed, format!("{open}{blank}{moved}{close}"));
     }
 }

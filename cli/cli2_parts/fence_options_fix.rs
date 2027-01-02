@@ -236,32 +236,47 @@ impl Check<'_> {
         Vec::new()
     }
 
-    /// The sound moves and the last ones of the others that go with them.
-    fn sound_late(&mut self, mut sound: Vec<Move>, mut others: Vec<Move>) -> Vec<Move> {
+    /// The sound moves and those of the others that go with them. One that fails whatever stands in front of it is left
+    /// out first; the last check takes only what holds.
+    fn sound_late(&mut self, sound: Vec<Move>, mut others: Vec<Move>) -> Vec<Move> {
         let taken: BTreeSet<usize> = sound.iter().map(|own| own.finding).collect();
         others.retain(|own| !taken.contains(&own.finding) && !self.settled.contains(&own.finding));
-        let mut count = 1;
-        for _ in 0..LATE_CHECKS {
+        for left in (0..LATE_CHECKS).rev() {
             if others.is_empty() {
                 break;
             }
-            let start = others.len().saturating_sub(count);
-            let late = others.get(start..).unwrap_or_default();
             let mut joined = sound.clone();
-            joined.extend(late.iter().cloned());
+            joined.extend(others.iter().cloned());
             joined.sort_unstable_by_key(|own| own.finding);
-            if matches!(self.outcome(&joined), Some(Outcome::Kept)) {
-                sound = joined;
-                others.truncate(start);
-                count *= 2;
-            } else if late.len() > 1 {
-                count = late.len() / 2;
-            } else if let Some(mut own) = others.pop()
-                && let Some(other) = own.other.take()
-            {
-                own.edit.1 = other;
-                others.push(own);
+            let states = match self.outcome(&joined) {
+                Some(Outcome::Kept) => return joined,
+                Some(Outcome::Changed(states)) => states,
+                None => break,
+            };
+            let states: BTreeMap<usize, State> =
+                joined.iter().map(|own| own.finding).zip(states).collect();
+            let state = |own: &Move| states.get(&own.finding).copied().unwrap_or(State::Fails);
+            if others.iter().all(|own| state(own) == State::Holds) {
+                others = others.split_off(others.len().div_ceil(2));
+                continue;
             }
+            let mut failed = None;
+            others.retain_mut(|own| {
+                let state = state(own);
+                if state == State::Holds {
+                    return true;
+                }
+                let unsure =
+                    failed.is_some() && (failed == Some(own.group) || state == State::Gone);
+                failed = Some(own.group);
+                if unsure {
+                    return left > 1;
+                }
+                let other = own.other.take();
+                let spelled = other.is_some() && left > 1;
+                own.edit.1 = other.unwrap_or_default();
+                spelled
+            });
         }
         sound
     }
