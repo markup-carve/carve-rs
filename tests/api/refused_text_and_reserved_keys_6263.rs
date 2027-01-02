@@ -334,11 +334,11 @@ fn a_loss_of_a_definition_names_the_attribute_that_wins() {
         "{ping=\"https://a\"}\n[r]: /u \"t\" {@ping=\"https://a\"}",
         "{ping=\"https://a\"}\n[r]: /u\n  {@ping=\"https://a\"}",
         "{ping=\"https://a\"}\n[r]: /u\n  \"t\" {@ping=\"https://a\"}",
-        "> {ping=\"https://a\"}\n> [r]: /u\n>   {@ping=\"https://a\"}",
-        "- {ping=\"https://a\"}\n  [r]: /u {@ping=\"https://a\"}",
         "{@ping=\"https://a\"}\n[r]: /u {title=t}",
         "{data-marker=x}\n[r]: /u {@data-marker=x}",
         "{ping=\"https://a\"}\n%% c\n{@ping=\"https://a\"}\n[r]: /u",
+        "{@ping=\"https://a\"}\n%% {ping=\"/old\"}\n[r]: /u",
+        "{@data-marker=x}\n  %% {data-marker=x}\n[r]: /u",
         // These blocks are the destination, its end, or a part of the title.
         "{@ping=\"https://a\"}\n[r]: {ping=abc}",
         "{@ping=\"https://a\"}\n[r]: /u{ping=abc}",

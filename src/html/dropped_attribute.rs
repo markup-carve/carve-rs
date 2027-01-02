@@ -171,21 +171,31 @@ impl WrittenBlocks {
     fn of_definition(text: &str, start: usize, blocks: Vec<Block>) -> Vec<WrittenKey> {
         // Only attribute and comment lines stand above the line with the label, and only a title or a block below it.
         let (mut line, mut at) = (start, start);
+        let mut comments = Vec::new();
         for part in text.get(start..).unwrap_or_default().split_inclusive('\n') {
-            if part.trim_start_matches(QUOTED_BLANKS).starts_with('[') {
-                line = at;
+            let end = at + part.len();
+            match part.trim_start() {
+                label if label.starts_with('[') => line = at,
+                comment if comment.starts_with("%%") => comments.push(at..end),
+                _ => {}
             }
-            at += part.len();
+            at = end;
         }
+        let in_comment = |at: usize| {
+            let next = comments.partition_point(|comment| comment.end <= at);
+            comments.get(next).is_some_and(|comment| comment.contains(&at))
+        };
         let is_tail = |span: &Range<usize>| {
             let before = text.get(line..span.start).unwrap_or_default();
-            let head = before.trim_start_matches(QUOTED_BLANKS).trim_end();
+            let head = before.trim();
             is_blank(text, span.end..text.len())
                 && before.ends_with([' ', '\t', '\n'])
                 && (head.contains('\n') || before.ends_with('\n') || link_def(head).is_some())
         };
         let placed = blocks.into_iter().flat_map(|block| {
-            let place = if block.span.start < line {
+            let place = if in_comment(block.span.start) {
+                Place::Elsewhere
+            } else if block.span.start < line {
                 Place::Lead
             } else if is_tail(&block.span) {
                 Place::Tail
@@ -275,9 +285,6 @@ impl WrittenBlocks {
         Some(found.or_else(hidden)?.at.clone())
     }
 }
-
-/// What can stand before the text of a line in a block quote.
-const QUOTED_BLANKS: [char; 3] = [' ', '\t', '>'];
 
 /// How many braces at the end of a node [`hidden_blocks`] tries, which keeps it linear.
 const HIDDEN_OPENERS: usize = 32;
