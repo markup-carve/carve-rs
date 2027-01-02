@@ -509,3 +509,109 @@ fn files_stay_when_a_transform_removes_the_positions_too() {
     let html = rendered(&host_of(drop_first_include_and_strip_all), source, files);
     assert_eq!(images(&html), ["/p1"], "{html}");
 }
+
+/// Puts the blocks of every include in its place and edits what the definitions say.
+fn unwrap_and_edit(view: &mut Value) {
+    unwrap_includes(view);
+    each(view, &mut |fields| {
+        let edited = match fields.get("type").and_then(Value::as_str) {
+            Some("text") => ("value", "Original", "Edited"),
+            Some("link_reference_definition") => ("href", "/old", "/edited"),
+            Some("abbreviation_def") => ("expansion", "Original", "Edited"),
+            _ => return,
+        };
+        if let Some(Value::String(text)) = fields.get_mut(edited.0) {
+            *text = text.replace(edited.1, edited.2);
+        }
+    });
+}
+
+fn unwrap_edit_and_strip_positions(view: &mut Value) {
+    unwrap_and_edit(view);
+    each(view, &mut |fields| {
+        fields.remove("pos");
+    });
+}
+
+#[test]
+fn an_edit_of_a_definition_that_a_transform_moves_out_of_an_include_stays() {
+    let files: Files = &[
+        (
+            "q",
+            "{$s}: x[^n] ![A][r] HTML\n\ny[^n]\n\n[^n]: Original\n\n[r]: /old\n\n*[HTML]: Original\n",
+        ),
+        ("p", "{{ q }}\n"),
+    ];
+    for file in ["q", "p"] {
+        let source = format!("{{{{ {file} }}}}\n\nHi {{{{ $s }}}}\n");
+        for edit in [unwrap_and_edit, unwrap_edit_and_strip_positions] {
+            // The outer include is unwrapped twice, so that the definitions reach the document.
+            let mut host = edited(host(vec![]), edit);
+            let declaration = ExtensionDeclaration::new("x.next", "1");
+            let next = Extension::new(declaration).with_transform(Edit(edit));
+            host.register_extension(next).unwrap();
+            let html = rendered(&host, &source, files);
+            assert_eq!(images(&html), ["/edited"], "{file}{html}");
+            assert_eq!(html.matches("<li id=\"fn").count(), 1, "{file}{html}");
+            assert!(!html.contains("Original"), "{file}{html}");
+        }
+    }
+}
+
+#[test]
+fn a_definition_of_the_document_at_the_same_place_is_not_the_moved_one() {
+    let files: Files = &[("q", "[^n]: inner\n\n{$s}: Hi[^n]\n")];
+    let source = "[^n]: outer\n\n{{ q }}\n\n{{ $s }}\n";
+    for edit in [drop_includes, unwrap_and_edit] {
+        let html = rendered(&edited(host(vec![]), edit), source, files);
+        assert!(html.contains("inner") && !html.contains("outer"), "{html}");
+    }
+}
+
+#[test]
+fn an_include_that_a_transform_removed_is_not_written_in_a_diff() {
+    let side = |word: &str| format!("{{{{ q }}}}\n\n{word} {{{{ $s }}}}\n");
+    for edit in [drop_includes, unwrap_includes] {
+        let host = edited(host(vec![]), edit);
+        let (old, next) = (side("Hi"), side("Hello"));
+        let (old, next) = (parsed(&host, &old, &[Q]), parsed(&host, &next, &[Q]));
+        for profile in [
+            Profile::Full,
+            Profile::Article,
+            Profile::Comment,
+            Profile::Minimal,
+        ] {
+            let mut options = RenderOptions::default();
+            options.profile = profile;
+            let html = host.render_diff(&old, &next, &options).unwrap();
+            assert!(html.contains("Hello") && !html.contains("{{"), "{html}");
+        }
+    }
+}
+
+fn swap_first_two_and_strip(view: &mut Value) {
+    strip_data(view);
+    view["children"].as_array_mut().unwrap().swap(0, 1);
+}
+
+#[test]
+fn a_copy_that_changes_places_with_an_equal_node_of_the_document_keeps_its_file() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n{.q}\n[r]: /u\n")];
+    for source in [
+        "{{ $s }}\n\n![A][r]\n\n[r]: /u\n\n{{ q }}\n",
+        "![A][r]\n\n{{ $s }}\n\n[r]: /u\n\n{{ q }}\n",
+    ] {
+        let html = rendered(
+            &edited(host(vec![]), swap_first_two_and_strip),
+            source,
+            files,
+        );
+        let classes: Vec<_> = html
+            .split("<img")
+            .skip(1)
+            .map(|image| image.contains("class=\"q\""))
+            .collect();
+        let copy_first = source.starts_with("{{");
+        assert_eq!(classes, [!copy_first, copy_first], "{html}");
+    }
+}

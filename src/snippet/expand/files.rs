@@ -112,6 +112,8 @@ pub(crate) struct Named {
     includes: Vec<Numbered>,
     /// The nodes of each key that some node with a name has, in the order of the walk.
     spots: HashMap<Key, Vec<Spot>>,
+    /// Where the definition of each key in each file stands.
+    defined: HashMap<(usize, DefinitionKey), Option<Span>>,
     state: RandomState,
 }
 
@@ -125,6 +127,7 @@ impl Named {
             files: HashMap::new(),
             includes: Vec::new(),
             spots: HashMap::new(),
+            defined: HashMap::new(),
             state: RandomState::new(),
         };
         let (mut keys, mut files) = (HashSet::new(), BTreeSet::new());
@@ -141,6 +144,8 @@ impl Named {
         }
         named.spots = named.spots_of(view, |key| keys.contains(key));
         named.keep(view, files);
+        let defined = definitions(view).into_iter();
+        named.defined = defined.map(|(key, n)| (key, span(n))).collect();
         Some(named)
     }
 
@@ -300,16 +305,7 @@ impl Named {
 
     /// Adds each of the `missing` files where its include stood, with only its definitions. It is not written.
     fn add_files(&self, view: &mut Document, missing: &[usize]) {
-        let mut notes = Notes::default();
-        self.read_notes(&mut notes, 0, &view.children);
-        visit(&view.children, View::All, |n| {
-            if let Node::Include(include) = n
-                && let Some(number) = copy_number(include.data.as_deref(), INCLUDE)
-            {
-                self.read_notes(&mut notes, number, include.children.iter().flatten());
-            }
-            true
-        });
+        let defined = definitions(view);
         let mut inside: HashMap<usize, Vec<Node>> = HashMap::new();
         // A file goes into the one around it, so that one comes later.
         for number in missing.iter().rev() {
@@ -319,7 +315,7 @@ impl Named {
             let mut include = file.include.clone();
             name_file(&mut include.data, RESTORED, 1);
             let mut children: Vec<_> = include.children.take().into_iter().flatten().collect();
-            children.retain(|n| !matches!(n, Node::Footnote(_)) || !self.moved_out(n, file, &notes));
+            children.retain(|n| !self.moved_out(n, file, &defined));
             children.extend(inside.remove(number).unwrap_or_default());
             include.children = Some(children.into());
             inside.entry(file.parent).or_default().push(Node::Include(Box::new(include)));
@@ -332,34 +328,67 @@ impl Named {
         view.children.extend(top.into_iter().flatten());
     }
 
-    /// Whether a lookup from the file around `file` finds the note, as where a transform put the blocks of an include in
-    /// its place.
-    fn moved_out(&self, note: &Node, file: &NamedFile, notes: &Notes) -> bool {
-        let Node::Footnote(own) = note else {
+    /// Whether a lookup from the file around `file` finds the definition, as where a transform put the blocks of an include
+    /// in its place. The transform may have edited it there.
+    fn moved_out(&self, definition: &Node, file: &NamedFile, defined: &Definitions) -> bool {
+        let Some(key) = definition_key(definition) else {
             return false;
         };
         let mut parent = Some(file.parent);
         while let Some(number) = parent {
-            if let Some(first) = notes.get(&(number, own.key.to_string())) {
-                return *first == self.content(note);
+            let place = (number, key.clone());
+            if let Some(first) = defined.get(&place) {
+                let at = span(first);
+                return match self.defined.get(&place) {
+                    None => at.is_none() || at == span(definition),
+                    Some(own) => at.is_some() && at == span(definition) && at != *own,
+                } || self.content(first) == self.content(definition);
             }
             parent = self.files.get(&number).map(|file| file.parent);
         }
         false
     }
-
-    /// Keeps the first note of each key in a file.
-    fn read_notes<'n>(&self, notes: &mut Notes, file: usize, nodes: impl IntoIterator<Item = &'n Node>) {
-        for n in nodes {
-            if let Node::Footnote(note) = n {
-                notes.entry((file, note.key.to_string())).or_insert_with(|| self.content(n));
-            }
-        }
-    }
 }
 
-/// The content of each note that stands directly in a file, by the number of the file and the key.
-type Notes = HashMap<(usize, String), u64>;
+/// The type and the key of a definition.
+type DefinitionKey = (&'static str, String);
+
+/// The first definition of each key that stands directly in a file, by the number of the file.
+type Definitions<'n> = HashMap<(usize, DefinitionKey), &'n Node>;
+
+/// Start and end of a node in its file.
+type Span = (u32, u32);
+
+fn definition_key(n: &Node) -> Option<DefinitionKey> {
+    let key = match n {
+        Node::Footnote(x) => &x.key,
+        Node::LinkReferenceDefinition(x) => &x.key,
+        Node::AbbreviationDef(x) => &x.key,
+        _ => return None,
+    };
+    Some((n.type_name(), key.to_string()))
+}
+
+fn span(n: &Node) -> Option<Span> {
+    n.pos().map(|pos| (pos.start_offset, pos.end_offset))
+}
+
+fn definitions(view: &Document) -> Definitions<'_> {
+    let mut defined = Definitions::new();
+    let mut walk = Walk::new(&view.children, Some(0));
+    while let Some((n, file)) = walk.next() {
+        if let (Some(file), Some(key)) = (file, definition_key(n)) {
+            defined.entry((file, key)).or_insert(n);
+        }
+        // Only what stands directly in a file is in the scope of it.
+        let inside = match n {
+            Node::Include(include) => copy_number(include.data.as_deref(), INCLUDE),
+            _ => None,
+        };
+        walk.enter(n, View::All, &inside);
+    }
+    defined
+}
 
 /// The names for the nodes `after` a transform that have none, by those `before` it. Each is that of an equal node where
 /// one is left over, else of any node of the key.
@@ -368,8 +397,14 @@ fn restored(before: &[Spot], after: &[Spot]) -> Vec<Option<usize>> {
     if after.iter().all(|own| own.name.is_some()) {
         return names;
     }
+    // Where the transform removed the positions, only the content tells.
+    let positions = after.iter().any(|own| own.placed);
     let mut pairs = before.iter().zip(after);
-    let in_place = pairs.all(|(old, own)| old.content == own.content && (own.name.is_none() || own.name == old.name));
+    let in_place = pairs.all(|(old, own)| {
+        old.content == own.content
+            && (!positions || old.placed == own.placed)
+            && (own.name.is_none() || own.name == old.name)
+    });
     if before.len() == after.len() && in_place {
         for (name, (old, own)) in names.iter_mut().zip(before.iter().zip(after)) {
             *name = old.name.filter(|_| own.name.is_none());

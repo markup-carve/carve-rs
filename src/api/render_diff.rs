@@ -156,6 +156,8 @@ impl Carve {
         // The degraded trees still resolve against the authored definitions, which the profile drops.
         let old_base = fragment_base(&old);
         let next_base = fragment_base(&next);
+        copies::drop_restored(&mut old, &before_tree);
+        copies::drop_restored(&mut next, &after_tree);
         // C2-H-219: the trees are compared in the form the profile writes them (C2-H-165).
         let next_view = self.profile_view(
             &mut next,

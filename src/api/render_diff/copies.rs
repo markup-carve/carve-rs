@@ -5,7 +5,7 @@ use super::compare::{ChangedDefinitions, results_differ};
 use super::{Tree, Value};
 use crate::ast::owned::{Document, Include, Node, to_value};
 use crate::ast::preorder::{View, Walk, WalkMut};
-use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, OWN, copy_number, name_file};
+use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, OWN, RESTORED, copy_number, name_file};
 use std::collections::{BTreeSet, HashMap};
 
 fn holds_copies(doc: &Document) -> bool {
@@ -22,6 +22,24 @@ pub(super) fn name_files(mut tree: Tree) -> Tree {
         tree.json = std::sync::OnceLock::new();
     }
     tree
+}
+
+/// Takes out the includes that only resolve copies, which a profile would write as text. `doc` is the value of `tree`.
+pub(super) fn drop_restored(doc: &mut Value, tree: &Tree) {
+    if !holds_copies(tree.document()) {
+        return;
+    }
+    let mut open = vec![doc];
+    while let Some(value) = open.pop() {
+        if let Value::Object(fields) = value {
+            open.extend(fields.values_mut());
+        } else if let Value::Array(list) = value {
+            list.retain(|node| {
+                super::kind(node) != "include" || copy_number(node.get("data"), RESTORED).is_none()
+            });
+            open.extend(list);
+        }
+    }
 }
 
 fn name_inside(nodes: &mut [Node]) {
