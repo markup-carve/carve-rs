@@ -239,11 +239,21 @@ fn a_refused_address_does_not_read_as_a_link_in_markdown() {
 }
 
 fn tabs_losses(source: &str) -> Vec<(String, String)> {
+    standard_losses(StandardExtension::Tabs, source, "b\n")
+}
+
+/// The losses of `source`, whose includes all hold `file`.
+fn standard_losses(
+    extension: StandardExtension,
+    source: &str,
+    file: &str,
+) -> Vec<(String, String)> {
     let mut host = Carve::new();
-    host.enable_standard(StandardExtension::Tabs, true).unwrap();
+    host.enable_standard(extension, true).unwrap();
     let mut options = RenderOptions::default();
-    options.includes = Some(Includes::new(Arc::new(|request: &Request<'_>| {
-        let text = b"b\n".to_vec();
+    let file = file.to_string();
+    options.includes = Some(Includes::new(Arc::new(move |request: &Request<'_>| {
+        let text = file.clone().into_bytes();
         Ok(IncludeAnswer::new(text, request.path.to_string()))
     })));
     let out = host.render_with_diagnostics(source, &options).unwrap();
@@ -252,7 +262,6 @@ fn tabs_losses(source: &str) -> Vec<(String, String)> {
     losses.collect()
 }
 
-/// A tab set that holds an included file is rendered from a copy.
 #[test]
 fn a_tab_reports_its_attribute_beside_an_include() {
     let expected = entries(&[
@@ -278,6 +287,26 @@ fn a_tab_set_reports_its_output_before_its_attribute() {
             (CARRIER, "/children/0/slots/tabs/0"),
         ])
     );
+}
+
+/// The output of a block is open while the blocks of its slot are written.
+#[test]
+fn nested_blocks_report_their_output_and_attributes_from_the_outside_in() {
+    let block = |fence: &str, body: &str| {
+        let attrs = "{href=\"javascript:x\" data-marker=x}";
+        format!("{attrs}\n{fence} details \"S\"\n{body}\n{fence}\n")
+    };
+    let inner = format!("{}\n[x](javascript:y)\n", block(":::", "[x](javascript:z)"));
+    let codes = [DENIED, CARRIER, DENIED, CARRIER, DENIED, DENIED];
+    for (body, file) in [(inner.as_str(), ""), ("{{ f.crv }}", inner.as_str())] {
+        let losses = standard_losses(StandardExtension::Details, &block("::::", body), file);
+        let found: Vec<_> = losses.iter().map(|(code, _)| code.as_str()).collect();
+        assert_eq!(found, codes, "{body}: {losses:?}");
+        assert_eq!(
+            losses.get(1).map(|(_, path)| path.as_str()),
+            Some("/children/0")
+        );
+    }
 }
 
 #[derive(Clone)]
