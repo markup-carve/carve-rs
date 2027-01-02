@@ -10,7 +10,14 @@ pub(crate) fn expand_tree<'a>(
     arena: &'a Arena,
     diags: &mut Vec<diagnostic::Diagnostic>,
 ) -> Option<snippet::expand::Guard> {
-    expand_for(doc, opts, arena, diags, TreeKind::Supplied)
+    let carried = snippet::expand::fragment::find(doc.children);
+    let guard = expand_for(doc, opts, arena, diags, TreeKind::Supplied);
+    let Some(carried) = carried else {
+        return guard;
+    };
+    let guard = snippet::expand::guarded(guard);
+    snippet::expand::fragment::give(&carried);
+    guard
 }
 
 pub(super) fn expand_for<'a>(

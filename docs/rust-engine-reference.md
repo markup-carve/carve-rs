@@ -50,7 +50,7 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `createSourcePatch` | `SourceSnapshot::parse(source, &ParseOptions)` retains one source and layout; `api::create_source_patch(&SourceSnapshot, &Tree, &TreeReadOptions)` returns a verified `SourcePatchResult` | available |
 | `applySourcePatch` | `api::apply_source_patch(source, &SourcePatch)` returns `String` for text input and `Vec<u8>` for byte input (`SourceMedium`). Version 2 patches use SHA-256 and ordered UTF-8 byte edits | available |
 | `formatSourcePatch` | `api::format_source_patch(text_or_bytes, &FormatOptions)` gives a patch whose application equals `Carve::format` output | available |
-| `renderDiff` | `api::render_diff(&Tree, &Tree, &RenderOptions) -> Result<String, Error>`; `Carve::render_diff` uses registered host renderers | available |
+| `renderDiff` | `api::render_diff(&Tree, &Tree, &RenderOptions) -> Result<String, Error>`; `Carve::render_diff` uses registered host renderers. The blocks of an expanded include are compared in its place, so a change in an included file is marked | available |
 | `sourceFingerprint`, `treeFingerprint` | `api::source_fingerprint(&[u8])`, `api::tree_fingerprint(&Tree)`: `sha256:` and the hex SHA-256 of the source or of `encode_tree` | available |
 | `headingId` | `api::heading_id(text, HeadingIds) -> Option<String>`: the generated id without the duplicate suffix, `None` under `off` | available |
 | `VERSION`, `SPEC_VERSION`, `NODE_TYPES` | `api::VERSION`, `api::SPEC_VERSION`, `api::NODE_TYPES` from the pinned `ast-schema.json` | available |

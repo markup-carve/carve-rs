@@ -17,13 +17,13 @@ pub(super) struct Alignment {
 
 /// The common leading run, then the common trailing run of what is left.
 #[derive(Clone, Copy)]
-struct Runs {
+pub(super) struct Runs {
     head: usize,
     tail: usize,
 }
 
 impl Runs {
-    fn of<T: PartialEq>(old: &[T], next: &[T]) -> Self {
+    pub(super) fn of<T: PartialEq>(old: &[T], next: &[T]) -> Self {
         let head = old.iter().zip(next).take_while(|(a, b)| a == b).count();
         let tail = old[head..]
             .iter()
@@ -33,16 +33,19 @@ impl Runs {
             .count();
         Self { head, tail }
     }
-}
 
-/// The comparison work left after identical leading and trailing items are removed.
-pub(super) fn middle_pairs<T: PartialEq>(old: &[T], next: &[T]) -> usize {
-    let runs = Runs::of(old, next);
-    (old.len() - runs.head - runs.tail).saturating_mul(next.len() - runs.head - runs.tail)
+    /// The comparison work left between the runs of two lists with these lengths.
+    pub(super) fn middle_pairs(self, old: usize, next: usize) -> usize {
+        (old - self.head - self.tail).saturating_mul(next - self.head - self.tail)
+    }
 }
 
 pub(super) fn align<T: PartialEq>(old: &[T], next: &[T]) -> Alignment {
-    let runs = Runs::of(old, next);
+    align_between(old, next, Runs::of(old, next))
+}
+
+/// [`align`] with the common runs of the two lists.
+pub(super) fn align_between<T: PartialEq>(old: &[T], next: &[T], runs: Runs) -> Alignment {
     let old_end = old.len() - runs.tail;
     let new_end = next.len() - runs.tail;
     let mut anchors: Vec<(usize, usize)> = (0..runs.head).map(|k| (k, k)).collect();

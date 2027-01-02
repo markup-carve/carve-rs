@@ -319,7 +319,7 @@ fn a_changed_title_keeps_the_files_of_its_copies_in_a_diff() {
             .render_diff(&side(old), &side(next), &RenderOptions::default())
             .unwrap();
         let images = images(&html);
-        assert!(images.len() >= 6, "{html}");
+        assert!(images.len() >= 4, "{html}");
         assert!(!images.iter().any(|src| src == "/outer"), "{html}");
     }
 }

@@ -10,6 +10,7 @@ pub(crate) mod core_form;
 mod extension;
 mod files;
 mod fingerprint;
+pub(crate) mod fragment;
 mod matching;
 mod moved;
 mod naming;
@@ -711,6 +712,11 @@ fn included_side(nodes: &[Node<'_>]) -> Option<Side> {
         ..Side::default()
     };
     (!side.included_defs.is_empty()).then_some(side)
+}
+
+/// The guard of an expansion, or one for empty side tables where it made none.
+pub(crate) fn guarded(guard: Option<Guard>) -> Option<Guard> {
+    guard.or_else(|| install(Some(Side::default())))
 }
 
 /// Makes `side` the side tables of the running render until the guard drops.

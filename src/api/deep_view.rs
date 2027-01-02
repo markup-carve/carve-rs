@@ -150,11 +150,23 @@ pub(crate) fn on_deep_stack<T: Send>(
     }
 }
 
+/// Whether snippets or included files can nest the blocks of a view deeper than the parser admits for one file.
+pub(super) fn grows(nodes: &[Node]) -> bool {
+    holds(nodes, |n| {
+        matches!(n, Node::SnippetDefinition(_))
+            || matches!(n, Node::Include(x) if x.children.is_some())
+    })
+}
+
 /// Whether a definition stands where [`expand::registry_walk`] looks for one.
 pub(super) fn defines_snippet(nodes: &[Node]) -> bool {
+    holds(nodes, |n| matches!(n, Node::SnippetDefinition(_)))
+}
+
+fn holds(nodes: &[Node], found: impl Fn(&Node) -> bool) -> bool {
     let mut open: Vec<&Node> = nodes.iter().collect();
     while let Some(n) = open.pop() {
-        if matches!(n, Node::SnippetDefinition(_)) {
+        if found(n) {
             return true;
         }
         n.lend_children(&mut |c| open.push(c));

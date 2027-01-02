@@ -48,7 +48,7 @@ impl LinkNotes {
     }
 }
 
-/// Two inline nodes of one kind that the diff compares with each other.
+/// Two nodes that the diff compares with each other.
 #[derive(Clone, Copy)]
 pub(super) struct Pair<'a> {
     pub(super) old: &'a Value,
@@ -94,12 +94,18 @@ impl Diff<'_> {
     pub(super) fn inline_html(&self, source: Source, node: &Value) -> Result<InlineHtml, Error> {
         // Text has one form, so it needs no carrier.
         let in_link = kind(node) != "text" && self.link_notes.borrow().is_some();
+        if let Some(number) = self.side(source).number(node) {
+            return Ok(InlineHtml {
+                html: self.caption_number(source, number),
+                notes: String::new(),
+            });
+        }
         let para = if in_link {
             json!({"type":"paragraph", "children": [{"type":"link", "href":"#", "children": [node]}]})
         } else {
             json!({"type":"paragraph", "children": [node]})
         };
-        let html = self.source_fragment(source, &para)?;
+        let html = self.fragment(source, &para)?;
         let html = inside(own_paragraph(&html));
         Ok(if in_link {
             split(html)
@@ -111,14 +117,24 @@ impl Diff<'_> {
         })
     }
 
+    /// C2-H-186: a live number keeps the carrier that the importer reads.
+    fn caption_number(&self, source: Source, number: i64) -> String {
+        if self.opts.roundtrip && !matches!(source, Source::Deleted) {
+            format!("<span data-carve-caption-number>{number}</span>")
+        } else {
+            number.to_string()
+        }
+    }
+
     /// C2-H-130: the fragments no longer hold what the old side lost to the profile, so each node renders here once.
     pub(super) fn check_lost(&self, lost: &[Value]) -> Result<(), Error> {
         if !self.opts.strict_losses || lost.is_empty() {
             return Ok(());
         }
         let node = json!({ "type": "paragraph", "children": lost });
-        let tree = Tree::trusted_view(self.old_base.for_node(&node), None)?;
-        Facts::scope(self.old_facts.as_ref(), self.old_internal_positions, || {
+        let side = &self.old_side;
+        let tree = Tree::trusted_view(side.base.around(node), None)?;
+        Facts::scope(side.facts.as_ref(), side.internal_positions, || {
             self.old_host().render_tree(&tree, &self.old_options())
         })
         .map(drop)

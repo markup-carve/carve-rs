@@ -41,6 +41,7 @@ pub(crate) struct Facts {
 
 thread_local! {
     static FACTS: RefCell<Option<Rc<Facts>>> = const { RefCell::new(None) };
+    static FRAGMENT: Cell<bool> = const { Cell::new(false) };
     static INTERNAL_POSITIONS: Cell<bool> = const { Cell::new(false) };
     static PROFILED: RefCell<Option<Rc<HashSet<String>>>> = const { RefCell::new(None) };
 }
@@ -239,6 +240,11 @@ fn visit_places(
 }
 
 impl Facts {
+    /// The number of the caption or equation at this span.
+    pub(crate) fn number_at(&self, start: u32, end: u32) -> Option<i64> {
+        *self.numbers.get(&Identity::Span(start, end))?
+    }
+
     /// The facts of `doc`, an unresolved tree.
     pub(crate) fn of<'a>(doc: &Document<'a>, opts: &RenderOptions, arena: &'a Arena) -> Self {
         let mut order = Order::build_collecting(doc, None);
@@ -303,6 +309,7 @@ impl Facts {
     /// Runs `f` with `facts` standing for the resolution of every tree it resolves.
     pub(crate) fn scope<T>(facts: Option<&Rc<Self>>, internal: bool, f: impl FnOnce() -> T) -> T {
         let _restore = crate::scoped::replace(&FACTS, facts.cloned());
+        let _fragment = crate::scoped::set(&FRAGMENT, true);
         let _internal = crate::scoped::set(&INTERNAL_POSITIONS, internal);
         f()
     }
@@ -333,6 +340,14 @@ impl Facts {
     pub(crate) fn target_text(&self, id: &str) -> Option<&(String, Option<String>)> {
         self.texts.get(id)
     }
+
+    /// The ids of the targets that have another text or title in `other`, or that one of the two lacks.
+    pub(crate) fn other_texts(&self, other: &Self) -> HashSet<String> {
+        let ids = self.texts.keys().chain(other.texts.keys());
+        ids.filter(|id| self.target_text(id) != other.target_text(id))
+            .cloned()
+            .collect()
+    }
 }
 
 /// Runs `f` for trees that are already in the form their profile writes, so no render degrades them again. `hidden`
@@ -354,6 +369,7 @@ pub(crate) fn suspended<T>(f: impl FnOnce() -> T) -> T {
     }
     let _restore = crate::scoped::replace(&FACTS, None);
     let _profiled = crate::scoped::replace(&PROFILED, None);
+    let _fragment = crate::scoped::set(&FRAGMENT, false);
     let _internal = crate::scoped::set(&INTERNAL_POSITIONS, false);
     f()
 }
@@ -392,7 +408,7 @@ fn clear_node_position(node: &mut Node<'_>) -> bool {
 
 /// Whether this thread holds the state of a fragment render.
 pub(crate) fn in_scope() -> bool {
-    current().is_some() || INTERNAL_POSITIONS.get() || profiled().is_some()
+    FRAGMENT.get() || profiled().is_some()
 }
 
 /// The facts in scope.

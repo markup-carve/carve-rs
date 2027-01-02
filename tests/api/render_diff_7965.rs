@@ -7,24 +7,7 @@ use carve::options::Profile;
 use serde_json::Value;
 
 /// `(case id, the clause it does not pass yet)`.
-const HELD: Holds = &[
-    ("DR-076", "carve#9023: the blocks of an expanded include"),
-    ("DR-077", "carve#9023: the blocks of an expanded include"),
-    ("DR-078", "carve#9023: the blocks of an expanded include"),
-    ("DR-079", "carve#9023: the blocks of an expanded include"),
-    ("DR-080", "carve#9023: the blocks of an expanded include"),
-    ("DR-081", "carve#9023: the blocks of an expanded include"),
-    ("DR-082", "carve#9023: the blocks of an expanded include"),
-    ("DR-083", "carve#9023: the blocks of an expanded include"),
-    ("DR-084", "carve#9023: the blocks of an expanded include"),
-    ("DR-085", "carve#9023: the blocks of an expanded include"),
-    ("DR-089", "carve#9023: the blocks of an expanded include"),
-    ("DR-090", "carve#8736: a generated diff case"),
-    ("DR-091", "carve#8736: a generated diff case"),
-    ("DR-092", "carve#8736: a generated diff case"),
-    ("DR-093", "carve#8736: a generated diff case"),
-    ("DR-094", "carve#8736: a generated diff case"),
-];
+const HELD: Holds = &[];
 
 /// A resolver that serves exactly `files`, each under its name.
 fn serving(files: &Value) -> Includes {

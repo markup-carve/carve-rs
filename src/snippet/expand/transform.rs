@@ -49,6 +49,10 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
     /// Whether the view holds a snippet copy.
     pub(super) fn holds_copies(&self) -> bool {
         self.nodes.iter().any(|(_, c)| c.copy)

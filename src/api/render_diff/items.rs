@@ -1,12 +1,17 @@
 //! List items and descriptions in render's layout (C2-H-219, C2-H-220).
 
+use super::blocks::Blocks;
+use super::fragment_context::holding;
+use super::includes::in_place;
 use super::layout::indent_html;
+use super::link::Pair;
 use super::{
     Diff, Kind, Source, Step, align, block_marker, children, compatible, inside, kind, marker,
     replace_text_element, with_inside,
 };
 use crate::api::Error;
-use serde_json::{Value, json};
+use crate::html::CommentLines;
+use serde_json::Value;
 use std::sync::LazyLock;
 
 #[allow(clippy::expect_used)]
@@ -54,8 +59,8 @@ impl<'h> Opening<'h> {
     }
 
     /// Whether render writes the first paragraph on the opening line.
-    fn lead_on_line(&self, first: Option<&Value>) -> bool {
-        first.is_some_and(|node| kind(node) == "paragraph")
+    fn lead_on_line(&self, first: Option<&&Value>) -> bool {
+        first.is_some_and(|node| leads(node))
             && !self.lead.is_empty()
             && !self.lead.starts_with('\n')
     }
@@ -70,32 +75,60 @@ impl<'h> Opening<'h> {
     }
 }
 
+/// A block that render can write on the opening line: it lays an unexpanded include out as a paragraph (C2-H-133).
+fn leads(node: &Value) -> bool {
+    kind(node) == "paragraph" || kind(node) == "include" && node.get("caption").is_none()
+}
+
+/// Whether render writes nothing at the place of a block in an item or description (C2-H-019).
+fn is_silent(block: &Value) -> bool {
+    match kind(block) {
+        "comment"
+        | "frontmatter"
+        | "link_reference_definition"
+        | "footnote"
+        | "citation_definition"
+        | "abbreviation_def"
+        | "snippet_definition" => true,
+        "paragraph" => block.get("caption").is_none() && only_comments(children(block)),
+        _ => false,
+    }
+}
+
+/// Whether render omits a paragraph of `inlines` for its comments.
+fn only_comments(inlines: &[Value]) -> bool {
+    let mut lines = CommentLines::default();
+    inlines.iter().all(|node| match kind(node) {
+        "comment" => lines.comment(),
+        "soft_break" => lines.end(false),
+        "hard_break" => lines.end(true),
+        _ => false,
+    }) && lines.omitted()
+}
+
+/// The blocks of an item or description that render can write: its layout starts at the first of them.
+fn written_blocks(node: &Value) -> Vec<&Value> {
+    in_place(children(node))
+        .filter(|block| !is_silent(block))
+        .collect()
+}
+
+impl<'a> Blocks<'a> {
+    fn written(pair: Pair<'a>) -> Self {
+        Self {
+            old: written_blocks(pair.old),
+            next: written_blocks(pair.next),
+        }
+    }
+}
+
 struct LeadLine {
     open: String,
     text: String,
     kept: String,
 }
 
-/// `list` holding `item` alone; cloning the whole list per item would make a long list quadratic.
-fn only_child(list: &Value, item: &Value) -> Value {
-    let Some(fields) = list.as_object() else {
-        return json!({ "children": [item] });
-    };
-    let one = fields
-        .iter()
-        .map(|(key, value)| {
-            let value = if key == "children" {
-                json!([item])
-            } else {
-                value.clone()
-            };
-            (key.clone(), value)
-        })
-        .collect();
-    Value::Object(one)
-}
-
-fn is_task(item: &Value) -> bool {
+pub(super) fn is_task(item: &Value) -> bool {
     item.get("task").is_some_and(|task| !task.is_null())
 }
 
@@ -121,17 +154,17 @@ fn marked_whole(html: &str, kind: Kind) -> String {
 }
 
 impl Diff<'_> {
-    /// Runs `body` with headings rendered without a section wrapper, as below the document level.
-    fn with_inner<T>(&self, body: impl FnOnce() -> T) -> T {
-        self.nested.set(self.nested.get() + 1);
+    /// Runs `body` `levels` containers down, where a heading has no section wrapper.
+    pub(super) fn with_inner<T>(&self, levels: usize, body: impl FnOnce() -> T) -> T {
+        self.nested.set(self.nested.get() + levels);
         let out = body();
-        self.nested.set(self.nested.get() - 1);
+        self.nested.set(self.nested.get() - levels);
         out
     }
 
     fn list_item(&self, list: &Value, item: &Value, source: Source) -> Result<String, Error> {
-        let one = only_child(list, item);
-        let mut html = self.source_fragment(source, &one)?;
+        let one = holding(list, vec![item.clone()]);
+        let mut html = self.fragment(source, &one)?;
         if source == Source::Deleted {
             html = self.old_tasks.restore(item, html);
         }
@@ -142,10 +175,11 @@ impl Diff<'_> {
         Ok(indent_html(&html[start..end + 5], -1))
     }
 
-    pub(super) fn list(&self, a: &Value, b: &Value) -> Result<String, Error> {
-        let html = self.fragment(self.next, b, false)?;
+    pub(super) fn list(&self, lists: Pair<'_>) -> Result<String, Error> {
+        let Pair { old: a, next: b } = lists;
+        let html = self.outlined(b)?;
         let (Some(first), Some(last)) = (html.find("<li"), html.rfind("</li>")) else {
-            return Ok(html);
+            return self.fragment(Source::Next, b);
         };
         let ordered = b.pointer("/marker/kind").and_then(Value::as_str) == Some("ordered");
         let start = b
@@ -160,7 +194,7 @@ impl Diff<'_> {
             if step.kind == Kind::Old {
                 removed = true;
             }
-            let mut item = self.list_item_step(a, b, step)?;
+            let mut item = self.list_item_step(lists, step)?;
             if has_next {
                 if removed && ordered {
                     item = set_li_value(&item, start + live_index);
@@ -178,25 +212,27 @@ impl Diff<'_> {
         ))
     }
 
-    fn list_item_step(&self, a: &Value, b: &Value, step: Step<'_>) -> Result<String, Error> {
+    fn list_item_step(&self, lists: Pair<'_>, step: Step<'_>) -> Result<String, Error> {
+        let Pair { old: a, next: b } = lists;
         let step = self.settled(step, |source, item| {
             self.list_item(if source == Source::Next { b } else { a }, item, source)
         })?;
         match (step.kind, step.old, step.next) {
             (Kind::Old, Some(old), _) => {
                 let html = self.list_item(a, old, Source::Deleted)?;
-                self.marked_blocks(Kind::Old, children(old), is_task(old), &html)
+                self.marked_blocks(Kind::Old, &written_blocks(old), is_task(old), &html)
             }
             (Kind::New, _, Some(next)) => {
                 let html = self.list_item(b, next, Source::Next)?;
-                self.marked_blocks(Kind::New, children(next), is_task(next), &html)
+                self.marked_blocks(Kind::New, &written_blocks(next), is_task(next), &html)
             }
             (Kind::Same, _, Some(next)) => self.list_item(b, next, Source::Next),
             (Kind::Pair, Some(old), Some(next)) => {
-                let html = self.list_item(b, next, Source::Next)?;
-                match self.lone_text(children(old), children(next))? {
+                let html = self.list_item(b, &self.outline(next), Source::Next)?;
+                let blocks = Blocks::written(Pair { old, next });
+                match self.lone_text(&blocks)? {
                     Some(text) => Ok(replace_item_text(&html, &text, is_task(next))),
-                    None => self.nested_blocks(children(old), children(next), is_task(next), &html),
+                    None => self.nested_blocks(&blocks, is_task(next), &html),
                 }
             }
             _ => Ok(String::new()),
@@ -207,19 +243,18 @@ impl Diff<'_> {
     /// opening line when render puts it there, the other blocks one step in, the closing tag on its own line.
     fn nested_blocks(
         &self,
-        a: &[Value],
-        b: &[Value],
+        blocks: &Blocks<'_>,
         task: bool,
         next_html: &str,
     ) -> Result<String, Error> {
         let Some(opening) = Opening::read(next_html, task) else {
             return Ok(next_html.to_string());
         };
-        let (mut first, mut rest) = self.with_inner(|| {
-            if opening.lead_on_line(b.first()) {
-                self.lifted_lead(a, b, PARAGRAPH_OPEN.is_match(opening.lead))
+        let (mut first, mut rest) = self.with_inner(2, || {
+            if opening.lead_on_line(blocks.next.first()) {
+                self.lifted_lead(blocks, PARAGRAPH_OPEN.is_match(opening.lead))
             } else {
-                Ok((String::new(), self.blocks(a, b)?))
+                Ok((String::new(), self.blocks_html(blocks)?))
             }
         })?;
         if let Some(control) = opening.control {
@@ -233,22 +268,18 @@ impl Diff<'_> {
                     .into_owned();
             }
         }
-        Ok(opening.close(&first, &rest))
+        Ok(opening.close(&first, &self.held(rest)))
     }
 
-    /// Lifts the first paragraph of `b` onto the opening line, as text or (`element`) as its `<p>`.
+    /// Lifts the first paragraph of the after side onto the opening line, as text or (`element`) as its `<p>`.
     /// A lead with no old paragraph is marked inline; that old block stays a deleted block (carve#7965).
-    fn lifted_lead(
-        &self,
-        a: &[Value],
-        b: &[Value],
-        element: bool,
-    ) -> Result<(String, String), Error> {
-        let steps = align(a, b, Some(compatible));
+    fn lifted_lead(&self, blocks: &Blocks<'_>, element: bool) -> Result<(String, String), Error> {
+        let Blocks { old: a, next: b } = blocks;
+        let steps = align(a.iter().copied(), b.iter().copied(), Some(compatible));
         let lead_at = b.first().and_then(|first| {
             steps
                 .iter()
-                .position(|step| step.next.is_some_and(|n| std::ptr::eq(n, first)))
+                .position(|step| step.next.is_some_and(|n| std::ptr::eq(n, *first)))
         });
         let Some(at) = lead_at else {
             return Ok((String::new(), self.steps_html(&steps, None)?));
@@ -271,11 +302,11 @@ impl Diff<'_> {
         let Some(next) = lead.next else {
             return Ok(None);
         };
-        let paired = lead.old.is_some_and(|old| kind(old) == "paragraph");
+        let paired = lead.old.is_some_and(|old| kind(old) == kind(next));
         let html = if paired {
             self.block(lead)?
         } else {
-            self.fragment(self.next, next, false)?
+            self.fragment(Source::Next, next)?
         };
         let Some(found) = LEAD_PARAGRAPH.captures(&html) else {
             return Ok(None);
@@ -284,7 +315,7 @@ impl Diff<'_> {
             _ if paired => (found[2].to_string(), String::new()),
             Some(old) => (
                 marker(Kind::New, &found[2]),
-                block_marker(Kind::Old, &self.fragment(self.old, old, true)?),
+                block_marker(Kind::Old, &self.fragment(Source::Deleted, old)?),
             ),
             None => (marker(Kind::New, &found[2]), String::new()),
         };
@@ -314,19 +345,21 @@ impl Diff<'_> {
     fn marked_blocks(
         &self,
         side: Kind,
-        blocks: &[Value],
+        blocks: &[&Value],
         task: bool,
         html: &str,
     ) -> Result<String, Error> {
         let Some(opening) = Opening::read(html, task) else {
             return Ok(marked_whole(html, side));
         };
-        let deleted = side == Kind::Old;
-        let doc = if deleted { self.old } else { self.next };
+        let source = match side {
+            Kind::Old => Source::Deleted,
+            _ => Source::Next,
+        };
         let checkbox = opening.control.map_or(String::new(), |c| format!("{c} "));
-        self.with_inner(|| {
+        self.with_inner(2, || {
             let lead = if opening.lead_on_line(blocks.first()) {
-                let html = self.fragment(doc, &blocks[0], deleted)?;
+                let html = self.fragment(source, blocks[0])?;
                 LEAD_PARAGRAPH
                     .captures(&html)
                     .map(|found| (found[1].to_string(), found[2].to_string()))
@@ -344,7 +377,7 @@ impl Diff<'_> {
             };
             let mut rest = Vec::new();
             for block in &blocks[usize::from(lead.is_some())..] {
-                let marked = block_marker(side, &self.fragment(doc, block, deleted)?);
+                let marked = block_marker(side, &self.fragment(source, block)?);
                 if !marked.is_empty() {
                     rest.push(marked);
                 }
@@ -359,8 +392,8 @@ impl Diff<'_> {
         item: &Value,
         source: Source,
     ) -> Result<String, Error> {
-        let one = only_child(list, item);
-        let mut html = self.source_fragment(source, &one)?;
+        let one = holding(list, vec![item.clone()]);
+        let mut html = self.fragment(source, &one)?;
         if source == Source::Deleted {
             html = self.old_tasks.restore(item, html);
         }
@@ -376,8 +409,9 @@ impl Diff<'_> {
         Ok(indent_html(element, -1))
     }
 
-    pub(super) fn definition_list(&self, a: &Value, b: &Value) -> Result<String, Error> {
-        let html = self.fragment(self.next, b, false)?;
+    pub(super) fn definition_list(&self, lists: Pair<'_>) -> Result<String, Error> {
+        let Pair { old: a, next: b } = lists;
+        let html = self.outlined(b)?;
         let mut parts = Vec::new();
         for step in align(children(a), children(b), Some(compatible)) {
             let step = self.settled(step, |source, element| {
@@ -395,7 +429,9 @@ impl Diff<'_> {
                     let html = self.definition_element(b, next, Source::Next)?;
                     vec![self.whole_definition(Kind::New, next, &html)?]
                 }
-                (Kind::Pair, Some(old), Some(next)) => self.paired_definition(a, b, old, next)?,
+                (Kind::Pair, Some(old), Some(next)) => {
+                    self.paired_definition(lists, Pair { old, next })?
+                }
                 _ => Vec::new(),
             };
             parts.extend(written.iter().map(|part| indent_html(part, 1)));
@@ -405,20 +441,15 @@ impl Diff<'_> {
 
     fn whole_definition(&self, side: Kind, node: &Value, html: &str) -> Result<String, Error> {
         if kind(node) == "definition_description" {
-            self.marked_blocks(side, children(node), false, html)
+            self.marked_blocks(side, &written_blocks(node), false, html)
         } else {
             Ok(marked_whole(html, side))
         }
     }
 
-    fn paired_definition(
-        &self,
-        a: &Value,
-        b: &Value,
-        old: &Value,
-        next: &Value,
-    ) -> Result<Vec<String>, Error> {
-        let next_html = self.definition_element(b, next, Source::Next)?;
+    fn paired_definition(&self, lists: Pair<'_>, elements: Pair<'_>) -> Result<Vec<String>, Error> {
+        let Pair { old, next } = elements;
+        let next_html = self.definition_element(lists.next, &self.outline(next), Source::Next)?;
         let (terms, descriptions) = (
             kind(old) == "definition_term" && kind(next) == "definition_term",
             kind(old) == "definition_description" && kind(next) == "definition_description",
@@ -428,7 +459,7 @@ impl Diff<'_> {
         } else if terms {
             Some(self.inlines(children(old), children(next))?)
         } else if descriptions {
-            self.lone_text(children(old), children(next))?
+            self.lone_text(&Blocks::written(elements))?
         } else {
             None
         };
@@ -437,13 +468,12 @@ impl Diff<'_> {
         }
         if descriptions {
             return Ok(vec![self.nested_blocks(
-                children(old),
-                children(next),
+                &Blocks::written(elements),
                 false,
                 &next_html,
             )?]);
         }
-        let old_html = self.definition_element(a, old, Source::Deleted)?;
+        let old_html = self.definition_element(lists.old, old, Source::Deleted)?;
         Ok(vec![
             marked_whole(&old_html, Kind::Old),
             marked_whole(&next_html, Kind::New),

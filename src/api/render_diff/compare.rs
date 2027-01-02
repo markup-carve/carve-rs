@@ -1,22 +1,46 @@
 //! What two nodes compare as (C2-A-161, C2-H-220), and anchored steps whose renders still differ:
 //! a reference link whose definition changed stays the same only while its renders agree.
 
+use super::fragment_context::names_target;
+use super::includes::{expanded_includes, in_place, included_blocks, is_include};
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
 use crate::resolve::files::COPY_FILE;
+use crate::resolve::fragment::Facts;
+use crate::snippet::expand::fragment::{FIELD as CARRIER, is_host_field};
 use crate::view::JsonTree;
 use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 /// Fields considered when matching authored nodes and their rendered form.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Compared {
     Authored,
-    /// As authored, and each copy from the same file.
-    Scoped,
+    /// The authored fields, with the blocks of an expanded include apart from those around it.
+    Apart,
+    /// The authored fields, with an include as its directive.
+    Directives,
     Shape,
     Resolved,
+}
+
+/// Whether `node` is an expanded include whose blocks stand in its place.
+fn expands<T: JsonTree>(node: &T, compared: Compared) -> bool {
+    !matches!(compared, Compared::Apart | Compared::Directives) && included_blocks(node).is_some()
+}
+
+/// Two block lists of which one holds an expanded include at its start.
+fn blocks_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Compared) -> bool {
+    let (mut left, mut right) = (in_place(left), in_place(right));
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return true,
+            (Some(a), Some(b)) if compared_equal(a, b, compared) => {}
+            _ => return false,
+        }
+    }
 }
 
 /// Whether `data` holds only the numbers of files, which count the includes of one side.
@@ -26,11 +50,14 @@ fn only_files<T: JsonTree>(data: &T) -> bool {
 }
 
 fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
-    if matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId") {
+    if matches!(
+        key,
+        "pos" | "segments" | "srcByteLength" | "generatedId" | CARRIER
+    ) {
         return false;
     }
     // Another number can mean another file, so the renders of the two decide then.
-    if !matches!(compared, Compared::Resolved | Compared::Scoped)
+    if matches!(compared, Compared::Authored | Compared::Shape)
         && (key == COPY_FILE || key == "data" && node.field(key).is_some_and(only_files))
     {
         return false;
@@ -92,10 +119,20 @@ fn lists_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Compa
     let same = left
         .iter()
         .zip(right)
-        .take_while(|(x, y)| compared_equal(*x, *y, compared))
+        .take_while(|(x, y)| {
+            // An expanded include is compared below only: twice at each level would double the work per level.
+            let include = is_include(*x);
+            !(include && expands(*x, compared))
+                && compared_equal(*x, *y, compared)
+                && !(include && expands(*y, compared))
+        })
         .count();
     if same == left.len() && same == right.len() {
         return true;
+    }
+    let includes = |nodes: &[T]| nodes.get(same).is_some_and(|node| expands(node, compared));
+    if includes(left) || includes(right) {
+        return blocks_equal(&left[same..], &right[same..], compared);
     }
     // Up to here the runs of both lists end at the same places, so only the run at the difference can still be equal.
     if !joined_at(left, same) && !joined_at(right, same) {
@@ -118,19 +155,44 @@ fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> 
     if let (Some(left), Some(right)) = (a.items(), b.items()) {
         return lists_equal(left, right, compared);
     }
-    if let (Some(left), Some(right)) = (a.entries(), b.entries()) {
-        let mut left = left.filter(|(key, _)| included(a, key, compared));
-        let mut right = right.filter(|(key, _)| included(b, key, compared));
-        loop {
-            match (left.next(), right.next()) {
-                (None, None) => return true,
-                (Some((lk, lv)), Some((rk, rv)))
-                    if lk == rk && compared_equal(lv, rv, compared) => {}
-                _ => return false,
-            }
+    if compared == Compared::Apart {
+        match (included_blocks(a), included_blocks(b)) {
+            (None, None) => {}
+            (Some(left), Some(right)) => return lists_equal(left, right, compared),
+            _ => return false,
         }
     }
-    a == b
+    let node = a.field("type").and_then(T::string).is_some();
+    let fields = entries_equal(a, b, compared, |key, left, right| {
+        if !(node && is_host_field(key)) {
+            return compared_equal(left, right, compared);
+        }
+        // A renderer can read every name in a host value. Only the files of `data` are not from the host.
+        let files = |data: &T| key == "data" && data.field(COPY_FILE).is_some();
+        if files(left) || files(right) {
+            return entries_equal(left, right, compared, |_, x, y| x == y).unwrap_or(false);
+        }
+        left == right
+    });
+    fields.unwrap_or_else(|| a == b)
+}
+
+/// Whether the compared entries of two objects are equal by `same`; `None` where one is no object.
+fn entries_equal<T: JsonTree>(
+    a: &T,
+    b: &T,
+    compared: Compared,
+    same: impl Fn(&str, &T, &T) -> bool,
+) -> Option<bool> {
+    let mut left = a.entries()?.filter(|(key, _)| included(a, key, compared));
+    let mut right = b.entries()?.filter(|(key, _)| included(b, key, compared));
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return Some(true),
+            (Some((lk, lv)), Some((rk, rv))) if lk == rk && same(lk, lv, rv) => {}
+            _ => return Some(false),
+        }
+    }
 }
 
 /// A node as a key of the alignment, which compares it with many others: from its second difference on, by fingerprint.
@@ -161,7 +223,7 @@ impl<'a, T: JsonTree> Authored<'a, T> {
 /// The fingerprints of nodes by address, valid while the nodes are borrowed.
 pub(super) type Fingerprints = HashMap<usize, u64>;
 
-fn address<T>(node: &T) -> usize {
+pub(super) fn address<T: JsonTree>(node: &T) -> usize {
     std::ptr::from_ref(node) as usize
 }
 
@@ -184,22 +246,36 @@ fn authored_fingerprint<T: JsonTree>(node: &T, seen: &mut dyn FnMut(&T, u64)) ->
     hasher.finish()
 }
 
-fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher, seen: &mut dyn FnMut(&T, u64)) {
-    if let Some(items) = node.items() {
-        4u8.hash(hasher);
-        for run in runs(items) {
+fn hash_list<T: JsonTree>(items: &[T], hasher: &mut impl Hasher, seen: &mut dyn FnMut(&T, u64)) {
+    4u8.hash(hasher);
+    if items.iter().any(|item| expands(item, Compared::Authored)) {
+        for block in in_place(items) {
             8u8.hash(hasher);
-            match run {
-                [one] if !is_text(one) => {
-                    let fingerprint = authored_fingerprint(one, seen);
-                    seen(one, fingerprint);
-                    fingerprint.hash(hasher);
-                }
-                [text] => run_text(std::slice::from_ref(text)).for_each(|value| value.hash(hasher)),
-                texts => run_text(texts).collect::<String>().hash(hasher),
-            }
+            let fingerprint = authored_fingerprint(block, seen);
+            seen(block, fingerprint);
+            fingerprint.hash(hasher);
         }
         9u8.hash(hasher);
+        return;
+    }
+    for run in runs(items) {
+        8u8.hash(hasher);
+        match run {
+            [one] if !is_text(one) => {
+                let fingerprint = authored_fingerprint(one, seen);
+                seen(one, fingerprint);
+                fingerprint.hash(hasher);
+            }
+            [text] => run_text(std::slice::from_ref(text)).for_each(|value| value.hash(hasher)),
+            texts => run_text(texts).collect::<String>().hash(hasher),
+        }
+    }
+    9u8.hash(hasher);
+}
+
+fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher, seen: &mut dyn FnMut(&T, u64)) {
+    if let Some(items) = node.items() {
+        hash_list(items, hasher, seen);
     } else if let Some(entries) = node.entries() {
         5u8.hash(hasher);
         for (key, value) in entries {
@@ -246,9 +322,14 @@ impl<T: JsonTree + PartialEq> PartialEq for Authored<'_, T> {
     }
 }
 
-/// Whether two trees show the same (C2-H-219). The file of a copy tells what it looks up, and no render decides here.
-pub(super) fn equal<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
-    compared_equal(a, b, Compared::Scoped)
+/// Whether nothing differs that the render shows. `includes` tells whether the profile writes the blocks of an include.
+pub(super) fn equal<T: JsonTree + PartialEq>(a: &T, b: &T, includes: bool) -> bool {
+    let compared = if includes {
+        Compared::Apart
+    } else {
+        Compared::Directives
+    };
+    compared_equal(a, b, compared)
 }
 
 pub(super) fn compatible<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
@@ -256,80 +337,102 @@ pub(super) fn compatible<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
         && compared_equal(a, b, Compared::Shape)
 }
 
-/// The definitions of one side, by type and key.
-fn definitions<T: JsonTree + PartialEq>(base: &T) -> HashMap<(&str, &str), &T> {
+/// A definition of one side: the place of its file among the files, its type and its key.
+type Definition<'a> = (usize, &'a str, &'a str);
+
+/// The definitions of one side, those of the document in file 0.
+fn definitions<T: JsonTree>(tree: &T, has_files: bool) -> HashMap<Definition<'_>, &T> {
     let mut found = HashMap::new();
-    for node in base.field("children").and_then(T::items).unwrap_or(&[]) {
-        let key = node.field("key").and_then(T::string).unwrap_or("");
-        let ty = node.field("type").and_then(T::string).unwrap_or("");
-        found.entry((ty, key)).or_insert(node);
+    let included = has_files.then(|| expanded_includes(tree));
+    let holders = std::iter::once(tree).chain(included.into_iter().flatten());
+    for (file, holder) in holders.enumerate() {
+        let blocks = holder.field("children").and_then(T::items);
+        for node in blocks
+            .into_iter()
+            .flatten()
+            .filter(|node| names_target(*node))
+        {
+            let text = |key| node.field(key).and_then(T::string).unwrap_or("");
+            found
+                .entry((file, text("type"), text("key")))
+                .or_insert(node);
+        }
     }
     found
 }
 
-/// Whether only a node with its key uses a definition of this type.
-fn named(ty: &str) -> bool {
-    matches!(ty, "link_reference_definition" | "footnote")
+/// What a use reads from elsewhere in the document and what differs there between the two sides.
+pub(super) struct ChangedDefinitions {
+    /// The keys of the definitions; `None` when one that applies without a key, such as an abbreviation, differs.
+    keys: Option<HashSet<String>>,
+    /// The ids of the targets that a cross-reference writes another text for.
+    targets: HashSet<String>,
 }
-
-/// The definitions that differ between the two sides, by key; `None` when a definition that
-/// applies without a key, such as an abbreviation, differs.
-pub(super) struct ChangedDefinitions(Option<HashSet<String>>);
 
 impl ChangedDefinitions {
-    /// `included` are those of the included files.
     pub(super) fn between<T: JsonTree + PartialEq>(
-        old_base: &T,
-        next_base: &T,
-        included: Self,
+        trees: [&T; 2],
+        has_files: bool,
+        facts: [&Option<Rc<Facts>>; 2],
     ) -> Self {
-        let (old, next) = (definitions(old_base), definitions(next_base));
-        let Some(mut keys) = included.0 else {
-            return included;
+        let targets = match facts {
+            [Some(old), Some(next)] => old.other_texts(next),
+            _ => HashSet::new(),
         };
-        for &(ty, key) in old.keys().chain(next.keys()) {
-            if old
-                .get(&(ty, key))
-                .zip(next.get(&(ty, key)))
-                .is_some_and(|(a, b)| compared_equal(*a, *b, Compared::Resolved))
-            {
-                continue;
-            }
-            if !named(ty) {
-                return Self(None);
-            }
-            keys.insert(key.to_string());
+        Self {
+            keys: changed_keys(trees, has_files),
+            targets,
         }
-        Self(Some(keys))
     }
 
-    /// Those with a type and key in `changed`.
-    pub(super) fn of<'k>(changed: impl Iterator<Item = (&'k str, &'k str)>) -> Self {
-        let key = |(ty, key): (&str, &str)| named(ty).then(|| key.to_string());
-        Self(changed.map(key).collect())
-    }
-
-    /// Whether an anchored pair may render differently through a changed definition.
+    /// Whether an anchored pair may render differently through a changed definition or target.
     pub(super) fn used_by<T: JsonTree>(&self, old: &T, next: &T) -> bool {
-        self.0
-            .as_ref()
-            .is_none_or(|keys| !keys.is_empty() && (names_key(old, keys) || names_key(next, keys)))
+        let Some(keys) = &self.keys else { return true };
+        let any = !keys.is_empty() || !self.targets.is_empty();
+        any && (self.named_in(old, keys) || self.named_in(next, keys))
+    }
+
+    fn named_in<T: JsonTree>(&self, node: &T, keys: &HashSet<String>) -> bool {
+        let text = |field| node.field(field).and_then(T::string);
+        let target = || text("href").and_then(|href| href.strip_prefix('#'));
+        // A supplied tree can lack the result of the resolution.
+        let other_text = || match target() {
+            Some(id) => self.targets.contains(id),
+            None => !self.targets.is_empty(),
+        };
+        if text("key").is_some_and(|key| keys.contains(key))
+            || text("type") == Some("xref") && other_text()
+        {
+            return true;
+        }
+        if let Some(items) = node.items() {
+            return items.iter().any(|item| self.named_in(item, keys));
+        }
+        node.entries()
+            .is_some_and(|mut entries| entries.any(|(_, value)| self.named_in(value, keys)))
     }
 }
 
-fn names_key<T: JsonTree>(node: &T, keys: &HashSet<String>) -> bool {
-    if node
-        .field("key")
-        .and_then(T::string)
-        .is_some_and(|key| keys.contains(key))
-    {
-        return true;
+fn changed_keys<T: JsonTree + PartialEq>(
+    trees: [&T; 2],
+    has_files: bool,
+) -> Option<HashSet<String>> {
+    let [old, next] = trees.map(|tree| definitions(tree, has_files));
+    let mut keys = HashSet::new();
+    for at @ (_, ty, key) in old.keys().chain(next.keys()) {
+        if old
+            .get(at)
+            .zip(next.get(at))
+            .is_some_and(|(a, b)| compared_equal(*a, *b, Compared::Resolved))
+        {
+            continue;
+        }
+        if !matches!(*ty, "link_reference_definition" | "footnote") {
+            return None;
+        }
+        keys.insert(key.to_string());
     }
-    if let Some(items) = node.items() {
-        return items.iter().any(|item| names_key(item, keys));
-    }
-    node.entries()
-        .is_some_and(|mut entries| entries.any(|(_, value)| names_key(value, keys)))
+    Some(keys)
 }
 
 /// The `number` of each note reference below `node`, in document order; the content of an inline
@@ -412,18 +515,24 @@ pub(super) fn results_differ<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
     !compared_equal(a, b, Compared::Resolved)
 }
 
-fn same_rendered(before: &str, after: &str) -> bool {
+pub(super) fn same_rendered(before: &str, after: &str) -> bool {
     inert(before) == inert(after)
 }
 
 impl Diff<'_> {
-    pub(super) fn source_fragment(&self, source: Source, node: &Value) -> Result<String, Error> {
-        let doc = if source == Source::Next {
-            self.next
-        } else {
-            self.old
-        };
-        self.fragment(doc, node, source == Source::Deleted)
+    /// Whether an anchored pair may render differently: through a changed definition, in another file, or as a copy
+    /// from a file at another place.
+    pub(super) fn reads_change<T: JsonTree>(&self, old: &T, next: &T) -> bool {
+        self.changed.used_by(old, next)
+            || self
+                .scopes
+                .differ([&self.old_side.files, &self.next_side.files], [old, next])
+            || self.old_side.places(old) != self.next_side.places(next)
+    }
+
+    /// Whether the renders of an anchored pair have to be compared.
+    pub(super) fn may_differ<T: JsonTree + PartialEq>(&self, old: &T, next: &T) -> bool {
+        results_differ(old, next) || self.reads_change(old, next)
     }
 
     /// `step` as a pair when it is anchored but `render` writes its two sides differently. Under a profile a pair that
@@ -436,11 +545,17 @@ impl Diff<'_> {
         let (Some(old), Some(next)) = (step.old, step.next) else {
             return Ok(step);
         };
-        if step.kind == Kind::Pair && self.next_hidden.is_none() {
+        if step.kind == Kind::Pair && self.next_side.hidden.is_none() {
             return Ok(step);
         }
+        if self.is_deep(next) {
+            return Ok(Step {
+                kind: Kind::Pair,
+                ..step
+            });
+        }
         let same = step.kind == Kind::Same;
-        let unchanged = same && !(results_differ(old, next) || self.changed.used_by(old, next))
+        let unchanged = same && !self.may_differ(old, next)
             || same_rendered(
                 &number_notes(old, render(Source::LiveOld, old)?),
                 &number_notes(next, render(Source::Next, next)?),
@@ -455,7 +570,7 @@ impl Diff<'_> {
             return Ok(String::new());
         };
         let after = self.inline_html(Source::Next, next)?;
-        if !results_differ(old, next) && !self.changed.used_by(old, next) {
+        if !self.may_differ(old, next) {
             self.add_notes(Kind::Same, &after.notes);
             return Ok(after.html);
         }

@@ -4,30 +4,40 @@
 #![allow(clippy::indexing_slicing, clippy::expect_used)]
 
 mod blocks;
+mod bodies;
 mod compare;
 mod copies;
+mod document;
 mod fragment_context;
 mod identity;
+mod includes;
 mod inlines;
 mod items;
 mod layout;
 mod lcs;
 mod link;
 mod old_identity;
+mod outline;
 mod profile;
 mod resolution;
+mod side;
 
 use compare::Authored;
-use compare::{Source, compatible, equal, results_differ};
+use compare::{ChangedDefinitions, Source, compatible, equal};
 use fragment_context::{FragmentContext, fragment_base};
 use identity::stable_fragment_positions;
+use includes::{Files, Scopes};
 use layout::indent_html;
 use old_identity::map_live_tags;
+use side::Side;
 
-use super::deep_view::{defines_snippet, on_deep_stack};
+use super::deep_view::{grows, on_deep_stack};
 use super::{Carve, Error, RenderOptions, Tree};
+use crate::resolve::files::COPY_FILE;
+use crate::snippet::expand::Kept;
+use crate::snippet::expand::fragment::{self, Carriers};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 const OPEN_INS: &str = "<ins class=\"carve-diff\">";
@@ -52,30 +62,23 @@ struct Diff<'a> {
     fragment_host: Option<Carve>,
     old: &'a Value,
     next: &'a Value,
-    /// Definitions each fragment may read, with notes selected by its references.
-    old_base: FragmentContext,
-    next_base: FragmentContext,
+    old_side: Side,
+    next_side: Side,
     opts: &'a RenderOptions,
     live_opts: &'a RenderOptions,
     old_tasks: profile::OldTasks,
-    /// The whole-tree resolution the fragments of each side read.
-    old_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
-    next_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
-    old_internal_positions: bool,
-    next_internal_positions: bool,
     /// Blocks inside a container: headings there render without a section wrapper.
     nested: std::cell::Cell<usize>,
+    bodies: bodies::Bodies,
     /// The definitions that differ, whose anchored uses may render differently.
-    changed: compare::ChangedDefinitions,
+    changed: ChangedDefinitions,
+    scopes: Scopes,
     old_admonition_ranks: HashMap<usize, usize>,
     next_admonition_ranks: HashMap<usize, usize>,
     /// Set while the text of a changed link renders.
     link_notes: std::cell::RefCell<Option<link::LinkNotes>>,
     /// The nodes in the outermost changed pair of inline nodes, empty outside one.
     fingerprints: std::cell::RefCell<compare::Fingerprints>,
-    /// The headings each side degraded, `None` without a profile.
-    old_hidden: Option<std::rc::Rc<HashSet<String>>>,
-    next_hidden: Option<std::rc::Rc<HashSet<String>>>,
 }
 /// Renders the change from `before` to `after` as a safe HTML fragment.
 /// The trees are left unchanged and ordinary render options apply.
@@ -98,8 +101,8 @@ impl Carve {
         after: &Tree,
         opts: &RenderOptions,
     ) -> Result<String, Error> {
-        let expands = |tree: &Tree| defines_snippet(&tree.document().children);
-        if expands(before) || expands(after) {
+        let deep = |tree: &Tree| grows(&tree.document().children);
+        if deep(before) || deep(after) {
             on_deep_stack(|| self.render_diff_inner(before, after, opts))
         } else {
             self.render_diff_inner(before, after, opts)
@@ -112,14 +115,8 @@ impl Carve {
         after: &Tree,
         opts: &RenderOptions,
     ) -> Result<String, Error> {
-        let before_view = self.diff_view(before, opts)?;
-        let after_view = self.diff_view(after, opts)?;
-        let (before_tree, old_internal_positions) = stable_fragment_positions(before_view);
-        let (after_tree, next_internal_positions) = stable_fragment_positions(after_view);
-        let (before_tree, after_tree) = (
-            copies::name_files(before_tree),
-            copies::name_files(after_tree),
-        );
+        let (before_tree, old_internal_positions, old_kept) = self.diff_view(before, opts)?;
+        let (after_tree, next_internal_positions, next_kept) = self.diff_view(after, opts)?;
         let (before_json, after_json) = (
             super::encode_tree(&before_tree),
             super::encode_tree(&after_tree),
@@ -129,7 +126,11 @@ impl Carve {
             super::deep_json(&before_json).map_err(|e| Error::option("before", e.to_string()))?;
         let mut next =
             super::deep_json(&after_json).map_err(|e| Error::option("after", e.to_string()))?;
-        if equal(&old, &next) {
+        let has_files = [&before_json, &after_json]
+            .into_iter()
+            .any(|json| includes::any_in(json));
+        let includes = has_files && crate::export::profile::admits_block(opts.profile, "include");
+        if equal(&old, &next, includes) {
             return self.render_tree(after, opts);
         }
         let with_notes = link::has_notes(&before_json) || link::has_notes(&after_json);
@@ -154,10 +155,13 @@ impl Carve {
         let old_facts = facts(&before_tree, old_internal_positions);
         let next_facts = facts(&after_tree, next_internal_positions);
         // The degraded trees still resolve against the authored definitions, which the profile drops.
-        let old_base = fragment_base(&old);
-        let next_base = fragment_base(&next);
-        copies::drop_restored(&mut old, &before_tree);
-        copies::drop_restored(&mut next, &after_tree);
+        let (old_base, next_base) = (fragment_base(&old), fragment_base(&next));
+        let facts = [&old_facts, &next_facts];
+        let changed = ChangedDefinitions::between([&old, &next], has_files, facts);
+        let (old_authored, old_carriers) =
+            copied(&before_tree, &before_json, &mut old, old_kept, opts);
+        let (next_authored, next_carriers) =
+            copied(&after_tree, &after_json, &mut next, next_kept, opts);
         // C2-H-219: the trees are compared in the form the profile writes them (C2-H-165).
         let next_view = self.profile_view(
             &mut next,
@@ -173,33 +177,41 @@ impl Carve {
             old_facts.as_ref(),
             old_internal_positions,
         )?;
-        let (old_includes, next_includes) = (
-            copies::Includes::of(&before_tree),
-            copies::Includes::of(&after_tree),
-        );
-        let included = old_includes.changed(&next_includes);
+        let (old_files, next_files) = (Files::of(&old, has_files), Files::of(&next, has_files));
         let diff = Diff {
+            scopes: Scopes::between(&old_files, &next_files),
             host: self,
             fragment_host,
             old: &old,
             next: &next,
-            changed: compare::ChangedDefinitions::between(&old_base, &next_base, included),
+            changed,
             old_admonition_ranks: old_identity::admonition_ranks(&old),
             next_admonition_ranks: old_identity::admonition_ranks(&next),
-            old_base: FragmentContext::new(old_base, old_includes),
-            next_base: FragmentContext::new(next_base, next_includes),
+            old_side: Side {
+                base: FragmentContext::new(old_base),
+                files: old_files,
+                authored: old_authored,
+                facts: old_facts,
+                internal_positions: old_internal_positions,
+                hidden: old_view.hidden,
+                carriers: old_carriers,
+            },
+            next_side: Side {
+                base: FragmentContext::new(next_base),
+                files: next_files,
+                authored: next_authored,
+                facts: next_facts,
+                internal_positions: next_internal_positions,
+                hidden: next_view.hidden,
+                carriers: next_carriers,
+            },
             opts: &compared_opts,
             live_opts: opts,
             old_tasks: profile::OldTasks::new(old_view.labels, &old),
-            old_facts,
-            next_facts,
-            old_internal_positions,
-            next_internal_positions,
             nested: std::cell::Cell::new(0),
+            bodies: bodies::Bodies::default(),
             link_notes: std::cell::RefCell::default(),
             fingerprints: std::cell::RefCell::default(),
-            old_hidden: old_view.hidden,
-            next_hidden: next_view.hidden,
         };
         diff.check_lost(&old_view.lost)?;
         let html = diff.page(before, after, with_notes)?;
@@ -208,26 +220,58 @@ impl Carve {
         Ok(next_view.labels.restore(html))
     }
 
-    fn diff_view(&self, tree: &Tree, opts: &RenderOptions) -> Result<Tree, Error> {
-        match self.transformed_view(tree, opts)? {
-            Some(view) => Ok(view),
+    /// The tree that a render shows, whether it has internal positions, and what its snippet copies carry.
+    fn diff_view(&self, tree: &Tree, opts: &RenderOptions) -> Result<(Tree, bool, Kept), Error> {
+        let (view, kept) = match self.transformed_view(tree, opts)? {
+            Some(view) => view,
             // The profile reads what the resolution found, which a supplied tree can lack.
             None if opts.profile != crate::options::Profile::Full => {
-                let (view, ..) =
+                let (view, _, kept) =
                     crate::resolved_owned_expanded(tree.document(), opts, &mut Vec::new());
-                Tree::from_owned(view, tree.top.clone())
+                (Tree::from_owned(view, tree.top.clone())?, kept)
             }
-            None => expanded(tree, opts),
-        }
+            None => expanded(tree, opts)?,
+        };
+        let (view, internal_positions) = stable_fragment_positions(view);
+        Ok((copies::name_files(view), internal_positions, kept))
     }
 }
 
 /// The tree a render shows: its snippet uses expanded, as in carve-js `resolveDiffView`.
-fn expanded(tree: &Tree, opts: &RenderOptions) -> Result<Tree, Error> {
-    Tree::from_owned(
-        crate::expanded_owned(tree.document(), opts),
-        tree.top.clone(),
-    )
+fn expanded(tree: &Tree, opts: &RenderOptions) -> Result<(Tree, Kept), Error> {
+    let (view, kept) = crate::expanded_owned(tree.document(), opts);
+    Ok((Tree::from_owned(view, tree.top.clone())?, kept))
+}
+
+/// The files that copies in `view` name, and what its snippet copies carry. `json` is its JSON text and `doc` its value,
+/// which loses the includes that only resolve copies. The profile can write the others as text.
+fn copied(
+    view: &Tree,
+    json: &str,
+    doc: &mut Value,
+    kept: Kept,
+    opts: &RenderOptions,
+) -> (Option<Files>, Option<std::rc::Rc<Carriers>>) {
+    let files = json.contains(COPY_FILE).then(|| Files::of(doc, true));
+    let carriers = snippet_carriers(view, kept, doc, opts);
+    copies::drop_restored(doc, view);
+    (files, carriers)
+}
+
+/// Enters the snippet carriers that the expansion of `view` left into its JSON, which only `roundtrip` writes (C2-H-215).
+fn snippet_carriers(
+    view: &Tree,
+    kept: Kept,
+    json: &mut Value,
+    opts: &RenderOptions,
+) -> Option<std::rc::Rc<Carriers>> {
+    if !opts.roundtrip || kept.is_empty() {
+        return None;
+    }
+    let arena = crate::Arena::new();
+    let nodes: &[_] = view.document().in_arena_deep(&arena).children;
+    let _side = crate::snippet::expand::restore(nodes, kept);
+    Carriers::enter(nodes, json)
 }
 
 fn children(node: &Value) -> &[Value] {
@@ -301,10 +345,9 @@ fn align_known<'a, I: IntoIterator<Item = &'a Value>>(
     let key = |node| Authored::new(node, known);
     let old_keys = old.iter().copied().map(key).collect::<Vec<_>>();
     let next_keys = next.iter().copied().map(key).collect::<Vec<_>>();
-    let found = if old.len().saturating_mul(next.len()) <= 4_096
-        || lcs::middle_pairs(&old_keys, &next_keys) <= 4_096
-    {
-        lcs::align(&old_keys, &next_keys)
+    let runs = lcs::Runs::of(&old_keys, &next_keys);
+    let found = if runs.middle_pairs(old.len(), next.len()) <= 4_096 {
+        lcs::align_between(&old_keys, &next_keys, runs)
     } else {
         let old_hashes = old_keys
             .iter()
@@ -409,38 +452,6 @@ fn quote_body(html: &str, body: &str) -> String {
         "  ".repeat(level),
         &html[close..]
     )
-}
-
-fn captioned_quote(html: &str) -> String {
-    html.replace("  <blockquote><p>", "  <blockquote>\n    <p>")
-        .replace("</p></blockquote>", "</p>\n  </blockquote>")
-}
-
-fn depth(levels: usize) -> i32 {
-    i32::try_from(levels).unwrap_or(i32::MAX)
-}
-
-fn heading_section(html: &str) -> Option<(String, String)> {
-    let first = html.find('\n')?;
-    let last = html.rfind('\n')?;
-    if last <= first || !html.ends_with("</section>") {
-        return None;
-    }
-    let body = indent_html(&html[first + 1..last], -1);
-    Some((html[..first].to_string(), body))
-}
-
-/// The section ends at the closing lines of its own column, as raw HTML in a note can hold a tag of any kind.
-fn note_section(html: &str) -> &str {
-    let Some(start) = html.find("<section role=\"doc-endnotes\"") else {
-        return "";
-    };
-    let line = html[..start].rfind('\n').map_or(0, |at| at + 1);
-    let indent = &html[line..start];
-    let close = format!("\n{indent}  </ol>\n{indent}</section>");
-    html[start..]
-        .find(&close)
-        .map_or("", |at| &html[start..start + at + close.len()])
 }
 
 fn identity_pattern() -> regex::Regex {
@@ -565,11 +576,27 @@ fn block_marker(kind: Kind, html: &str) -> String {
 fn inert(html: &str) -> String {
     // The old region may display its safe classes, but cannot own any live target.
     // Compiled once: a deleted text run renders and cleans one fragment per token.
-    static OWNERSHIP: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#"\s(?:id|name|data-carve-[\w-]+|data-source-[\w-]+)="[^"]*""#)
-            .expect("fixed regex")
+    // Text and values may read like an attribute, so only tags are cleaned and each value is read whole.
+    static TAG_AND_OWNERSHIP: LazyLock<[regex::Regex; 2]> = LazyLock::new(|| {
+        [
+            r#"<[A-Za-z](?:"[^"]*"|[^">])*>"#,
+            r#"(?:\s(?:id|name|data-carve-[\w-]+|data-source-[\w-]+))?="[^"]*""#,
+        ]
+        .map(|pattern| regex::Regex::new(pattern).expect("fixed regex"))
     });
-    OWNERSHIP.replace_all(html, "").into_owned()
+    let [tag, ownership] = &*TAG_AND_OWNERSHIP;
+    tag.replace_all(html, |tag: &regex::Captures<'_>| {
+        let kept = |found: &regex::Captures<'_>| {
+            let other = found[0].starts_with('=');
+            if other {
+                found[0].to_string()
+            } else {
+                String::new()
+            }
+        };
+        ownership.replace_all(&tag[0], kept).into_owned()
+    })
+    .into_owned()
 }
 
 impl Diff<'_> {
@@ -594,123 +621,33 @@ impl Diff<'_> {
         host
     }
 
-    fn notes(&self, before: &Tree, after: &Tree) -> Result<String, Error> {
-        let deleted = || {
-            let mut options = self.old_options();
-            options.heading_shift = self.live_opts.heading_shift;
-            self.old_host().render_tree(before, &options)
-        };
-        // The old side reports its losses under `strict_losses`, whether its notes changed or not.
-        let strict = self.live_opts.strict_losses.then(deleted).transpose()?;
-        let next = self.host.render_tree(after, self.live_opts)?;
-        let next = note_section(&next);
-        if self.same_notes(before, after, next)? {
-            return Ok(next.to_string());
+    fn side(&self, source: Source) -> &Side {
+        match source {
+            Source::Next => &self.next_side,
+            _ => &self.old_side,
         }
-        let old = strict.map_or_else(deleted, Ok)?;
-        let old = note_section(&old);
-        Ok([
-            block_marker(Kind::Old, &inert(old)),
-            block_marker(Kind::New, next),
-        ]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n"))
     }
 
-    /// C2-H-220: both sides under the same options, as a deleted region omits what a live one writes.
-    fn same_notes(&self, before: &Tree, after: &Tree, next: &str) -> Result<bool, Error> {
-        let mut options = self.live_opts.clone();
-        options.strict_losses = false;
-        options.roundtrip = false;
-        options.source_lines = false;
-        let old = self.host.render_tree(before, &options)?;
-        let old = note_section(&old);
-        if self.live_opts.roundtrip || self.live_opts.source_lines {
-            return Ok(old == note_section(&self.host.render_tree(after, &options)?));
-        }
-        Ok(old == next)
+    fn fragment(&self, source: Source, node: &Value) -> Result<String, Error> {
+        self.fragment_of(source, node, node.clone())
     }
 
-    /// The document and the notes section below it.
-    fn page(&self, before: &Tree, after: &Tree, with_notes: bool) -> Result<String, Error> {
-        let body = self.document(children(self.old), children(self.next))?;
-        let notes = if with_notes {
-            self.notes(before, after)?
+    /// The HTML of `part`, which stands for `node` of the tree of `source`.
+    fn fragment_of(&self, source: Source, node: &Value, part: Value) -> Result<String, Error> {
+        let side = self.side(source);
+        let view = side.around(node, part);
+        let html = side.resolved(|| self.rendered(source, view))?;
+        Ok(if source == Source::Deleted {
+            compare::number_notes(node, self.old_tasks.restore(node, inert(&html)))
         } else {
-            String::new()
-        };
-        Ok([body, notes]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n"))
+            html
+        })
     }
 
-    fn document(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
-        if !self.opts.sections {
-            return self.blocks(old, next);
-        }
-        let mut out = Vec::new();
-        let mut levels: Vec<i64> = Vec::new();
-        for step in align(old, next, Some(compatible)) {
-            if let Some(heading) = step.next.filter(|n| kind(n) == "heading") {
-                let html = if step.kind == Kind::New {
-                    self.fragment(self.next, heading, false)?
-                } else {
-                    self.block(Step {
-                        kind: step.kind,
-                        old: step.old,
-                        next: step.next,
-                    })?
-                };
-                if let Some((open, body)) = heading_section(&html) {
-                    let level = heading["level"].as_i64().unwrap_or(1);
-                    while levels.last().is_some_and(|last| *last >= level) {
-                        levels.pop();
-                        out.push(format!("{}</section>", "  ".repeat(levels.len())));
-                    }
-                    out.push(format!("{}{}", "  ".repeat(levels.len()), open));
-                    levels.push(level);
-                    let body = if step.kind == Kind::New {
-                        block_marker(Kind::New, &body)
-                    } else {
-                        body
-                    };
-                    out.push(indent_html(&body, depth(levels.len())));
-                    continue;
-                }
-            }
-            let html = self.block(step)?;
-            if !html.is_empty() {
-                out.push(indent_html(&html, depth(levels.len())));
-            }
-        }
-        while !levels.is_empty() {
-            levels.pop();
-            out.push(format!("{}</section>", "  ".repeat(levels.len())));
-        }
-        Ok(out.join("\n"))
-    }
-    fn fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
-        debug_assert!(std::ptr::eq(doc, self.old) || std::ptr::eq(doc, self.next));
-        let (base, facts, internal_positions, hidden) = if std::ptr::eq(doc, self.old) {
-            (
-                &self.old_base,
-                self.old_facts.as_ref(),
-                self.old_internal_positions,
-                self.old_hidden.as_ref(),
-            )
-        } else {
-            (
-                &self.next_base,
-                self.next_facts.as_ref(),
-                self.next_internal_positions,
-                self.next_hidden.as_ref(),
-            )
-        };
-        let tree = Tree::trusted_view(base.for_node(node), None)?;
+    /// The HTML of `view`, which holds blocks of the tree of `source`.
+    fn rendered(&self, source: Source, view: Value) -> Result<String, Error> {
+        let deleted = source == Source::Deleted;
+        let (tree, carried) = self.side(source).tree(view, deleted)?;
         let mut options = if deleted {
             self.old_options()
         } else {
@@ -728,17 +665,11 @@ impl Diff<'_> {
             .as_ref()
             .or(self.fragment_host.as_ref())
             .unwrap_or(self.host);
-        let mut html = crate::resolve::fragment::Facts::scope(facts, internal_positions, || {
-            crate::resolve::fragment::profiled_scope(hidden, || host.render_tree(&tree, &options))
-        })?;
+        let mut html = fragment::scope(carried, || host.render_tree(&tree, &options))?;
         if let Some(at) = html.find("\n<section role=\"doc-endnotes\"") {
             html.truncate(at);
         }
-        Ok(if deleted {
-            compare::number_notes(node, self.old_tasks.restore(node, inert(&html)))
-        } else {
-            html
-        })
+        Ok(html)
     }
 
     fn inline_fragment(&self, source: Source, node: &Value) -> Result<String, Error> {
