@@ -66,7 +66,7 @@ impl Spot {
     }
 }
 
-/// The hashes of the indexes from the root to a node, the first of them counted from the start and from the end. Blocks that
+/// The hashes of the indexes and types from the root to a node, the first of them counted from the start and from the end. Blocks that
 /// a transform adds or removes on one side of a node leave one of the two.
 type Place = [u64; 2];
 
@@ -89,7 +89,7 @@ impl<'n> Places<'_, 'n> {
             let at = *index;
             let from_end = if *around == [0; 2] { last - at } else { at };
             let [start, end] = *around;
-            let place = [(start, at), (end, from_end)].map(|own| self.state.hash_one(own));
+            let place = [(start, at), (end, from_end)].map(|own| self.state.hash_one((own, n.type_name())));
             (*nodes, *index) = (rest, at + 1);
             let first = self.open.len();
             let mut list = 0_usize;
@@ -229,11 +229,27 @@ impl<'v> Lost<'v> {
             for (old, own) in &pairs {
                 self.give(own, old.name);
             }
+            let before = left.clone();
             take_out(&pairs, &mut left, &mut open);
             self.find_elsewhere(&mut left, &mut open);
+            self.find_repeated(&before, &mut open);
         }
         self.left.extend(left);
         self.open.extend(open);
+    }
+
+    /// Gives a node that a transform repeated the name that all equal ones had.
+    fn find_repeated(&mut self, before: &[Found], open: &mut Vec<Found>) {
+        let mut names: HashMap<Print, Option<usize>> = HashMap::new();
+        for (_, own) in before {
+            let name = names.entry(own.print()).or_insert(own.name);
+            *name = name.filter(|name| own.name == Some(*name));
+        }
+        open.retain(|(_, own)| {
+            let name = names.get(&own.print()).copied().flatten();
+            self.give(own, name);
+            name.is_none()
+        });
     }
 
     /// Gives the nodes that are `open` the names of equal nodes that are `left`.

@@ -557,3 +557,25 @@ fn an_image_of_the_document_does_not_get_the_file_of_an_equal_removed_copy() {
     let html = rendered(&edited(host(vec![]), drop_copy_and_strip_all), source, &[Q]);
     assert_eq!(images(&html), ["/outer"], "{html}");
 }
+
+fn drop_and_strip(view: &mut Value) {
+    drop_includes(view);
+    strip_data(view);
+}
+
+fn repeat_last_and_strip(view: &mut Value) {
+    let last = blocks(view).last().unwrap().clone();
+    blocks(view).push(last);
+    strip_data(view);
+}
+
+#[test]
+fn a_copy_in_a_quote_keeps_its_file_when_the_include_is_gone_or_the_quote_is_repeated() {
+    for copy in ["{{ $s }}", "> {{ $s }}", "= Hi {{ $s }}"] {
+        let source = format!("[r]: /outer\n\n{{{{ q }}}}\n\n{copy}\n");
+        let html = rendered(&edited(host(vec![]), drop_and_strip), &source, &[Q]);
+        assert_eq!(images(&html), ["/q"], "{html}");
+        let html = rendered(&edited(host(vec![]), repeat_last_and_strip), &source, &[Q]);
+        assert_eq!(images(&html), ["/q", "/q"], "{html}");
+    }
+}
