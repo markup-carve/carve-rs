@@ -60,7 +60,8 @@ impl<'a> Blocks<'a> {
 impl Diff<'_> {
     /// The blocks of a container, aligned and written without section wrappers.
     fn nested_blocks_html(&self, blocks: &Blocks<'_>) -> Result<String, Error> {
-        self.with_inner(1, || self.blocks_html(blocks))
+        let html = self.with_inner(1, || self.blocks_html(blocks))?;
+        Ok(self.held(html))
     }
 
     /// The blocks inside two containers, aligned.

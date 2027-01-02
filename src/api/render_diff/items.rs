@@ -264,7 +264,7 @@ impl Diff<'_> {
                     .into_owned();
             }
         }
-        Ok(opening.close(&first, &rest))
+        Ok(opening.close(&first, &self.held(rest)))
     }
 
     /// Lifts the first paragraph of the after side onto the opening line, as text or (`element`) as its `<p>`.

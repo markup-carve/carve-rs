@@ -176,7 +176,7 @@ impl Diff<'_> {
             None => std::mem::take(&mut placement.notes.html),
             Some(_) => String::new(),
         };
-        Ok(stacked([body, below]))
+        Ok(self.bodies.written(stacked([body, below])))
     }
 
     fn document(&self, placement: &Placement<'_>) -> Result<String, Error> {

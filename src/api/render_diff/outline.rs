@@ -9,7 +9,7 @@ use super::{Diff, Error, Source, Value, children, kind};
 const DEEPEST: usize = 400;
 
 /// The levels below which a container is no longer rendered whole to find it unchanged: its parts find that too.
-const SHALLOW: usize = 16;
+pub(super) const SHALLOW: usize = 16;
 
 /// Whether a changed block of this kind is marked in the blocks it holds.
 fn is_container(node: &Value) -> bool {

@@ -4,6 +4,7 @@
 #![allow(clippy::indexing_slicing, clippy::expect_used)]
 
 mod blocks;
+mod bodies;
 mod compare;
 mod document;
 mod fragment_context;
@@ -72,6 +73,7 @@ struct Diff<'a> {
     next_internal_positions: bool,
     /// Blocks inside a container: headings there render without a section wrapper.
     nested: std::cell::Cell<usize>,
+    bodies: bodies::Bodies,
     /// The definitions that differ, whose anchored uses may render differently.
     changed: compare::ChangedDefinitions,
     old_admonition_ranks: HashMap<usize, usize>,
@@ -198,6 +200,7 @@ impl Carve {
             old_internal_positions,
             next_internal_positions,
             nested: std::cell::Cell::new(0),
+            bodies: bodies::Bodies::default(),
             link_notes: std::cell::RefCell::default(),
             fingerprints: std::cell::RefCell::default(),
             old_hidden: old_view.hidden,
