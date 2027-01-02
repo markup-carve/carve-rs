@@ -101,13 +101,17 @@ fn is_glossary(node: &Value) -> bool {
     app::ty(node) == "directive" && node.get("kind").and_then(Value::as_str) == Some("glossary")
 }
 
-/// The glossaries inside `node`, which a claim of it leaves in place.
-fn nested_glossaries(node: &mut Value) -> usize {
+/// The glossaries that the collecting walk meets in `node`, itself included. A claim of it leaves
+/// the inner ones in place. The holder makes the walk enter every field of `node`.
+fn glossaries_in(node: &mut Value) -> usize {
+    let mut holder = json!({});
+    holder["children"] = node.take();
     let mut count = 0;
-    app::walk(node, &mut |inner| {
+    app::walk(&mut holder, &mut |inner| {
         count += usize::from(is_glossary(inner));
         true
     });
+    *node = holder["children"].take();
     count
 }
 
@@ -169,9 +173,9 @@ impl DocumentTransform for Transform {
             if !is_glossary(node) {
                 return true;
             }
-            let inner = nested_glossaries(node);
+            let met = glossaries_in(node);
             place_glossary(node, ids.get(next).map_or(&[], Vec::as_slice));
-            next += 1 + inner;
+            next += met;
             false
         });
         if next > 0 {

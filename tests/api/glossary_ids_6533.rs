@@ -80,6 +80,47 @@ fn a_nested_glossary_does_not_shift_the_ids_behind_it() {
     assert_eq!(found.last().unwrap(), "<dt id=\"gloss-C\">C</dt>");
 }
 
+/// A supplied tree can hold a glossary in any field of a directive, not only in its children.
+#[test]
+fn a_glossary_in_a_title_or_in_metadata_does_not_shift_the_ids_behind_it() {
+    let host = host();
+    for positions in [true, false] {
+        let tree = |source: &str| -> serde_json::Value {
+            serde_json::from_str(&api::encode_tree(&parse(&host, source, positions))).unwrap()
+        };
+        // Its own offsets, as in a parsed document.
+        let inner = tree(&format!(
+            "{}::: glossary\n:: B\n: y\n:::\n",
+            "\n".repeat(99)
+        ))["children"]
+            .take();
+        let image = serde_json::json!([
+            {"type": "image", "src": "i.png", "alt": "i", "longDescription": inner}
+        ]);
+        for field in [
+            serde_json::json!({"title": image}),
+            serde_json::json!({"metadata": {"title": image}}),
+            serde_json::json!({"metadata": {"bibliography": {"title": image}}}),
+        ] {
+            let mut outer =
+                tree("::: glossary\n:: A\n: x\n:::\n\n::: glossary\n:: C\n: z\n:::\n\n:term[C]\n");
+            let first = outer["children"][0].as_object_mut().unwrap();
+            first.extend(field.as_object().unwrap().clone());
+            let options = api::TreeReadOptions::default();
+            let supplied = api::decode_tree(&outer.to_string(), &options).unwrap();
+            let html = host
+                .render_tree(&supplied, &RenderOptions::default())
+                .unwrap();
+            assert!(html.contains("<dt id=\"gloss-A\">A</dt>"), "{html}");
+            assert!(
+                html.contains("<dt id=\"gloss-C\">C</dt>"),
+                "positions {positions}, {field}: {html}"
+            );
+            assert!(html.contains("href=\"#gloss-C\""), "{html}");
+        }
+    }
+}
+
 #[test]
 fn a_diff_keeps_the_ids_with_positions_on_and_off() {
     let host = host();
