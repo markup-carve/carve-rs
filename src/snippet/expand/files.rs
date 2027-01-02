@@ -1,65 +1,17 @@
 //! What the file names in the nodes of a view mean, to give a view that a document transform returns what it lost of them
 //! (C2-N-092). A transform can remove an include, its number or the name in a node.
 
+use super::lost::{Key, Lost, Spot};
 use super::moved::Definitions;
 use crate::api::extension::ExtensionDeclaration;
 use crate::ast::owned::{Document, Include, Node, node_to_value};
-use crate::ast::preorder::{View, Walk, visit, visit_mut};
+use crate::ast::preorder::{View, Walk, any, visit, visit_mut};
 use crate::resolve::files::{CONTENT, COPY_FILE, INCLUDE, OWN, RESTORED, copy_number, name_file};
 use serde_json::Value;
 use std::collections::hash_map::{Entry, HashMap};
 use std::collections::{BTreeSet, HashSet};
 use std::hash::{BuildHasher, RandomState};
-
-/// What a node with a name looks up.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Key {
-    Link(String),
-    Image(String),
-    Abbreviation(String),
-    Note(String),
-    /// The target of the link around a copied title.
-    Title(String),
-}
-
-impl Key {
-    fn of(n: &Node) -> Option<Self> {
-        Some(match n {
-            Node::Link(x) => match &x.key {
-                Some(key) => Self::Link(key.to_string()),
-                None => Self::Title(x.href.as_deref().filter(|href| href.starts_with('#'))?.to_string()),
-            },
-            Node::Image(x) => Self::Image(x.key.as_deref()?.to_string()),
-            Node::Abbreviation(x) => Self::Abbreviation(x.key.to_string()),
-            Node::FootnoteRef(x) => Self::Note(x.key.to_string()),
-            _ => return None,
-        })
-    }
-
-    /// The field that holds the name.
-    const fn field(&self) -> &'static str {
-        if matches!(self, Self::Title(_)) { CONTENT } else { OWN }
-    }
-}
-
-/// A node with a [`Key`].
-#[derive(Debug, Clone, Copy)]
-struct Spot {
-    name: Option<usize>,
-    /// The hash of what the node holds without `data` and positions.
-    content: u64,
-    /// Whether it has a position, as what an author wrote does and a copy does not.
-    placed: bool,
-}
-
-/// What equal nodes share.
-type Print = (u64, bool);
-
-impl Spot {
-    const fn print(&self) -> Print {
-        (self.content, self.placed)
-    }
-}
+use std::mem::discriminant;
 
 /// An included file that a node names, or that holds the include of one.
 #[derive(Debug, Clone)]
@@ -101,12 +53,15 @@ type Identity = [u64; 4];
 struct Numbered {
     number: usize,
     identity: Identity,
+    /// The transform does not get it.
     restored: bool,
 }
 
 /// The names in a view that a document transform is to read, and the files that they mean.
 #[derive(Debug)]
-pub(crate) struct Named {
+pub(crate) struct Named<'v> {
+    /// What the transform gets.
+    given: &'v Document,
     declaration: ExtensionDeclaration,
     files: HashMap<usize, NamedFile>,
     /// Every include with a number, an outer one before those in it.
@@ -117,12 +72,37 @@ pub(crate) struct Named {
     state: RandomState,
 }
 
-impl Named {
-    /// `None` for a view without names.
-    pub(crate) fn of(view: &Document) -> Option<Self> {
+/// `view` without the includes that only resolve copies, for a transform that could put their definitions into the document.
+/// `None` where it has none.
+pub(crate) fn without_restored(view: &Document) -> Option<Document> {
+    let declared = view.extensions.iter().flatten().any(|own| own.name == COPY_FILE);
+    if !declared || !any(&view.children, View::All, is_restored) {
+        return None;
+    }
+    let mut view = view.clone();
+    view.children.retain(|n| !is_restored(n));
+    visit_mut(&mut view.children, View::All, |n| {
+        if let Node::Include(include) = n
+            && let Some(children) = &mut include.children
+        {
+            children.retain(|n| !is_restored(n));
+        }
+        true
+    });
+    Some(view)
+}
+
+fn is_restored(n: &Node) -> bool {
+    matches!(n, Node::Include(_)) && copy_number(n.data(), RESTORED).is_some()
+}
+
+impl<'v> Named<'v> {
+    /// `given` is the `view` [`without_restored`]. `None` for a view without names.
+    pub(crate) fn of(view: &Document, given: &'v Document) -> Option<Self> {
         let mut declared = view.extensions.iter().flatten();
         let declaration = declared.find(|extension| extension.name == COPY_FILE)?.clone();
         let mut named = Self {
+            given,
             declaration,
             files: HashMap::new(),
             includes: Vec::new(),
@@ -142,7 +122,7 @@ impl Named {
         if files.is_empty() {
             return None;
         }
-        named.spots = named.spots_of(view, |key| keys.contains(key));
+        named.spots = named.spots_of(given, |key| keys.contains(key));
         named.keep(view, files);
         named.defined = Definitions::of(view, |n| named.content(n));
         Some(named)
@@ -151,11 +131,17 @@ impl Named {
     /// The nodes of each key that `wanted` takes.
     fn spots_of(&self, view: &Document, wanted: impl Fn(&Key) -> bool) -> HashMap<Key, Vec<Spot>> {
         let mut spots: HashMap<Key, Vec<Spot>> = HashMap::new();
+        let mut keyed = 0;
         visit(&view.children, View::All, |n| {
-            if let Some(key) = Key::of(n).filter(|key| wanted(key)) {
+            let Some(key) = Key::of(n) else {
+                return true;
+            };
+            let number = keyed;
+            keyed += 1;
+            if wanted(&key) {
                 let name = copy_number(n.data(), key.field());
                 let (content, placed) = (self.content(n), n.pos().is_some());
-                spots.entry(key).or_default().push(Spot { name, content, placed });
+                spots.entry(key).or_default().push(Spot { name, number, content, placed });
             }
             true
         });
@@ -240,7 +226,7 @@ impl Named {
         }
         let mut mend = Mend {
             names,
-            places: HashMap::new(),
+            keyed: 0,
             numbers: numbers.into_iter(),
         };
         visit_mut(&mut view.children, View::All, |n| {
@@ -259,8 +245,9 @@ impl Named {
         let found = self.expanded(&view.children);
         let number = |include: &Include| copy_number(include.data.as_deref(), INCLUDE);
         let held: HashSet<_> = found.iter().filter_map(|(include, ..)| number(include)).collect();
-        let mut left: Vec<_> = self.includes.iter().filter(|own| !held.contains(&own.number)).collect();
+        let mut left: Vec<_> = self.includes.iter().filter(|own| !own.restored && !held.contains(&own.number)).collect();
         let mut given = vec![None; found.len()];
+        let mut found_again = HashSet::new();
         let mut open: Vec<_> = found.iter().enumerate().filter(|(_, (include, ..))| number(include).is_none()).collect();
         for level in 0..4 {
             if left.is_empty() || open.is_empty() {
@@ -288,18 +275,48 @@ impl Named {
                 false
             });
             left.retain(|own| !taken.contains(&own.number));
+            found_again.extend(taken);
         }
-        (given, left.into_iter().map(|own| own.number).collect())
+        let numbers = self.includes.iter().map(|own| own.number);
+        (given, numbers.filter(|number| !held.contains(number) && !found_again.contains(number)).collect())
     }
 
-    /// The names to write, for each key that lost one: `None` for a node that stays as it is.
-    fn lost_names(&self, view: &Document) -> HashMap<Key, Vec<Option<usize>>> {
-        let left = self.spots_of(view, |key| self.spots.contains_key(key));
-        let names = left.into_iter().filter_map(|(key, left)| {
-            let names = restored(self.spots.get(&key)?, &left);
-            names.iter().any(Option::is_some).then_some((key, names))
-        });
-        names.collect()
+    /// The names to write, by the number of the node.
+    fn lost_names(&self, view: &Document) -> HashMap<usize, usize> {
+        let mut lost = Lost::default();
+        for (key, after) in self.spots_of(view, |key| self.spots.contains_key(key)) {
+            if let Some(before) = self.spots.get(&key) {
+                lost.find_equal(&key, before, &after);
+            }
+        }
+        for (key, before) in &self.spots {
+            lost.gone(key, before);
+        }
+        if !lost.left.is_empty() {
+            self.add_rekeyed(&mut lost, view);
+            lost.find_in_place(&self.state, self.given, view);
+        }
+        lost.names
+    }
+
+    /// Adds the nodes of `view` whose key no node with a name had, other than those that were there before.
+    fn add_rekeyed(&self, lost: &mut Lost, view: &Document) {
+        let now = self.spots_of(view, |key| !self.spots.contains_key(key));
+        if now.is_empty() {
+            return;
+        }
+        let before = self.spots_of(self.given, |key| now.contains_key(key));
+        for (key, spots) in &now {
+            let old: HashSet<_> = before.get(key).into_iter().flatten().map(|own| own.content).collect();
+            let kind = discriminant(key);
+            for own in spots {
+                if own.name.is_some() {
+                    lost.kept.push((kind, *own));
+                } else if !old.contains(&own.content) {
+                    lost.open.push((kind, *own));
+                }
+            }
+        }
     }
 
     /// Adds each of the `missing` files where its include stood, with only its definitions. It is not written.
@@ -334,107 +351,10 @@ impl Named {
     }
 }
 
-/// The names for the nodes `after` a transform that have none, by those `before` it. Each is that of an equal node where
-/// one is left over, else of any node of the key.
-fn restored(before: &[Spot], after: &[Spot]) -> Vec<Option<usize>> {
-    let mut names = vec![None; after.len()];
-    if after.iter().all(|own| own.name.is_some()) {
-        return names;
-    }
-    let mut pairs = before.iter().zip(after);
-    let in_place = pairs.all(|(old, own)| {
-        // A transform can take a position away, so a node that has one now is not the one without.
-        old.content == own.content
-            && (old.placed || !own.placed)
-            && (own.name.is_none() || own.name == old.name)
-    });
-    if before.len() == after.len() && in_place {
-        for (name, (old, own)) in names.iter_mut().zip(before.iter().zip(after)) {
-            *name = old.name.filter(|_| own.name.is_none());
-        }
-        return names;
-    }
-    let mut left = without_kept(before, after);
-    let mut open: Vec<usize> = (0..after.len())
-        .filter(|at| after.get(*at).is_some_and(|own| own.name.is_none()))
-        .collect();
-    let groups: [fn(&Spot) -> Option<Print>; 2] = [|own| Some(own.print()), |_| None];
-    for group in groups {
-        let mut old: HashMap<Option<Print>, Vec<Option<usize>>> = HashMap::new();
-        for own in &left {
-            old.entry(group(own)).or_default().push(own.name);
-        }
-        let mut places: HashMap<Option<Print>, Vec<usize>> = HashMap::new();
-        for at in &open {
-            let own = after.get(*at).and_then(group);
-            places.entry(own).or_default().push(*at);
-        }
-        for (own, places) in &places {
-            let Some(old) = old.get(own) else {
-                continue;
-            };
-            for (at, own) in places.iter().zip(assigned(old, places.len())) {
-                if let Some(name) = names.get_mut(*at) {
-                    *name = own;
-                }
-            }
-        }
-        // Only nodes that equal none of before are compared by their key alone.
-        open.retain(|at| !old.contains_key(&after.get(*at).and_then(group)));
-        left.retain(|own| !places.contains_key(&group(own)));
-    }
-    names
-}
-
-/// The names of `count` equal nodes, which had the names `old`. Where that is open, a node that may have had no name stays
-/// without one.
-fn assigned(old: &[Option<usize>], count: usize) -> Vec<Option<usize>> {
-    let equal = old.iter().all(|name| Some(name) == old.first());
-    if old.len() != count && !equal && !old.iter().all(Option::is_some) {
-        return vec![None; count];
-    }
-    let last = old.last().copied().flatten();
-    let names = old.iter().copied().chain(std::iter::repeat(last));
-    names.take(count).collect()
-}
-
-/// The name of a node, and its [`Print`] where that counts.
-type Part = (Option<usize>, Option<Print>);
-
-/// The nodes of `before` without one for each node of `after` that kept its name.
-fn without_kept(before: &[Spot], after: &[Spot]) -> Vec<Spot> {
-    let mut left = before.to_vec();
-    let mut kept: Vec<Spot> = after.iter().filter(|own| own.name.is_some()).copied().collect();
-    let parts: [fn(&Spot) -> Part; 2] = [|own| (own.name, Some(own.print())), |own| (own.name, None)];
-    for part in parts {
-        let mut counts: HashMap<_, usize> = HashMap::new();
-        for own in &kept {
-            *counts.entry(part(own)).or_default() += 1;
-        }
-        let mut met: HashMap<_, usize> = HashMap::new();
-        left.retain(|own| {
-            let count = counts.get_mut(&part(own)).filter(|count| **count > 0);
-            count.is_none_or(|count| {
-                *count -= 1;
-                *met.entry(part(own)).or_default() += 1;
-                false
-            })
-        });
-        kept.retain(|own| {
-            let count = met.get_mut(&part(own)).filter(|count| **count > 0);
-            count.is_none_or(|count| {
-                *count -= 1;
-                false
-            })
-        });
-    }
-    left
-}
-
 struct Mend<'n> {
-    names: HashMap<Key, Vec<Option<usize>>>,
-    /// How many nodes of each key the walk has seen.
-    places: HashMap<Key, usize>,
+    names: HashMap<usize, usize>,
+    /// How many nodes with a key the walk has met.
+    keyed: usize,
     /// What to write into each expanded include.
     numbers: std::vec::IntoIter<Option<&'n Numbered>>,
 }
@@ -446,19 +366,12 @@ impl Mend<'_> {
                 && let Some(own) = self.numbers.next().flatten()
             {
                 name_file(&mut include.data, INCLUDE, own.number);
-                if own.restored {
-                    name_file(&mut include.data, RESTORED, 1);
-                }
             }
-        } else if let Some(key) = Key::of(n)
-            && let Some(names) = self.names.get(&key)
-        {
-            let field = key.field();
-            let at = self.places.entry(key).or_default();
-            let name = names.get(*at).copied().flatten();
-            *at += 1;
+        } else if let Some(key) = Key::of(n) {
+            let name = self.names.get(&self.keyed).copied();
+            self.keyed += 1;
             if let (Some(name), Some(data)) = (name, data_mut(n)) {
-                name_file(data, field, name);
+                name_file(data, key.field(), name);
             }
         }
     }
@@ -474,12 +387,16 @@ fn add_inside(n: &mut Node, inside: &HashMap<usize, Vec<Node>>) {
     }
 }
 
-fn data_mut(n: &mut Node) -> Option<&mut Option<Box<Value>>> {
+/// The `data` of a node that looks a key up or defines one.
+pub(super) fn data_mut(n: &mut Node) -> Option<&mut Option<Box<Value>>> {
     match n {
         Node::Link(x) => Some(&mut x.data),
         Node::Image(x) => Some(&mut x.data),
         Node::Abbreviation(x) => Some(&mut x.data),
         Node::FootnoteRef(x) => Some(&mut x.data),
+        Node::Footnote(x) => Some(&mut x.data),
+        Node::LinkReferenceDefinition(x) => Some(&mut x.data),
+        Node::AbbreviationDef(x) => Some(&mut x.data),
         _ => None,
     }
 }

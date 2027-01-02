@@ -1,9 +1,10 @@
 //! The definitions that a document transform took out of an include, where it put the blocks of the include in its place.
 //! It may have edited them there, and a copy that still names the file is to read what they say now (C2-N-092).
 
+use super::files::data_mut;
 use crate::ast::owned::{Document, Node};
 use crate::ast::preorder::{View, Walk};
-use crate::resolve::files::{INCLUDE, copy_number};
+use crate::resolve::files::{INCLUDE, MOVED, RESTORED, copy_number, name_file};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 type Name = (&'static str, String);
@@ -23,6 +24,10 @@ struct Print {
 struct Defined {
     file: usize,
     print: Print,
+    /// The include of the file is one that the transform does not get.
+    restored: bool,
+    /// For a definition of such a file, the file that an earlier transform moved it into.
+    moved: Option<usize>,
 }
 
 /// How closely two definitions have to agree, the closest first.
@@ -81,19 +86,23 @@ impl Definitions {
     /// The definitions, the node of each, and the numbers of the files.
     fn read(view: &Document, content: impl Fn(&Node) -> u64) -> (Self, Vec<&Node>, HashSet<usize>) {
         let (mut all, mut nodes, mut files) = (Vec::new(), Vec::new(), HashSet::from([0]));
-        let mut walk = Walk::new(&view.children, Some(0));
+        let mut walk = Walk::new(&view.children, Some((0, false)));
         while let Some((n, file)) = walk.next() {
-            if let (Some(file), Some(name)) = (file, name(n)) {
+            if let (Some((file, restored)), Some(name)) = (file, name(n)) {
                 let span = n.pos().map(|pos| (pos.start_offset, pos.end_offset));
                 let content = Some(content(n));
-                all.push(Defined { file, print: Print { name, span, content } });
+                let moved = copy_number(n.data(), MOVED);
+                all.push(Defined { file, print: Print { name, span, content }, restored, moved });
                 nodes.push(n);
             }
             let inside = match n {
-                Node::Include(include) => copy_number(include.data.as_deref(), INCLUDE),
+                Node::Include(include) => {
+                    let number = copy_number(include.data.as_deref(), INCLUDE);
+                    number.map(|number| (number, copy_number(include.data.as_deref(), RESTORED).is_some()))
+                }
                 _ => None,
             };
-            files.extend(inside);
+            files.extend(inside.map(|(number, _)| number));
             walk.enter(n, View::All, &inside);
         }
         (Self { all }, nodes, files)
@@ -115,6 +124,7 @@ impl Definitions {
                 pairs.find_edited(self, &now, level, &files);
             }
         }
+        pairs.follow(self);
         let mut found: HashMap<usize, Vec<Option<usize>>> = HashMap::new();
         for (own, pair) in self.all.iter().zip(pairs.of) {
             found.entry(own.file).or_default().push(pair);
@@ -138,7 +148,7 @@ impl Pairs {
     /// Pairs what agrees at `level` in document order. `scope` gives the file to look in, `None` inside for any, and takes
     /// only the definitions of this turn.
     fn find(&mut self, old: &Definitions, now: &Definitions, level: Level, scope: impl Fn(&Defined) -> Option<Option<usize>>) {
-        let wanted = old.all.iter().zip(&mut self.of).filter(|(_, pair)| pair.is_none());
+        let wanted = old.all.iter().zip(&mut self.of).filter(|(own, pair)| !own.restored && pair.is_none());
         let wanted: Vec<_> = wanted
             .filter_map(|(own, pair)| Some((scope(own)?, level.of(&own.print, false)?, pair)))
             .collect();
@@ -165,7 +175,7 @@ impl Pairs {
     /// file could get what another says.
     fn find_edited(&mut self, old: &Definitions, now: &Definitions, level: Level, files: &HashSet<usize>) {
         let mut open: HashMap<Print, (Vec<usize>, Vec<usize>)> = HashMap::new();
-        for (at, own) in old.all.iter().enumerate() {
+        for (at, own) in old.all.iter().enumerate().filter(|(_, own)| !own.restored) {
             if self.of.get(at) == Some(&None)
                 && let Some(print) = level.of(&own.print, false)
             {
@@ -193,6 +203,26 @@ impl Pairs {
                 {
                     (*pair, *taken) = (Some(at), true);
                 }
+            }
+        }
+    }
+}
+
+impl Pairs {
+    /// A definition of a file that an earlier transform took apart is now what the one that it became then is.
+    fn follow(&mut self, old: &Definitions) {
+        let moved = old.all.iter().enumerate().filter_map(|(at, own)| Some((at, (own.moved?, &own.print))));
+        let moved: Vec<_> = moved.collect();
+        if moved.is_empty() {
+            return;
+        }
+        let mut pairs: HashMap<_, Option<usize>> = HashMap::new();
+        for (own, pair) in old.all.iter().zip(&self.of).filter(|(own, _)| !own.restored) {
+            pairs.entry((own.file, &own.print)).or_insert(*pair);
+        }
+        for (at, became) in moved {
+            if let (Some(slot), Some(pair)) = (self.of.get_mut(at), pairs.get(&became)) {
+                *slot = *pair;
             }
         }
     }
@@ -226,8 +256,12 @@ impl Moved<'_> {
             {
                 continue;
             }
-            let now = pair.and_then(|at| self.nodes.get(at).copied());
-            kept.push(now.unwrap_or(n).clone());
+            let now = pair.and_then(|at| self.nodes.get(at).copied().zip(self.now.all.get(at)));
+            let mut node = now.map_or(n, |(now, _)| now).clone();
+            if let (Some((_, now)), Some(data)) = (now, data_mut(&mut node)) {
+                name_file(data, MOVED, now.file);
+            }
+            kept.push(node);
         }
         kept
     }

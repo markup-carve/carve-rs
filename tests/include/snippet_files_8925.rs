@@ -10,10 +10,10 @@ use carve::api::{
 use carve::options::Profile;
 use serde_json::{Value, json};
 
-const Q: (&str, &str) = ("q", "{$s}: ![A][r]\n\n[r]: /q\n");
+pub const Q: (&str, &str) = ("q", "{$s}: ![A][r]\n\n[r]: /q\n");
 
 /// Edits the JSON of a view.
-struct Edit(fn(&mut Value));
+pub struct Edit(pub fn(&mut Value));
 
 impl DocumentTransform for Edit {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
@@ -23,7 +23,7 @@ impl DocumentTransform for Edit {
     }
 }
 
-fn edited(mut host: Carve, edit: fn(&mut Value)) -> Carve {
+pub fn edited(mut host: Carve, edit: fn(&mut Value)) -> Carve {
     let declaration = ExtensionDeclaration::new("x.edit", "1");
     host.register_extension(Extension::new(declaration).with_transform(Edit(edit)))
         .unwrap();
@@ -31,7 +31,7 @@ fn edited(mut host: Carve, edit: fn(&mut Value)) -> Carve {
 }
 
 /// Calls `f` with every object of the JSON.
-fn each(value: &mut Value, f: &mut dyn FnMut(&mut serde_json::Map<String, Value>)) {
+pub fn each(value: &mut Value, f: &mut dyn FnMut(&mut serde_json::Map<String, Value>)) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(|item| each(item, f)),
         Value::Object(fields) => {
@@ -50,12 +50,12 @@ fn without(view: &mut Value, kind: &str, field: &str) {
     });
 }
 
-fn is_include(node: &Value) -> bool {
+pub fn is_include(node: &Value) -> bool {
     node["type"] == "include"
 }
 
 /// Removes every include at the top level.
-fn drop_includes(view: &mut Value) {
+pub fn drop_includes(view: &mut Value) {
     view["children"]
         .as_array_mut()
         .unwrap()
@@ -63,7 +63,7 @@ fn drop_includes(view: &mut Value) {
 }
 
 /// Puts the blocks of every include at the top level in its place.
-fn unwrap_includes(view: &mut Value) {
+pub fn unwrap_includes(view: &mut Value) {
     let blocks = view["children"].as_array_mut().unwrap();
     *blocks = std::mem::take(blocks)
         .into_iter()
@@ -90,7 +90,7 @@ fn strip_include(view: &mut Value) {
     strip_numbers(view);
 }
 
-fn strip_data(view: &mut Value) {
+pub fn strip_data(view: &mut Value) {
     each(view, &mut |fields| {
         if fields.contains_key("type") {
             fields.remove("data");
@@ -413,7 +413,7 @@ fn copies_that_change_places_keep_their_files() {
     assert_eq!(images(&html), ["/b", "/a"], "{html}");
 }
 
-fn drop_first_include_and_strip(view: &mut Value) {
+pub fn drop_first_include_and_strip(view: &mut Value) {
     strip_data(view);
     let blocks = view["children"].as_array_mut().unwrap();
     let first = blocks.iter().position(is_include).unwrap();
@@ -482,7 +482,7 @@ fn an_include_that_moved_into_a_removed_one_comes_back() {
     assert_eq!(images(&html), ["/q"], "{html}");
 }
 
-fn strip_data_and_positions(view: &mut Value) {
+pub fn strip_data_and_positions(view: &mut Value) {
     each(view, &mut |fields| {
         fields.remove("data");
         fields.remove("pos");
