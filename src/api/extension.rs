@@ -135,6 +135,17 @@ impl HostRenderer {
         let lent = Arc::clone(&node);
         let (output, call) = on_caller(move || sent.with(|cx| renderer.render(&lent, cx)));
         cx.call.receive(call);
+        cx.number_copies(&node);
+        output
+    }
+
+    fn render_here(
+        &self,
+        node: &crate::ast::owned::Node,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        let output = self.0.render(node, cx);
+        cx.number_copies(node);
         output
     }
 }
@@ -150,7 +161,7 @@ impl ArenaRenderer for HostRenderer {
         if is_away() {
             return self.render_on_caller(origin.node(node), cx);
         }
-        self.0.render(&origin.node(node), cx)
+        self.render_here(&origin.node(node), cx)
     }
 
     fn render_owned(
@@ -161,7 +172,7 @@ impl ArenaRenderer for HostRenderer {
         if is_away() {
             return self.render_on_caller(node.clone(), cx);
         }
-        self.0.render(node, cx)
+        self.render_here(node, cx)
     }
 
     fn forwards(&self) -> bool {

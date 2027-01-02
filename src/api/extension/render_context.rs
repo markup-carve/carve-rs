@@ -189,10 +189,11 @@ impl RenderContext<'_> {
         let mut pairs: Vec<Attribute> = Vec::new();
         let keys = node.attrs().map_or(&[][..], |attrs| &attrs.key_values);
         if keys.iter().any(|(key, _)| reserved(key)) {
-            let keys = keys
-                .iter()
-                .map(|(key, value)| (key.to_string(), value.to_string()));
-            let taken = Taken::Copy(std::ptr::from_ref(node).addr(), keys.collect());
+            let taken = Taken::Copy {
+                at: std::ptr::from_ref(node).addr(),
+                keys: keys.to_vec(),
+                number: None,
+            };
             self.call.carriers.borrow_mut().push(taken);
         }
         let source_line = (self.block && self.call.opts.source_lines)
@@ -214,6 +215,11 @@ impl RenderContext<'_> {
             pairs.push(Attribute::new("data-source-line", line.to_string()));
         }
         pairs
+    }
+
+    /// Numbers the nodes read in `node`, which the renderer got.
+    pub(super) fn number_copies(&self, node: &Node) {
+        crate::html::number_copies(node, &mut self.call.carriers.borrow_mut());
     }
 
     /// Names the nodes read in `node`, a copy, by their numbers in it.

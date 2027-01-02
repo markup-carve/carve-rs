@@ -546,6 +546,9 @@ pub(crate) fn locate_losses(
             continue;
         };
         loss.path = Some(located.path.clone());
+        if loss.is_definition {
+            continue;
+        }
         match located.stand_in {
             StandIn::Itself => {}
             StandIn::Use { pos, ref file } => {

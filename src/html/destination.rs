@@ -49,6 +49,8 @@ pub(crate) enum DestinationOrigin {
     },
     Reference,
     Definition,
+    /// An attribute of the definition.
+    DefinitionAttribute(String),
     Generated,
     Other(String),
 }
@@ -107,7 +109,18 @@ impl DestinationLoss {
     }
 
     pub(crate) fn is_definition(&self) -> bool {
-        matches!(self.origin, DestinationOrigin::Definition)
+        matches!(
+            self.origin,
+            DestinationOrigin::Definition | DestinationOrigin::DefinitionAttribute(_)
+        )
+    }
+
+    /// The denied value, for an attribute of a definition.
+    pub(crate) fn definition_value(&self) -> Option<&str> {
+        match &self.origin {
+            DestinationOrigin::DefinitionAttribute(value) => Some(value),
+            _ => None,
+        }
     }
 
     pub(crate) fn position(&self, source: &Source<'_>) -> Option<Pos> {
@@ -126,7 +139,7 @@ impl DestinationLoss {
                 return Some(source.pos(base + span.start, base + span.end));
             }
             DestinationOrigin::Image { brackets, value } => image_span(raw, *brackets, value)?,
-            DestinationOrigin::Attribute(value) => {
+            DestinationOrigin::Attribute(value) | DestinationOrigin::DefinitionAttribute(value) => {
                 let at = raw.rfind(value)?;
                 at..at + value.len()
             }

@@ -107,16 +107,16 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 }
                 Some(Part::Write(Output::Element(element))) => {
                     let mut out = std::mem::take(&mut self.out);
-                    let mut denied = std::mem::take(&mut open.losses.denied);
+                    let mut own = std::mem::take(&mut open.losses);
                     let tags = &mut Tags {
                         renderer: self,
                         node,
-                        denied: &mut denied,
+                        own: &mut own,
                     };
                     let filled = tags.open(&element, &mut out);
                     self.out = out;
                     let Some(open) = self.outputs.last_mut() else { return };
-                    open.losses.denied = denied;
+                    open.losses = own;
                     if filled {
                         open.rest.push(Part::Close(element.name));
                         open.rest.extend(element.children.into_iter().rev().map(Part::Write));

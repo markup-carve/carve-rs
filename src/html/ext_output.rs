@@ -2,6 +2,7 @@
 //! whitespace of its own, under the core attribute filters.
 
 use super::destination::DestinationField;
+use super::reserved::numbers_of;
 use super::{DestinationLoss, DestinationOrigin, Renderer, TreeParts, attrs, esc, url};
 use crate::api::extension::Returned;
 use crate::api::extension::places::Place;
@@ -10,7 +11,7 @@ use crate::ast::deep::nodes_in_arena;
 use crate::ast::Node;
 use crate::snippet::expand::Kept;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A renderer's checked output; `raw_as_text` writes its raw nodes as text
 /// (C2-H-222).
@@ -29,8 +30,15 @@ pub(crate) enum Taken {
     Node(usize),
     /// A node that the extension node holds, by its number in there; 0 is the extension node.
     Number(usize),
-    /// An owned copy, by its address while the renderer ran and by its keys and values in source order.
-    Copy(usize, Vec<(String, String)>),
+    /// An owned copy.
+    Copy {
+        /// Its address while the renderer ran.
+        at: usize,
+        /// In source order.
+        keys: Vec<(String, String)>,
+        /// Its number in the node that the renderer got, unless it is a copy of its own.
+        number: Option<usize>,
+    },
 }
 
 /// A host's extension renderers (C2-X-033, C2-X-052), asked before the
@@ -134,15 +142,21 @@ pub(crate) fn filtered_by_host(name: &str) -> bool {
 pub(super) struct Tags<'s, 'o, 'r, 'a> {
     pub renderer: &'s mut Renderer<'r, 'a>,
     pub node: &'o Node<'a>,
-    /// The denied values of the output itself.
-    pub denied: &'s mut Vec<DestinationLoss>,
+    pub own: &'s mut OwnLosses,
 }
 
-/// Where the losses of an output start, and its denied values, which are known once it is written.
+/// Where the losses of an output start, and what is known of them once it is written.
+#[derive(Default)]
 pub(super) struct OwnLosses {
     codes: usize,
     destinations: usize,
-    pub denied: Vec<DestinationLoss>,
+    /// The reserved keys that the renderer took.
+    carriers: std::ops::Range<usize>,
+    /// The denied values of the output itself.
+    denied: Vec<DestinationLoss>,
+    /// The reserved keys that the core reported in returned content, each behind the address of its node in the copy
+    /// that [`Returned`] holds.
+    returned: HashSet<(usize, String)>,
 }
 
 /// Writes one checked output with the renderer of the extension node.
@@ -196,7 +210,23 @@ impl<'o> Sink<'_, 'o, '_, '_> {
         let returned = self.returned.get_or_insert_with(|| Returned::new(copy()));
         let nodes = &*nodes_in_arena(&content.nodes, arena);
         let paths = returned.paths(content, nodes, &parts.paths);
-        self.tags.renderer.nested_losses(self.tags.node, paths, parts);
+        let node = self.tags.node;
+        if !self.tags.own.carriers.is_empty() {
+            let carriers = parts.carriers.iter().filter_map(|loss| {
+                let path = paths.get(&loss.site?)?;
+                Some((returned.address(path)?, loss.key.clone()))
+            });
+            self.tags.own.returned.extend(carriers);
+        }
+        self.tags.renderer.nested_losses(node, paths, parts);
+    }
+
+    /// Takes back the losses of the nodes that the renderer read and returned too.
+    fn drop_returned(&mut self) {
+        if let Some(copy) = self.returned.as_ref().and_then(Returned::node) {
+            let Tags { renderer, node, own } = &mut self.tags;
+            renderer.drop_returned(node, copy, own);
+        }
     }
 
     fn element(&mut self, element: &'o Element, out: &mut String) {
@@ -222,7 +252,7 @@ impl Tags<'_, '_, '_, '_> {
     fn denied(&mut self, origin: DestinationOrigin) {
         let node = self.node;
         let file = self.renderer.file_of(node.pos());
-        self.denied.push(DestinationLoss {
+        self.own.denied.push(DestinationLoss {
             image: false,
             origin,
             pos: node.pos().copied(),
@@ -324,11 +354,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
         };
         let mut own = self.own_losses(n, hooked, reports_own);
         let arena = crate::Arena::new();
-        Sink {
+        let mut sink = Sink {
             tags: Tags {
                 renderer: self,
                 node: n,
-                denied: &mut own.denied,
+                own: &mut own,
             },
             hook,
             places: &hooked.places,
@@ -336,8 +366,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
             kept: None,
             arena: &arena,
             returned: None,
-        }
-        .write(&hooked.output, out);
+        };
+        sink.write(&hooked.output, out);
+        sink.drop_returned();
         self.report_denied(own);
     }
 
@@ -348,13 +379,15 @@ impl<'r, 'a> Renderer<'r, 'a> {
         hooked: &Hooked<'r, 'a>,
         reports_own: bool,
     ) -> OwnLosses {
-        let own = OwnLosses {
-            codes: self.losses.len(),
-            destinations: self.destination_losses.len(),
-            denied: Vec::new(),
-        };
+        let (codes, destinations) = (self.losses.len(), self.destination_losses.len());
+        let carriers = self.carrier_losses.len();
         self.renderer_carriers(n, hooked, reports_own);
-        own
+        OwnLosses {
+            codes,
+            destinations,
+            carriers: carriers..self.carrier_losses.len(),
+            ..OwnLosses::default()
+        }
     }
 
     /// C2-H-205: the entries of a node stand before those of what it holds.
@@ -363,6 +396,32 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.losses.splice(own.codes..own.codes, codes);
         self.destination_losses
             .splice(own.destinations..own.destinations, own.denied);
+    }
+
+    /// Takes back the keys of the nodes of `n` that the renderer read and returned too: the core reported them there, in
+    /// `copy`, whose nodes have the same numbers.
+    fn drop_returned(&mut self, n: &Node<'a>, copy: &Node<'_>, own: &OwnLosses) {
+        if own.returned.is_empty() {
+            return;
+        }
+        let addresses = own.returned.iter().map(|(at, _)| *at).collect();
+        let numbers = numbers_of(copy, &addresses);
+        let returned = own.returned.iter();
+        let returned = returned.filter_map(|(at, key)| Some((*numbers.get(at)?, key.as_str())));
+        let returned: HashSet<_> = returned.collect();
+
+        let read: Vec<_> = self.carrier_losses.drain(own.carriers.clone()).collect();
+        let numbers = numbers_of(n, &read.iter().filter_map(|loss| loss.site).collect());
+        let count = read.len();
+        let mut kept = read;
+        kept.retain(|loss| {
+            let number = loss.site.and_then(|site| numbers.get(&site));
+            number.is_none_or(|number| !returned.contains(&(*number, loss.key.as_str())))
+        });
+        // The codes of these losses are all the same.
+        self.losses.drain(own.codes..own.codes + count - kept.len());
+        let start = own.carriers.start;
+        self.carrier_losses.splice(start..start, kept);
     }
 
     /// The loss that says why a renderer kept the core output of `n`, before that output.

@@ -4,7 +4,7 @@ use super::{
     Exporter, HashSet, Literal, NodeId, R, State, Value, VerseMode, autolink_escapes, children,
     clean, cleaned_len, delimited_node, element, escape_text_autolinks, flanking_fallback,
     flanking_safe, flanks, has_attributes, inline, inline_underscore_pairs, is_joining,
-    is_skipped_break, is_word, may_flank, merged_underscore_pairs, pairs_of, sv, ty,
+    is_skipped_break, is_word, may_flank, merged_underscore_pairs, pairs_of, strip_bidi, sv, ty,
 };
 
 /// The list of inlines to write: in a title, each strong without attributes
@@ -62,7 +62,13 @@ pub(super) fn flattened_inlines(node: &Value) -> Option<&[Value]> {
 
 /// Runs `read` with the literal text of a node: C2-H-163 makes a refused link of `comment` literal text too.
 fn with_literal<T>(x: &Exporter<'_>, read: impl FnOnce(Literal<'_>) -> T) -> T {
-    read(&|node| inline_literal(node).or_else(|| x.refused_link_text(node).map(|t| clean(&t))))
+    read(&|node| inline_literal(node).or_else(|| refused_literal(x, node)))
+}
+
+/// The text that stands for a refused link, without the characters that the export drops at its end.
+fn refused_literal(x: &Exporter<'_>, node: &Value) -> Option<String> {
+    x.refused_link_text(node)
+        .map(|text| strip_bidi(&clean(&text)))
 }
 
 /// The outermost inline list outside link text decides the autolink escapes
@@ -514,7 +520,10 @@ pub(super) fn first_character(
     from: usize,
     previous: &Value,
 ) -> Option<char> {
-    let node = list.iter().skip(from).find(|n| !writes_nothing(n))?;
+    let writes = |n: &&&Value| {
+        !writes_nothing(n) && refused_literal(m.x, n).is_none_or(|text| !text.is_empty())
+    };
+    let node = list.iter().skip(from).find(writes)?;
     // The right of two adjacent marks on one delimiter character takes its HTML element where the run fails (`seam_safe`).
     if mark_delimiter(node).is_some() && shares_run(node, Some(previous)) {
         return Some('<');
@@ -599,7 +608,11 @@ pub(super) fn leading_character(m: &State<'_, '_>, node: &Value) -> Option<char>
         "soft_break" | "hard_break" => '\n',
         "code" => '`',
         "smart_punctuation" => return m.x.smart_text(node).chars().next(),
-        "link" | "image" | "autolink" => '[',
+        "link" | "autolink" => {
+            let refused = refused_literal(m.x, node);
+            return refused.map_or(Some('['), |text| text.chars().next());
+        }
+        "image" => '[',
         // Every other inline starts with markup or a letter of its own; a letter stands for both.
         _ => 'a',
     })

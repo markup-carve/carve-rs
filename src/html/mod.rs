@@ -21,7 +21,7 @@ pub(crate) use ext_output::{ExtensionHook, Hooked};
 mod index;
 mod inline;
 mod reserved;
-pub(crate) use reserved::{by_number as carriers_by_number, reserved};
+pub(crate) use reserved::{by_number as carriers_by_number, number_copies, reserved};
 mod snippets;
 pub(crate) use index::{document_target_texts, xref_targets_with_quotes};
 pub(crate) use dropped_attribute::{DroppedAttributes, OwnSource};
@@ -286,6 +286,8 @@ pub(crate) struct CarrierLoss {
     pub value: String,
     pub pos: Option<crate::ast::Pos>,
     pub own: OwnSource,
+    /// The place is that of a link definition, which a snippet copy of the use does not move.
+    pub is_definition: bool,
     pub file: Option<String>,
     /// The node the carrier was on, by slot address, and its tree path (C2-A-173).
     pub site: Option<usize>,

@@ -231,11 +231,65 @@ fn a_refused_address_does_not_read_as_a_link_in_markdown() {
             "\\_\\_a b\\_\\_\n",
         ),
         ("<https://x.y/_a> b\\_\n", "https\\://x.y/\\_a b\\_\n"),
+        // The mark closes in front of a letter, not of the bracket of a link.
+        ("*a!*<https://b.c>\n", "<strong>a!</strong>https\\://b.c\n"),
+        ("*a!*[b](https:x)\n", "<strong>a!</strong>b\n"),
+        ("*a!*[b](/x)\n", "**a!**[b](/x)\n"),
     ] {
         let tree = api::parse(source, &ParseOptions::default()).unwrap();
         let written = export::to_markdown(&tree, &options).unwrap();
         assert_eq!(written.output, markdown, "{source}");
     }
+}
+
+#[test]
+fn a_bidi_control_does_not_hide_a_refused_address_from_the_escapes() {
+    let mut options = ExportOptions::default();
+    options.profile = Profile::Comment;
+    options.url_policy = UrlPolicy::Deny(vec!["https".into()]);
+    let tree = around(&json!({
+        "type": "autolink", "href": "https://b.example", "text": "https:\u{202a}//b.example"}));
+    let written = export::to_markdown(&tree, &options).unwrap();
+    assert_eq!(written.output, "a https\\://b.example b\n");
+}
+
+#[test]
+fn a_denied_value_of_a_definition_is_reported_at_each_use() {
+    let mut options = options(Profile::Full);
+    options.url_policy = UrlPolicy::Deny(vec!["https".into()]);
+    let source = "[x][r] [y][r]\n\n[r]: https://a.test {ping=\"https://e.test\"}\n";
+    let out = api::render_with_diagnostics(source, &options).unwrap();
+    let found = out.diagnostics.iter().map(|entry| {
+        let range = entry.range.as_ref().unwrap();
+        let written = &source[range.start_offset..range.end_offset];
+        (entry.code.as_str(), entry.path.as_deref().unwrap(), written)
+    });
+    assert_eq!(
+        found.collect::<Vec<_>>(),
+        [
+            (DENIED, "/children/0/children/0", "https://e.test"),
+            (DENIED, "/children/0/children/0/href", "https://a.test"),
+            (DENIED, "/children/0/children/2", "https://e.test"),
+            (DENIED, "/children/0/children/2/href", "https://a.test"),
+        ]
+    );
+}
+
+#[test]
+fn a_snippet_use_keeps_the_place_of_a_definition_attribute() {
+    let source = "{$v}: [x][r]\n\nx {{ $v }}\n\n[r]: /u {data-marker=x}\n";
+    let out = api::render_with_diagnostics(source, &RenderOptions::default()).unwrap();
+    let ranges = out.diagnostics.iter().map(|entry| {
+        let range = entry.range.as_ref().unwrap();
+        (
+            entry.code.to_string(),
+            &source[range.start_offset..range.end_offset],
+        )
+    });
+    assert_eq!(
+        ranges.collect::<Vec<_>>(),
+        [(CARRIER.to_string(), "data-marker=x")]
+    );
 }
 
 fn tabs_losses(source: &str) -> Vec<(String, String)> {
@@ -337,6 +391,71 @@ impl Renderer for ReadsChild {
         }
         Ok(Element::new("div").into())
     }
+}
+
+/// Reads the attributes of its second body block alone.
+#[derive(Clone)]
+struct ReadsSecond;
+
+/// Reads the attributes of its first body block, then returns the body.
+#[derive(Clone)]
+struct ReadsAndReturns;
+
+/// Reads the attributes of the last inline of its body, then returns the body.
+#[derive(Clone)]
+struct ReadsSpan;
+
+impl Renderer for ReadsSpan {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let api::ast::Node::Paragraph(paragraph) = &body(node)[0] else {
+            return Err(Error::option("renderer", "paragraph"));
+        };
+        let span = paragraph.children.last().unwrap();
+        assert!(matches!(span, api::ast::Node::Span(_)));
+        assert!(cx.attributes(span).is_empty());
+        Ok(Element::new("div").with_child(cx.blocks(body(node))).into())
+    }
+}
+
+fn body(node: &api::ast::Node) -> &[api::ast::Node] {
+    let api::ast::Node::BlockExtension(details) = node else {
+        return &[];
+    };
+    let body = details.slots.as_ref().and_then(|slots| slots.get("body"));
+    body.map_or(&[], |body| body.as_slice())
+}
+
+impl Renderer for ReadsSecond {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        assert!(cx.attributes(&body(node)[1]).is_empty());
+        Ok(Element::new("div").into())
+    }
+}
+
+impl Renderer for ReadsAndReturns {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        assert!(cx.attributes(node).is_empty());
+        assert!(cx.attributes(&body(node)[0]).is_empty());
+        Ok(Element::new("div").with_child(cx.blocks(body(node))).into())
+    }
+}
+
+#[test]
+fn a_read_attribute_is_lost_at_its_own_node_and_once() {
+    let source =
+        "{data-marker=x}\n::: details \"S\"\n{data-marker=x}\nx\n\n{data-marker=x}\ny\n:::\n";
+    let own = (CARRIER, "/children/0");
+    let first = (CARRIER, "/children/0/slots/body/0");
+    let second = (CARRIER, "/children/0/slots/body/1");
+    assert_eq!(details_losses(source, &ReadsSecond), entries(&[second]));
+    assert_eq!(
+        details_losses(source, &ReadsAndReturns),
+        entries(&[own, first, second])
+    );
+    // A snippet moves the nodes behind its use.
+    let source = "{$v}: a *b*\n\n::: details \"S\"\n{{ $v }} [z]{data-marker=x}\n:::\n";
+    let losses = details_losses(source, &ReadsSpan);
+    assert_eq!(losses.len(), 1, "{losses:?}");
 }
 
 fn details_losses(

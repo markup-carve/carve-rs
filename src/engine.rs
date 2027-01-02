@@ -1318,7 +1318,8 @@ fn render_loss_position(
 #[derive(Default)]
 struct LossLocations {
     carriers: html::DroppedAttributes,
-    definitions: std::collections::HashMap<(Option<String>, u32), Option<ast::Pos>>,
+    /// By file, start and, for an attribute, its value.
+    definitions: std::collections::HashMap<(Option<String>, u32, Option<String>), Option<ast::Pos>>,
 }
 
 impl LossLocations {
@@ -1329,7 +1330,8 @@ impl LossLocations {
         if !loss.is_definition() {
             return loss.position(source);
         }
-        let key = (loss.file.clone(), loss.pos?.start_offset);
+        let value = loss.definition_value().map(str::to_string);
+        let key = (loss.file.clone(), loss.pos?.start_offset, value);
         *self.definitions.entry(key).or_insert_with(|| loss.position(source))
     }
 }

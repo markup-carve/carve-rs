@@ -7,11 +7,12 @@ use super::{
     CarrierLoss, DestinationLoss, DestinationOrigin, Node, OwnSource, Renderer, attrs, destination,
     url,
 };
-use crate::ast::{Pos, Table};
+use crate::ast::preorder::{Lists, View, reverse_from};
+use crate::ast::{Pos, Table, owned};
 use crate::hash::{AddrMap, AddrSet};
 use crate::resolve::files::LinkDefinition;
 use crate::resolve::order::{addr, all_slots};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// Whether a `roundtrip` render reserves `key`, in any letter case.
 pub(crate) fn reserved(key: &str) -> bool {
@@ -20,55 +21,55 @@ pub(crate) fn reserved(key: &str) -> bool {
         .any(|name| name.eq_ignore_ascii_case(key))
 }
 
-/// How many nodes of [`all_slots`] stand before the fallback of an extension node, and how many the fallback has.
-fn fallback_place(n: &Node<'_>) -> (usize, usize) {
-    match n {
-        Node::BlockExtension(x) => (x.children.len(), x.fallback.len()),
-        Node::InlineExtension(x) => (x.children.len(), x.fallback.as_deref().map_or(0, <[_]>::len)),
-        _ => (0, 0),
-    }
-}
-
 /// Visits `n` and what it holds, each with its number, until `visit` gives false. A copy of `n` has the same numbers.
-fn numbered<'n, 'a>(n: &'n Node<'a>, mut visit: impl FnMut(usize, &'n Node<'a>) -> bool) {
-    let mut pending = vec![n];
+fn numbered<'n, N: Lists>(n: &'n N, mut visit: impl FnMut(usize, &'n N) -> bool) {
+    let mut pending = vec![std::slice::from_ref(n)];
     let mut number = 0;
-    while let Some(node) = pending.pop() {
+    while let Some(nodes) = pending.pop() {
+        let Some((node, rest)) = nodes.split_first() else {
+            continue;
+        };
         if !visit(number, node) {
             return;
         }
         number += 1;
+        pending.push(rest);
         let start = pending.len();
-        pending.extend(all_slots(node));
-        // A renderer reads the slots of an extension node, not the same nodes in its fallback.
-        let (before, fallback) = fallback_place(node);
-        if let Some(rest) = pending.get_mut(start + before..) {
-            rest.rotate_left(fallback);
+        let mut named = false;
+        node.lists(View::All, &mut |slot, list| {
+            named |= slot;
+            pending.push(list);
+        });
+        // A renderer reads the slots of an extension node, not the same nodes in its fallback, the second list.
+        if let Some(behind_children) = pending.get_mut(start + 1..).filter(|_| named) {
+            behind_children.rotate_left(1);
         }
-        if let Some(held) = pending.get_mut(start..) {
-            held.reverse();
-        }
+        reverse_from(&mut pending, start);
     }
+}
+
+/// The number in `n` of each node of `wanted`, by address.
+pub(super) fn numbers_of<N: Lists>(n: &N, wanted: &AddrSet<usize>) -> AddrMap<usize, usize> {
+    let mut numbers = AddrMap::default();
+    if !wanted.is_empty() {
+        numbered(n, |number, node| {
+            let at = std::ptr::from_ref(node).addr();
+            if wanted.contains(&at) {
+                numbers.insert(at, number);
+            }
+            numbers.len() < wanted.len()
+        });
+    }
+    numbers
 }
 
 /// `taken` with the number of each node in `n`, whose addresses are gone once `n` is.
 pub(crate) fn by_number(n: &Node<'_>, taken: Vec<Taken>) -> Vec<Taken> {
     let address = |taken: &Taken| match taken {
         Taken::Node(at) => Some(*at),
-        Taken::Number(_) | Taken::Copy(..) => None,
+        Taken::Number(_) | Taken::Copy { .. } => None,
     };
-    let wanted: AddrSet<usize> = taken.iter().filter_map(address).collect();
-    let mut left = wanted.len();
-    let mut numbers = AddrMap::default();
-    if left > 0 {
-        numbered(n, |number, node| {
-            if wanted.contains(&addr(node)) {
-                numbers.insert(addr(node), number);
-                left -= 1;
-            }
-            left > 0
-        });
-    }
+    let numbers = numbers_of(n, &taken.iter().filter_map(address).collect());
     let of = |taken| match taken {
         Taken::Node(at) => numbers.get(&at).copied().map(Taken::Number),
         other => Some(other),
@@ -76,34 +77,84 @@ pub(crate) fn by_number(n: &Node<'_>, taken: Vec<Taken>) -> Vec<Taken> {
     taken.into_iter().filter_map(of).collect()
 }
 
-/// The numbers in `n` of the copies in `taken`, each with its rank there. Copies with the same keys and values stand for
-/// the nodes with them in document order, `n` among them for `with_own`.
+/// Gives each copy in `taken` that stands in `n`, the node a renderer got, its number there.
+pub(crate) fn number_copies(n: &owned::Node, taken: &mut [Taken]) {
+    let address = |taken: &Taken| match taken {
+        Taken::Copy { at, .. } => Some(*at),
+        Taken::Node(_) | Taken::Number(_) => None,
+    };
+    let numbers = numbers_of(n, &taken.iter().filter_map(address).collect());
+    for taken in taken {
+        if let Taken::Copy { at, number, .. } = taken {
+            *number = numbers.get(at).copied();
+        }
+    }
+}
+
+/// The keys and values of a node.
+type Pairs<'n> = [(&'n str, &'n str)];
+
+fn pairs_of<'n>(n: &'n Node<'_>) -> &'n Pairs<'n> {
+    n.attrs().map_or(&[][..], |attrs| attrs.key_values)
+}
+
+/// The numbers in `n` of the copies in `taken`, each with its rank there. A copy without a number, or whose number is
+/// another node in `n`, stands for the next node with its keys and values in document order, `n` among them for
+/// `with_own`.
 fn copy_numbers(n: &Node<'_>, taken: &[Taken], with_own: bool) -> AddrMap<usize, usize> {
     let mut read = HashSet::new();
-    let mut ranks: HashMap<Vec<(&str, &str)>, VecDeque<usize>> = HashMap::new();
+    let mut placed = AddrMap::default();
+    let mut copies: BTreeMap<usize, Vec<(&str, &str)>> = BTreeMap::new();
     for (rank, taken) in taken.iter().enumerate() {
-        if let Taken::Copy(at, keys) = taken {
+        if let Taken::Copy { at, keys, number } = taken {
             let pairs = keys.iter().map(|(key, value)| (key.as_str(), value.as_str()));
             let pairs: Vec<_> = pairs.collect();
             if read.insert((*at, pairs.clone())) {
-                ranks.entry(pairs).or_default().push_back(rank);
+                placed.extend(number.map(|number| (number, rank)));
+                copies.insert(rank, pairs);
             }
         }
     }
     let mut numbers = AddrMap::default();
-    let wanted = read.len();
-    if wanted > 0 {
+    let mut left = placed.len();
+    if left > 0 {
         numbered(n, |number, node| {
-            let keys = node.attrs().map_or(&[][..], |attrs| attrs.key_values);
-            if number == 0 && !with_own {
-                return true;
+            if let Some(rank) = placed.get(&number) {
+                left -= 1;
+                if copies.get(rank).is_some_and(|pairs| pairs == pairs_of(node)) {
+                    copies.remove(rank);
+                    numbers.insert(number, *rank);
+                }
             }
-            let rank = ranks.get_mut(keys).and_then(VecDeque::pop_front);
-            numbers.extend(rank.map(|rank| (number, rank)));
-            numbers.len() < wanted
+            left > 0
         });
     }
+    if !copies.is_empty() {
+        equal_numbers(n, copies, with_own, &mut numbers);
+    }
     numbers
+}
+
+/// Adds the first nodes with the keys and values of `copies` that `numbers` has no rank for.
+fn equal_numbers(
+    n: &Node<'_>,
+    copies: BTreeMap<usize, Vec<(&str, &str)>>,
+    with_own: bool,
+    numbers: &mut AddrMap<usize, usize>,
+) {
+    let wanted = numbers.len() + copies.len();
+    let mut ranks: HashMap<_, VecDeque<usize>> = HashMap::new();
+    for (rank, pairs) in copies {
+        ranks.entry(pairs).or_default().push_back(rank);
+    }
+    numbered(n, |number, node| {
+        if (number == 0 && !with_own) || numbers.contains_key(&number) {
+            return true;
+        }
+        let rank = ranks.get_mut(pairs_of(node)).and_then(VecDeque::pop_front);
+        numbers.extend(rank.map(|rank| (number, rank)));
+        numbers.len() < wanted
+    });
 }
 
 /// `n` and the nodes it holds that stand in `taken`, each once, in its order.
@@ -118,7 +169,7 @@ fn taken_nodes<'n, 'a>(n: &'n Node<'a>, taken: &[Taken], with_own: bool) -> Vec<
             Taken::Number(number) => {
                 numbers.entry(*number).or_insert(rank);
             }
-            Taken::Copy(..) => {}
+            Taken::Copy { .. } => {}
         }
     }
     let wanted = addresses.len() + numbers.len();
@@ -196,7 +247,7 @@ impl<'r> Renderer<'r, '_> {
         let origins = merged.map_or(&[][..], |merged| &merged.origins);
         for ((key, value), origin) in keys.iter().zip(origins) {
             match (*origin, paragraph) {
-                (KeyOrigin::Definition, _) => self.carrier(n, key, value, definition),
+                (KeyOrigin::Definition, _) => self.definition_key(n, key, value, definition),
                 (KeyOrigin::Paragraph(index), Some(paragraph)) => {
                     self.authored_key(paragraph, index, key, value);
                 }
@@ -270,16 +321,43 @@ impl<'r> Renderer<'r, '_> {
             pos: written.pos,
             value: value.to_string(),
             own: written.own,
+            is_definition: definition.is_some(),
             file: written.file,
             site: Some(addr(node)),
             path: None,
         });
     }
 
-    fn denied_key(&mut self, node: &Node<'_>, index: usize, key: &str, value: &str) {
-        if !url::filter_value_in(key, value, None).is_empty()
+    /// A key that the element of `n` takes from its definition.
+    fn definition_key(
+        &mut self,
+        n: &Node<'_>,
+        key: &str,
+        value: &str,
+        definition: Option<&LinkDefinition<'_>>,
+    ) {
+        self.carrier(n, key, value, definition);
+        let Some(definition) = definition.filter(|_| self.is_denied(key, value)) else {
+            return;
+        };
+        self.losses.push("destination-denied");
+        self.destination_losses.push(DestinationLoss {
+            image: false,
+            origin: DestinationOrigin::DefinitionAttribute(value.to_owned()),
+            pos: definition.pos,
+            file: definition.file.map(str::to_owned),
+            site: Some((addr(n), destination::DestinationField::WholeNode)),
+            path: None,
+        });
+    }
+
+    fn is_denied(&self, key: &str, value: &str) -> bool {
+        !url::filter_value_in(key, value, None).is_empty()
             && url::filter_value_in(key, value, Some(&self.opts.url_policy)).is_empty()
-        {
+    }
+
+    fn denied_key(&mut self, node: &Node<'_>, index: usize, key: &str, value: &str) {
+        if self.is_denied(key, value) {
             self.losses.push("destination-denied");
             self.destination_losses.push(DestinationLoss {
                 image: false,
