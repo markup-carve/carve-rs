@@ -419,19 +419,16 @@ fn lost_mention() -> Value {
     json!({"type": "mention", "kind": "user", "target": "me", "attrs": {"id": "z"}})
 }
 
-/// The report of a field below a node does not hide that the node itself loses its class.
+/// The report of a field below a node is the only one where the node reads back with its class (carve-rs#6505).
 #[test]
-fn a_wrapper_around_a_lost_field_reports_its_own_loss() -> Result<(), Error> {
+fn a_wrapper_around_a_lost_field_keeps_its_class() -> Result<(), Error> {
     let mut strong = block("strong", &json!([text("a*"), lost_mention()]));
     strong["attrs"] = json!({"classes": ["c"]});
     check(
         &[row(&[json!([strong, link()]), json!([code("v")])])],
-        "| *a*@me*{.c}[x](a`b) | `v` |\n",
+        "| {*a*@me*}{.c}[x](a`b) | `v` |\n",
         &[
             (FIELD, "/0/columns"),
-            (FIELD, "/0/0/0/0/0/0/attrs"),
-            (FIELD, "/0/0/0/0/0/0/0/value"),
-            (NODE, "/0/0/0/0/0/0/1"),
             (FIELD, "/0/0/0/0/0/0/1/attrs"),
             (NODE, "/0/0/0/1"),
         ],

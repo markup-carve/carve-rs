@@ -40,7 +40,7 @@ pub(super) fn report(w: &mut Writer<'_>) {
         if kind(part.block) != NodeKind::BlockQuote
             && let Some(paragraph) = sole_paragraph(part.block)
             && lost.contains(&id(paragraph))
-            && reads_back(w, paragraph, &part.text)
+            && reads_back(w, paragraph, &w.pair_forms.unsigned(&part.text))
         {
             surviving.insert(id(paragraph));
         }

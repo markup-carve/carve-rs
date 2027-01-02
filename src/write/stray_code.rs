@@ -11,6 +11,7 @@ use crate::ast::NodeKind;
 use crate::ast::owned::{Document, Node};
 use crate::hash::AddrSet;
 use crate::view::V;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 /// The source of a write and its losses.
@@ -252,6 +253,16 @@ pub(super) fn unused_character(code: u32, sources: &[&str]) -> Option<char> {
     private.find(|c| !sources.iter().any(|source| source.contains(*c)))
 }
 
+thread_local! {
+    /// The characters that stand for an escape in the write that runs, whose parse therefore proves nothing.
+    static STAND_INS: Cell<Option<[char; 2]>> = const { Cell::new(None) };
+}
+
+/// Whether `source` holds a character that stands for an escape in this write.
+pub(super) fn holds_stand_in(source: &str) -> bool {
+    STAND_INS.get().is_some_and(|signs| source.contains(signs))
+}
+
 /// The texts of some leaves with two characters that are no markup for every backtick, as wide as its escape. The escapes
 /// of the other characters are then those of the text without a span.
 pub(crate) struct EscapedCode {
@@ -468,7 +479,10 @@ pub(super) fn without_hinted_strays(
     };
     let write = |chosen: &HashSet<usize>| {
         let escaped = EscapedCode::of(&leaves, chosen, &first.0, hints)?;
-        let (source, entries) = again(&escaped)?;
+        let (source, entries) = {
+            let _writing = crate::scoped::set(&STAND_INS, Some([escaped.tick, escaped.slash]));
+            again(&escaped)?
+        };
         let second = (escaped.spelled(&source), entries);
         let left = leaves.strays(&second, &[])?;
         let keeps_nodes = other_loss_paths(&second.1).count() <= other_loss_paths(&first.1).count();

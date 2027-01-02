@@ -133,3 +133,76 @@ fn a_strong_that_ends_in_a_lone_pipe_is_braced() {
         assert_eq!(import(&html), (format!("{written}{braced}"), Vec::new()));
     }
 }
+
+/// carve-rs#6505: a trial escape that the second `fmt` does not write goes again.
+#[test]
+fn the_text_behind_a_braced_emphasis_keeps_no_needless_escape() {
+    for (html, expected) in [
+        ("*<em>b<br>/}</em><sup>*</sup>}", "\\*{/b\\\n\\/}/}{^*^}}\n"),
+        (
+            "*<em>b<br>/}</em><del>*</del>/}",
+            "\\*{/b\\\n\\/}/}{-*-}/}\n",
+        ),
+    ] {
+        assert_eq!(
+            import(&format!("<p>{html}</p>")),
+            (expected.into(), Vec::new())
+        );
+    }
+}
+
+/// The brace before a mark in a ruby takes a backslash, so it opens nothing in the braces around it.
+#[test]
+fn a_brace_before_a_mark_in_a_ruby_keeps_the_pair_whole() {
+    for (html, expected) in [
+        (
+            "<b><ruby>x*<rt>{*</rt></ruby></b> end",
+            "{*x*(\\{*)*} end\n",
+        ),
+        (
+            "see <em><ruby>km/h<rt>{/x</rt></ruby></em> end",
+            "see {/km/h(\\{/x)/} end\n",
+        ),
+    ] {
+        assert_eq!(import(&format!("<p>{html}</p>")).0, expected, "{html}");
+    }
+}
+
+/// The ruby is lost, and its text between backticks ends no braces.
+#[test]
+fn a_mark_between_backticks_in_a_ruby_keeps_the_braces() {
+    let html = "<p><b><ruby>a*b<rt>`*}`</rt></ruby></b>}</p>";
+    let imported = api::import_document(html, &ImportOptions::default()).unwrap();
+    assert_eq!(imported.source, "{*a*b(\\`\\*}`)*}}\n");
+}
+
+/// A backslash or a backtick of a ruby takes a backslash, so it joins with no code span or link behind it.
+#[test]
+fn a_sign_in_a_ruby_hides_no_neighbor() {
+    for (html, expected) in [
+        (
+            "<ruby>\\<a href=\"u\">*}</a><rt>*x</rt></ruby>",
+            "{*\\\\[*}](u)(*x)*}\n",
+        ),
+        (
+            "<ruby>``<code>`*}</code><rt>*x</rt></ruby>",
+            "{*\\`\\``` `*}``(*x)*}\n",
+        ),
+        (
+            "<ruby>``<rt>*x</rt></ruby><code>`*}</code>",
+            "{*\\`\\`(*x)`` `*}``*}\n",
+        ),
+        (
+            "<ruby>\\<code>*}</code><rt>*x</rt></ruby>",
+            "{*\\\\`*}`(*x)*}\n",
+        ),
+        (
+            "<ruby>`a*b<rt>c</rt></ruby><code>*}</code>",
+            "{*\\`a*b(c)`*}`*}\n",
+        ),
+    ] {
+        let (source, losses) = import(&format!("<p><b>{html}</b></p>"));
+        assert_eq!(source, expected, "{html}");
+        assert_eq!(losses.len(), 1, "{html}: {losses:?}");
+    }
+}

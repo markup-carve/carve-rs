@@ -1,6 +1,6 @@
 //! Remove fallback dollar and caret escapes that no longer change its readback tree.
 
-use super::super::check::Chunk;
+use super::super::check::{Check, Chunk};
 use super::super::node::{N, id, kind, text};
 use super::super::{SavedGroup, group_source};
 use super::StageB;
@@ -28,6 +28,40 @@ impl<'t> StageB<'_, 't, '_> {
         });
         let candidates = carets.take(MAX_CARETS).collect();
         self.prune(candidates);
+    }
+
+    /// A trial that no C2-W-125 row asked for goes again where the group reads the same without it, as the write of an
+    /// authored block never adds it (C2-W-166). All go in one step, so their number costs no parse.
+    pub(super) fn prune_rowless_trials(&mut self, verified: &Check<'t>) {
+        if self.w.authored.is_some() || verified.rowless_trials.is_empty() {
+            return;
+        }
+        let trials = verified.escapes.iter().filter(|(node, at)| {
+            verified.rowless_trials.contains(&(id(*node), *at))
+                && self.w.escapes_of(*node).contains(at)
+        });
+        let trials: Vec<_> = trials.copied().collect();
+        if trials.is_empty() {
+            return;
+        }
+        let source = group_source(self.w, self.first);
+        if !self.can_charge(source.len().saturating_mul(2)) {
+            return;
+        }
+        let saved = SavedGroup::new(self.w, self.group);
+        let losses = self.w.sp.losses.len();
+        for (node, at) in trials {
+            if let Some(escapes) = self.w.sp.escapes.get_mut(&id(node)) {
+                escapes.retain(|&offset| offset != at);
+            }
+        }
+        self.write();
+        let original = Chunk::new(source);
+        let trial = Chunk::new(group_source(self.w, self.first));
+        let same = super::super::node::trees_equal(original.parse(self.w), trial.parse(self.w));
+        if !same || self.w.sp.losses.len() != losses {
+            saved.restore(self.w, losses, self.group);
+        }
     }
 
     fn prune(&mut self, candidates: Vec<(N<'t>, usize)>) {
