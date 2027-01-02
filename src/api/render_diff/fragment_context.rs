@@ -4,47 +4,61 @@ use super::{Value, children, kind};
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct FragmentContext {
+    /// The document or include with the definitions that every fragment gets.
     base: Value,
-    notes: HashMap<String, Value>,
+    /// The first definition of each kind by key. A fragment gets those it names, as all of them would cost their number per block.
+    named: HashMap<String, Vec<Value>>,
 }
 
 impl FragmentContext {
     pub(super) fn new(mut base: Value) -> Self {
-        let mut notes = HashMap::new();
-        if children(&base)
-            .iter()
-            .any(|definition| kind(definition) == "footnote")
-            && let Some(kept) = base
-                .get_mut("children")
-                .and_then(|value| value.as_array_mut())
+        let mut named: HashMap<_, Vec<_>> = HashMap::new();
+        if let Some(kept) = base
+            .get_mut("children")
+            .and_then(|kept| kept.as_array_mut())
         {
             for definition in std::mem::take(kept) {
-                if kind(&definition) != "footnote" {
-                    kept.push(definition);
-                } else if let Some(key) = definition.get("key").and_then(|value| value.as_str()) {
-                    notes.entry(key.to_string()).or_insert(definition);
+                let key = definition.get("key").and_then(|key| key.as_str());
+                match key.filter(|_| kind(&definition) != "citation_definition") {
+                    None => kept.push(definition),
+                    Some(key) => {
+                        let first = named.entry(key.to_string()).or_default();
+                        if !first.iter().any(|one| kind(one) == kind(&definition)) {
+                            first.push(definition);
+                        }
+                    }
                 }
             }
         }
-        Self { base, notes }
+        Self { base, named }
     }
 
     /// The document or include of this context with `node` and the definitions that it may read.
     pub(super) fn around(&self, node: Value) -> Value {
-        let mut one = self.base.clone();
-        if let Some(kept) = one
-            .get_mut("children")
-            .and_then(|value| value.as_array_mut())
-        {
-            if !self.notes.is_empty() {
-                let mut names = NoteNames::default();
-                names.collect(&node);
-                let notes = names.names.iter().filter_map(|name| self.notes.get(*name));
-                kept.extend(notes.cloned());
+        let mut read = Vec::new();
+        if !self.named.is_empty() {
+            let mut names = Names::default();
+            names.collect(&node);
+            read.extend(self.read(&names, true));
+            for &note in &read {
+                names.collect(note);
             }
+            read.extend(self.read(&names, false));
+        }
+        let mut one = self.base.clone();
+        if let Some(kept) = one.get_mut("children").and_then(|kept| kept.as_array_mut()) {
             kept.insert(0, node);
+            kept.extend(read.into_iter().cloned());
         }
         one
+    }
+
+    /// The definitions of `names`: the notes, or the others.
+    fn read(&self, names: &Names<'_>, notes: bool) -> impl Iterator<Item = &Value> {
+        let names = if notes { &names.notes } else { &names.keys };
+        let named = names.list.iter().filter_map(|key| self.named.get(*key));
+        let named = named.flatten();
+        named.filter(move |definition| (kind(definition) == "footnote") == notes)
     }
 }
 
@@ -59,28 +73,41 @@ pub(super) fn document_of(doc: &Value, nodes: Vec<Value>) -> Value {
     one.into()
 }
 
+/// Each name once, in the order of its first use.
 #[derive(Default)]
-struct NoteNames<'a> {
-    names: Vec<&'a str>,
+struct Unique<'a> {
+    list: Vec<&'a str>,
     seen: HashSet<&'a str>,
 }
 
-impl<'a> NoteNames<'a> {
+impl<'a> Unique<'a> {
+    fn add(&mut self, name: &'a str) {
+        if self.seen.insert(name) {
+            self.list.push(name);
+        }
+    }
+}
+
+/// The names that a node reads notes and other definitions by.
+#[derive(Default)]
+struct Names<'a> {
+    notes: Unique<'a>,
+    keys: Unique<'a>,
+}
+
+impl<'a> Names<'a> {
     fn collect(&mut self, node: &'a Value) {
         if let Some(items) = node.as_array() {
-            for item in items {
-                self.collect(item);
-            }
+            items.iter().for_each(|item| self.collect(item));
         } else if let Some(fields) = node.as_object() {
-            if kind(node) == "footnote_ref"
-                && let Some(key) = node.get("key").and_then(|value| value.as_str())
-                && self.seen.insert(key)
-            {
-                self.names.push(key);
+            if let Some(key) = node.get("key").and_then(|key| key.as_str()) {
+                let names = match kind(node) {
+                    "footnote_ref" => &mut self.notes,
+                    _ => &mut self.keys,
+                };
+                names.add(key);
             }
-            for value in fields.values() {
-                self.collect(value);
-            }
+            fields.values().for_each(|value| self.collect(value));
         }
     }
 }

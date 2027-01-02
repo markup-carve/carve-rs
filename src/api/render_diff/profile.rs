@@ -130,9 +130,7 @@ impl Carve {
         internal_positions: bool,
     ) -> Result<TaskLabels, Error> {
         let authored = task_labels(&self.render_tree(source, opts)?);
-        let mut view = tree.clone();
-        crate::snippet::expand::fragment::strip(&mut view);
-        let view = Tree::trusted_view(view, None)?;
+        let view = Tree::trusted_view(crate::snippet::expand::fragment::plain(tree), None)?;
         let rendered = Facts::scope(None, internal_positions, || {
             crate::resolve::fragment::profiled_scope(hidden, || self.render_tree(&view, opts))
         });

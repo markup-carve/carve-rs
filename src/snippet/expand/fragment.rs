@@ -1,5 +1,5 @@
 //! C2-H-215: the carriers of a document view whose blocks render one by one. Each node of the view names its entry in a
-//! field that a copy of the node keeps and [`strip`] removes before a reader of the tree sees it.
+//! field that a copy of the node keeps and [`plain`] leaves out before a reader of the tree sees it.
 
 use super::{Budget, Carrier, Node, SIDE, Side, with_side};
 use crate::ast::owned::Document;
@@ -112,18 +112,16 @@ impl Carriers {
     }
 }
 
-/// Removes the entries from `view`.
-pub(crate) fn strip(view: &mut Value) {
-    let mut open = vec![view];
-    while let Some(value) = open.pop() {
-        match value {
-            Value::Array(items) => open.extend(items),
-            Value::Object(fields) => {
-                fields.remove(FIELD);
-                open.extend(fields.values_mut());
-            }
-            _ => {}
-        }
+/// A copy of `view` without its entries.
+pub(crate) fn plain(view: &Value) -> Value {
+    if let Some(items) = view.as_array() {
+        items.iter().map(plain).collect()
+    } else if let Some(fields) = view.as_object() {
+        let kept = fields.iter().filter(|(key, _)| *key != FIELD);
+        kept.map(|(key, value)| (key.clone(), plain(value)))
+            .collect()
+    } else {
+        view.clone()
     }
 }
 

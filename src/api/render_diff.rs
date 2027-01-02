@@ -26,7 +26,7 @@ use includes::Files;
 use layout::indent_html;
 use old_identity::map_live_tags;
 
-use super::deep_view::{defines_snippet, on_deep_stack};
+use super::deep_view::{grows, on_deep_stack};
 use super::{Carve, Error, RenderOptions, Tree};
 use crate::snippet::expand::Kept;
 use crate::snippet::expand::fragment::{self, Carriers};
@@ -106,8 +106,8 @@ impl Carve {
         after: &Tree,
         opts: &RenderOptions,
     ) -> Result<String, Error> {
-        let expands = |tree: &Tree| defines_snippet(&tree.document().children);
-        if expands(before) || expands(after) {
+        let deep = |tree: &Tree| grows(&tree.document().children);
+        if deep(before) || deep(after) {
             on_deep_stack(|| self.render_diff_inner(before, after, opts))
         } else {
             self.render_diff_inner(before, after, opts)
@@ -609,17 +609,19 @@ impl Diff<'_> {
     }
 
     /// The HTML of `view`, which holds blocks of `doc`.
-    fn rendered(&self, doc: &Value, mut view: Value, deleted: bool) -> Result<String, Error> {
+    fn rendered(&self, doc: &Value, view: Value, deleted: bool) -> Result<String, Error> {
         let carriers = self
             .next_carriers
             .as_ref()
             .filter(|_| std::ptr::eq(doc, self.next));
-        let named = carriers.map(|carriers| (carriers, view.clone()));
-        if named.is_some() {
-            fragment::strip(&mut view);
-        }
-        let tree = Tree::trusted_view(view, None)?;
-        let carried = named.map(|(carriers, view)| carriers.fragment(&view, tree.document()));
+        let (tree, carried) = match carriers {
+            Some(carriers) => {
+                let tree = Tree::trusted_view(fragment::plain(&view), None)?;
+                let carried = carriers.fragment(&view, tree.document());
+                (tree, Some(carried))
+            }
+            None => (Tree::trusted_view(view, None)?, None),
+        };
         let mut options = if deleted {
             self.old_options()
         } else {
