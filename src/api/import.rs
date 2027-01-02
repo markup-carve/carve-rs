@@ -179,7 +179,16 @@ fn check_call(
         labels.check()?;
     }
     opts.check_budget_format(format)?;
-    if format != super::ImportFormat::Html && !opts.alignment_classes.is_empty() {
+    if format == super::ImportFormat::Html {
+        return Ok(());
+    }
+    if opts.adapter != ImportAdapter::Generic {
+        return Err(Error::option("adapter", "HTML only"));
+    }
+    if opts.list_table {
+        return Err(Error::option("listTable", "HTML only"));
+    }
+    if !opts.alignment_classes.is_empty() {
         return Err(Error::option("alignmentClasses", "HTML only"));
     }
     Ok(())
@@ -311,9 +320,6 @@ impl super::Carve {
         }
         if format == super::ImportFormat::Html {
             return self.import_html(input, opts, limits, opts.budget());
-        }
-        if opts.list_table {
-            return Err(Error::option("listTable", "HTML only"));
         }
         let lf_input = djot_line_ends(input, format);
         let input = lf_input.as_ref();

@@ -37,6 +37,11 @@ fn api_fail(error: api::Error) -> i32 {
 fn usage(message: impl std::fmt::Display) -> i32 {
     fail("usage", message)
 }
+/// C2-T-081
+fn print_version() -> i32 {
+    println!("carve-rs {}", api::VERSION);
+    0
+}
 /// The flag rows of `data/cli.json` this engine accepts: every `flags` row
 /// and the `engine_flags` rows that name `carve-rs` (C2-T-003).
 fn flag_rows() -> Vec<Value> {

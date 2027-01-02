@@ -29,6 +29,8 @@ pub(super) fn escape_comment_text<'t>(w: &mut Writer<'t>, check: &mut Check<'t>,
             };
             if is_open && pair == LINE_COMMENT.as_bytes() {
                 escape_at(w, check, node, at);
+                // The fallback keeps the escape also where a trial of the comparison placed it first.
+                check.rowless_trials.remove(&(id(node), at));
             }
         }
     }

@@ -151,6 +151,10 @@ fn import_file(
     let mut settings = ImportOptions::default();
     settings.from = format;
     settings.raw_html = bool_value(args, "raw-html", false);
+    // C2-T-076: refused when given, its default too, which the library option cannot tell apart.
+    if format == api::ImportFormat::Bbcode && args.values.contains_key("adapter") {
+        return Err(api_fail(api::Error::option("adapter", "HTML only")));
+    }
     settings.adapter = str_value(args, "adapter")
         .and_then(|s: &str| s.parse::<api::ImportAdapter>().ok())
         .unwrap_or_default();
@@ -277,10 +281,10 @@ fn render_file(
     let written = target
         .map(|target| write_export_target(host, target, resolved_tree, opts, args))
         .transpose()?;
-    let (retained, suppressed, lost) =
+    let (retained, suppressed, losses) =
         render_losses(written.as_ref(), &rendered, parsed_tree.as_ref(), opts);
     let strict_entry = bool_value(args, "strict", false)
-        && (lost
+        && (losses > 0
             || rendered
                 .diagnostics
                 .iter()
@@ -298,12 +302,11 @@ fn render_file(
     if str_value(args, "report-includes").is_some() {
         reports.includes.push(include_report(path, opts, resolved_tree.unwrap()));
     }
-    let strict = opts.strict_losses && lost;
+    let strict = opts.strict_losses && losses > 0;
     if strict {
         eprintln!(
-            "carve[render-loss]: {}: {} render losses under --strict-losses",
-            display(path),
-            retained.len()
+            "carve[render-loss]: {}: {losses} render losses under --strict-losses",
+            display(path)
         );
     }
     lines(path, bytes, &retained, true, opts.includes.as_ref())?;
@@ -336,12 +339,13 @@ fn write_export_target(
         .map_err(api_fail)
 }
 
+/// The entries `maxLosses` keeps, the number it holds back, and how many losses strict mode counts (C2-H-205).
 fn render_losses(
     written: Option<&api::WriterResult>,
     rendered: &api::RenderResult,
     parsed: Option<&api::ParseResult>,
     opts: &RenderOptions,
-) -> (Vec<Entry>, usize, bool) {
+) -> (Vec<Entry>, usize, usize) {
     let is_reportable_loss = |e: &&Entry| {
         e.channel == "render-loss" && !opts.allow_losses.iter().any(|code| code.as_str() == e.code.as_str())
     };
@@ -367,7 +371,7 @@ fn render_losses(
         rendered.suppressed_diagnostics
     };
     let suppressed = source_suppressed + all.len().saturating_sub(opts.max_losses);
-    let lost = !all.is_empty();
+    let losses = all.len();
     let retained = all
         .into_iter()
         .take(opts.max_losses)
@@ -378,7 +382,7 @@ fn render_losses(
             entry
         })
         .collect();
-    (retained, suppressed, lost)
+    (retained, suppressed, losses)
 }
 fn render_input(
     args: &Args,
@@ -546,8 +550,7 @@ pub fn run(arguments: &[String]) -> i32 {
         Err(e) => return usage(e),
     };
     if args.version {
-        println!("carve-rs {}", api::VERSION);
-        return 0;
+        return print_version();
     }
     if args.help {
         print!("{}", help(&args.command));

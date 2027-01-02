@@ -31,4 +31,5 @@ include!("cli2_parts/flags.rs");
 include!("cli2_parts/report_paths.rs");
 include!("cli2_parts/positions_commands.rs");
 include!("cli2_parts/format_run.rs");
+include!("cli2_parts/request_commands.rs");
 include!("cli2_parts/run_extensions.rs");
