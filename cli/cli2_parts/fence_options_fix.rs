@@ -86,6 +86,9 @@ impl Fences {
 /// The parses that may look for edits that change the document, in one source. What they do not settle is left out.
 const MAX_CHECKS: usize = 24;
 
+/// Those of them that change only the first edit that fails in an item.
+const FIRST_CHECKS: usize = 4;
+
 /// The parses that may look for edits that failed only because of one in front of them.
 const LATE_CHECKS: usize = 8;
 
@@ -194,7 +197,7 @@ impl Check<'_> {
             }
             let alone = moves.len() == 1;
             // One that fails can break the container of those behind it.
-            let only_first = self.left > MAX_CHECKS / 2;
+            let only_first = self.left >= MAX_CHECKS - FIRST_CHECKS;
             let mut lacking = lacking.into_iter();
             let mut failed = None;
             moves.retain_mut(|own| {
