@@ -2,7 +2,7 @@
 //! reads them as soft breaks or drops them.
 
 use super::super::inline::{IN_CELL, is_blank_text};
-use super::super::node::{N, children, id, is_break, text};
+use super::super::node::{N, attrs, children, id, is_break, text};
 use super::compare::is_leaf_block;
 use super::{Check, Cursor, RepairProcedure};
 use crate::ast::NodeKind;
@@ -103,8 +103,8 @@ impl<'n> Line<'n, '_, '_> {
     }
 }
 
-/// C2-W-088, C2-W-124: `nodes` without the soft breaks at the end of the leaf block `e`, which write nothing. A line of a
-/// line block and a cell have rules of their own for them.
+/// C2-W-088, C2-W-124: `nodes` without the soft breaks or the empty text at the end of the leaf block `e`, which write
+/// nothing. A line of a line block and a cell have rules of their own for them, and a lost wrapper stands for its texts.
 pub(super) fn lose_end_breaks<'n, 't>(
     c: &mut Check<'t>,
     e: N<'t>,
@@ -117,10 +117,35 @@ pub(super) fn lose_end_breaks<'n, 't>(
     if !is_leaf || c.procedure != RepairProcedure::StageB {
         return nodes;
     }
+    let is_own = || nodes.last().map(|n| id(*n)) == children(e).last().map(id);
+    if let Some((kept, lost)) = end_empty_text(nodes).filter(|_| is_own()) {
+        c.unread.push((lost, None));
+        return kept;
+    }
     let end = end_breaks(nodes);
     let (kept, lost) = nodes.split_at(end);
     lose_unwritten_end(c, lost);
     kept
+}
+
+/// C2-A-161, C2-W-117: `nodes` up to the empty texts at their end, which are one text, and the first of those. Beside
+/// another text, or a no-break space that is written as one, they are a part of it; the reports of a break and a comment
+/// stand for them.
+fn end_empty_text<'n, 't>(nodes: &'n [N<'t>]) -> Option<(&'n [N<'t>], N<'t>)> {
+    let is_empty = |node: &N<'_>| {
+        kind(*node) == NodeKind::Text && text(*node).is_empty() && attrs(*node).is_none()
+    };
+    let last = nodes.iter().rposition(|node| !is_empty(node))?;
+    let (kept, lost) = nodes.split_at(last + 1);
+    let joins = matches!(
+        kind(*kept.last()?),
+        NodeKind::Text
+            | NodeKind::NonBreakingSpace
+            | NodeKind::SoftBreak
+            | NodeKind::HardBreak
+            | NodeKind::Comment
+    );
+    (!joins).then_some((kept, *lost.first()?))
 }
 
 /// The count of `nodes` up to the soft breaks at their end, past texts of blanks.

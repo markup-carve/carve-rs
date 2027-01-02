@@ -462,8 +462,9 @@ fn merge_image_attrs<'a>(
     image: Option<&Attrs<'a>>,
 ) -> Option<Merged<'a>> {
     let mut merged = Merged::default();
-    let sources: [(_, fn(usize) -> KeyOrigin); 3] = [
-        (definition, |_| KeyOrigin::Definition),
+    let in_definition: fn(usize) -> KeyOrigin = |_| KeyOrigin::Definition;
+    let sources = [
+        (definition, in_definition),
         (paragraph, KeyOrigin::Paragraph),
         (image, KeyOrigin::Own),
     ];

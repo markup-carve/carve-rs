@@ -471,6 +471,15 @@ pub(super) fn plain_pair(node: V<'_>, mark: char) -> Option<bool> {
     Some(opening_space(value) || (closing_space(value) && !bare_suffix(child)))
 }
 
+/// C2-I-047: whether a comment at the start of `nodes` ends at a closer in its value and leaves a space behind it.
+fn comment_leaves_space(nodes: Arr<'_>) -> bool {
+    nodes
+        .iter()
+        .map_while(behind_comment)
+        .find(|text| !text.is_empty())
+        .is_some_and(|text| opening_space(&text))
+}
+
 /// C2-W-069 (carve#6469): a matching mark can join either delimiter.
 /// The same visible edges determine flanking under C2-I-047 and C2-I-048.
 pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool {
@@ -479,6 +488,9 @@ pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool 
         past_comments: true,
     };
     let nodes = children(node);
+    if comment_leaves_space(nodes) {
+        return true;
+    }
     edges.first_content(nodes).is_some_and(|n| {
         matches!(kind(n), NodeKind::SoftBreak | NodeKind::NonBreakingSpace)
             // A break that no row can start behind is written as an escaped space.

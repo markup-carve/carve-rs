@@ -260,6 +260,14 @@ pub(super) fn start_of_content<T>(
     })
 }
 
+/// C2-A-175: a ruby is written as its content, so it starts with its first `base`, in front of a parenthesis.
+pub(super) fn start_of_ruby<T>(
+    base: &[T],
+    start_of: impl Fn(&T, Behind) -> Option<Behind>,
+) -> Behind {
+    start_of_content(base, Behind::Content, start_of).unwrap_or_default()
+}
+
 /// What the start of `node` is for the text before it, or `None` where it writes nothing.
 fn start_of<J: JsonTree>(node: &J, behind: Behind, at: LineEnds) -> Option<Behind> {
     if let Some(slot) = unwritten_wrapper(node) {
@@ -278,7 +286,15 @@ fn start_of<J: JsonTree>(node: &J, behind: Behind, at: LineEnds) -> Option<Behin
             .and_then(J::string)
             .unwrap_or("")
             .is_empty(),
-        "ruby" => is_empty_list(node, "pairs"),
+        "ruby" => {
+            let base = node
+                .field("pairs")
+                .and_then(J::items)?
+                .first()?
+                .field("base");
+            let base = base.and_then(J::items).unwrap_or_default();
+            return Some(start_of_ruby(base, |n, b| start_of(n, b, at)));
+        }
         _ => holds_nothing(node),
     };
     (!writes_nothing).then_some(Behind::Content)
@@ -300,12 +316,6 @@ fn content_writes_nothing<J: JsonTree>(node: &J) -> bool {
             _ if unwritten_wrapper(child).is_some() => content_writes_nothing(child),
             _ => holds_nothing(child),
         })
-}
-
-fn is_empty_list<J: JsonTree>(node: &J, field: &str) -> bool {
-    node.field(field)
-        .and_then(J::items)
-        .is_none_or(<[J]>::is_empty)
 }
 
 /// Whether a text in the slot `parts` of `value` is a target. The other nodes there go on `open`.

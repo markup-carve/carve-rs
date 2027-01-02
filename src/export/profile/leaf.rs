@@ -156,20 +156,18 @@ impl Filter<'_> {
         if !self.is_text_link(node) {
             return None;
         }
-        match ty(node) {
-            "autolink" => Some(sv(node, "text").or_else(|| sv(node, "href"))?.into()),
-            _ => {
-                let text = Text {
-                    smart: true,
-                    ..self.text
-                };
-                Some(text.text(
-                    node.field("children").and_then(T::items).unwrap_or(&[]),
-                    false,
-                    Some(view.label),
-                ))
-            }
+        if ty(node) == "autolink" {
+            return Some(sv(node, "text").or_else(|| sv(node, "href"))?.into());
         }
+        let text = Text {
+            smart: true,
+            ..self.text
+        };
+        Some(text.text(
+            node.field("children").and_then(T::items).unwrap_or(&[]),
+            false,
+            Some(view.label),
+        ))
     }
 
     /// C2-H-019, C2-H-069: comments and breaks alone, each hard break one that a comment line takes with it.

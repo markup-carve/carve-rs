@@ -1,9 +1,11 @@
 //! Loss entries located in the written tree, in document order.
 
+use super::inline::is_inline_node;
 use super::node::{id, span};
 use super::state::Writer;
 use super::{TEXT_AT, node, raw_text, state};
 use crate::api::{ByteRange, Entry, WriterMark};
+use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::V;
 
@@ -11,6 +13,8 @@ pub(super) const UNKNOWN_ALT: &str =
     "Carve source cannot spell an unknown alt text; the image is written with an empty one";
 
 pub(super) const UNKNOWN_SRC: &str = "Carve source cannot spell an image without a destination; the image is written with an empty one";
+
+const STRUCTURE: &str = "structure-unspellable";
 
 /// C2-W-158: the record in document order of its paths. Entries at one place keep the order they were found in.
 pub(super) fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
@@ -47,19 +51,20 @@ pub(super) fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
             }
         }
     }
-    // C2-W-124: a raw block written as text reads back as a paragraph, so its one report stands at the node. The writer
-    // itself keeps the field: a lost node would excuse what reads back wrong behind it.
-    let raw_losses: AddrMap<usize, state::Loss> = nodes
-        .iter()
-        .filter(|(_, node)| raw_text::is_text(**node))
-        .map(|(&n, node)| (n, state::Loss::of_node(*node)))
-        .collect();
+    let reported_nodes = Reported { nodes };
+    let whole = reported_nodes.whole_losses(w);
+    let mut reported = AddrSet::default();
+    // C2-W-124: one report stands at a node that did not read back, and none at its fields.
     let losses = w.sp.losses.iter().filter_map(|loss| {
-        let raw = loss.node.and_then(|n| raw_losses.get(&n));
-        match (raw, loss.step.as_deref()) {
-            (Some(raw), Some("/format")) => Some(raw),
-            (Some(_), Some("/value")) => None,
-            _ => Some(loss),
+        let Some(n) = loss.node else {
+            return Some(loss);
+        };
+        match whole.get(&n) {
+            Some(lost) => reported.insert(n).then_some(lost),
+            None if loss.step.is_none() && loss.code == STRUCTURE => {
+                reported.insert(n).then_some(loss)
+            }
+            None => Some(loss),
         }
     });
     let losses = losses.chain(&alt_losses).chain(&src_losses);
@@ -75,7 +80,7 @@ pub(super) fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
             }
             let range = place
                 .and(l.node)
-                .and_then(|n| nodes.get(&n).copied())
+                .and_then(|n| reported_nodes.nodes.get(&n).copied())
                 .and_then(span)
                 .map(|(start_offset, end_offset)| ByteRange {
                     start_offset,
@@ -103,6 +108,42 @@ pub(super) fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
         return keyed.into_iter().map(|(_, e)| e).collect();
     }
     in_document_order(doc, entries)
+}
+
+/// The nodes that a loss names, by address.
+struct Reported<'t> {
+    nodes: AddrMap<usize, V<'t>>,
+}
+
+impl Reported<'_> {
+    /// The report of each node that reads back as another node, and of each inline node that does not read back.
+    /// A lost block can stand in the source in another form, where its fields have reports of their own. The writer itself
+    /// keeps the field of a node that reads back as another: a lost node would excuse what reads back wrong behind it.
+    fn whole_losses(&self, w: &Writer<'_>) -> AddrMap<usize, state::Loss> {
+        let as_other = self
+            .nodes
+            .iter()
+            .filter(|(_, node)| raw_text::is_text(**node) || reads_as_other(**node))
+            .map(|(&n, node)| (n, state::Loss::of_node(*node)));
+        let at_node = w.sp.losses.iter().filter_map(|loss| {
+            let n = loss
+                .node
+                .filter(|_| loss.step.is_none() && loss.code == STRUCTURE)?;
+            let node = self.nodes.get(&n)?;
+            is_inline_node(node::kind(*node)).then(|| (n, loss.clone()))
+        });
+        as_other.chain(at_node).collect()
+    }
+}
+
+/// C2-B-202: an include needs one or more characters in its path. C2-W-116: a raw inline needs a format that its marker
+/// spells.
+fn reads_as_other(node: V<'_>) -> bool {
+    match node::kind(node) {
+        NodeKind::Include => node::s(node, "path") == Some(""),
+        NodeKind::RawInline => !raw_text::spells_format(node),
+        _ => false,
+    }
 }
 
 /// C2-W-158 for entries that carry only their paths: each sorts on the node its path names. An entry

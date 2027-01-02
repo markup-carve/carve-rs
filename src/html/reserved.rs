@@ -199,7 +199,7 @@ impl<'r> Renderer<'r, '_> {
     }
 
     /// Takes back every loss reported since `mark`.
-    pub(super) fn rewind_losses(&mut self, mark: LossMark) {
+    pub(super) fn rewind_losses(&mut self, mark: &LossMark) {
         self.losses.truncate(mark.losses);
         self.extension_losses.truncate(mark.extensions);
         self.destination_losses.truncate(mark.destinations);

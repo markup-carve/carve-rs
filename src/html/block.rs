@@ -451,7 +451,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 self.line(depth, &line);
                 return;
             }
-            self.rewind_losses(saved);
+            self.rewind_losses(&saved);
         }
         self.container(&open, "</blockquote>", Vec::new(), children, depth);
     }

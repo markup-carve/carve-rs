@@ -20,15 +20,6 @@ const HELD: Holds = &[
         "CC-9390",
         "carve#8736: the comment in a span beside a lost code boundary",
     ),
-    ("CC-9391", "carve-rs#6263: a lost mention is reported twice"),
-    (
-        "CC-9392",
-        "carve#8736: the comment in the emphasis of a caption",
-    ),
-    (
-        "CC-9433",
-        "carve#8736: a lost soft break with attributes is reported twice",
-    ),
     (
         "CC-9502",
         "carve#8736: a lost soft break at the start of a paragraph leaves a blank line",
@@ -45,13 +36,6 @@ const HELD: Holds = &[
     ("CC-9679", "carve#8906: a cell that spans rows and columns"),
     ("CC-9680", "carve#8906: a cell that spans rows and columns"),
     ("CC-9681", "carve#8906: a cell that spans rows and columns"),
-    ("CC-9805", "carve#8736: a generated writer case"),
-    ("CC-9808", "carve#8736: a generated writer case"),
-    ("CC-9809", "carve#8736: a generated writer case"),
-    ("CC-9811", "carve#8736: a generated writer case"),
-    ("CC-9812", "carve#8736: a generated writer case"),
-    ("CC-9815", "carve#8736: a generated writer case"),
-    ("CC-9816", "carve#8736: a generated writer case"),
 ];
 
 /// `(example id, reason)` of the `write` examples.
