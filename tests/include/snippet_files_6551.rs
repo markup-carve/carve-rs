@@ -579,3 +579,58 @@ fn a_copy_in_a_quote_keeps_its_file_when_the_include_is_gone_or_the_quote_is_rep
         assert_eq!(images(&html), ["/q", "/q"], "{html}");
     }
 }
+
+fn quote_to_div_and_edit(view: &mut Value) {
+    change_alts(view);
+    for block in blocks(view)
+        .iter_mut()
+        .filter(|n| n["type"] == "block_quote")
+    {
+        block["type"] = json!("div");
+    }
+    strip_data(view);
+}
+
+#[test]
+fn an_edited_copy_keeps_its_file_when_the_block_around_it_changes_its_kind() {
+    let source = "[r]: /outer\n\n{{ q }}\n\n> {{ $s }}\n";
+    let html = rendered(&edited(host(vec![]), quote_to_div_and_edit), source, &[Q]);
+    assert!(!html.contains("<blockquote"), "{html}");
+    assert_eq!(images(&html), ["/q"], "{html}");
+}
+
+fn strip_and_repeat_last(view: &mut Value) {
+    strip_data_and_positions(view);
+    for block in blocks(view).iter_mut() {
+        if block["type"] == "link_reference_definition" {
+            block["href"] = json!("/new");
+        }
+    }
+    let last = blocks(view).last().unwrap().clone();
+    blocks(view).push(last);
+}
+
+#[test]
+fn a_repeated_image_of_the_document_does_not_get_the_file_of_an_equal_copy() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n[r]: /same\n")];
+    let source = "[r]: /same\n\n{{ q }}\n\n{{ $s }}\n\n![A][r]\n";
+    let html = rendered(&edited(host(vec![]), strip_and_repeat_last), source, files);
+    assert_eq!(images(&html), ["/same", "/new", "/new"], "{html}");
+}
+
+fn repeat_last_and_strip_the_new_one(view: &mut Value) {
+    let mut last = blocks(view).last().unwrap().clone();
+    strip_data(&mut last);
+    blocks(view).push(last);
+}
+
+#[test]
+fn a_repeated_copy_gets_the_file_of_the_original_that_kept_it() {
+    let source = "[r]: /outer\n\n{{ q }}\n\n{{ $s }}\n";
+    let html = rendered(
+        &edited(host(vec![]), repeat_last_and_strip_the_new_one),
+        source,
+        &[Q],
+    );
+    assert_eq!(images(&html), ["/q", "/q"], "{html}");
+}

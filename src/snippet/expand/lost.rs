@@ -66,13 +66,15 @@ impl Spot {
     }
 }
 
-/// The hashes of the indexes and types from the root to a node, the first of them counted from the start and from the end. Blocks that
+/// The hashes of the indexes from the root to a node, the first of them counted from the start and from the end. Blocks that
 /// a transform adds or removes on one side of a node leave one of the two.
 type Place = [u64; 2];
 
 /// A walk in the order of [`visit`] with the place of each node.
 struct Places<'s, 'n> {
     state: &'s RandomState,
+    /// Whether the kinds of the nodes around it count.
+    kinds: bool,
     /// The nodes that are left of each list, the place of the list, and how many of its nodes are done.
     open: Vec<(&'n [Node], Place, usize)>,
 }
@@ -89,7 +91,8 @@ impl<'n> Places<'_, 'n> {
             let at = *index;
             let from_end = if *around == [0; 2] { last - at } else { at };
             let [start, end] = *around;
-            let place = [(start, at), (end, from_end)].map(|own| self.state.hash_one((own, n.type_name())));
+            let kind = self.kinds.then(|| n.type_name());
+            let place = [(start, at), (end, from_end)].map(|own| self.state.hash_one((own, kind)));
             (*nodes, *index) = (rest, at + 1);
             let first = self.open.len();
             let mut list = 0_usize;
@@ -104,9 +107,9 @@ impl<'n> Places<'_, 'n> {
 }
 
 /// Where each node with a key stands, in the order of the walk.
-fn places(state: &RandomState, view: &Document) -> Vec<Place> {
+fn places(state: &RandomState, kinds: bool, view: &Document) -> Vec<Place> {
     let last = view.children.len();
-    let mut walk = Places { state, open: vec![(&view.children[..], [0; 2], 0)] };
+    let mut walk = Places { state, kinds, open: vec![(&view.children[..], [0; 2], 0)] };
     let nodes = std::iter::from_fn(|| walk.next(last));
     nodes.filter(|(n, _)| Key::of(n).is_some()).map(|(_, place)| place).collect()
 }
@@ -115,13 +118,25 @@ fn places(state: &RandomState, view: &Document) -> Vec<Place> {
 struct Both<'v> {
     state: &'v RandomState,
     views: [&'v Document; 2],
-    places: OnceCell<[Vec<Place>; 2]>,
+    places: [OnceCell<[Vec<Place>; 2]>; 2],
+}
+
+/// Whether the nodes around a node are of the same kinds in the same place.
+#[derive(Debug, Clone, Copy)]
+enum Around {
+    Same,
+    Any,
 }
 
 impl Both<'_> {
     /// Those of `old` and `now` that stand in the same place.
-    fn aligned(&self, old: &[Found], now: &[Found], can_be: impl Fn(&Spot, &Spot) -> bool) -> Vec<(Spot, Spot)> {
-        let [before, after] = self.places.get_or_init(|| self.views.map(|view| places(self.state, view)));
+    fn aligned(&self, around: Around, old: &[Found], now: &[Found], can_be: impl Fn(&Spot, &Spot) -> bool) -> Vec<(Spot, Spot)> {
+        let [same, any] = &self.places;
+        let (known, kinds) = match around {
+            Around::Same => (same, true),
+            Around::Any => (any, false),
+        };
+        let [before, after] = known.get_or_init(|| self.views.map(|view| places(self.state, kinds, view)));
         let pairs = [0, 1].map(|side| {
             let at = |places: &[Place], own: &Spot| places.get(own.number).and_then(|place| place.get(side)).copied();
             let old = old.iter().map(|(kind, own)| ((*kind, at(before, own)), *own));
@@ -175,7 +190,7 @@ impl<'v> Lost<'v> {
             both: Both {
                 state,
                 views: [before, after],
-                places: OnceCell::new(),
+                places: [OnceCell::new(), OnceCell::new()],
             },
             names: HashMap::new(),
             left: Vec::new(),
@@ -223,27 +238,39 @@ impl<'v> Lost<'v> {
         if left.iter().any(|(_, own)| own.name.is_some()) && !open.is_empty() {
             // A node that stayed is not one of the equal nodes elsewhere. One that still has its position is found by that.
             let prints: HashSet<Print> = open.iter().map(|(_, own)| own.print()).collect();
-            let pairs = self.both.aligned(&left, &open, |old, own| {
+            let pairs = self.both.aligned(Around::Same, &left, &open, |old, own| {
                 old.content == own.content && (old.placed == own.placed || !prints.contains(&old.print()))
             });
             for (old, own) in &pairs {
                 self.give(own, old.name);
             }
-            let before = left.clone();
             take_out(&pairs, &mut left, &mut open);
             self.find_elsewhere(&mut left, &mut open);
-            self.find_repeated(&before, &mut open);
         }
+        self.find_repeated(before, after, &mut open);
         self.left.extend(left);
         self.open.extend(open);
     }
 
     /// Gives a node that a transform repeated the name that all equal ones had.
-    fn find_repeated(&mut self, before: &[Found], open: &mut Vec<Found>) {
+    fn find_repeated(&mut self, before: &[Spot], after: &[Spot], open: &mut Vec<Found>) {
+        if open.is_empty() {
+            return;
+        }
+        // Where a transform took positions, an equal node that had one can be the original too.
+        let mut placed: HashMap<u64, i64> = HashMap::new();
+        for (nodes, step) in [(before, 1), (after, -1)] {
+            for own in nodes.iter().filter(|own| own.placed) {
+                *placed.entry(own.content).or_default() += step;
+            }
+        }
         let mut names: HashMap<Print, Option<usize>> = HashMap::new();
-        for (_, own) in before {
-            let name = names.entry(own.print()).or_insert(own.name);
-            *name = name.filter(|name| own.name == Some(*name));
+        for own in before {
+            let lost = own.placed && placed.get(&own.content).is_some_and(|count| *count > 0);
+            for print in std::iter::once(own.print()).chain(lost.then_some((own.content, false))) {
+                let name = names.entry(print).or_insert(own.name);
+                *name = name.filter(|name| own.name == Some(*name));
+            }
         }
         open.retain(|(_, own)| {
             let name = names.get(&own.print()).copied().flatten();
@@ -312,11 +339,16 @@ impl<'v> Lost<'v> {
             return;
         }
         // A node that kept its name is not lost, whatever key it has now.
-        let pairs = self.both.aligned(&self.left, &self.kept, |old, own| old.name == own.name);
+        let pairs = self.both.aligned(Around::Any, &self.left, &self.kept, |old, own| old.name == own.name);
         take_out(&pairs, &mut self.left, &mut self.kept);
         self.drop_kept();
-        for (old, own) in self.both.aligned(&self.left, &self.open, |_, _| true) {
-            self.give(&own, old.name);
+        // A transform can also change the kind of a block around the node.
+        for around in [Around::Same, Around::Any] {
+            let pairs = self.both.aligned(around, &self.left, &self.open, |_, _| true);
+            for (old, own) in &pairs {
+                self.give(own, old.name);
+            }
+            take_out(&pairs, &mut self.left, &mut self.open);
         }
     }
 
