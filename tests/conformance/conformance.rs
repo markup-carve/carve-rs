@@ -29,10 +29,6 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-1284", "html"),
     ("CC-1286", "html"),
     ("CC-2228", "html"),
-    // carve#8723, carve#8743: images behind notes and delimiters that stay open.
-    ("CC-9087", "html"),
-    ("CC-9088", "html"),
-    ("CC-9089", "html"),
     // carve#9024: a heading id that holds a snippet use.
     ("CC-9650", "html"),
     ("CC-9651", "html"),

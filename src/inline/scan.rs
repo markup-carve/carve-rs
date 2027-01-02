@@ -16,6 +16,8 @@ use super::note_passes::{Notes, PassNotes};
 use super::note_record::BracketReading;
 use super::rest_record::{RestReading, RestRecord};
 use super::alt_images::{AltImages, AltRead};
+use super::second::PartImages;
+use crate::Arena;
 use super::closed_lines::Depth;
 use super::text_memo::TextMemo;
 
@@ -23,8 +25,10 @@ mod log;
 pub use log::{AtomLog, ContentLog, CutLabel, OpenStack};
 mod notes;
 mod part;
+mod second;
 
 pub(super) use part::Mark;
+pub(super) use second::{Goal, PassEnd};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BKind {
@@ -94,11 +98,20 @@ pub struct Scanned<'a> {
     pub comments: Vec<(usize, usize)>,
 }
 
-struct Scanner<'r, 'e, 'a> {
+/// The content that a scan reads, and where its nodes go: a draft has an arena of its own.
+#[derive(Clone, Copy)]
+pub(super) struct Site<'r, 'e, 'a> {
+    pub(super) c: &'r Content<'e, 'a>,
+    pub(super) env: &'r Env<'e, 'a>,
+    pub(super) arena: &'a Arena,
+}
+
+pub(super) struct Scanner<'r, 'e, 'a> {
     c: &'r Content<'e, 'a>,
     t: &'r str,
     b: &'r [u8],
     env: &'r Env<'e, 'a>,
+    arena: &'a Arena,
     toks: Vec<Tok<'a>>,
     text_from: Option<usize>,
     brackets: Vec<Bracket>,
@@ -133,6 +146,10 @@ struct Scanner<'r, 'e, 'a> {
     /// What stands behind this read, and what an earlier one found of it.
     recording: Option<RestReading>,
     rest: Option<&'r RestRecord>,
+    /// For a pass in parts that may end in notes: what the reads so far tell, and the brackets of a
+    /// pass in which every caret pair opens.
+    part: Option<&'r PartImages<'r>>,
+    opened: Option<BracketReading>,
 }
 
 /// Bounds the passes that narrow the notes in which a caret pair opens nothing (C2-I-089).
@@ -162,8 +179,7 @@ pub(super) struct Span<'m> {
 }
 
 pub(super) fn scan_pass<'a>(
-    c: &Content<'_, 'a>,
-    env: &Env<'_, 'a>,
+    site: Site<'_, '_, 'a>,
     toks: Vec<Tok<'a>>,
     bufs: &mut Bufs,
     span: &Span<'_>,
@@ -174,7 +190,7 @@ pub(super) fn scan_pass<'a>(
     let atoms = bufs.atoms.take();
     let mut comments = std::mem::take(&mut bufs.comments);
     comments.clear();
-    let mut s = Scanner::new(c, env, toks, bufs, images, notes);
+    let mut s = Scanner::new(site, toks, bufs, images, notes);
     s.comments = comments;
     s.log = log;
     s.atoms = atoms;
@@ -256,8 +272,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     /// A scanner at the start of `c`, with the buffers of the last one.
     #[inline]
     fn new(
-        c: &'r Content<'e, 'a>,
-        env: &'r Env<'e, 'a>,
+        Site { c, env, arena }: Site<'r, 'e, 'a>,
         mut toks: Vec<Tok<'a>>,
         bufs: &'r mut Bufs,
         images: &'r AltImages,
@@ -274,6 +289,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             t,
             b: t.as_bytes(),
             env,
+            arena,
             toks,
             text_from: None,
             brackets,
@@ -301,7 +317,18 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             may_stop_short: false,
             recording: None,
             rest: None,
+            part: None,
+            opened: None,
         }
+    }
+
+    fn keep(&self, s: &str) -> &'a str {
+        self.c.borrow(s).unwrap_or_else(|| self.arena.str(s))
+    }
+
+    /// The source text of `v0..v1` as `keep` gives it.
+    fn slice(&self, v0: usize, v1: usize) -> &'a str {
+        self.keep(self.t.get(v0..v1).unwrap_or(""))
     }
 
     /// Reads the next form or text; false at the end.
@@ -439,11 +466,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let count = pairs.take_while(|pair| is_escape(pair)).count();
         let end = i + 2 * count;
         let val = if count == 1 {
-            self.c.slice(i + 1, end)
+            self.slice(i + 1, end)
         } else {
             let marks = self.b.get(i..end).unwrap_or_default().iter().skip(1).step_by(2);
             let marks: Vec<u8> = marks.copied().collect();
-            self.c.arena().str(std::str::from_utf8(&marks).unwrap_or_default())
+            self.arena.str(std::str::from_utf8(&marks).unwrap_or_default())
         };
         self.push(i, end, K::Text { val: Some(val), plain: false });
     }
@@ -461,6 +488,9 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         self.log_stack();
         if let Some(recording) = &mut self.recording {
             recording.line(i + 1);
+        }
+        if self.part.is_some() {
+            self.start_line();
         }
         self.end_part();
         true
@@ -491,26 +521,26 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                     self.leaf(
                         v0,
                         e,
-                        Node::RawInline(self.c.arena().alloc(RawInline {
-                            format: self.c.keep(&format),
-                            value: self.c.keep(value),
+                        Node::RawInline(self.arena.alloc(RawInline {
+                            format: self.keep(&format),
+                            value: self.keep(value),
                             ..Default::default()
                         })),
                         false,
                     );
                     return true;
                 }
-                Node::Code(self.c.arena().alloc(Code {
-                    value: self.c.keep(value),
+                Node::Code(self.arena.alloc(Code {
+                    value: self.keep(value),
                     ..Default::default()
                 }))
             }
-            CodeKind::Literal => Node::LiteralInline(self.c.arena().alloc(LiteralInline {
-                value: self.c.keep(value),
+            CodeKind::Literal => Node::LiteralInline(self.arena.alloc(LiteralInline {
+                value: self.keep(value),
                 ..Default::default()
             })),
-            CodeKind::Math(display) => Node::Math(self.c.arena().alloc(Math {
-                value: self.c.keep(value),
+            CodeKind::Math(display) => Node::Math(self.arena.alloc(Math {
+                value: self.keep(value),
                 display,
                 ..Default::default()
             })),
@@ -558,9 +588,9 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if self.at(i + 1) == Some(b'{')
             && let Some((end, a, b)) = crate::snippet::use_at(self.t, i)
         {
-            self.c.arena().note_snippet_use();
-            let node = Node::SnippetUse(self.c.arena().alloc(crate::ast::SnippetUse {
-                name: self.c.keep(self.t.get(a..b).unwrap_or("")),
+            self.arena.note_snippet_use();
+            let node = Node::SnippetUse(self.arena.alloc(crate::ast::SnippetUse {
+                name: self.keep(self.t.get(a..b).unwrap_or("")),
                 mode: crate::ast::SnippetUseMode::Inline,
                 ..Default::default()
             }));
@@ -649,9 +679,9 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let raw = self.t.get(i + 2..k).unwrap_or("");
         let raw = raw.strip_prefix(' ').unwrap_or(raw);
         let raw = raw.strip_suffix(' ').unwrap_or(raw);
-        let node = Node::Comment(self.c.arena().alloc(Comment {
+        let node = Node::Comment(self.arena.alloc(Comment {
             form: CommentForm::Braced,
-            value: self.c.keep(raw),
+            value: self.keep(raw),
             ..Default::default()
         }));
         self.push(
@@ -677,11 +707,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if k == i + 2 {
             return false;
         }
-        let value = self.c.slice(i + 2, k);
+        let value = self.slice(i + 2, k);
         self.leaf(
             i,
             k + 2,
-            Node::CriticComment(self.c.arena().alloc(CriticComment {
+            Node::CriticComment(self.arena.alloc(CriticComment {
                 value,
                 ..Default::default()
             })),
@@ -717,9 +747,9 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             .strip_prefix(' ')
             .unwrap_or(raw)
             .trim_end_matches([' ', '\t']);
-        let node = Node::Comment(self.c.arena().alloc(Comment {
+        let node = Node::Comment(self.arena.alloc(Comment {
             form: CommentForm::Line,
-            value: self.c.keep(raw),
+            value: self.keep(raw),
             ..Default::default()
         }));
         self.log_comment(i);
@@ -734,12 +764,16 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if keeps {
             self.alts.keep(at, false);
             self.alts.lines.keep(self.entries());
+            self.record_percent(at);
         }
         keeps
     }
 
     fn keeps_percent(&mut self, at: usize) -> bool {
         self.alts.met_percent = true;
+        if let Some(part) = self.part {
+            return self.keeps_in_part(part, at);
+        }
         let in_image = self.open_images > 0;
         let keeps = self.images.keeps(at, in_image, &self.alts, self.t);
         if !keeps && self.images.is_new_comment(at, &self.alts) {
@@ -783,8 +817,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         }
         match atoms::angle(self.t, i) {
             Some(Angle::Xref { key, end }) => {
-                let node = Node::Xref(self.c.arena().alloc(Xref {
-                    key: self.c.keep(&key),
+                let node = Node::Xref(self.arena.alloc(Xref {
+                    key: self.keep(&key),
                     namespace: XrefNamespace::Heading,
                     ..Default::default()
                 }));
@@ -793,12 +827,12 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             }
             Some(Angle::Autolink { href, body, end }) => {
                 // GAP INL-001: `text` only where the visible text differs from `href`.
-                let text = (body != href).then(|| self.c.keep(&body));
+                let text = (body != href).then(|| self.keep(&body));
                 self.leaf(
                     i,
                     end,
-                    Node::Autolink(self.c.arena().alloc(Autolink {
-                        href: self.c.keep(&href),
+                    Node::Autolink(self.arena.alloc(Autolink {
+                        href: self.keep(&href),
                         text,
                         ..Default::default()
                     })),
@@ -827,15 +861,15 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let Some(end) = atoms::sigil_name(self.t, i + 1) else {
             return false;
         };
-        let name = self.c.slice(i + 1, end);
+        let name = self.slice(i + 1, end);
         let node = if at {
-            Node::Mention(self.c.arena().alloc(Mention {
+            Node::Mention(self.arena.alloc(Mention {
                 target: name,
                 kind: "user",
                 ..Default::default()
             }))
         } else {
-            Node::Tag(self.c.arena().alloc(Tag {
+            Node::Tag(self.arena.alloc(Tag {
                 name,
                 ..Default::default()
             }))
@@ -862,11 +896,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             return false;
         }
         if let Some(end) = atoms::symbol(self.t, i) {
-            let name = self.c.slice(i + 1, end);
+            let name = self.slice(i + 1, end);
             self.leaf(
                 i,
                 end + 1,
-                Node::Symbol(self.c.arena().alloc(Symbol {
+                Node::Symbol(self.arena.alloc(Symbol {
                     name,
                     ..Default::default()
                 })),
@@ -924,8 +958,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             // C2-B-224 lists no footnote label: `\|` stays in its key.
             let key = fold_label(self.t.get(i + 2..e).unwrap_or(""));
             if !key.is_empty() {
-                let node = Node::FootnoteRef(self.c.arena().alloc(FootnoteRef {
-                    key: self.c.keep(&key),
+                let node = Node::FootnoteRef(self.arena.alloc(FootnoteRef {
+                    key: self.keep(&key),
                     namespace: "footnote",
                     ..Default::default()
                 }));
@@ -944,7 +978,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             return label;
         };
         if !self.keeps_percent(comment) {
-            if self.images.is_new_comment(comment, &self.alts) {
+            if self.images.is_new_comment(comment, &self.alts) || self.part.is_some() {
                 // The label may end on a later line.
                 self.alts.lines.forget();
             }
@@ -955,6 +989,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if matches!(label, Label::Ok(..)) {
             self.alts.keep(comment, true);
             self.alts.lines.keep(Depth::default());
+            self.record_percent(comment);
         }
         label
     }
@@ -978,10 +1013,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let open = self.depth();
         self.alts.peak = self.alts.peak.max(open);
         let delim_base = self.open_delims.len();
-        if let Some(reading) = &mut self.reading {
+        let depth = self.brackets.len();
+        if let Some(reading) = self.recorder() {
             // An image opener is read at its `!`.
             let at = v0 - usize::from(matches!(kind, BKind::Image { .. }));
-            reading.open(at, self.brackets.len());
+            reading.open(at, depth);
         }
         if let Some(recording) = &mut self.recording {
             recording.open();
@@ -989,7 +1025,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         // A settled note keeps the depth entry it took when it was pushed.
         if open >= self.env.depth_cap && kind != BKind::TextNote {
             self.alts.capped.get_or_insert(v0);
-            if kind == BKind::Ext && let Some(reading) = &mut self.reading {
+            if kind == BKind::Ext && let Some(reading) = self.recorder() {
                 reading.refuse_extension();
             }
             if matches!(kind, BKind::Ext | BKind::Footnote { .. })
@@ -1006,12 +1042,12 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let tok = self.push(v0, v1, K::Pending);
         self.log_opener(v1, kind);
         match kind {
-            BKind::Image { .. } => self.open_images += 1,
+            BKind::Image { .. } => self.open_image(v0),
             BKind::Footnote { .. } => self.start_note(v0),
             BKind::TextNote => self.text_notes_open += 1,
             BKind::Ext => {
-                if let Some(reading) = &mut self.reading {
-                    reading.open_extension(self.brackets.len());
+                if let Some(reading) = self.recorder() {
+                    reading.open_extension(depth);
                 }
             }
             BKind::Plain => {}
@@ -1035,6 +1071,9 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if self.brackets.len() == self.text_notes_open {
             self.record_closer(None);
             self.alts.lines.close(None);
+            if self.part.is_some() {
+                self.close_nothing();
+            }
             return false;
         }
         self.end_text_notes();
@@ -1044,11 +1083,9 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         self.record_closer(Some(top.kind));
         self.alts.lines.close(Some(self.brackets.len()));
         let i = self.i;
-        if let Some(reading) = &mut self.reading {
-            reading.close(i, self.brackets.len());
-        }
+        self.close_recorded(i, top.start);
         if matches!(top.kind, BKind::Image { .. }) {
-            self.open_images -= 1;
+            self.close_image();
         }
         let consumed = match top.kind {
             BKind::Footnote { number } => {
@@ -1286,9 +1323,9 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         self.alts.form(top.inner..i);
         let alt = self.t.get(top.inner..i).unwrap_or("");
         let alt = if alt.contains('\\') {
-            self.c.arena().str(&unescape_alt(alt))
+            self.arena.str(&unescape_alt(alt))
         } else {
-            self.c.keep(alt)
+            self.keep(alt)
         };
         let mut img = Image {
             alt: Some(alt),
@@ -1296,11 +1333,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         };
         match target {
             Target::Direct { href, tooltip } => {
-                img.src = Some(self.c.keep(&href));
-                img.tooltip = tooltip.map(|t| self.c.keep(&t));
+                img.src = Some(self.keep(&href));
+                img.tooltip = tooltip.map(|t| self.keep(&t));
             }
             Target::Ref { key, form } => {
-                img.key = Some(self.c.keep(&key));
+                img.key = Some(self.keep(&key));
                 img.namespace = Some("link");
                 img.ref_form = Some(match form {
                     LinkRefForm::Full => ImageRefForm::Full,
@@ -1318,7 +1355,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                 v0,
                 end,
                 K::Leaf {
-                    node: Node::Image(self.c.arena().alloc(img)),
+                    node: Node::Image(self.arena.alloc(img)),
                     host: true,
                     transparent: false,
                 },
@@ -1444,9 +1481,10 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if let Some(recording) = &mut self.recording {
             recording.delimiter(self.open_delims.len(), has_room);
         }
-        if let Some(reading) = &mut self.reading {
+        let open = self.open_delims.len();
+        if let Some(reading) = self.recorder() {
             if has_room {
-                reading.delimiter(self.open_delims.len());
+                reading.delimiter(open);
             } else {
                 reading.refuse_delimiter();
             }

@@ -3,7 +3,8 @@
 //! A `%%` is text while it stands in an image, else a comment. The leftmost one that stands in none
 //! is settled first, since it takes the brackets behind it, and the content is read again. A read
 //! keeps every `%%` that may stand in an image.
-use super::closed_lines::ClosedLines;
+use super::closed_lines::{ClosedLine, ClosedLines};
+use super::second::PassSigns;
 use crate::hash::AddrSet;
 use std::cell::OnceCell;
 use std::ops::Range;
@@ -51,7 +52,7 @@ impl Budget {
 
 /// What a read of `text` counts. The space behind a `%%` is not counted: the writer adds one
 /// (C2-A-074), and what it wrote gets as many reads as the source had.
-fn charge(text: &str) -> usize {
+pub(super) fn charge(text: &str) -> usize {
     text.len() - text.matches("%% ").count()
 }
 
@@ -68,7 +69,7 @@ pub(super) struct AltRead {
     pub(super) met_percent: bool,
     /// Each `%%` that cut a label, which is a comment behind it too.
     pub(super) cut: AddrSet<usize>,
-    last_cut: Option<usize>,
+    pub(super) last_cut: Option<usize>,
     /// Each `%%` that the pass took as a comment though it is not settled.
     pub(super) passed: Vec<usize>,
     /// The first caret pair in an open note. The notes may turn it into a bracket (C2-I-089), and
@@ -76,13 +77,15 @@ pub(super) struct AltRead {
     pub(super) caret_in_note: Option<usize>,
     /// Whether an opener with a kept `%%` behind it closes now: its image rests on its label.
     pub(super) closing: bool,
-    /// The alt texts of the images that formed, in the order of their ends.
+    /// The alt texts of the images that formed and that no other one holds, in source order.
     formed: Vec<Range<usize>>,
     pub(super) lines: ClosedLines,
     /// The most entries that were open where an opener was read.
     pub(super) peak: usize,
     /// The first bracket that met the depth cap (C2-I-118).
     pub(super) capped: Option<usize>,
+    /// For a pass in parts that may end in notes.
+    pub(super) signs: Option<Box<PassSigns>>,
 }
 
 impl AltRead {
@@ -106,6 +109,11 @@ impl AltRead {
     pub(super) fn keep(&mut self, at: usize, in_label: bool) {
         self.kept.push(Kept { at, in_label });
         self.last_kept = Some(at);
+        if self.loose.is_none()
+            && let Some(signs) = &mut self.signs
+        {
+            signs.loosen();
+        }
         self.loose.get_or_insert(at);
     }
 
@@ -116,11 +124,82 @@ impl AltRead {
 
     /// An image formed with this alt text.
     pub(super) fn form(&mut self, alt: Range<usize>) {
+        while self.formed.pop_if(|image| image.start > alt.start).is_some() {}
+        if let Some(signs) = &mut self.signs {
+            signs.form(alt.start);
+        }
         if self.loose.is_some_and(|loose| loose >= alt.start) {
             // One in the label behind the alt text is not covered.
             self.loose = self.last_kept.filter(|&at| at > alt.end);
+            if self.loose.is_some()
+                && let Some(signs) = &mut self.signs
+            {
+                signs.loosen();
+            }
         }
         self.formed.push(alt);
+    }
+
+    pub(super) fn images(&self) -> &[Range<usize>] {
+        &self.formed
+    }
+
+    /// Whether one of the images holds `at`.
+    pub(super) fn covers(&self, at: usize) -> bool {
+        let image = self.formed.get(self.formed.partition_point(|image| image.end < at));
+        image.is_some_and(|image| image.start < at)
+    }
+
+    pub(super) const fn keeps_any(&self) -> bool {
+        !self.kept.is_empty()
+    }
+
+    pub(super) fn kept_signs(&self) -> Vec<usize> {
+        self.kept.iter().map(|kept| kept.at).collect()
+    }
+
+    pub(super) fn kept_in_labels(&self) -> impl Iterator<Item = usize> + '_ {
+        self.kept.iter().filter(|kept| kept.in_label).map(|kept| kept.at)
+    }
+
+    pub(super) fn clear_kept(&mut self) {
+        self.kept.clear();
+    }
+
+    /// Whether the pass kept the `%%` at `at`, and not only one in front of it.
+    pub(super) fn shows(&self, at: usize) -> bool {
+        let behind = self.kept.partition_point(|kept| kept.at <= at);
+        behind.checked_sub(1).and_then(|last| self.kept.get(last)).is_some_and(|kept| kept.at == at)
+    }
+
+    /// Whether the text behind the line of the `%%` at `at` reads the same once that is a comment; for
+    /// ones asked in source order. `number` is how many of the kept ones stand in front of it, and
+    /// `room` how many more entries may be open before an opener is text, `None` when one was.
+    pub(super) fn follows_alone(
+        &self,
+        at: usize,
+        line_end: usize,
+        number: &mut usize,
+        room: &mut Option<usize>,
+    ) -> bool {
+        let mut behind = self.kept.iter().skip(*number);
+        let Some(next) = behind.position(|kept| kept.at == at) else {
+            return false;
+        };
+        *number += next;
+        self.lines.line_of(*number, line_end).is_some_and(|line| leaves_room(&line, room))
+    }
+}
+
+/// Whether what follows `line` reads the same with fewer entries open there.
+fn leaves_room(line: &ClosedLine, room: &mut Option<usize>) -> bool {
+    match room {
+        // One entry less lets another opener in.
+        None => !line.opens && line.reopened == 0,
+        Some(room) => {
+            *room = room.saturating_sub(line.reopened);
+            line.reopened == 0 || *room > 0
+        }
     }
 }
 
@@ -139,6 +218,8 @@ pub(super) struct AltImages {
     /// Past the last read: the `%%` that are text while all others are comments.
     texts: Option<AddrSet<usize>>,
     budget: Budget,
+    /// Whether a read settled what no exact one showed.
+    pub(super) is_guess: bool,
     /// Whether only exact reads settle, as many as an allowance of the content has bytes for, and
     /// whether that is used up.
     exact_only: bool,
@@ -154,8 +235,44 @@ pub(super) struct AltImages {
 }
 
 impl AltImages {
-    fn is_comment(&self, at: usize) -> bool {
+    /// The images of a content of which each comment is known.
+    pub(super) fn of_comments(comments: AddrSet<usize>) -> Self {
+        Self { comments, ..Self::default() }
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_comments(&self) -> bool {
+        !self.comments.is_empty()
+    }
+
+    /// The first `%%` that some pass of the read kept and that stands in none of the `images`.
+    #[cfg(test)]
+    pub(super) fn first_kept_outside(&self, images: &[Range<usize>]) -> Option<usize> {
+        let outside = |at: &usize| !images.iter().any(|image| image.start < *at && *at < image.end);
+        self.kept.iter().map(|kept| kept.at).filter(outside).min()
+    }
+
+    pub(super) fn is_comment(&self, at: usize) -> bool {
         self.comments.contains(&at)
+    }
+
+    /// Settles the `%%` at `at` as a comment; returns whether it was none.
+    pub(super) fn settle(&mut self, at: usize) -> bool {
+        self.comments.insert(at)
+    }
+
+    pub(super) fn add_caret_in_note(&mut self, at: Option<usize>) {
+        self.caret_in_note = self.caret_in_note.into_iter().chain(at).min();
+    }
+
+    pub(super) const fn has_caret_in_note(&self) -> bool {
+        self.caret_in_note.is_some()
+    }
+
+    /// Whether the notes may turn a caret pair in front of the `%%` at `at` into a bracket.
+    pub(super) fn follows_caret(&self, at: usize, read: &AltRead, text: &str) -> bool {
+        let caret = self.caret_in_note.into_iter().chain(read.caret_in_note).min();
+        caret.is_some_and(|caret| caret < at) && self.in_bounds(at, text)
     }
 
     /// Whether a pass meets the `%%` at `at` as a comment for the first time.
@@ -166,6 +283,10 @@ impl AltImages {
     /// Whether the `%%` at `at` is text for now, inside an open image or not. Where none is open,
     /// the notes may still show one.
     pub(super) fn keeps(&self, at: usize, in_image: bool, read: &AltRead, text: &str) -> bool {
+        #[cfg(test)]
+        if super::passes::modes::mode() == super::passes::modes::Mode::Literal {
+            return !self.is_comment(at);
+        }
         if let Some(texts) = &self.texts {
             return texts.contains(&at);
         }
@@ -202,7 +323,7 @@ impl AltImages {
         self.texts.is_none()
     }
 
-    fn in_bounds(&self, at: usize, text: &str) -> bool {
+    pub(super) fn in_bounds(&self, at: usize, text: &str) -> bool {
         let bounds = self
             .bounds
             .get_or_init(|| text.find("![").zip(text.rfind(']')));
@@ -284,7 +405,7 @@ impl AltImages {
 
     /// Settles the leftmost `%%` that stands in no image of `read`, the last pass over `part`, and
     /// those behind it that do not depend on it. Returns whether the part is to be read again.
-    pub(super) fn settle(
+    pub(super) fn settle_part(
         &mut self,
         read: &AltRead,
         notes_settled: bool,
@@ -315,6 +436,7 @@ impl AltImages {
         if self.budget.take(charge, notes_settled) {
             self.settle_run(&misread, read, text, depth_cap);
         } else {
+            self.is_guess = true;
             self.settle_all(&misread, read);
         }
         if self.budget.hasty > HASTY_READS {
@@ -369,14 +491,7 @@ impl AltImages {
         let Some(line) = read.lines.line_of(number, line_end) else {
             return false;
         };
-        match room {
-            // One entry less lets another opener in.
-            None => !line.opens && line.reopened == 0,
-            Some(room) => {
-                *room = room.saturating_sub(line.reopened);
-                line.reopened == 0 || *room > 0
-            }
-        }
+        leaves_room(&line, room)
     }
 
     /// Makes each `%%` of `misread` a comment, but those that a comment in front of them may bring

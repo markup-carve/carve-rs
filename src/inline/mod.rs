@@ -58,6 +58,7 @@ mod note_record;
 mod passes;
 mod rest_record;
 mod scan;
+mod second;
 mod smart;
 mod text_memo;
 mod token;
@@ -206,7 +207,7 @@ fn with_scanned_tokens<R>(
         kind,
         hard_breaks: false,
         abbreviation_remaining: None,
-        depth_cap: crate::tables::INLINE_DEPTH,
+        depth_cap: depth_cap(),
     };
     let mut scratch = Scratch::default();
     scratch.scan = scan_bufs;
@@ -324,6 +325,17 @@ pub(crate) struct Env<'e, 'a> {
     /// C2-I-118: the constructs the content may nest; fewer than the cap when
     /// the content is read apart from the constructs open around it.
     pub depth_cap: usize,
+}
+
+/// C2-I-118: how many constructs a content may nest.
+#[cfg(not(test))]
+const fn depth_cap() -> usize {
+    crate::tables::INLINE_DEPTH
+}
+
+#[cfg(test)]
+fn depth_cap() -> usize {
+    passes::modes::cap()
 }
 
 /// The link keys of each document around one, in no order.
@@ -535,7 +547,7 @@ pub fn parse<'a>(
         kind: env.kind,
         hard_breaks: env.hard_breaks,
         abbreviation_remaining: None,
-        depth_cap: crate::tables::INLINE_DEPTH,
+        depth_cap: depth_cap(),
     };
     parse_env(&env, pieces, s)
 }

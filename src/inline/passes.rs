@@ -4,10 +4,13 @@ use super::alt_images::AltImages;
 use super::content::Content;
 use super::note_passes::{Notes, OwnReads, PassNotes};
 use super::rest_record::RestRecord;
-use super::scan::{Bufs, MAX_PASSES, Mark, Read, Scanned, Span, scan_pass};
+use super::scan::{Bufs, MAX_PASSES, Mark, Read, Scanned, Site, Span, scan_pass};
 use super::token::Tok;
 use super::ContentKind;
 use crate::Arena;
+
+#[cfg(test)]
+pub(super) mod modes;
 
 /// The passes of one content that build nodes in the arena of the document. Each later one is a
 /// draft in an arena of its own, so discarded reads do not pile up in the document.
@@ -54,6 +57,10 @@ pub fn scan<'a>(
         short_reads: 0,
         rest: None,
     };
+    #[cfg(test)]
+    if modes::mode() == modes::Mode::Literal {
+        return passes.read_literally(toks);
+    }
     let start = Mark::default();
     let mut in_parts = env.kind == ContentKind::Cell;
     let mut read = passes.settle_notes(toks, &start);
@@ -66,6 +73,14 @@ pub fn scan<'a>(
         }
         // Behind the parts this builds the tokens with every comment in place.
         read = passes.settle_notes(read.out.toks, &start);
+    }
+    #[cfg(test)]
+    {
+        passes.images.is_guess |= modes::mode() == modes::Mode::Second && passes.images.has_comments();
+        passes.images.is_guess &= modes::mode() != modes::Mode::First;
+    }
+    if passes.images.is_guess && env.kind != ContentKind::Cell {
+        read = passes.read_second(read);
     }
     passes.finish(read.out)
 }
@@ -92,12 +107,24 @@ struct Passes<'r, 'e, 'a> {
     rest: Option<RestRecord>,
 }
 
-impl<'a> Passes<'_, '_, 'a> {
+impl<'r, 'e, 'a> Passes<'r, 'e, 'a> {
+    const fn site(&self) -> Site<'r, 'e, 'a> {
+        Site { c: self.c, env: self.env, arena: self.env.arena }
+    }
+
+    /// The content for a read whose nodes are dropped with `arena`.
+    const fn draft<'d>(&self, arena: &'d Arena) -> Site<'r, 'e, 'd>
+    where
+        'a: 'd,
+    {
+        Site { c: self.c, env: self.env, arena }
+    }
+
     /// Whether the images `read` shows from `from` on ask for another read.
     fn reads_again(&mut self, read: &Read<'_>, from: usize) -> bool {
         let part = from..read.end.at;
         let content = (self.c.text.as_str(), self.env.depth_cap);
-        self.images.settle(&read.alts, !self.unsettled, &part, content)
+        self.images.settle_part(&read.alts, !self.unsettled, &part, content)
     }
 
     /// Settles the notes from the start for one set of images.
@@ -118,7 +145,7 @@ impl<'a> Passes<'_, '_, 'a> {
         self.images.end_pass(&mut read.alts);
         self.unsettled = true;
         for _ in 0..MAX_PASSES {
-            if !notes.narrow(found) {
+            if !notes.narrow(&mut found, &self.c.text) {
                 self.unsettled = false;
                 break;
             }
@@ -143,7 +170,7 @@ impl<'a> Passes<'_, '_, 'a> {
             return self.draft_pass(toks, start, notes);
         }
         self.built += 1;
-        scan_pass(self.c, self.env, toks, self.bufs, &self.whole(start), &self.images, notes)
+        scan_pass(self.site(), toks, self.bufs, &self.whole(start), &self.images, notes)
     }
 
     const fn whole<'m>(&self, start: &'m Mark) -> Span<'m> {
@@ -160,12 +187,30 @@ impl<'a> Passes<'_, '_, 'a> {
     /// A pass whose tokens are dropped; it hands `toks` back.
     fn draft_pass(&mut self, toks: Vec<Tok<'a>>, start: &Mark, notes: &mut Notes) -> (Read<'a>, PassNotes) {
         let arena = Arena::new();
-        let c = self.c.in_arena(&arena);
+        let site = self.draft(&arena);
         let span = self.whole(start);
-        let (read, pass) = scan_pass(&c, self.env, Vec::new(), self.bufs, &span, &self.images, notes);
+        let (read, pass) = scan_pass(site, Vec::new(), self.bufs, &span, &self.images, notes);
         let comments = read.out.comments;
         let out = Scanned { toks, comments };
         (Read { out, ..read }, pass)
+    }
+
+    /// The reads guessed: the second reading settles the `%%` instead, where it can tell each of them.
+    fn read_second(&mut self, read: Read<'a>) -> Read<'a> {
+        let Some(comments) = super::second::settle(self.c, self.env, self.bufs) else {
+            return read;
+        };
+        let start = Mark::default();
+        let guessed = std::mem::replace(&mut self.images, AltImages::of_comments(comments));
+        self.own = OwnReads::new(self.c.text.len());
+        let read = self.settle_notes(read.out.toks, &start);
+        if !self.reads_again(&read, 0) {
+            #[cfg(test)]
+            modes::count_settled();
+            return read;
+        }
+        self.images = guessed;
+        self.settle_notes(read.out.toks, &start)
     }
 
     /// Settles the content part by part (C2-I-074), so that the bound on the reads of one part
@@ -176,7 +221,7 @@ impl<'a> Passes<'_, '_, 'a> {
     /// notes which each stay open in the first pass, but it makes more parts, which may take more
     /// reads. So it counts only as far as its reads are exact.
     fn read_parts(&mut self) {
-        let (own, comments) = (self.own, self.images.comments());
+        let (own, comments, is_guess) = (self.own, self.images.comments(), self.images.is_guess);
         self.short_reads = 0;
         if self.read_each_part().is_none() {
             return;
@@ -184,8 +229,9 @@ impl<'a> Passes<'_, '_, 'a> {
         let first_own = std::mem::replace(&mut self.own, own);
         let first = self.images.start_exact(comments);
         self.short_reads = self.c.text.len();
-        let exact_to = self.read_each_part().unwrap_or(usize::MAX);
-        self.images.end_exact(&first, exact_to);
+        let exact_to = self.read_each_part();
+        self.images.is_guess = is_guess || exact_to.is_some();
+        self.images.end_exact(&first, exact_to.unwrap_or(usize::MAX));
         self.own = self.own.max(first_own);
     }
 
@@ -199,11 +245,11 @@ impl<'a> Passes<'_, '_, 'a> {
         self.images.start_part();
         while part.from.at < length {
             let arena = Arena::new();
-            let c = self.c.in_arena(&arena);
+            let site = self.draft(&arena);
             let full = full + arena.allocated_bytes();
             let mut toks = Vec::new();
             while part.from.at < length && arena.allocated_bytes() <= full {
-                toks = self.read_part(&c, toks, &mut part);
+                toks = self.read_part(site, toks, &mut part);
             }
         }
         self.images.start_part();
@@ -211,15 +257,15 @@ impl<'a> Passes<'_, '_, 'a> {
     }
 
     /// Reads the part once, and goes on to the next one when nothing in it is left to settle.
-    fn read_part<'d>(&mut self, c: &Content<'_, 'd>, toks: Vec<Tok<'d>>, part: &mut Part) -> Vec<Tok<'d>>
+    fn read_part<'d>(&mut self, site: Site<'_, '_, 'd>, toks: Vec<Tok<'d>>, part: &mut Part) -> Vec<Tok<'d>>
     where
         'a: 'd,
     {
         let goal = if part.ahead == 0 { usize::MAX } else { part.from.goal() };
-        let mut read = self.scan_part(c, toks, part, goal);
+        let mut read = self.scan_part(site, toks, part, goal);
         if self.overran {
             // Most often a note is left open: the part takes the rest of the content.
-            read = self.scan_part(c, read.out.toks, part, usize::MAX);
+            read = self.scan_part(site, read.out.toks, part, usize::MAX);
         }
         self.bufs.comments = std::mem::take(&mut read.out.comments);
         self.images.use_up(part.is_used_up(read.end.at));
@@ -242,7 +288,7 @@ impl<'a> Passes<'_, '_, 'a> {
     /// One read of a part. It `overran` where a pass ended behind the part that the first one found.
     fn scan_part<'d>(
         &mut self,
-        c: &Content<'_, 'd>,
+        site: Site<'_, '_, 'd>,
         toks: Vec<Tok<'d>>,
         part: &mut Part,
         goal: usize,
@@ -264,10 +310,10 @@ impl<'a> Passes<'_, '_, 'a> {
                 records: is_first && passes.images.may_record(),
                 rest: passes.rest.as_ref(),
             };
-            let (mut read, found) = scan_pass(c, passes.env, toks, passes.bufs, &span, &passes.images, notes);
+            let (mut read, found) = scan_pass(site, toks, passes.bufs, &span, &passes.images, notes);
             spent += read.end.at - part.from.at;
             if let Some(rest) = read.rest.take()
-                && read.end.at == c.text.len()
+                && read.end.at == site.c.text.len()
                 && !found.caret_in_note
             {
                 passes.rest = Some(rest.finish());
@@ -280,7 +326,7 @@ impl<'a> Passes<'_, '_, 'a> {
             } else if !is_short {
                 passes.overran |= read.end.at != goal;
             } else {
-                passes.overran = read.end.at == c.text.len();
+                passes.overran = read.end.at == site.c.text.len();
             }
             is_first = false;
             goal = read.end.at;
@@ -307,7 +353,7 @@ impl<'a> Passes<'_, '_, 'a> {
         self.bufs.comments = out.comments;
         let start = Mark::default();
         let span = self.whole(&start);
-        scan_pass(self.c, self.env, out.toks, self.bufs, &span, &self.images, &mut notes)
+        scan_pass(self.site(), out.toks, self.bufs, &span, &self.images, &mut notes)
             .0
             .out
     }
