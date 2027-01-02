@@ -28,7 +28,8 @@ impl Renderer<'_, '_> {
                 )
             })
             .collect();
-        self.placing = if self.shown.contains(&true) {
+        // The fragment of a directive is one that places nothing: a diff writes the section itself.
+        self.placing = if self.shown.contains(&true) && !crate::resolve::fragment::in_scope() {
             doc.children.iter().find(|c| matches!(c, Node::Directive(d) if d.kind == crate::ast::DirectiveKind::Footnotes)).map(addr)
         } else {
             None

@@ -704,6 +704,79 @@ fn a_footnotes_directive_shows_the_body_whose_definition_changed() {
         html.contains("class=\"a\"") && html.contains("class=\"b\""),
         "{html}"
     );
-    let html = between(&page("", "a"), &page("[^1]", "a"), &options);
-    assert!(!html.contains("<del"), "{html}");
+}
+
+/// The diff of two sources, which is the same where a file holds the whole source.
+fn whole(old: &str, next: &str) -> String {
+    let options = RenderOptions::default();
+    let html = between(&read(old, &[]), &read(next, &[]), &options);
+    let included = diff("{{ f }}\n", &[("f", old)], &[("f", next)], &options);
+    assert_eq!(included, html);
+    html
+}
+
+#[test]
+fn a_quote_that_holds_an_image_keeps_its_caption() {
+    let options = RenderOptions::default();
+    let marked = format!("<figcaption>{DEL}old</del>{INS}new</ins></figcaption>");
+    for block in ["![a](/x)", "{{ i }}", "![a](/x)\n> ^ in"] {
+        let files: Files<'_> = &[("i", "![a](/x)\n")];
+        let text = |caption: &str| read(&format!("> {block}\n^ {caption}\n"), files);
+        let (old, next) = (text("old"), text("new"));
+        let html = api::render_tree(&next, &options).unwrap();
+        let expected = html.replace("<figcaption>new</figcaption>", &marked);
+        assert_eq!(between(&old, &next, &options), expected);
+    }
+}
+
+#[test]
+fn a_changed_target_text_marks_its_cross_references() {
+    let change = |old: &str, new: &str| {
+        format!("{DEL}<a href=\"#x\">{old}</a></del>{INS}<a href=\"#x\">{new}</a></ins>")
+    };
+    let html = whole("{#x}\n= Old\n\n</#x> a\n", "{#x}\n= New\n\n</#x> a\n");
+    assert!(
+        html.contains(&format!("<p>{} a</p>", change("Old", "New"))),
+        "{html}"
+    );
+    let figure = "{#x}\n![a](/x)\n^ Figure #: F\n\n</#x>\n";
+    let html = whole(figure, &format!("![b](/b)\n^ Figure #: G\n\n{figure}"));
+    let marked = change("Figure 1", "Figure 2");
+    assert!(html.contains(&format!("<p>{marked}</p>")), "{html}");
+}
+
+#[test]
+fn a_footnotes_directive_that_places_no_notes_keeps_its_element() {
+    let text = |title: &str| {
+        format!("a[^1]\n\n::: footnotes\n:::\n\n::: footnotes \"{title}\"\nb[^1]\n:::\n\n[^1]: n\n")
+    };
+    let html = whole(&text("Old"), &text("New"));
+    for (tag, title) in [(DEL, "Old"), (INS, "New")] {
+        let element = format!(
+            "{tag}\n  <div class=\"footnotes\">\n    <p class=\"admonition-title\">{title}</p>\n    <p>b<a "
+        );
+        assert!(html.contains(&element), "{html}");
+    }
+}
+
+#[test]
+fn a_footnotes_directive_that_loses_its_notes_shows_its_title_once() {
+    let text = |note: &str, title: &str, body: &str| {
+        format!("a{note}\n\n::: footnotes \"{title}\"\n{body}\n:::\n\n[^1]: n\n")
+    };
+    let same = whole(&text("[^1]", "Old", "b"), &text("", "Old", "b"));
+    assert!(
+        same.contains(&format!("{INS}\n  <div class=\"footnotes\">")),
+        "{same}"
+    );
+    let html = whole(&text("[^1]", "Old", "b"), &text("", "New", "c"));
+    assert_eq!(html.matches(">Old<").count(), 1, "{html}");
+    assert!(
+        html.contains(&format!("{DEL}\n  <p>b</p>\n</del>\n{DEL}\n  <section ")),
+        "{html}"
+    );
+    let added = format!(
+        "{INS}\n  <div class=\"footnotes\">\n    <p class=\"admonition-title\">New</p>\n    <p>c</p>\n  </div>\n</ins>"
+    );
+    assert!(html.ends_with(&added), "{html}");
 }

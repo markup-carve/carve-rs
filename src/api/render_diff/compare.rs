@@ -5,11 +5,13 @@ use super::fragment_context::names_target;
 use super::includes::{expanded_includes, in_place, included_blocks, is_include};
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
 use crate::resolve::files::COPY_FILE;
+use crate::resolve::fragment::Facts;
 use crate::snippet::expand::fragment::{FIELD as CARRIER, is_host_field};
 use crate::view::JsonTree;
 use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 /// Fields considered when matching authored nodes and their rendered form.
@@ -359,51 +361,73 @@ fn definitions<T: JsonTree>(tree: &T, has_files: bool) -> HashMap<Definition<'_>
     found
 }
 
-/// The definitions that differ between the two sides, by key; `None` when a definition that
-/// applies without a key, such as an abbreviation, differs.
-pub(super) struct ChangedDefinitions(Option<HashSet<String>>);
+/// What a use reads from elsewhere in the document and what differs there between the two sides.
+pub(super) struct ChangedDefinitions {
+    /// The keys of the definitions; `None` when one that applies without a key, such as an abbreviation, differs.
+    keys: Option<HashSet<String>>,
+    /// The ids of the targets that a cross-reference writes another text for.
+    targets: HashSet<String>,
+}
 
 impl ChangedDefinitions {
-    pub(super) fn between<T: JsonTree + PartialEq>(trees: [&T; 2], has_files: bool) -> Self {
-        let [old, next] = trees.map(|tree| definitions(tree, has_files));
-        let mut keys = HashSet::new();
-        for at @ (_, ty, key) in old.keys().chain(next.keys()) {
-            if old
-                .get(at)
-                .zip(next.get(at))
-                .is_some_and(|(a, b)| compared_equal(*a, *b, Compared::Resolved))
-            {
-                continue;
-            }
-            if !matches!(*ty, "link_reference_definition" | "footnote") {
-                return Self(None);
-            }
-            keys.insert(key.to_string());
+    pub(super) fn between<T: JsonTree + PartialEq>(
+        trees: [&T; 2],
+        has_files: bool,
+        facts: [&Option<Rc<Facts>>; 2],
+    ) -> Self {
+        let targets = match facts {
+            [Some(old), Some(next)] => old.other_texts(next),
+            _ => HashSet::new(),
+        };
+        Self {
+            keys: changed_keys(trees, has_files),
+            targets,
         }
-        Self(Some(keys))
     }
 
-    /// Whether an anchored pair may render differently through a changed definition.
+    /// Whether an anchored pair may render differently through a changed definition or target.
     pub(super) fn used_by<T: JsonTree>(&self, old: &T, next: &T) -> bool {
-        self.0
-            .as_ref()
-            .is_none_or(|keys| !keys.is_empty() && (names_key(old, keys) || names_key(next, keys)))
+        let Some(keys) = &self.keys else { return true };
+        let any = !keys.is_empty() || !self.targets.is_empty();
+        any && (self.named_in(old, keys) || self.named_in(next, keys))
+    }
+
+    fn named_in<T: JsonTree>(&self, node: &T, keys: &HashSet<String>) -> bool {
+        let text = |field| node.field(field).and_then(T::string);
+        let target = || text("href")?.strip_prefix('#');
+        if text("key").is_some_and(|key| keys.contains(key))
+            || text("type") == Some("xref") && target().is_some_and(|id| self.targets.contains(id))
+        {
+            return true;
+        }
+        if let Some(items) = node.items() {
+            return items.iter().any(|item| self.named_in(item, keys));
+        }
+        node.entries()
+            .is_some_and(|mut entries| entries.any(|(_, value)| self.named_in(value, keys)))
     }
 }
 
-fn names_key<T: JsonTree>(node: &T, keys: &HashSet<String>) -> bool {
-    if node
-        .field("key")
-        .and_then(T::string)
-        .is_some_and(|key| keys.contains(key))
-    {
-        return true;
+fn changed_keys<T: JsonTree + PartialEq>(
+    trees: [&T; 2],
+    has_files: bool,
+) -> Option<HashSet<String>> {
+    let [old, next] = trees.map(|tree| definitions(tree, has_files));
+    let mut keys = HashSet::new();
+    for at @ (_, ty, key) in old.keys().chain(next.keys()) {
+        if old
+            .get(at)
+            .zip(next.get(at))
+            .is_some_and(|(a, b)| compared_equal(*a, *b, Compared::Resolved))
+        {
+            continue;
+        }
+        if !matches!(*ty, "link_reference_definition" | "footnote") {
+            return None;
+        }
+        keys.insert(key.to_string());
     }
-    if let Some(items) = node.items() {
-        return items.iter().any(|item| names_key(item, keys));
-    }
-    node.entries()
-        .is_some_and(|mut entries| entries.any(|(_, value)| names_key(value, keys)))
+    Some(keys)
 }
 
 /// The `number` of each note reference below `node`, in document order; the content of an inline

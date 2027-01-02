@@ -285,7 +285,7 @@ impl Diff<'_> {
     fn placed_notes(&self, step: Step<'_>, placement: &Placement<'_>) -> Result<String, Error> {
         let notes = placement.notes.html.clone();
         let Some(next) = step.next.filter(|_| placement.notes.next) else {
-            return Ok(stacked([notes, self.block(step)?]));
+            return self.unplaced_notes(step, placement);
         };
         if let Some(old) = step.old.filter(|old| is_node(Some(*old), placement.old)) {
             let pair = Pair { old, next };
@@ -300,15 +300,32 @@ impl Diff<'_> {
         ]))
     }
 
+    /// The notes that only the old document has, and the directive, which writes its own element without them.
+    fn unplaced_notes(&self, step: Step<'_>, placement: &Placement<'_>) -> Result<String, Error> {
+        let notes = placement.notes.html.clone();
+        let placed = step.old.filter(|old| is_node(Some(*old), placement.old));
+        let Some(old) = placed else {
+            return Ok(stacked([notes, self.block(step)?]));
+        };
+        // The deleted section has the title of the old directive.
+        let body = self.directive_body(Source::Deleted, old)?;
+        let added = Step {
+            kind: Kind::New,
+            old: None,
+            ..step
+        };
+        Ok(stacked([
+            block_marker(Kind::Old, &body),
+            notes,
+            self.block(added)?,
+        ]))
+    }
+
     /// The old directive of `step` as a deletion, empty where nothing but its own element is lost.
     fn lost_directive(&self, step: Step<'_>) -> Result<String, Error> {
         let Some(old) = step.old else {
             return Ok(String::new());
         };
-        let step = self.settled(step, |source, node| self.fragment(source, node))?;
-        if step.kind == Kind::Same {
-            return Ok(String::new());
-        }
         let html = self.fragment(Source::Deleted, old)?;
         let mut bare = holding(old, Vec::new());
         if let Some(fields) = bare.as_object_mut() {

@@ -5,9 +5,9 @@ use super::includes::in_place;
 use super::items::fixed;
 use super::link::Pair;
 use super::{
-    Diff, Error, Kind, OPEN_DEL, OPEN_INS, Source, Step, Value, align, block_marker,
-    captioned_quote, children, compare, compatible, inert, inside, kind, mark_cell, mark_row,
-    marker, quote_body, replace_text_element, with_inside,
+    Diff, Error, Kind, OPEN_DEL, OPEN_INS, Source, Step, Value, align, block_marker, children,
+    compare, compatible, inert, inside, kind, mark_cell, mark_row, marker, quote_body,
+    replace_text_element, with_inside,
 };
 use serde_json::json;
 use std::ops::Range;
@@ -246,8 +246,11 @@ impl Diff<'_> {
 
     fn paired_quote(&self, pair: Pair<'_>, after: &str) -> Result<String, Error> {
         let blocks = Blocks::inside(pair);
+        // A paragraph that writes an image alone, or nothing, has no element for the marks.
         let written = match blocks.next.as_slice() {
-            [only] if kind(only) == "paragraph" => !self.fragment(Source::Next, only)?.is_empty(),
+            [only] if after.starts_with("<blockquote") => {
+                self.fragment(Source::Next, only)?.starts_with("<p")
+            }
             _ => false,
         };
         let text = if written {
@@ -256,11 +259,7 @@ impl Diff<'_> {
             None
         };
         if let Some(text) = text {
-            let mut html = replace_text_element(after, &text);
-            if after.starts_with("<figure") {
-                html = captioned_quote(&html);
-            }
-            return self.caption_diff(&html, pair);
+            return Ok(replace_text_element(after, &text));
         }
         let html = quote_body(after, &self.nested_blocks_html(&blocks)?);
         self.caption_diff(&html, pair)

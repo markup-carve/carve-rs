@@ -23,7 +23,7 @@ mod resolution;
 mod side;
 
 use compare::Authored;
-use compare::{Source, compatible, equal};
+use compare::{ChangedDefinitions, Source, compatible, equal};
 use fragment_context::{FragmentContext, fragment_base};
 use identity::stable_fragment_positions;
 use includes::{Files, Scopes};
@@ -71,7 +71,7 @@ struct Diff<'a> {
     nested: std::cell::Cell<usize>,
     bodies: bodies::Bodies,
     /// The definitions that differ, whose anchored uses may render differently.
-    changed: compare::ChangedDefinitions,
+    changed: ChangedDefinitions,
     scopes: Scopes,
     old_admonition_ranks: HashMap<usize, usize>,
     next_admonition_ranks: HashMap<usize, usize>,
@@ -155,9 +155,9 @@ impl Carve {
         let old_facts = facts(&before_tree, old_internal_positions);
         let next_facts = facts(&after_tree, next_internal_positions);
         // The degraded trees still resolve against the authored definitions, which the profile drops.
-        let old_base = fragment_base(&old);
-        let next_base = fragment_base(&next);
-        let changed = compare::ChangedDefinitions::between([&old, &next], has_files);
+        let (old_base, next_base) = (fragment_base(&old), fragment_base(&next));
+        let facts = [&old_facts, &next_facts];
+        let changed = ChangedDefinitions::between([&old, &next], has_files, facts);
         let (old_authored, old_carriers) =
             copied(&before_tree, &before_json, &mut old, old_kept, opts);
         let (next_authored, next_carriers) =
@@ -452,11 +452,6 @@ fn quote_body(html: &str, body: &str) -> String {
         "  ".repeat(level),
         &html[close..]
     )
-}
-
-fn captioned_quote(html: &str) -> String {
-    html.replace("  <blockquote><p>", "  <blockquote>\n    <p>")
-        .replace("</p></blockquote>", "</p>\n  </blockquote>")
 }
 
 fn identity_pattern() -> regex::Regex {

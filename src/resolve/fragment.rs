@@ -340,6 +340,15 @@ impl Facts {
     pub(crate) fn target_text(&self, id: &str) -> Option<&(String, Option<String>)> {
         self.texts.get(id)
     }
+
+    /// The ids of the targets that have another text or title in `other`.
+    pub(crate) fn other_texts(&self, other: &Self) -> HashSet<String> {
+        let changed = self.texts.iter().filter(|(id, text)| {
+            let now = other.target_text(id);
+            now.is_some_and(|now| now != *text)
+        });
+        changed.map(|(id, _)| id.clone()).collect()
+    }
 }
 
 /// Runs `f` for trees that are already in the form their profile writes, so no render degrades them again. `hidden`
