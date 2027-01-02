@@ -14,6 +14,7 @@ mod shift;
 
 pub(crate) use expand::{expand, holds_blocks, no_resolver};
 pub(crate) use lines::is_carve_region_marker;
+pub(crate) use section::is_definition;
 
 /// A region of an included file as `@region:name` selects it (C2-N-037 to
 /// C2-N-043): its text and its one-based first and last line. An empty region
