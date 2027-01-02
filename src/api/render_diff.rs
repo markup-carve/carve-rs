@@ -576,17 +576,25 @@ fn block_marker(kind: Kind, html: &str) -> String {
 fn inert(html: &str) -> String {
     // The old region may display its safe classes, but cannot own any live target.
     // Compiled once: a deleted text run renders and cleans one fragment per token.
-    // Text may read like an attribute, so only tags are cleaned.
+    // Text and values may read like an attribute, so only tags are cleaned and each value is read whole.
     static TAG_AND_OWNERSHIP: LazyLock<[regex::Regex; 2]> = LazyLock::new(|| {
         [
             r#"<[A-Za-z](?:"[^"]*"|[^">])*>"#,
-            r#"\s(?:id|name|data-carve-[\w-]+|data-source-[\w-]+)="[^"]*""#,
+            r#"(?:\s(?:id|name|data-carve-[\w-]+|data-source-[\w-]+))?="[^"]*""#,
         ]
         .map(|pattern| regex::Regex::new(pattern).expect("fixed regex"))
     });
     let [tag, ownership] = &*TAG_AND_OWNERSHIP;
     tag.replace_all(html, |tag: &regex::Captures<'_>| {
-        ownership.replace_all(&tag[0], "").into_owned()
+        let kept = |found: &regex::Captures<'_>| {
+            let other = found[0].starts_with('=');
+            if other {
+                found[0].to_string()
+            } else {
+                String::new()
+            }
+        };
+        ownership.replace_all(&tag[0], kept).into_owned()
     })
     .into_owned()
 }

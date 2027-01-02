@@ -920,3 +920,12 @@ fn deleted_text_that_reads_like_an_attribute_is_kept() {
     assert!(html.contains("<code>a id=\"x\"</code></del>"), "{html}");
     assert!(html.contains("<code>a id=\"y\"</code></ins>"), "{html}");
 }
+
+#[test]
+fn a_deleted_value_that_reads_like_an_attribute_keeps_the_next_one() {
+    let html = whole("a ![b id=](/x){.c title=\"t\"} z\n", "a z\n");
+    assert!(
+        html.contains("alt=\"b id=\"") && html.contains("class=\"c\""),
+        "{html}"
+    );
+}
