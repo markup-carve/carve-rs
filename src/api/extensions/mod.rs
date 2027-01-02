@@ -612,6 +612,17 @@ fn declare_used(used: &[ExtensionDeclaration], extensions: Option<&Value>) -> Op
     declaration.get("extensions").cloned()
 }
 
+/// Names the file on the nodes of each snippet copy and declares the names (C2-N-092, C2-X-054).
+pub(crate) fn name_snippets<'a>(doc: &mut crate::ast::Document<'a>, arena: &'a crate::Arena) {
+    if crate::snippet::expand::name_copies(doc, arena) {
+        let declared = declare_used(
+            &[declaration(crate::resolve::files::COPY_FILE, &[])],
+            doc.extensions,
+        );
+        doc.extensions = declared.map(|declared| arena.json(declared));
+    }
+}
+
 fn is_extension(map: &Map<String, Value>) -> bool {
     matches!(
         map.get("type").and_then(Value::as_str),

@@ -26,10 +26,12 @@ mod content_kept_in_views;
 mod deep_tree_json;
 mod fix_code_8907;
 mod fix_keeps_lint_default_6523;
+mod fix_marks_8926;
 mod fix_references_8817;
 mod fix_separator_row_8881;
 mod fix_snippet_heading_id_7619;
 mod fix_uneven_bullets_8985;
+mod flatten_definitions_9042;
 #[path = "../support/holds.rs"]
 mod holds;
 mod id_prefix_7301;
@@ -47,3 +49,4 @@ mod strict_excess_cells_9004;
 mod strict_render_losses_8386;
 mod strict_span_losses_8930;
 mod url_policy_two_lists_6382;
+mod usage_and_loss_counts_6422;

@@ -20,6 +20,8 @@ mod fix_map;
 mod fix_pass;
 #[path = "cli2_parts/fix_references.rs"]
 mod fix_references;
+#[path = "cli2_parts/flatten_definitions.rs"]
+mod flatten_definitions;
 #[path = "lint_llms.rs"]
 mod lint_llms;
 #[path = "cli2_parts/semantic_fix.rs"]
@@ -28,4 +30,5 @@ mod semantic_fix;
 include!("cli2_parts/flags.rs");
 include!("cli2_parts/positions_commands.rs");
 include!("cli2_parts/format_run.rs");
+include!("cli2_parts/request_commands.rs");
 include!("cli2_parts/run_extensions.rs");

@@ -313,6 +313,8 @@ fn a_fence_apart_from_a_bullet_does_not_wait_for_it() {
             "```js \"t **t**\" {2}",
             "{data-highlight=2}\n```js \"t *t*\"",
         );
+        // carve#8929: the bullet that stays does not hold the other one.
+        let expected = expected.replace("+ a", "- a");
         assert_eq!(fix(source, BULLETS).0, expected);
     }
 }

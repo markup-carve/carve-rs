@@ -55,6 +55,8 @@ pub(in crate::write) struct AttributeText {
     searched: usize,
     /// The last brace found and the end of the block it opens; the two are equal where it opens none.
     block: (usize, usize),
+    /// Whether row one has the backslash for the brace of that block, which frees every node in it.
+    repaired: bool,
 }
 
 impl AttributeText {
@@ -79,6 +81,7 @@ impl AttributeText {
             let brace = self.searched + found;
             let end = crate::attr::parse_block(value, brace).map_or(brace, |(_, end)| end);
             self.block = (brace, end);
+            self.repaired = false;
         }
         self.searched = at;
         self.holds = self.block.0 < at && at < self.block.1;
@@ -143,11 +146,13 @@ impl<'t> Repair<'_, 't> {
     /// The last brace of the text run before the node, where the parse holds only text. A parse with line breaks
     /// uses the line-local row-one repair below before trying a later repair row.
     fn brace_in_text_run(&mut self) -> bool {
+        if self.in_attribute_block() {
+            let is_repaired = self.check.attribute_text.repaired || self.last_brace_on_line();
+            self.check.attribute_text.repaired = is_repaired;
+            return is_repaired;
+        }
         let parsed = self.parsed_on_lines();
         if parsed.text_only() {
-            return self.last_brace_on_line();
-        }
-        if self.check.attribute_text.holds && self.check.round != RoundKind::Repeated {
             return self.last_brace_on_line();
         }
         let glued = self
@@ -167,6 +172,10 @@ impl<'t> Repair<'_, 't> {
             } else {
                 self.escaped_brace_past_node()
             })
+    }
+
+    fn in_attribute_block(&self) -> bool {
+        self.check.attribute_text.holds && self.check.round != RoundKind::Repeated
     }
 
     /// The node is a note whose neighbor text holds a `^[` too. A `{` right before the note takes its caret, so row one

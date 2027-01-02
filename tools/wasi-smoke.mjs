@@ -361,6 +361,20 @@ for (const [kind, extension, tag, count, source] of [
     16 * 199,
     (inner, i) => (i === 5 ? `::: toc\n${inner}\n:::\n` : `${"> ".repeat(199)}${inner}\n`),
   ],
+  // Every level belongs to a renderer (carve-rs#6515). The details stop at the indent limit of an output, and the section takes a level.
+  ...[
+    ["nested-toc", "toc", "carve.tocPlacement", "<nav", 17 * 20],
+    ["nested-details", "details", "carve.details", "<details>", 255],
+  ].map(([kind, name, extension, tag, count]) => [
+    kind,
+    extension,
+    tag,
+    count,
+    (inner) => {
+      const fences = Array.from({ length: 20 }, (_, i) => ":".repeat(23 - i));
+      return [...fences.map((f) => `${f} ${name}`), inner, ...fences.toReversed(), ""].join("\n");
+    },
+  ]),
 ]) {
   const files = 17;
   const text = (i) => source(i + 1 < files ? `{{ hold-${kind}-${i + 1}.crv }}` : "INNERMOST", i);

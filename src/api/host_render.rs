@@ -423,6 +423,7 @@ impl Carve {
     }
 
     /// The resolved view the registered transforms return for `tree`, `None` without a transform.
+    /// A failed transform is an error under `strict_losses`, as the caller returns no record.
     pub(super) fn transformed_view(
         &self,
         tree: &Tree,
@@ -452,11 +453,12 @@ impl Carve {
                     self.extensions.transform_owned(&mut resolved);
                 });
                 crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
-                return Ok(Tree::render_view(resolved, tree.top.clone()));
+                return Ok(Tree::lazy_view(resolved, tree.top.clone()));
             }
             let view = Tree::lazy_view(resolved, tree.top.clone());
             let apply = || self.extensions.transform(view, opts);
-            let mut view = crate::snippet::expand::transforming(&mut kept, apply).0;
+            let (mut view, mut failures) = crate::snippet::expand::transforming(&mut kept, apply);
+            limit(opts, &mut failures, &[], true)?;
             view.document.with_mut(|doc| {
                 crate::resolve::fragment::restore_internal_positions(doc, &positions);
             });
@@ -540,15 +542,19 @@ impl Carve {
             };
         let arena = crate::Arena::new();
         let mut doc = view.document().in_arena_deep(&arena);
-        let _guard = match &authored {
+        let _guard = if let Some(marks) = &authored {
             // C2-N-095: a view a transform returned is not expanded.
-            Some(marks) => {
-                let found = crate::snippet::expand::refuse_transformed(&mut doc, &arena, marks);
-                snippets.extend(crate::snippet_diagnostics(&doc, &found));
-                // C2-H-215: the nodes a transform kept still carry their snippet carriers.
-                crate::snippet::expand::restore(doc.children, kept)
+            let found = crate::snippet::expand::refuse_transformed(&mut doc, &arena, marks);
+            snippets.extend(crate::snippet_diagnostics(&doc, &found));
+            // C2-H-215: the nodes a transform kept still carry their snippet carriers.
+            crate::snippet::expand::restore(doc.children, kept)
+        } else {
+            let guard = crate::expand_tree(&mut doc, opts, &arena, &mut snippets);
+            // A renderer gets the nodes of an extension without their addresses.
+            if crate::snippet::expand::holds_extension() {
+                super::extensions::name_snippets(&mut doc, &arena);
             }
-            None => crate::expand_tree(&mut doc, opts, &arena, &mut snippets),
+            guard
         };
         if !snippets.is_empty() {
             let (mut entries, _) = record::cap_includes(&snippets);

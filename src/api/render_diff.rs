@@ -5,6 +5,7 @@
 
 mod blocks;
 mod compare;
+mod copies;
 mod fragment_context;
 mod identity;
 mod inlines;
@@ -115,6 +116,10 @@ impl Carve {
         let after_view = self.diff_view(after, opts)?;
         let (before_tree, old_internal_positions) = stable_fragment_positions(before_view);
         let (after_tree, next_internal_positions) = stable_fragment_positions(after_view);
+        let (before_tree, after_tree) = (
+            copies::name_files(before_tree),
+            copies::name_files(after_tree),
+        );
         let (before_json, after_json) = (
             super::encode_tree(&before_tree),
             super::encode_tree(&after_tree),
@@ -151,6 +156,8 @@ impl Carve {
         // The degraded trees still resolve against the authored definitions, which the profile drops.
         let old_base = fragment_base(&old);
         let next_base = fragment_base(&next);
+        copies::drop_restored(&mut old, &before_tree);
+        copies::drop_restored(&mut next, &after_tree);
         // C2-H-219: the trees are compared in the form the profile writes them (C2-H-165).
         let next_view = self.profile_view(
             &mut next,
@@ -166,16 +173,21 @@ impl Carve {
             old_facts.as_ref(),
             old_internal_positions,
         )?;
+        let (old_includes, next_includes) = (
+            copies::Includes::of(&before_tree),
+            copies::Includes::of(&after_tree),
+        );
+        let included = old_includes.changed(&next_includes);
         let diff = Diff {
             host: self,
             fragment_host,
             old: &old,
             next: &next,
-            changed: compare::ChangedDefinitions::between(&old_base, &next_base),
+            changed: compare::ChangedDefinitions::between(&old_base, &next_base, included),
             old_admonition_ranks: old_identity::admonition_ranks(&old),
             next_admonition_ranks: old_identity::admonition_ranks(&next),
-            old_base: FragmentContext::new(old_base),
-            next_base: FragmentContext::new(next_base),
+            old_base: FragmentContext::new(old_base, old_includes),
+            next_base: FragmentContext::new(next_base, next_includes),
             opts: &compared_opts,
             live_opts: opts,
             old_tasks: profile::OldTasks::new(old_view.labels, &old),

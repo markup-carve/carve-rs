@@ -160,6 +160,7 @@ impl<'a> Pass<'a, '_> {
         match n {
             Node::Include(i) => self.open_include(i, open),
             Node::BlockExtension(e) => {
+                self.side.extensions = true;
                 open.push(Open::Nodes(e.children.iter_mut()));
                 self.open_named_slots(e.name, e.slots.as_deref_mut(), open);
                 self.open_fallback(e.fallback, open);
@@ -167,6 +168,7 @@ impl<'a> Pass<'a, '_> {
                 self.open_json(Some(addr), slot, "block_extension", open);
             }
             Node::InlineExtension(e) => {
+                self.side.extensions = true;
                 open.push(Open::Nodes(e.children.iter_mut()));
                 self.open_named_slots(e.name, e.slots.as_deref_mut(), open);
                 if let Some(fallback) = e.fallback.as_deref_mut() {
@@ -242,7 +244,8 @@ impl<'a> Pass<'a, '_> {
     }
 
     /// The nodes of a fallback stand between the entry of the state and its return.
-    fn open_fallback<'r>(&self, fallback: &'r mut [Node<'a>], open: &mut Vec<Open<'r, 'a>>) {
+    fn open_fallback<'r>(&mut self, fallback: &'r mut [Node<'a>], open: &mut Vec<Open<'r, 'a>>) {
+        self.fallbacks |= !fallback.is_empty();
         open.push(Open::Core(true));
         open.push(Open::Nodes(fallback.iter_mut()));
         open.push(Open::Core(self.core));

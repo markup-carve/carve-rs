@@ -11,11 +11,10 @@ use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
-use crate::write::inline;
+use crate::write::inline::{self, LeafLines};
 use crate::write::node::kind;
 use bulk::FailedBulk;
 use plain::Outcome;
-use std::collections::HashMap;
 
 pub(super) use attribute_quote::restore_attribute_quotes;
 pub(super) use late::{LateNote, late_note};
@@ -43,6 +42,8 @@ mod cell_backticks;
 mod choices;
 #[path = "stage_b_comments.rs"]
 mod comments;
+#[path = "stage_b_exposed.rs"]
+mod exposed;
 #[path = "stage_b_first_line.rs"]
 mod first_line;
 #[path = "stage_b_forest.rs"]
@@ -257,6 +258,20 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
     }
 
     fn settle(&mut self) {
+        self.w.sources.leaf_lines = LeafLines::Bare;
+        self.settle_group();
+        // No parse has read the bare candidate.
+        if self.escapes_leaf_lines() {
+            self.write();
+        }
+    }
+
+    /// Ends the bare candidate. Whether it holds a line that needs its backslash.
+    fn escapes_leaf_lines(&mut self) -> bool {
+        std::mem::take(&mut self.w.sources.leaf_lines) == LeafLines::Written
+    }
+
+    fn settle_group(&mut self) {
         self.w.notes.other_alts.clear();
         let start_losses = self.w.sp.losses.len();
         if self.write_first() {
@@ -289,6 +304,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         let Some(mut bare) = self.bare() else {
             return;
         };
+        self.escapes_leaf_lines();
         if self.round.equal {
             return;
         }
@@ -393,42 +409,6 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             self.reported,
         );
         true
-    }
-
-    fn exposed_closers_read_back(&mut self, verified: &Check<'t>) -> bool {
-        let freed: Vec<_> = (verified.escapes.iter().copied())
-            .filter(|(node, at)| verified.closers.contains(&(id(*node), *at)))
-            .collect();
-        if freed.is_empty() || !self.exposes_closers(&freed) {
-            return false;
-        }
-        for &(node, at) in &freed {
-            self.w.add_escape(node, at);
-        }
-        self.write();
-        if !self.may_parse() {
-            return true;
-        }
-        self.compare();
-        if self.round.equal {
-            self.prune_verified_carets(&freed);
-        }
-        self.round.equal
-    }
-
-    /// C2-W-088: a closer exposed by escaping a potential opener earlier in
-    /// its text belongs to the bulk candidate. A sibling's independent
-    /// repair belongs to the reported-openers-only fallback, as does a freed `]`.
-    fn exposes_closers(&self, freed: &[(N<'_>, usize)]) -> bool {
-        let mut first = HashMap::new();
-        for &(node, at) in &self.w.reported.openers {
-            let start = first.entry(node).or_insert(at);
-            *start = (*start).min(at);
-        }
-        freed.iter().all(|(node, at)| {
-            text(*node).as_bytes().get(*at) != Some(&byte::RBRACKET)
-                && first.get(&id(*node)).is_some_and(|start| start < at)
-        })
     }
 
     /// C2-W-099: try a leading blank before escaping openers hidden by line 1.

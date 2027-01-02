@@ -487,6 +487,15 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
     {
         return Err(Error::option("alignmentClasses", "HTML only"));
     }
+    // C2-T-076: refused when given, a default value too.
+    if format == super::ImportFormat::Bbcode
+        && let Some(given) = req.get("options").and_then(Value::as_object)
+        && let Some(name) = ["rawHtml", "labels", "adapter", "listTable"]
+            .into_iter()
+            .find(|name| given.contains_key(*name))
+    {
+        return Err(Error::option(name, "HTML only"));
+    }
     if opts.max_nodes.is_some() && format != super::ImportFormat::Html {
         return Err(Error::option("maxNodes", "HTML only"));
     }
