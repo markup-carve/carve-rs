@@ -460,11 +460,7 @@ fn ask(
         .unwrap_or_default();
     let request = Request::with_options(node.path, node.section, options, frame.file);
     let super::IncludeAnswer { text, id } = super::resolve(&exp.cfg.resolver, &request)?;
-    let text = String::from_utf8(text).map_err(|_| Cause::NonText)?;
-    if text.contains('\0') {
-        return Err(Cause::NonText);
-    }
-    Ok((text, id))
+    Ok((super::text_of(text)?, id))
 }
 
 /// C2-N-026, C2-N-034, C2-N-037: the lines a directive reads, or its failure.

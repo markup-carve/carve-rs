@@ -274,6 +274,14 @@ impl IncludeAnswer {
 /// C2-N-007, C2-N-008: the answer for a directive, or a cause.
 pub type Resolver = Arc<dyn Fn(&Request<'_>) -> Result<IncludeAnswer, Cause> + Send + Sync>;
 
+/// C2-N-011: content is text when it is UTF-8 and holds no NUL.
+fn text_of(content: Vec<u8>) -> Result<String, Cause> {
+    String::from_utf8(content)
+        .ok()
+        .filter(|text| !text.contains('\0'))
+        .ok_or(Cause::NonText)
+}
+
 /// Asks the resolver, on the thread that called the engine.
 fn resolve(resolver: &Resolver, request: &Request<'_>) -> Result<IncludeAnswer, Cause> {
     if !is_away() {
@@ -305,6 +313,9 @@ pub struct Includes {
     /// C2-N-067: how many includes one expansion tests, refused ones too;
     /// lowered, never raised, past `include_count`.
     pub count: usize,
+    /// Reads a file for another purpose than an include, where `resolver` is watched.
+    #[cfg(feature = "fs")]
+    lookup: Option<Resolver>,
 }
 
 impl Includes {
@@ -317,7 +328,24 @@ impl Includes {
             depth: crate::tables::INCLUDE_DEPTH,
             bytes: crate::tables::INCLUDE_BYTES,
             count: crate::tables::INCLUDE_COUNT,
+            #[cfg(feature = "fs")]
+            lookup: None,
         }
+    }
+
+    /// [`Includes::new`] with a resolver that only the includes ask, and one for every other read.
+    #[cfg(feature = "fs")]
+    pub(crate) fn watched(resolver: Resolver, lookup: Resolver) -> Self {
+        Self {
+            lookup: Some(lookup),
+            ..Self::new(resolver)
+        }
+    }
+
+    /// The resolver for a read that is no include.
+    #[cfg(feature = "fs")]
+    pub(crate) fn lookup(&self) -> &Resolver {
+        self.lookup.as_ref().unwrap_or(&self.resolver)
     }
 
     fn depth_limit(&self) -> usize {

@@ -34,11 +34,18 @@ pub fn resolver(root: &Path) -> Result<Resolver, RootError> {
 ///
 /// [`RootError`] for a relative or unreadable root.
 pub fn resolver_with(root: &Path, allow_absolute: bool) -> Result<Resolver, RootError> {
-    watched(root, allow_absolute, |_| {})
+    contained(root, allow_absolute, |_| {})
 }
 
-/// [`resolver_with`], which gives `read` the canonical path of each file it read. An id can lose bytes of that path.
+/// [`resolver`], which gives `read` the canonical path of each text it read. An id can lose bytes of that path.
 pub(crate) fn watched(
+    root: &Path,
+    read: impl Fn(&Path) + Send + Sync + 'static,
+) -> Result<Resolver, RootError> {
+    contained(root, true, read)
+}
+
+fn contained(
     root: &Path,
     allow_absolute: bool,
     read: impl Fn(&Path) + Send + Sync + 'static,
@@ -210,7 +217,7 @@ fn read_file(
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/");
-    Ok((super::IncludeAnswer::new(bytes, id), target))
+    Ok((super::IncludeAnswer::new(super::text_of(bytes)?, id), target))
 }
 
 #[cfg(unix)]

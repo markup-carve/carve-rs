@@ -143,13 +143,95 @@ fn every_command_with_a_report_refuses_it() {
 
 #[cfg(unix)]
 #[test]
-fn a_link_to_an_included_file_is_that_file() {
+fn a_symbolic_link_to_an_included_file_is_that_file() {
     let dir = folder("links");
     std::os::unix::fs::symlink("child.crv", dir.join("soft.json")).unwrap();
+    refused(
+        &dir,
+        &["render", "--report-losses", "soft.json", "main.crv"],
+    );
+}
+
+// The `windows` job of engine.yml runs this file, as Windows compares other facts of a file than Unix.
+#[cfg(any(unix, windows))]
+#[test]
+fn a_hard_link_to_a_file_of_the_run_is_that_file() {
+    let dir = folder("hard");
     std::fs::hard_link(dir.join("child.crv"), dir.join("hard.json")).unwrap();
-    for report in ["soft.json", "hard.json"] {
-        refused(&dir, &["render", "--report-losses", report, "main.crv"]);
+    refused(
+        &dir,
+        &["render", "--report-losses", "hard.json", "main.crv"],
+    );
+
+    std::fs::hard_link(dir.join("main.crv"), dir.join("input.json")).unwrap();
+    let before = files(&dir);
+    let output = run(
+        &dir,
+        &["render", "--report-losses", "input.json", "main.crv"],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(files(&dir), before);
+
+    // The same bytes in another file are not the same file.
+    std::fs::copy(dir.join("child.crv"), dir.join("copy.json")).unwrap();
+    let output = run(
+        &dir,
+        &["render", "--report-losses", "copy.json", "main.crv"],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("child.crv")).unwrap(),
+        "b\n\n{{ sub/leaf.crv }}\n"
+    );
+}
+
+/// C2-N-083: such a target is not read, so the report says `read: false` of it and can replace it.
+#[test]
+fn a_target_that_is_no_text_takes_the_report() {
+    for (name, bytes) in [("nul", &b"a\0b\n"[..]), ("latin", b"a\xffb\n")] {
+        let dir = folder(name);
+        std::fs::write(dir.join("data.bin"), bytes).unwrap();
+        std::fs::write(dir.join("top.crv"), "{{ data.bin }}\n").unwrap();
+        let output = run(
+            &dir,
+            &["render", "--report-includes", "data.bin", "top.crv"],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{name}: {stderr}");
+        let report = std::fs::read_to_string(dir.join("data.bin")).unwrap();
+        assert!(report.contains(r#""read":false"#), "{name}: {report}");
     }
+}
+
+// Other systems refuse such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lookup_for_a_diagnostic_reads_no_include() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = folder("lookup");
+    let name = std::ffi::OsStr::from_bytes(b"n\xff.crv");
+    std::fs::write(dir.join(name), "[x](javascript:y)\n").unwrap();
+    std::os::unix::fs::symlink(name, dir.join("link.crv")).unwrap();
+    std::fs::write(dir.join("top.crv"), "{{ link.crv }}\n").unwrap();
+    std::fs::write(dir.join("other.crv"), "b\n").unwrap();
+    // The id of the included file is the name of this other file.
+    let report = "n\u{fffd}.crv";
+    std::fs::write(dir.join(report), "old\n").unwrap();
+    let output = run(
+        &dir,
+        &[
+            "render",
+            "--report-includes",
+            report,
+            "top.crv",
+            "other.crv",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("n\u{fffd}.crv:"), "{stderr}");
+    let text = std::fs::read_to_string(dir.join(report)).unwrap();
+    assert!(text.starts_with('{'), "{text}");
 }
 
 // Other systems refuse such a name.
