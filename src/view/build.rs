@@ -1,5 +1,5 @@
-//! The JSON value of a view, built with its open levels in a list: the tree of a chain of includes nests past the
-//! depth of one file (C2-A-171), which the stack of a WASM build does not hold.
+//! The JSON value of a view. Below the first levels the open ones wait in a list: the tree of a chain of includes nests
+//! past the depth of one file (C2-A-171), which the stack of a WASM build does not hold.
 
 use super::V;
 use crate::ast::preorder::reverse_from;
