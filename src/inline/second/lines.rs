@@ -2,6 +2,7 @@
 //! open there. A later pass that has the same entries there down to that depth reads the rest alike, so
 //! it knows which of its open images form.
 use super::entries::{EntryTable, Words};
+use crate::inline::note_record::{BracketDetail, OpenAt};
 use std::ops::Range;
 
 /// What is open at the start of a line outside every note.
@@ -26,6 +27,53 @@ struct Run {
     lowest: Option<usize>,
 }
 
+/// The line starts of a pass in which every caret pair opens. Another such pass that starts a line at
+/// one of them reads the rest alike, its notes included.
+#[derive(Clone, Default)]
+pub(in crate::inline) struct FirstLines {
+    starts: Vec<OpenAt>,
+    /// The last closer whose tail depends on what it closes in front of its line.
+    tail_to: Option<usize>,
+    /// The most entries that were open where an opener was read.
+    peak: usize,
+}
+
+impl FirstLines {
+    pub(in crate::inline) fn new(detail: &BracketDetail, peak: usize) -> Self {
+        let (starts, tail_to) = detail.line_starts();
+        Self { starts, tail_to, peak }
+    }
+
+    /// The pass goes on `from` a place on as `rest` tells.
+    pub(super) fn go_on(&mut self, from: usize, mut rest: Self) {
+        self.starts.truncate(self.starts.partition_point(|line| line.at < from));
+        self.starts.append(&mut rest.starts);
+        self.tail_to = self.tail_to.filter(|&tail| tail < from).max(rest.tail_to);
+        self.peak = self.peak.max(rest.peak);
+    }
+
+    /// Nothing asks for the lines in front of `at` any more.
+    pub(super) fn drop_before(&mut self, at: usize) {
+        self.starts.drain(..self.starts.partition_point(|line| line.at < at));
+    }
+
+    pub(super) fn line(&self, at: usize) -> Option<&OpenAt> {
+        let number = self.starts.binary_search_by_key(&at, |line| line.at).ok()?;
+        self.starts.get(number).filter(|_| self.tail_to < Some(at))
+    }
+
+    /// Whether the notes behind a pass that stands at the line start `open` are those of this one, the
+    /// last of which that is text and closed over some text starts at `last_span`. Only such a note
+    /// depends on the room there.
+    pub(super) fn has_notes_of(&self, open: &OpenAt, last_span: Option<usize>, cap: usize) -> bool {
+        self.line(open.at).is_some_and(|line| {
+            let has_room = (line.depth, line.room) == (open.depth, open.room)
+                || (self.peak < cap && self.peak + line.room < open.room + cap);
+            has_room || last_span < Some(open.at)
+        })
+    }
+}
+
 #[derive(Default)]
 pub(in crate::inline) struct OpenLines {
     starts: Vec<LineStart>,
@@ -35,6 +83,9 @@ pub(in crate::inline) struct OpenLines {
     images: Vec<Range<usize>>,
     /// The most entries that were open where the pass read an opener.
     peak: usize,
+    /// The first pass of its read, and the last note that is text and closed over some text.
+    pub(super) first: FirstLines,
+    pub(super) last_span: Option<usize>,
     /// Where the pass ended, and whether that is the end of the content.
     pub(super) end: usize,
     is_whole: bool,
@@ -80,6 +131,13 @@ impl OpenLines {
         self.peak = peak;
         self.images.clear();
         self.images.extend_from_slice(images);
+    }
+
+    /// How many brackets stay open behind the line start `at`, or `None` where the rest closes one more.
+    pub(super) fn lowest_behind(&self, at: usize) -> Option<usize> {
+        let number = self.starts.binary_search_by_key(&at, |start| start.at).ok()?;
+        let run = self.runs.partition_point(|run| run.first <= number).checked_sub(1)?;
+        self.runs.get(run)?.lowest
     }
 
     /// The start of the first image in front of `line` that forms behind it, or `NEVER`. `None` where

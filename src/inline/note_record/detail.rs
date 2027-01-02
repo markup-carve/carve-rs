@@ -1,6 +1,6 @@
 //! C2-I-089 with C2-I-118: what the brackets of one reading tell whatever becomes of each `%%` among
 //! them. Parts of a content that may end in a note ask whether that note stays open behind them.
-use super::{Row, Step};
+use super::{OpenAt, Row, Step};
 use std::cell::OnceCell;
 
 /// Stands for more brackets than may be open. Sums of it are capped here.
@@ -226,6 +226,12 @@ impl BracketDetail {
         }
     }
 
+    /// Each line start, as the pass stood there, and what `keeps_tails` goes by.
+    pub(in crate::inline) fn line_starts(&self) -> (Vec<OpenAt>, Option<usize>) {
+        let lines = self.lines.iter().map(|line| OpenAt { at: line.at, depth: line.depth, above: 0, room: line.room });
+        (lines.collect(), self.tail_to)
+    }
+
     fn line(&self, at: usize) -> Option<&LineRow> {
         let number = self.lines.binary_search_by_key(&at, |line| line.at).ok()?;
         self.lines.get(number)
@@ -244,14 +250,6 @@ impl BracketDetail {
     /// The same behind the bracket with this number, itself included.
     pub(super) fn bracket_stays_open(&self, number: usize, room: usize) -> bool {
         self.rows.get(number).is_some_and(|row| row.behind.below == 0 && row.behind.fall < room)
-    }
-
-    /// Whether the text from the line start `at` on finds room as it did where now `depth` brackets are
-    /// open there and `room` is left: it stands alike, or each opener finds room in both.
-    pub(super) fn had_room(&self, at: usize, depth: usize, room: usize, cap: usize) -> bool {
-        self.line(at).is_some_and(|line| {
-            (line.depth == depth && line.room == room) || (self.peak < cap && self.peak + line.room < room + cap)
-        })
     }
 
     /// How many brackets were open behind the first `count` ones of the reading, where an opener

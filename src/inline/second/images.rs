@@ -3,12 +3,13 @@
 //! Each `%%` that stands in no image is settled in its turn. Nothing is settled by a guess: where a
 //! part takes too many reads, the reading stops.
 use super::budget::ReadBound;
-use super::lines::{NEVER, OpenLines};
+use super::lines::{FirstLines, LineStart, NEVER, OpenLines};
 use super::entries::EntryTable;
 use super::seen::SeenSigns;
 use super::signs::PassSigns;
 use crate::hash::AddrSet;
 use crate::inline::alt_images::{AltImages, AltRead, charge};
+use crate::inline::note_record::OpenAt;
 use crate::inline::scan::comment_text_end;
 use std::ops::Range;
 
@@ -155,8 +156,9 @@ impl<'t> PartImages<'t> {
         self.last_signs = signs;
     }
 
-    /// The last pass ended at `end`, and its notes are settled.
-    pub(super) fn finish_notes(&mut self, end: usize) {
+    /// The last pass ended at `end`, and its notes are settled by those of `first`. The last one that is
+    /// text and closed over some text starts at `last_span`.
+    pub(super) fn finish_notes(&mut self, end: usize, first: &FirstLines, last_span: Option<usize>) {
         let is_whole = end == self.text.len();
         if !is_whole && !self.last_signs.is_untold && end <= self.near.end {
             return;
@@ -164,7 +166,34 @@ impl<'t> PartImages<'t> {
         let lines = if is_whole { &mut self.record } else { &mut self.near };
         std::mem::swap(lines, &mut self.last_signs.starts);
         lines.finish(end, is_whole, self.last.peak, self.last.images());
+        lines.first.clone_from(first);
+        lines.last_span = last_span;
         self.last_signs.starts.forget();
+    }
+
+    /// Whether the notes behind a first pass that stands at `open` are those of the record which told
+    /// that the images open there form nothing.
+    pub(super) fn has_told_notes(&self, open: &OpenAt) -> bool {
+        let lines = self.lines_of(self.last_signs.told_near);
+        lines.first.has_notes_of(open, lines.last_span, self.depth_cap)
+    }
+
+    const fn lines_of(&self, is_near: bool) -> &OpenLines {
+        if is_near { &self.near } else { &self.record }
+    }
+
+    /// The last pass ended in front of text that closes brackets, as an earlier read told: those count
+    /// for the lines in front too.
+    fn close_told(&mut self) {
+        if self.last_signs.open_from.is_some() {
+            self.last.close_behind(self.last_signs.told_lowest);
+        }
+    }
+
+    /// What `lines` tell of the images that are open at `line`, as long as the notes behind are theirs.
+    fn told_by(&self, lines: &OpenLines, line: &LineStart, entries: &EntryTable) -> Option<usize> {
+        lines.first.line(line.at)?;
+        lines.forms_from(line, entries, self.depth_cap)
     }
 
     // What a pass asks.
@@ -206,14 +235,16 @@ impl<'t> PartImages<'t> {
         let Some(line) = signs.line.filter(|line| line.at == at && Some(at) > read.last_cut) else {
             return false;
         };
-        let told = self.record.forms_from(&line, &signs.entries, self.depth_cap);
-        let told = told.or_else(|| self.near.forms_from(&line, &signs.entries, self.depth_cap));
+        let told = self.told_by(&self.record, &line, &signs.entries);
+        signs.told_near = told.is_none();
+        let told = told.or_else(|| self.told_by(&self.near, &line, &signs.entries));
         signs.is_untold |= told.is_none();
         let first = signs.hidden_loose.first().copied().into_iter().chain(read.loose).min();
         let Some(from) = told.filter(|&from| from >= first.unwrap_or(NEVER)) else {
             return false;
         };
         signs.open_from = Some(from);
+        signs.told_lowest = self.lines_of(signs.told_near).lowest_behind(at);
         true
     }
 
@@ -231,8 +262,10 @@ impl<'t> PartImages<'t> {
         let Some(line) = signs.line else {
             return false;
         };
-        let tells = |lines: &OpenLines| lines.forms_from(&line, &signs.entries, self.depth_cap) == Some(NEVER);
-        read.images().first().is_none_or(|image| image.start >= note) && (tells(&self.record) || tells(&self.near))
+        let tells = |lines: &OpenLines| {
+            lines.last_span < Some(line.at) && self.told_by(lines, &line, &signs.entries) == Some(NEVER)
+        };
+        read.images().first().is_none_or(|image| image.start > note) && (tells(&self.record) || tells(&self.near))
     }
 
     // What a read settles.
@@ -368,6 +401,7 @@ impl<'t> PartImages<'t> {
             self.has_stopped = true;
             return false;
         }
+        self.close_told();
         let is_free = self.end_at_unshown(&mut misread, charge);
         self.settle_run(&misread);
         if !is_free {

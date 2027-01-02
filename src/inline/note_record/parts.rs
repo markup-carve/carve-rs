@@ -179,13 +179,6 @@ impl NoteRecord {
         self.opened_at(open.at).is_some_and(|opened| opened.is_plain() && opened.depth_at(open.at) == open.depth)
     }
 
-    /// Whether the notes behind it open and close as in that pass.
-    pub(in crate::inline) fn opened_reads_on(&self, open: &OpenAt) -> bool {
-        let cap = self.detail_cap.unwrap_or_default();
-        let opened = self.opened_at(open.at).and_then(|opened| opened.starts_line(open.at));
-        opened.is_some_and(|opened| opened.had_room(open.at, open.depth, open.room, cap))
-    }
-
     pub(in crate::inline) fn opened_meets(&self, at: usize) -> bool {
         self.opened.as_ref().is_some_and(|opened| opened.meets(at))
     }

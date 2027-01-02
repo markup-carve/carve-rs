@@ -2,7 +2,7 @@
 //! nodes are dropped: the passes only settle which `%%` are comments.
 use super::super::note_passes::{Notes, PassNotes};
 use super::super::note_record::{BracketReading, OpenAt, Origin};
-use super::super::second::{Entry, LineStart, PartImages, PassSigns, Role, Words};
+use super::super::second::{Entry, FirstLines, LineStart, PartImages, PassSigns, Role, Words};
 use super::{BKind, Bracket, Bufs, DepthMark, Mark, Scanner, Site};
 use crate::inline::alt_images::AltRead;
 
@@ -22,6 +22,8 @@ pub(in crate::inline) struct PassEnd {
     pub(in crate::inline) notes: PassNotes,
     /// The brackets of a pass that came to the end of the content with every caret pair open.
     pub(in crate::inline) opened: Option<BracketReading>,
+    /// The line starts of such a pass.
+    pub(in crate::inline) lines: Option<FirstLines>,
     bufs: PassBufs,
 }
 
@@ -71,9 +73,10 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let mark = self.mark_here();
         self.pass_notes.reading = self.reading.take();
         let signs = self.alts.signs.take().map(|signs| *signs).unwrap_or_default();
-        let Self { brackets, open_delims, comments, alts: read, pass_notes: notes, opened, .. } = self;
+        let Self { brackets, open_delims, comments, alts: read, pass_notes: notes, mut opened, .. } = self;
+        let lines = opened.as_mut().and_then(BracketReading::detail).map(|detail| FirstLines::new(detail, read.peak));
         let bufs = PassBufs { brackets, open_delims, comments };
-        PassEnd { mark, read, signs, notes, opened: opened.filter(|_| is_whole), bufs }
+        PassEnd { mark, read, signs, notes, opened: opened.filter(|_| is_whole), lines, bufs }
     }
 
     /// Reads on until `stops` holds in front of a form or a text, or to the end of the content.

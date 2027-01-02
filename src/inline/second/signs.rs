@@ -27,6 +27,10 @@ pub(in crate::inline) struct PassSigns {
     pub(super) line: Option<LineStart>,
     /// Whether earlier passes did not tell enough of a line start.
     pub(super) is_untold: bool,
+    /// Whether the nearer record told of the last one that was asked for.
+    pub(super) told_near: bool,
+    /// Where one told `open_from`, how many brackets the text behind leaves open.
+    pub(super) told_lowest: Option<usize>,
 }
 
 impl PassSigns {

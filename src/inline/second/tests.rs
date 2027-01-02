@@ -36,8 +36,34 @@ fn reads_per_byte(source: &str) -> usize {
     take_read() / source.len()
 }
 
+/// The same with a note that stays open and an image that does.
+fn long_image() -> String {
+    format!("^[^[]![{}]]\n", "x %% ]\n".repeat(200))
+}
+
 mod walk {
     use super::*;
+
+    #[test]
+    fn an_image_that_starts_with_the_note() {
+        check(&(long_image() + "![^[[^[] %%[\n] %%]](u)\nx"));
+    }
+
+    #[test]
+    fn a_comment_that_bares_a_note_behind_the_part() {
+        check(&(long_image() + "![[ %%^[^[](`)\nx %%]\n^[^[](`)]](u)`"));
+    }
+
+    #[test]
+    fn a_first_pass_between_that_bares_the_note() {
+        check(&(long_image() + "![[ %%^[^[](`)\n^[^[](`)]][ %%](`)\nx %%]\n^[^[](`)]]()`"));
+    }
+
+    #[test]
+    fn a_rest_that_closes_brackets_behind_the_part() {
+        check_second("![[ %%]`\nx %%]\n` %%[\n]]]()");
+        check_second("![[![ %%`\nx %%]\n[` %%]\n]()");
+    }
 
     #[test]
     fn groups_past_a_low_cap() {

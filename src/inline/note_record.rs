@@ -2,7 +2,7 @@
 //! closes each caret pair is an ordinary bracket, as it is inside every later note read on its own.
 //! So the brackets behind one open note tell of each later note whether it closes, and one more
 //! pass settles all of them.
-use detail::{BracketDetail, Joint};
+use detail::Joint;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -10,7 +10,7 @@ use std::rc::Rc;
 mod detail;
 mod parts;
 
-pub(super) use detail::Origin;
+pub(super) use detail::{BracketDetail, Origin};
 pub(super) use parts::OpenAt;
 
 /// Notes may read what follows in more than one way: an atom that starts in one of them may hide a

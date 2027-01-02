@@ -172,6 +172,11 @@ impl AltRead {
         behind.checked_sub(1).and_then(|last| self.kept.get(last)).is_some_and(|kept| kept.at == at)
     }
 
+    /// The text behind the pass leaves `left` brackets open, or closes one more than there are.
+    pub(super) fn close_behind(&mut self, left: Option<usize>) {
+        self.lines.close(left);
+    }
+
     /// Whether the text behind the line of the `%%` at `at` reads the same once that is a comment; for
     /// ones asked in source order. `number` is how many of the kept ones stand in front of it, and
     /// `room` how many more entries may be open before an opener is text, `None` when one was.

@@ -25,7 +25,7 @@ mod tests;
 
 pub(super) use entries::{Entry, Role, Words};
 pub(super) use images::PartImages;
-pub(super) use lines::LineStart;
+pub(super) use lines::{FirstLines, LineStart};
 pub(super) use signs::PassSigns;
 
 /// The passes may read each byte of a part this often. What a part takes beyond that comes out of an
@@ -52,9 +52,9 @@ pub(super) fn settle(c: &Content<'_, '_>, env: &Env<'_, '_>, bufs: &mut Bufs) ->
         pass_notes: Vec::new(),
         last: Mark::default(),
         first: FirstMark::default(),
+        first_lines: FirstLines::default(),
         went_on: false,
         ended_in: Vec::new(),
-        span_to: None,
         retries: VAIN_RETRIES,
         aside: NoteAside::default(),
         read: 0,
@@ -98,12 +98,12 @@ struct PartReader<'r, 'e, 'a> {
     pass_notes: Vec<(usize, Option<usize>)>,
     last: Mark,
     first: FirstMark,
+    /// The line starts of the first pass in the part.
+    first_lines: FirstLines,
     /// Whether later passes followed the first one.
     went_on: bool,
     /// The notes that are text in front of the part, in source order.
     ended_in: Vec<usize>,
-    /// In the last read that came to the end: the last note that is text and closed over some text.
-    span_to: Option<usize>,
     retries: usize,
     aside: NoteAside,
     /// The bytes that all passes read, and those of them in walks inside notes.
@@ -152,6 +152,9 @@ impl PartReader<'_, '_, '_> {
         let opened = end.notes.read.iter().filter(|note| note.0 >= from.at || note.1.is_some());
         self.pass_notes = opened.copied().collect();
         self.last = end.mark;
+        if let Some(lines) = end.lines {
+            self.first_lines.go_on(from.at, lines);
+        }
         (self.last.at, end.notes)
     }
 
@@ -273,19 +276,16 @@ impl PartReader<'_, '_, '_> {
     /// Whether the notes behind the part that ends at `to` are those of the earlier read which told
     /// that the images open there form nothing. Near the depth cap that depends on the first pass.
     fn reads_on_alike(&mut self, to: usize) -> bool {
-        let length = self.length();
-        self.span_to < Some(to)
-            || to == length
-            || !self.images.is_last_undecided(to)
-            || self.first.mark.at == length
-            || self.notes.record.opened_reads_on(&self.first.open)
+        if to == self.length() || !self.images.is_last_undecided(to) {
+            return true;
+        }
+        let here = if self.first.mark.at == to { Some(&self.first.open) } else { self.first_lines.line(to) };
+        here.is_some_and(|open| self.images.has_told_notes(open))
     }
 
     fn finish_notes(&mut self, end: usize) -> usize {
-        self.images.finish_notes(end);
-        if end == self.length() {
-            self.span_to = self.notes.texts().rfind(|note| note.1.is_some()).map(|note| note.0);
-        }
+        let last_span = self.notes.texts().rfind(|note| note.1.is_some()).map(|note| note.0);
+        self.images.finish_notes(end, &self.first_lines, last_span);
         end
     }
 
@@ -366,6 +366,7 @@ impl PartReader<'_, '_, '_> {
     fn end_part(&mut self, mark: &mut PartMark) {
         mark.at = std::mem::take(&mut self.last);
         self.images.end_part(mark.at.at);
+        self.first_lines.drop_before(mark.at.at);
         mark.first = self.went_on.then(|| std::mem::take(&mut self.first));
         let is_known = mark.at.at == self.length() || !self.ended_in.is_empty();
         self.ended_in.extend(self.notes.texts().map(|note| note.0));
