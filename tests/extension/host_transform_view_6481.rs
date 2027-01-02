@@ -189,19 +189,79 @@ fn frozen_heading_references_survive_the_reader() {
     }
 }
 
+/// `source` as a tree that declares `name` at `version`, after `edit`.
+fn declaring(
+    source: &str,
+    (name, version): (&str, &str),
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> Tree {
+    let parsed = api::parse(source, &api::ParseOptions::default()).unwrap();
+    let mut wire: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+    wire["extensions"] = serde_json::json!([ExtensionDeclaration::new(name, version)]);
+    edit(&mut wire);
+    api::decode_tree(&wire.to_string(), &TreeReadOptions::default()).unwrap()
+}
+
+/// The render of a direct link to a heading that the `comment` profile leaves out, with `value` in its `data`.
+fn marked_link(name: &str, value: &str) -> String {
+    let tree = declaring("= B\n\n[pay](#B)\n", (name, "1"), |wire| {
+        wire["children"][1]["children"][0]["data"] = serde_json::json!({name: value});
+    });
+    let mut opts = RenderOptions::default();
+    opts.profile = Profile::Comment;
+    Carve::new().render_tree(&tree, &opts).unwrap()
+}
+
+const OWNERS: [&str; 2] = ["carve.headingNumbers", "carve.headingPermalinks"];
+
 /// Only the data of the two heading transforms marks a link; that of a host keeps the link.
 #[test]
 fn the_data_of_a_host_freezes_no_link() {
     for mark in ["heading-xref\u{1f}Z", "heading-reference\u{1f}fZ"] {
-        let parsed = api::parse("= B\n\n[pay](#B)\n", &api::ParseOptions::default()).unwrap();
-        let mut wire: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
-        wire["extensions"] = serde_json::json!([ExtensionDeclaration::new("ex.note", "1")]);
-        wire["children"][1]["children"][0]["data"] = serde_json::json!({"ex.note": mark});
-        let tree = api::decode_tree(&wire.to_string(), &TreeReadOptions::default()).unwrap();
-        let mut opts = RenderOptions::default();
-        opts.profile = Profile::Comment;
-        let html = Carve::new().render_tree(&tree, &opts).unwrap();
+        let html = marked_link("ex.note", mark);
         assert!(html.contains(">pay</a>"), "{html}");
+    }
+}
+
+/// A form that no transform writes is no mark.
+#[test]
+fn a_malformed_mark_freezes_no_link() {
+    for owner in OWNERS {
+        let html = marked_link(owner, "heading-reference\u{1f}fFoo");
+        assert!(html.contains("[pay][Foo]"), "{html}");
+        for form in ["q", "F", "\u{1f}"] {
+            let html = marked_link(owner, &format!("heading-reference\u{1f}{form}Foo"));
+            assert!(html.contains(">pay</a>"), "{html}");
+        }
+    }
+}
+
+/// A transform reads its own marks, whatever version of its extension the tree declared before.
+#[test]
+fn a_declared_version_does_not_hide_the_marks_of_a_transform() {
+    for (owner, frozen) in OWNERS.into_iter().zip([numbers, permalinks]) {
+        let source = "= B\n\n[B][], [x][B], [B] and </#B>.\n";
+        let carve = host([
+            frozen(),
+            heading_reference(HeadingReferenceOptions::default()),
+        ]);
+        for profile in [Profile::Full, Profile::Comment] {
+            let mut opts = RenderOptions::default();
+            opts.profile = profile;
+            let [first, second] = ["1", "2"].map(|version| {
+                let tree = declaring(source, (owner, version), |_| ());
+                carve.render_tree_with_diagnostics(&tree, &opts).unwrap()
+            });
+            assert_eq!(second.html, first.html);
+            assert_eq!(second.diagnostics, first.diagnostics);
+            let known: &[&str] = match profile {
+                Profile::Comment => &["[B][]", "[x][B]", "&lt;/#B&gt;"],
+                _ => &["class=\"heading-ref\""],
+            };
+            for known in known {
+                assert!(second.html.contains(known), "{}", second.html);
+            }
+        }
     }
 }
 

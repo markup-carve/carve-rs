@@ -37,7 +37,8 @@ impl<'v> FrozenUse<'v> {
         let form = match form {
             "c" => LinkRefForm::Collapsed,
             "s" => LinkRefForm::Shortcut,
-            _ => LinkRefForm::Full,
+            "f" => LinkRefForm::Full,
+            _ => return None,
         };
         Some(Self::Reference { form, key })
     }
@@ -85,5 +86,17 @@ mod tests {
             FrozenUse::of(&data),
             Some(FrozenUse::Xref { key: "A" })
         ));
+    }
+
+    #[test]
+    fn an_unknown_form_is_no_mark() {
+        for form in ["", "q", "F", "\u{e9}", "\u{1f}"] {
+            let malformed = json!(format!("heading-reference\u{1f}{form}"));
+            let mut data = Map::new();
+            data.insert(HEADING_NUMBERS.into(), malformed.clone());
+            assert!(FrozenUse::of(&Value::Object(data.clone())).is_none());
+            FrozenUse::Xref { key: "A" }.store(HEADING_PERMALINKS, &mut data);
+            assert_eq!(data.get(HEADING_NUMBERS), Some(&malformed));
+        }
     }
 }
