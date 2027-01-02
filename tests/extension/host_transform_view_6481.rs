@@ -265,6 +265,72 @@ fn a_declared_version_does_not_hide_the_marks_of_a_transform() {
     }
 }
 
+/// C2-X-022: a title with an extension node, frozen into the fallback of a table before or after it.
+#[test]
+fn a_frozen_title_keeps_the_fallback_of_a_table_core() {
+    let source = "= See </#B> and [B][]\n\n{#B}\n== Other :x[hi]\n\n::: toc\n:::\n";
+    for name in ["carve.headingNumbers", "carve.headingPermalinks"] {
+        for table in ["carve.toc", "carve.tocPlacement"] {
+            for order in [[table, name], [name, table]] {
+                let mut carve = Carve::new();
+                for name in order {
+                    enable(&mut carve, name);
+                }
+                let (html, _) = reread(&carve, source);
+                assert!(html.contains("ext-x"), "{order:?}: {html}");
+            }
+        }
+    }
+}
+
+/// The fallback of a claimed extension holds the cross-reference that its source has.
+#[test]
+fn a_frozen_title_keeps_the_fallback_of_a_claimed_extension_core() {
+    let source = "a :index[</#B>] b\n\n{#B}\n== Other :x[hi]\n\n::: glossary\n: </#B>\n  </#B>\n:::\n\n::: index\n:::\n";
+    for frozen in ["carve.headingNumbers", "carve.headingPermalinks"] {
+        let claiming = ["carve.index", "carve.glossary"];
+        for order in [
+            [claiming[0], claiming[1], frozen],
+            [frozen, claiming[0], claiming[1]],
+        ] {
+            let mut carve = Carve::new();
+            for name in order {
+                enable(&mut carve, name);
+            }
+            reread(&carve, source);
+        }
+    }
+}
+
+/// C2-H-083: a reference that still has its key is not frozen, so a mark in its `data` is stale.
+#[test]
+fn a_mark_on_a_link_with_a_key_changes_nothing() {
+    let source = "= B\n\n[pay][d]\n\n[d]: #B\n";
+    for owner in OWNERS {
+        for mark in ["heading-xref\u{1f}Z", "heading-reference\u{1f}fZ"] {
+            let [marked, plain] = [Some(mark), None].map(|mark| {
+                declaring(source, (owner, "1"), |wire| {
+                    if let Some(mark) = mark {
+                        wire["children"][1]["children"][0]["data"] =
+                            serde_json::json!({owner: mark});
+                    }
+                })
+            });
+            let references = heading_reference(HeadingReferenceOptions::default());
+            for carve in [Carve::new(), host([references])] {
+                for profile in [Profile::Full, Profile::Comment] {
+                    let mut opts = RenderOptions::default();
+                    opts.profile = profile;
+                    let html = carve.render_tree(&marked, &opts).unwrap();
+                    assert!(html.contains(">pay</a>"), "{html}");
+                    assert!(!html.contains("heading-ref"), "{html}");
+                    assert_eq!(html, carve.render_tree(&plain, &opts).unwrap());
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn every_standard_transform_hands_out_a_readable_view() {
     for name in STANDARD {

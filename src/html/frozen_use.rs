@@ -21,8 +21,9 @@ pub(crate) enum FrozenUse<'v> {
 }
 
 impl<'v> FrozenUse<'v> {
-    /// The mark in the `data` of a link.
-    pub(crate) fn of(data: &'v Value) -> Option<Self> {
+    /// The mark in the `data` of a link. A frozen link has lost its `key`, so a link with one has no mark.
+    pub(crate) fn of(key: Option<&str>, data: Option<&'v Value>) -> Option<Self> {
+        let data = data.filter(|_| key.is_none())?;
         OWNERS
             .iter()
             .filter_map(|owner| data.get(owner)?.as_str())
@@ -83,7 +84,7 @@ mod tests {
             json!({"ex.note": "kept", HEADING_PERMALINKS: "heading-xref\u{1f}A"})
         );
         assert!(matches!(
-            FrozenUse::of(&data),
+            FrozenUse::of(None, Some(&data)),
             Some(FrozenUse::Xref { key: "A" })
         ));
     }
@@ -94,7 +95,7 @@ mod tests {
             let malformed = json!(format!("heading-reference\u{1f}{form}"));
             let mut data = Map::new();
             data.insert(HEADING_NUMBERS.into(), malformed.clone());
-            assert!(FrozenUse::of(&Value::Object(data.clone())).is_none());
+            assert!(FrozenUse::of(None, Some(&Value::Object(data.clone()))).is_none());
             FrozenUse::Xref { key: "A" }.store(HEADING_PERMALINKS, &mut data);
             assert_eq!(data.get(HEADING_NUMBERS), Some(&malformed));
         }

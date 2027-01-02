@@ -99,7 +99,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if !self.hidden_heading(href) {
             return false;
         }
-        match l.data.and_then(FrozenUse::of) {
+        match FrozenUse::of(l.key, l.data) {
             None => return false,
             Some(FrozenUse::Xref { key }) => esc::text(&format!("</#{key}>"), out),
             Some(FrozenUse::Reference { form, key }) => {

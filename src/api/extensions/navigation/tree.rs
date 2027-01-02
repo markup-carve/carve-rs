@@ -253,6 +253,12 @@ impl Titles {
         self.texts.is_empty()
     }
 
+    pub(super) fn hold_extension(&self) -> bool {
+        self.texts
+            .values()
+            .any(|t| core_fallback::holds_extension(t))
+    }
+
     fn plain(&mut self, key: &str) -> Option<String> {
         if let Some(text) = self.plain.get(key) {
             return Some(text.clone());
@@ -318,6 +324,22 @@ impl Titles {
     }
 }
 
+/// C2-X-022: gives the fallbacks core content again after a title was copied into them.
+pub(super) fn lower_fallbacks(doc: &mut owned::Document) {
+    visit_mut(&mut doc.children, View::Shown, |node| {
+        match node {
+            Node::BlockExtension(ext) => core_fallback::lower(&mut ext.fallback),
+            Node::InlineExtension(ext) => {
+                if let Some(fallback) = &mut ext.fallback {
+                    core_fallback::lower(fallback);
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+}
+
 pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner: &str) {
     if titles.is_empty() {
         return;
@@ -346,6 +368,9 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner
         }));
         false
     });
+    if titles.hold_extension() {
+        lower_fallbacks(doc);
+    }
 }
 
 type Entry = (u8, String, Vec<Node>);

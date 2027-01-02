@@ -134,7 +134,7 @@ impl Targets {
             .is_some_and(|id| self.ids.contains(id))
             && (key.is_some_and(|key| namespace == Some("link") && !self.defines(key, file))
                 || matches!(
-                    frozen.and_then(FrozenUse::of),
+                    FrozenUse::of(key, frozen),
                     Some(FrozenUse::Reference { .. })
                 ))
     }
