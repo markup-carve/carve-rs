@@ -728,3 +728,21 @@ fn an_edited_definition_is_not_taken_for_that_of_another_file() {
         assert!(images(&html)[1].ends_with("/p"), "{html}");
     }
 }
+
+#[test]
+fn an_edit_stays_when_a_transform_keeps_one_of_two_includes_of_a_file() {
+    let files: Files = &[
+        ("p", "{{ q }}\n"),
+        (
+            "q",
+            "{$s}: x[^n] ![A][r]\n\ny[^n]\n\n[^n]: Original\n\n[r]: /old\n",
+        ),
+    ];
+    let source = "{{ q }}\n\n{{ p }}\n\n{{ $s }}\n";
+    for edit in [unwrap_drop_and_edit, unwrap_drop_edit_and_strip_positions] {
+        let html = rendered(&edited(host(vec![]), edit), source, files);
+        assert_eq!(images(&html), ["/edited"], "{html}");
+        assert_eq!(html.matches("<li id=\"fn").count(), 1, "{html}");
+        assert!(!html.contains("Original"), "{html}");
+    }
+}
