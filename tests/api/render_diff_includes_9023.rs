@@ -576,3 +576,134 @@ fn a_snippet_whose_file_moves_into_another_file_marks_its_copies() {
         assert!(html.contains(INS) && html.contains("href=\"/q\""), "{html}");
     }
 }
+
+/// A definition of `/x` with a class that tells the file it stands in.
+fn defined(class: &str) -> String {
+    format!("\n{{.{class}}}\n[k]: /x\n")
+}
+
+#[test]
+fn a_reference_that_moves_to_another_file_is_marked() {
+    let options = RenderOptions::default();
+    let link = |class: &str| format!("<a href=\"/x\" class=\"{class}\">x</a>");
+    for prefix in ["", "> "] {
+        for (here, there) in [("doc", "file"), ("same", "same")] {
+            let source = |used: bool| {
+                let block = if used {
+                    format!("{prefix}[x][k]\n{}\n", prefix.trim_end())
+                } else {
+                    String::new()
+                };
+                format!("{block}{prefix}{{{{ f }}}}\n{}", defined(here))
+            };
+            let file = |used: bool| [if used { "[x][k]\n" } else { "" }, &defined(there)].concat();
+            let trees = [true, false].map(|outside| {
+                let text = file(!outside);
+                read(&source(outside), &[("f", text.as_str())])
+            });
+            let [outside, inside] = &trees;
+            for (old, next, was, is) in [
+                (outside, inside, here, there),
+                (inside, outside, there, here),
+            ] {
+                let html = between(old, next, &options);
+                if was == is {
+                    assert_eq!(html, api::render_tree(next, &options).unwrap());
+                } else {
+                    let (old, new) = (link(was), link(is));
+                    let marked = format!("<p>{DEL}{old}</del>{INS}{new}</ins></p>");
+                    assert!(html.contains(&marked), "{html}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reference_that_gets_a_file_around_its_own_is_marked() {
+    let (user, wide) = ("[x][k]\n", defined("wide"));
+    let html = between(
+        &read(
+            &format!("{{{{ g }}}}\n\n{{{{ f }}}}\n{}", defined("doc")),
+            &[("f", &wide), ("g", user)],
+        ),
+        &read(
+            &format!("{{{{ f }}}}\n{}", defined("doc")),
+            &[("f", &format!("{{{{ g }}}}\n{wide}")), ("g", user)],
+        ),
+        &RenderOptions::default(),
+    );
+    let link = |class: &str| format!("<a href=\"/x\" class=\"{class}\">x</a>");
+    let (old, new) = (link("doc"), link("wide"));
+    assert_eq!(html, format!("<p>{DEL}{old}</del>{INS}{new}</ins></p>"));
+}
+
+#[test]
+fn a_changed_definition_marks_an_image_and_a_caption() {
+    let options = RenderOptions::default();
+    let image = |class: &str| format!("<img src=\"/x\" alt=\"x\" class=\"{class}\">");
+    let figure = |class: &str| {
+        format!(
+            "  <figure>\n    {}\n    <figcaption>c</figcaption>\n  </figure>",
+            image(class)
+        )
+    };
+    let whole = |old: String, new: String| format!("{DEL}\n{old}\n</del>\n{INS}\n{new}\n</ins>");
+    let link = |class: &str| format!("<a href=\"/x\" class=\"{class}\">x</a>");
+    let caption = format!("caption>{DEL}{}</del>{INS}{}</ins></", link("a"), link("b"));
+    let cases = [
+        (
+            "![x][k]\n",
+            whole(format!("  {}", image("a")), format!("  {}", image("b"))),
+        ),
+        ("![x][k]\n^ c\n", whole(figure("a"), figure("b"))),
+        ("![y](/y)\n^ [x][k]\n", caption.clone()),
+        ("> q\n^ [x][k]\n", caption.clone()),
+        ("| a |\n^ [x][k]\n", caption),
+    ];
+    for (block, expected) in cases {
+        let text = |class: &str| [block, &defined(class)].concat();
+        let (old, next) = (text("a"), text("b"));
+        let included = diff("{{ f }}\n", &[("f", &old)], &[("f", &next)], &options);
+        let own = between(&read(&old, &[]), &read(&next, &[]), &options);
+        assert!(included.contains(&expected), "{block}{included}");
+        assert!(own.contains(&expected), "{block}{own}");
+    }
+}
+
+#[test]
+fn a_footnotes_directive_shows_the_title_it_had_without_notes() {
+    let titled = |title: &str, note: &str, end: &str| {
+        let text = format!("a{note}\n\n::: footnotes{title}\n:::\n{end}");
+        read(&text, &[])
+    };
+    let next = titled(" \"New\"", "[^1]", "\n[^1]: n\n");
+    let html = between(
+        &titled(" \"Old\"", "", ""),
+        &next,
+        &RenderOptions::default(),
+    );
+    let deleted = format!(
+        "{DEL}\n  <div class=\"footnotes\">\n    <p class=\"admonition-title\">Old</p>\n  </div>\n</del>\n{INS}\n  <section"
+    );
+    assert!(html.contains(&deleted), "{html}");
+    // Nothing of a directive without content is lost.
+    let bare = between(&titled("", "", ""), &next, &RenderOptions::default());
+    assert!(!bare.contains("<del"), "{bare}");
+}
+
+#[test]
+fn a_footnotes_directive_shows_the_body_whose_definition_changed() {
+    let page = |note: &str, class: &str| {
+        let text = format!("a{note}\n\n::: footnotes\n[x][k]\n:::\n{}", defined(class));
+        read(&format!("{text}\n[^1]: n\n"), &[])
+    };
+    let options = RenderOptions::default();
+    let html = between(&page("", "a"), &page("[^1]", "b"), &options);
+    assert!(
+        html.contains("class=\"a\"") && html.contains("class=\"b\""),
+        "{html}"
+    );
+    let html = between(&page("", "a"), &page("[^1]", "a"), &options);
+    assert!(!html.contains("<del"), "{html}");
+}

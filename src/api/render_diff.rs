@@ -23,10 +23,10 @@ mod resolution;
 mod side;
 
 use compare::Authored;
-use compare::{Source, compatible, equal, results_differ};
+use compare::{Source, compatible, equal};
 use fragment_context::{FragmentContext, fragment_base};
 use identity::stable_fragment_positions;
-use includes::Files;
+use includes::{Files, Scopes};
 use layout::indent_html;
 use old_identity::map_live_tags;
 use side::Side;
@@ -72,6 +72,7 @@ struct Diff<'a> {
     bodies: bodies::Bodies,
     /// The definitions that differ, whose anchored uses may render differently.
     changed: compare::ChangedDefinitions,
+    scopes: Scopes,
     old_admonition_ranks: HashMap<usize, usize>,
     next_admonition_ranks: HashMap<usize, usize>,
     /// Set while the text of a changed link renders.
@@ -176,7 +177,9 @@ impl Carve {
             old_facts.as_ref(),
             old_internal_positions,
         )?;
+        let (old_files, next_files) = (Files::of(&old, has_files), Files::of(&next, has_files));
         let diff = Diff {
+            scopes: Scopes::between(&old_files, &next_files),
             host: self,
             fragment_host,
             old: &old,
@@ -186,7 +189,7 @@ impl Carve {
             next_admonition_ranks: old_identity::admonition_ranks(&next),
             old_side: Side {
                 base: FragmentContext::new(old_base),
-                files: Files::of(&old, has_files),
+                files: old_files,
                 authored: old_authored,
                 facts: old_facts,
                 internal_positions: old_internal_positions,
@@ -195,7 +198,7 @@ impl Carve {
             },
             next_side: Side {
                 base: FragmentContext::new(next_base),
-                files: Files::of(&next, has_files),
+                files: next_files,
                 authored: next_authored,
                 facts: next_facts,
                 internal_positions: next_internal_positions,

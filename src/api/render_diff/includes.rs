@@ -134,6 +134,13 @@ impl Files {
         own.or_else(|| self.current.get())
     }
 
+    fn standing<'a, T: JsonTree>(&'a self, node: &'a T) -> Standing<'a, T> {
+        Standing {
+            files: self,
+            open: vec![(node, self.file(node))],
+        }
+    }
+
     /// The places of the file `at` and those around it.
     fn outward(&self, at: Option<usize>) -> impl Iterator<Item = usize> {
         std::iter::successors(at, |at| self.list.get(*at)?.around)
@@ -199,5 +206,67 @@ impl Files {
         let out = body();
         self.current.set(outer);
         out
+    }
+}
+
+/// The places whose files have the same files around them on both sides of a diff.
+pub(super) struct Scopes(Vec<bool>);
+
+impl Scopes {
+    pub(super) fn between(old: &Files, next: &Files) -> Self {
+        let mut same: Vec<bool> = Vec::new();
+        for (a, b) in old.list.iter().zip(&next.list) {
+            // A file stands behind the one around it.
+            let outer = a.around.is_none_or(|at| same.get(at) == Some(&true));
+            same.push(a.around == b.around && outer);
+        }
+        Self(same)
+    }
+
+    /// Whether two equal nodes, or equal nodes in them, stand in different files.
+    pub(super) fn differ<T: JsonTree>(&self, files: [&Files; 2], nodes: [&T; 2]) -> bool {
+        let [old, next] = files;
+        if old.list.is_empty() && next.list.is_empty() {
+            return false;
+        }
+        let same = |at: Option<usize>| at.is_none_or(|at| self.0.get(at) == Some(&true));
+        let [a, b] = nodes;
+        let (mut left, mut right) = (old.standing(a), next.standing(b));
+        loop {
+            match (left.next(), right.next()) {
+                (None, None) => return false,
+                (Some(x), Some(y)) if x == y && same(x) => {}
+                _ => return true,
+            }
+        }
+    }
+}
+
+/// The file of a node and of each node in it. An expanded include is none, as its blocks stand in its place.
+struct Standing<'a, T> {
+    files: &'a Files,
+    open: Vec<(&'a T, Option<usize>)>,
+}
+
+impl<T: JsonTree> Iterator for Standing<'_, T> {
+    type Item = Option<usize>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some((node, around)) = self.open.pop() {
+            let file = self.files.of.get(&address(node)).copied().or(around);
+            let items = node.items().into_iter().flatten();
+            let fields = node.entries().into_iter().flatten();
+            let parts = items.chain(fields.map(|(_, value)| value));
+            self.open.extend(
+                parts
+                    .filter(|part| part.items().is_some() || part.entries().is_some())
+                    .map(|part| (part, file)),
+            );
+            let is_node = node.field("type").and_then(T::string).is_some();
+            if is_node && included_blocks(node).is_none() {
+                return Some(file);
+            }
+        }
+        None
     }
 }

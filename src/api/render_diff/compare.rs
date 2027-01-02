@@ -5,7 +5,7 @@ use super::fragment_context::names_target;
 use super::includes::{expanded_includes, in_place, included_blocks, is_include};
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
 use crate::resolve::files::COPY_FILE;
-use crate::snippet::expand::fragment::FIELD as CARRIER;
+use crate::snippet::expand::fragment::{FIELD as CARRIER, is_host_field};
 use crate::view::JsonTree;
 use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
@@ -160,19 +160,37 @@ fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> 
             _ => return false,
         }
     }
-    if let (Some(left), Some(right)) = (a.entries(), b.entries()) {
-        let mut left = left.filter(|(key, _)| included(a, key, compared));
-        let mut right = right.filter(|(key, _)| included(b, key, compared));
-        loop {
-            match (left.next(), right.next()) {
-                (None, None) => return true,
-                (Some((lk, lv)), Some((rk, rv)))
-                    if lk == rk && compared_equal(lv, rv, compared) => {}
-                _ => return false,
-            }
+    let node = a.field("type").and_then(T::string).is_some();
+    let fields = entries_equal(a, b, compared, |key, left, right| {
+        if !(node && is_host_field(key)) {
+            return compared_equal(left, right, compared);
+        }
+        // A renderer can read every name in a host value. Only the files of `data` are not from the host.
+        let files = |data: &T| key == "data" && data.field(COPY_FILE).is_some();
+        if files(left) || files(right) {
+            return entries_equal(left, right, compared, |_, x, y| x == y).unwrap_or(false);
+        }
+        left == right
+    });
+    fields.unwrap_or_else(|| a == b)
+}
+
+/// Whether the compared entries of two objects are equal by `same`; `None` where one is no object.
+fn entries_equal<T: JsonTree>(
+    a: &T,
+    b: &T,
+    compared: Compared,
+    same: impl Fn(&str, &T, &T) -> bool,
+) -> Option<bool> {
+    let mut left = a.entries()?.filter(|(key, _)| included(a, key, compared));
+    let mut right = b.entries()?.filter(|(key, _)| included(b, key, compared));
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return Some(true),
+            (Some((lk, lv)), Some((rk, rv))) if lk == rk && same(lk, lv, rv) => {}
+            _ => return Some(false),
         }
     }
-    a == b
 }
 
 /// A node as a key of the alignment, which compares it with many others: from its second difference on, by fingerprint.
@@ -468,15 +486,24 @@ pub(super) fn results_differ<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
     !compared_equal(a, b, Compared::Resolved)
 }
 
-fn same_rendered(before: &str, after: &str) -> bool {
+pub(super) fn same_rendered(before: &str, after: &str) -> bool {
     inert(before) == inert(after)
 }
 
 impl Diff<'_> {
-    /// Whether an anchored pair may render differently: through a changed definition, or as a copy from a file at
-    /// another place.
+    /// Whether an anchored pair may render differently: through a changed definition, in another file, or as a copy
+    /// from a file at another place.
     pub(super) fn reads_change<T: JsonTree>(&self, old: &T, next: &T) -> bool {
-        self.changed.used_by(old, next) || self.old_side.places(old) != self.next_side.places(next)
+        self.changed.used_by(old, next)
+            || self
+                .scopes
+                .differ([&self.old_side.files, &self.next_side.files], [old, next])
+            || self.old_side.places(old) != self.next_side.places(next)
+    }
+
+    /// Whether the renders of an anchored pair have to be compared.
+    pub(super) fn may_differ<T: JsonTree + PartialEq>(&self, old: &T, next: &T) -> bool {
+        results_differ(old, next) || self.reads_change(old, next)
     }
 
     /// `step` as a pair when it is anchored but `render` writes its two sides differently. Under a profile a pair that
@@ -499,7 +526,7 @@ impl Diff<'_> {
             });
         }
         let same = step.kind == Kind::Same;
-        let unchanged = same && !(results_differ(old, next) || self.reads_change(old, next))
+        let unchanged = same && !self.may_differ(old, next)
             || same_rendered(
                 &number_notes(old, render(Source::LiveOld, old)?),
                 &number_notes(next, render(Source::Next, next)?),
@@ -514,7 +541,7 @@ impl Diff<'_> {
             return Ok(String::new());
         };
         let after = self.inline_html(Source::Next, next)?;
-        if !results_differ(old, next) && !self.reads_change(old, next) {
+        if !self.may_differ(old, next) {
             self.add_notes(Kind::Same, &after.notes);
             return Ok(after.html);
         }

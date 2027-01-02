@@ -433,3 +433,58 @@ fn changed_caption_label_does_not_reuse_its_old_number() {
         "{html}"
     );
 }
+
+/// Writes all fields of its node.
+struct Fields;
+
+impl Renderer for Fields {
+    fn render(&self, node: &api::ast::Node, _cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let text = Output::text(format!("{node:?}"));
+        Ok(Element::new("div").with_child(text).into())
+    }
+}
+
+#[test]
+fn a_host_value_with_the_name_of_an_engine_field_is_compared_and_kept() {
+    let tree = |field: &str, value: Value| {
+        // The copy has a carrier under `roundtrip`.
+        let parsed = api::parse("{$s}: k\n\na {{ $s }}\n", &ParseOptions::default());
+        let parsed = parsed.expect("source parses");
+        let mut doc: Value =
+            serde_json::from_str(&api::encode_tree(&parsed)).expect("tree encodes");
+        let mut node = json!({
+            "type": "block_extension", "name": "ex.value", "version": "1", "children": [],
+            "fallback": [{"type": "paragraph", "children": [{"type": "text", "value": "f"}]}]
+        });
+        node[field] = value;
+        doc["extensions"] = json!([
+            {"name": "ex.value", "version": "1", "required": false, "slots": []}
+        ]);
+        doc["children"].as_array_mut().expect("blocks").push(node);
+        api::decode_tree(&doc.to_string(), &TreeReadOptions::default()).expect("tree decodes")
+    };
+    for name in ["snippetCarrier", "srcByteLength", "generatedId"] {
+        for field in ["props", "payload", "data"] {
+            let value = |word: &str| match field {
+                "props" => json!({ name: word }),
+                "payload" => json!([{ "format": "f", "value": { name: word } }]),
+                _ => json!({ "ex.value": { name: word } }),
+            };
+            let mut host = Carve::new();
+            let declaration = ExtensionDeclaration::new("ex.value", "1");
+            host.register_extension(
+                Extension::new(declaration).with_renderer(Channel::Interactive, Fields),
+            )
+            .expect("extension registers");
+            for roundtrip in [false, true] {
+                let mut opts = RenderOptions::default();
+                opts.roundtrip = roundtrip;
+                let (old, next) = (tree(field, value("old")), tree(field, value("new")));
+                let html = host.render_diff(&old, &next, &opts).expect("diff renders");
+                let marked = html.contains("<del") && html.contains("old") && html.contains("new");
+                assert!(marked, "{field} {name}: {html}");
+                assert_eq!(html.contains("data-carve-snippet="), roundtrip, "{html}");
+            }
+        }
+    }
+}

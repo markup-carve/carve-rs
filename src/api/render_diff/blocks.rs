@@ -1,12 +1,13 @@
 //! Diffed blocks, tables, and captions in render layout.
 
+use super::compare::{results_differ, same_rendered};
 use super::includes::in_place;
 use super::items::fixed;
 use super::link::Pair;
 use super::{
     Diff, Error, Kind, OPEN_DEL, OPEN_INS, Source, Step, Value, align, block_marker,
     captioned_quote, children, compare, compatible, inert, inside, kind, mark_cell, mark_row,
-    marker, quote_body, replace_text_element, results_differ, with_inside,
+    marker, quote_body, replace_text_element, with_inside,
 };
 use serde_json::json;
 use std::ops::Range;
@@ -124,8 +125,7 @@ impl Diff<'_> {
         }
         // Generated ids are outside authored equality, but a neighboring
         // deletion can change the id a surviving block renders.
-        if !results_differ(old, next)
-            && !self.reads_change(old, next)
+        if !self.may_differ(old, next)
             && !after.contains("aria-labelledby=")
             && !after.contains(" id=")
         {
@@ -187,7 +187,7 @@ impl Diff<'_> {
             return Ok(block_marker(Kind::Old, &self.fragment(Source::Deleted, a)?));
         }
         if after.starts_with("<figure") || after.starts_with("<img") {
-            if results_differ(&a["children"], &b["children"]) {
+            if self.body_differs(pair)? {
                 return Ok(format!(
                     "{}\n{}",
                     block_marker(Kind::Old, &self.fragment(Source::Deleted, a)?),
@@ -200,6 +200,27 @@ impl Diff<'_> {
             after,
             &self.inlines(children(a), children(b))?,
         ))
+    }
+
+    /// Whether the image of a figure changed, apart from its caption. A changed definition changes none of its fields.
+    fn body_differs(&self, pair: Pair<'_>) -> Result<bool, Error> {
+        let Pair { old, next } = pair;
+        if results_differ(&old["children"], &next["children"]) {
+            return Ok(true);
+        }
+        if !self.reads_change(&old["children"], &next["children"]) {
+            return Ok(false);
+        }
+        let sides = [(Source::LiveOld, old), (Source::Next, next)];
+        let [before, after] = sides.map(|(source, node)| {
+            let mut body = node.clone();
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove("caption");
+            }
+            let html = self.fragment_of(source, node, body)?;
+            Ok::<_, Error>(compare::number_notes(node, html))
+        });
+        Ok(!same_rendered(&before?, &after?))
     }
 
     /// The marked text of two containers that hold one paragraph each, `None` where those are compared as blocks: a
@@ -430,7 +451,7 @@ impl Diff<'_> {
         let (Some(old), Some(next)) = (a.get("caption"), b.get("caption")) else {
             return Ok(html.to_string());
         };
-        if !results_differ(old, next) {
+        if !self.may_differ(old, next) {
             return Ok(html.to_string());
         }
         let (Some(old_para), Some(next_para)) = (children(old).first(), children(next).first())

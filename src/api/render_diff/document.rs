@@ -1,7 +1,6 @@
 //! The blocks of the document in their sections, and the footnote section at its place.
 
 use super::blocks::is_definition;
-use super::compare::equal;
 use super::fragment_context::holding;
 use super::includes::in_place;
 use super::layout::indent_html;
@@ -294,15 +293,29 @@ impl Diff<'_> {
             return Ok(stacked([body, notes]));
         }
         // A directive that placed no notes wrote an element of its own.
-        let changed = step
-            .old
-            .filter(|old| !children(old).is_empty() && !equal(*old, next, true));
-        let deleted = changed.map(|old| self.fragment(Source::Deleted, old));
         Ok(stacked([
-            block_marker(Kind::Old, &deleted.transpose()?.unwrap_or_default()),
+            block_marker(Kind::Old, &self.lost_directive(step)?),
             block_marker(Kind::New, &self.directive_body(Source::Next, next)?),
             notes,
         ]))
+    }
+
+    /// The old directive of `step` as a deletion, empty where nothing but its own element is lost.
+    fn lost_directive(&self, step: Step<'_>) -> Result<String, Error> {
+        let Some(old) = step.old else {
+            return Ok(String::new());
+        };
+        let step = self.settled(step, |source, node| self.fragment(source, node))?;
+        if step.kind == Kind::Same {
+            return Ok(String::new());
+        }
+        let html = self.fragment(Source::Deleted, old)?;
+        let mut bare = holding(old, Vec::new());
+        if let Some(fields) = bare.as_object_mut() {
+            fields.remove("title");
+        }
+        let element = self.fragment_of(Source::Deleted, old, bare)?;
+        Ok(if html == element { String::new() } else { html })
     }
 
     fn directive_body(&self, source: Source, directive: &Value) -> Result<String, Error> {

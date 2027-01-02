@@ -108,14 +108,24 @@ fn entry_of<T: JsonTree>(node: &T) -> Option<usize> {
     usize::try_from(node.field(FIELD)?.view().as_u64()?).ok()
 }
 
+/// Whether the field `key` of a node holds values of the host, which can have the field names of a node.
+pub(crate) fn is_host_field(key: &str) -> bool {
+    matches!(key, "props" | "payload" | "data")
+}
+
 /// A copy of `view` without its entries.
 pub(crate) fn plain(view: &Value) -> Value {
     if let Some(items) = view.as_array() {
         items.iter().map(plain).collect()
     } else if let Some(fields) = view.as_object() {
+        let node = fields.get("type").and_then(|ty| ty.as_str()).is_some();
         let kept = fields.iter().filter(|(key, _)| *key != FIELD);
-        kept.map(|(key, value)| (key.clone(), plain(value)))
-            .collect()
+        kept.map(|(key, value)| {
+            let host = node && is_host_field(key);
+            let value = if host { value.clone() } else { plain(value) };
+            (key.clone(), value)
+        })
+        .collect()
     } else {
         view.clone()
     }
