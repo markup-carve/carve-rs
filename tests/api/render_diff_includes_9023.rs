@@ -552,3 +552,27 @@ fn a_snippet_that_moves_to_another_file_marks_its_copies() {
     let (old, next) = (link("a"), link("b"));
     assert_eq!(html, format!("<p>{DEL}{old}</del>{INS}{next}</ins></p>"));
 }
+
+#[test]
+fn a_snippet_whose_file_moves_into_another_file_marks_its_copies() {
+    let link = "{$a}: [x][k]\n";
+    let old: Files<'_> = &[
+        ("p", "[k]: /p\n\n{{ q }}\n\n{{ c }}\n"),
+        ("q", "[k]: /q\n"),
+        ("c", link),
+    ];
+    let next: Files<'_> = &[
+        ("p", "[k]: /p\n"),
+        ("q", "[k]: /q\n\n{{ c }}\n"),
+        ("c", link),
+    ];
+    for options in [RenderOptions::default(), roundtrip()] {
+        let html = between(
+            &read("{{ p }}\n\nU {{ $a }}\n", old),
+            &read("{{ p }}\n\n{{ q }}\n\nU {{ $a }}\n", next),
+            &options,
+        );
+        assert!(html.contains(DEL) && html.contains("href=\"/p\""), "{html}");
+        assert!(html.contains(INS) && html.contains("href=\"/q\""), "{html}");
+    }
+}

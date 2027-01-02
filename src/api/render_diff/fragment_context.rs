@@ -36,23 +36,23 @@ impl FragmentContext {
 
     /// The document or include of this context with `node` and the definitions that it may read.
     pub(super) fn around(&self, node: Value) -> Value {
-        self.holding(None, Some(node))
+        self.holding(&Names::default(), vec![node])
     }
 
-    /// The document or include of this context with `inside`, and with the definitions that this or `part`, which
-    /// stands elsewhere, may read.
-    pub(super) fn holding(&self, part: Option<&Value>, inside: Option<Value>) -> Value {
+    /// The document or include of this context with `inside`, and with the definitions that this or a node elsewhere
+    /// with `names` may read.
+    pub(super) fn holding(&self, names: &Names<'_>, inside: Vec<Value>) -> Value {
         let mut read = Vec::new();
         if !self.named.is_empty() {
-            let mut names = Names::default();
-            for reader in part.into_iter().chain(&inside) {
-                names.collect(reader);
+            let mut own = Names::default();
+            for node in &inside {
+                own.collect(node);
             }
-            read.extend(self.read(&names, true));
+            read.extend(self.read([names, &own], true));
             for &note in &read {
-                names.collect(note);
+                own.collect(note);
             }
-            read.extend(self.read(&names, false));
+            read.extend(self.read([names, &own], false));
         }
         let mut one = self.base.clone();
         if let Some(kept) = one.get_mut("children").and_then(|kept| kept.as_array_mut()) {
@@ -62,12 +62,24 @@ impl FragmentContext {
         one
     }
 
-    /// The definitions of `names`: the notes, or the others.
-    fn read(&self, names: &Names<'_>, notes: bool) -> impl Iterator<Item = &Value> {
-        let names = if notes { &names.notes } else { &names.keys };
-        let named = names.list.iter().filter_map(|key| self.named.get(*key));
-        let named = named.flatten();
-        named.filter(move |definition| (kind(definition) == "footnote") == notes)
+    /// The definitions of `names`, each once: the notes, or the others. It takes no longer than this context has keys,
+    /// as a block can name many files and many keys.
+    fn read(&self, names: [&Names<'_>; 2], notes: bool) -> Vec<&Value> {
+        let [first, second] = names.map(|names| if notes { &names.notes } else { &names.keys });
+        let named: Vec<_> = if first.list.len() + second.list.len() <= self.named.len() {
+            let more = second.list.iter().filter(|key| !first.seen.contains(*key));
+            let keys = first.list.iter().chain(more);
+            keys.filter_map(|key| self.named.get(*key)).collect()
+        } else {
+            let seen = |key: &str| first.seen.contains(key) || second.seen.contains(key);
+            let mut own: Vec<_> = self.named.iter().filter(|(key, _)| seen(key)).collect();
+            own.sort_by_key(|(key, _)| *key);
+            own.into_iter().map(|(_, named)| named).collect()
+        };
+        let named = named.into_iter().flatten();
+        named
+            .filter(|definition| (kind(definition) == "footnote") == notes)
+            .collect()
     }
 }
 
@@ -99,13 +111,13 @@ impl<'a> Unique<'a> {
 
 /// The names that a node reads notes and other definitions by.
 #[derive(Default)]
-struct Names<'a> {
+pub(super) struct Names<'a> {
     notes: Unique<'a>,
     keys: Unique<'a>,
 }
 
 impl<'a> Names<'a> {
-    fn collect<T: JsonTree>(&mut self, node: &'a T) {
+    pub(super) fn collect<T: JsonTree>(&mut self, node: &'a T) {
         if let Some(items) = node.items() {
             for item in items {
                 self.collect(item);

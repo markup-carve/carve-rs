@@ -3,11 +3,11 @@
 use super::Value;
 use super::compare::address;
 use super::copies::file_number;
-use super::fragment_context::{FragmentContext, fragment_base};
+use super::fragment_context::{FragmentContext, Names, fragment_base};
 use crate::resolve::files::INCLUDE;
 use crate::view::JsonTree;
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 pub(super) fn is_include<T: JsonTree>(node: &T) -> bool {
     node.field("type").and_then(T::string) == Some("include")
@@ -83,6 +83,7 @@ struct File {
 /// The included files of one tree.
 #[derive(Default)]
 pub(super) struct Files {
+    /// In document order, as the definitions that differ are found by the place of their file.
     list: Vec<File>,
     /// The file of each block that stands directly in an expanded include, by address.
     of: HashMap<usize, usize>,
@@ -117,7 +118,8 @@ impl Files {
                     around,
                 });
             }
-            pending.extend(parts(node).into_iter().map(|part| (part, inside)));
+            let parts = parts(node).into_iter().rev();
+            pending.extend(parts.map(|part| (part, inside)));
         }
         files
     }
@@ -132,15 +134,30 @@ impl Files {
         own.or_else(|| self.current.get())
     }
 
-    /// The file `at` and those around it.
-    fn outward(&self, at: Option<usize>) -> impl Iterator<Item = &File> {
-        let file = |at: usize| self.list.get(at);
-        std::iter::successors(at.and_then(file), move |inner| inner.around.and_then(file))
+    /// The places of the file `at` and those around it.
+    fn outward(&self, at: Option<usize>) -> impl Iterator<Item = usize> {
+        std::iter::successors(at, |at| self.list.get(*at)?.around)
     }
 
-    /// The place of the file with `number` among the files.
-    pub(super) fn place(&self, number: usize) -> Option<usize> {
-        self.numbered.get(&number).copied()
+    /// The places of the file with `number` and those around it.
+    pub(super) fn named(&self, number: usize) -> impl Iterator<Item = usize> {
+        self.outward(self.numbered.get(&number).copied())
+    }
+
+    /// The includes with the files at `places`, each in the one around it, with the definitions that `part` reads there.
+    fn includes(&self, places: &BTreeSet<usize>, part: &Value) -> Vec<Value> {
+        let mut names = Names::default();
+        names.collect(part);
+        let mut inside: HashMap<Option<usize>, Vec<Value>> = HashMap::new();
+        // A file stands behind the one around it.
+        for at in places.iter().rev() {
+            if let Some(file) = self.list.get(*at) {
+                let blocks = inside.remove(&Some(*at)).unwrap_or_default();
+                let include = file.context.holding(&names, blocks);
+                inside.entry(file.around).or_default().push(include);
+            }
+        }
+        inside.remove(&None).unwrap_or_default()
     }
 
     /// The document of `base` with `part`, which stands for `node`, inside the includes that `node` came from, so that
@@ -156,19 +173,19 @@ impl Files {
         named: &[usize],
     ) -> Value {
         let own = self.file(node);
-        let numbers: Vec<_> = self.outward(own).filter_map(|file| file.number).collect();
-        let others = named.iter().filter(|number| !numbers.contains(number));
-        let others: Vec<_> = others
-            .filter_map(|number| {
-                let files = authored.outward(authored.place(*number));
-                files.fold(None, |inside, file| {
-                    Some(file.context.holding(Some(&part), inside))
-                })
-            })
-            .collect();
-        let wrapped = self
-            .outward(own)
-            .fold(part, |inside, file| file.context.around(inside));
+        let chain = || self.outward(own).filter_map(|at| self.list.get(at));
+        let numbers: Vec<_> = chain().filter_map(|file| file.number).collect();
+        let mut others = BTreeSet::new();
+        for number in named.iter().filter(|number| !numbers.contains(number)) {
+            let places = authored.named(*number);
+            places.take_while(|at| others.insert(*at)).for_each(drop);
+        }
+        let others = if others.is_empty() {
+            Vec::new()
+        } else {
+            authored.includes(&others, &part)
+        };
+        let wrapped = chain().fold(part, |inside, file| file.context.around(inside));
         let mut view = base.around(wrapped);
         if let Some(blocks) = view.get_mut("children").and_then(|one| one.as_array_mut()) {
             blocks.extend(others);

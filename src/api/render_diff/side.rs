@@ -34,13 +34,13 @@ impl Side {
         self.files.view(&self.base, authored, node, part, &named)
     }
 
-    /// The places of the files that the copies in `node` name, among all files of the tree.
+    /// The places of the files that the copies in `node` name, each with those around it, among all files of the tree.
     pub(super) fn places<T: JsonTree>(&self, node: &T) -> Vec<usize> {
         let Some(authored) = &self.authored else {
             return Vec::new();
         };
         let named = named_files(node).into_iter();
-        named.filter_map(|number| authored.place(number)).collect()
+        named.flat_map(|number| authored.named(number)).collect()
     }
 
     /// The tree of `view`, and what its nodes carry. A deleted region has no roundtrip attributes.

@@ -114,14 +114,8 @@ impl Carve {
         after: &Tree,
         opts: &RenderOptions,
     ) -> Result<String, Error> {
-        let (before_view, old_kept) = self.diff_view(before, opts)?;
-        let (after_view, next_kept) = self.diff_view(after, opts)?;
-        let (before_tree, old_internal_positions) = stable_fragment_positions(before_view);
-        let (after_tree, next_internal_positions) = stable_fragment_positions(after_view);
-        let (before_tree, after_tree) = (
-            copies::name_files(before_tree),
-            copies::name_files(after_tree),
-        );
+        let (before_tree, old_internal_positions, old_kept) = self.diff_view(before, opts)?;
+        let (after_tree, next_internal_positions, next_kept) = self.diff_view(after, opts)?;
         let (before_json, after_json) = (
             super::encode_tree(&before_tree),
             super::encode_tree(&after_tree),
@@ -163,21 +157,10 @@ impl Carve {
         let old_base = fragment_base(&old);
         let next_base = fragment_base(&next);
         let changed = compare::ChangedDefinitions::between([&old, &next], has_files);
-        // The profile can write includes as text, and the definitions that a copy reads go with them.
-        let authored = |doc: &Value, json: &str| {
-            (has_files && json.contains(COPY_FILE)).then(|| Files::of(doc, true))
-        };
-        let old_authored = authored(&old, &before_json);
-        let next_authored = authored(&next, &after_json);
-        let carried = |view: &Tree, kept, doc: &mut Value| {
-            opts.roundtrip
-                .then(|| snippet_carriers(view, kept, doc))
-                .flatten()
-        };
-        let old_carriers = carried(&before_tree, old_kept, &mut old);
-        let next_carriers = carried(&after_tree, next_kept, &mut next);
-        copies::drop_restored(&mut old, &before_tree);
-        copies::drop_restored(&mut next, &after_tree);
+        let (old_authored, old_carriers) =
+            copied(&before_tree, &before_json, &mut old, old_kept, opts);
+        let (next_authored, next_carriers) =
+            copied(&after_tree, &after_json, &mut next, next_kept, opts);
         // C2-H-219: the trees are compared in the form the profile writes them (C2-H-165).
         let next_view = self.profile_view(
             &mut next,
@@ -234,17 +217,20 @@ impl Carve {
         Ok(next_view.labels.restore(html))
     }
 
-    fn diff_view(&self, tree: &Tree, opts: &RenderOptions) -> Result<(Tree, Kept), Error> {
-        match self.transformed_view(tree, opts)? {
-            Some(view) => Ok(view),
+    /// The tree that a render shows, whether it has internal positions, and what its snippet copies carry.
+    fn diff_view(&self, tree: &Tree, opts: &RenderOptions) -> Result<(Tree, bool, Kept), Error> {
+        let (view, kept) = match self.transformed_view(tree, opts)? {
+            Some(view) => view,
             // The profile reads what the resolution found, which a supplied tree can lack.
             None if opts.profile != crate::options::Profile::Full => {
                 let (view, _, kept) =
                     crate::resolved_owned_expanded(tree.document(), opts, &mut Vec::new());
-                Ok((Tree::from_owned(view, tree.top.clone())?, kept))
+                (Tree::from_owned(view, tree.top.clone())?, kept)
             }
-            None => expanded(tree, opts),
-        }
+            None => expanded(tree, opts)?,
+        };
+        let (view, internal_positions) = stable_fragment_positions(view);
+        Ok((copies::name_files(view), internal_positions, kept))
     }
 }
 
@@ -254,9 +240,29 @@ fn expanded(tree: &Tree, opts: &RenderOptions) -> Result<(Tree, Kept), Error> {
     Ok((Tree::from_owned(view, tree.top.clone())?, kept))
 }
 
-/// Enters the snippet carriers that the expansion of `view` left into its JSON (C2-H-215).
-fn snippet_carriers(view: &Tree, kept: Kept, json: &mut Value) -> Option<std::rc::Rc<Carriers>> {
-    if kept.is_empty() {
+/// The files that copies in `view` name, and what its snippet copies carry. `json` is its JSON text and `doc` its value,
+/// which loses the includes that only resolve copies. The profile can write the others as text.
+fn copied(
+    view: &Tree,
+    json: &str,
+    doc: &mut Value,
+    kept: Kept,
+    opts: &RenderOptions,
+) -> (Option<Files>, Option<std::rc::Rc<Carriers>>) {
+    let files = json.contains(COPY_FILE).then(|| Files::of(doc, true));
+    let carriers = snippet_carriers(view, kept, doc, opts);
+    copies::drop_restored(doc, view);
+    (files, carriers)
+}
+
+/// Enters the snippet carriers that the expansion of `view` left into its JSON, which only `roundtrip` writes (C2-H-215).
+fn snippet_carriers(
+    view: &Tree,
+    kept: Kept,
+    json: &mut Value,
+    opts: &RenderOptions,
+) -> Option<std::rc::Rc<Carriers>> {
+    if !opts.roundtrip || kept.is_empty() {
         return None;
     }
     let arena = crate::Arena::new();
