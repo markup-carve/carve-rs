@@ -90,17 +90,21 @@ struct Linted {
 impl Linted {
     fn new(source: String, options: &LintOptions) -> Result<Self, i32> {
         let prepared = api::prepare_lint(source.as_bytes(), options).map_err(api_fail)?;
+        Ok(Self::prepared(source, prepared))
+    }
+
+    fn prepared(source: String, prepared: PreparedLint) -> Self {
         let record = prepared.lint();
         let line_starts = std::iter::once(0)
             .chain(memchr::memchr_iter(b'\n', source.as_bytes()).map(|at| at + 1))
             .collect();
-        Ok(Self {
+        Self {
             source,
             prepared,
             record,
             line_starts,
             fences: OnceCell::new(),
-        })
+        }
     }
 
     /// The edit that moves the line options of a fence to an attribute line.
@@ -518,7 +522,11 @@ impl Fixer<'_> {
             run.left = run.left.iter().map(|at| map.before(*at)).collect();
             run.maps.push(map);
             let repeated = !seen.insert(pass.source.clone());
-            let next = Linted::new(pass.source, self.options)?;
+            let checked = current.fences.get();
+            let next = match checked.and_then(|own| own.take_lint(&pass.source)) {
+                Some(prepared) => Linted::prepared(pass.source, prepared),
+                None => Linted::new(pass.source, self.options)?,
+            };
             origins = if bullets {
                 next.origins(current, &origins, &places)
             } else {

@@ -351,6 +351,11 @@ fn the_reported_documents() {
             "> [x]: /u\n> ```js {1}\n> run()\n> ```\n",
             "> [x]: /u\n>\n> {data-highlight=1}\n> ```js\n> run()\n> ```\n",
         ),
+        // Nothing above takes the attribute line.
+        (
+            "> ::: note\n> ```js {1}\n> run()\n> ```\n> :::\n",
+            "> ::: note\n> {data-highlight=1}\n> ```js\n> run()\n> ```\n> :::\n",
+        ),
         (
             "-{.code} ```js {1}\n         run()\n         ```\n",
             "-{.code} {data-highlight=1}\n         ```js\n         run()\n         ```\n",

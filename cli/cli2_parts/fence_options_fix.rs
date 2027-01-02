@@ -1,8 +1,9 @@
 //! The bounded C2-T-049 fixer for foreign code fence line options.
-use crate::api::{self, LintOptions, Tree};
+use crate::api::{self, LintOptions, PreparedLint, Tree};
 use crate::ast::owned::{Attrs, Document, Node};
 use crate::fence_line_options::LineOptions;
 use crate::tables::TAB_STOP;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -11,21 +12,28 @@ struct Fences(BTreeMap<usize, Fence>);
 struct Fence {
     end: usize,
     attrs: Attrs,
-    /// The end of the block in front, comments aside.
-    behind: usize,
+    front: Front,
+}
+
+/// The block in front of another one, comments aside.
+#[derive(Clone, Copy, Default)]
+struct Front {
+    end: usize,
+    /// The column of a heading. It goes on in a line directly below that starts further right.
+    heading: Option<u32>,
 }
 
 impl Fences {
     fn collect(document: &Document) -> Self {
         let mut fences = Self::default();
-        let mut behind = 0;
+        let mut front = Front::default();
         for node in &document.children {
-            fences.visit(node, &mut behind);
+            fences.visit(node, &mut front);
         }
         fences
     }
 
-    fn visit(&mut self, node: &Node, behind: &mut usize) {
+    fn visit(&mut self, node: &Node, front: &mut Front) {
         let pos = node.pos().filter(|pos| pos.file.is_none());
         if let Node::CodeBlock(code) = node
             && let Some(pos) = pos
@@ -37,14 +45,20 @@ impl Fences {
             let fence = Fence {
                 end: pos.end_offset as usize,
                 attrs,
-                behind: *behind,
+                front: Front {
+                    heading: front.heading.filter(|column| *column < pos.start_column),
+                    ..*front
+                },
             };
             self.0.insert(pos.start_offset as usize, fence);
         }
-        let mut within = 0;
+        let mut within = Front::default();
         node.for_each_child(&mut |child| self.visit(child, &mut within));
         if let Some(pos) = pos.filter(|_| !matches!(node, Node::Comment(_))) {
-            *behind = pos.end_offset as usize;
+            *front = Front {
+                end: pos.end_offset as usize,
+                heading: matches!(node, Node::Heading(_)).then_some(pos.start_column),
+            };
         }
     }
 
@@ -67,12 +81,20 @@ struct Move {
     /// The start of the code block.
     block: usize,
     edit: Edit,
+    /// The new text with a blank line where `edit` has none, or the other way round.
+    other: Option<String>,
     added: Attrs,
 }
 
 /// The edits of the options in one source, by the start of their finding. With all of them made, the document is the
 /// same but for the attributes of these code blocks.
-pub(super) struct FenceEdits(BTreeMap<usize, Edit>);
+pub(super) struct FenceEdits {
+    edits: BTreeMap<usize, Edit>,
+    fixed: RefCell<Option<Fixed>>,
+}
+
+/// A source with moved options and its lint.
+type Fixed = (String, PreparedLint);
 
 impl FenceEdits {
     pub(super) fn read(
@@ -94,18 +116,28 @@ impl FenceEdits {
             tree,
             options,
             left: MAX_CHECKS,
+            fixed: None,
         };
-        let sound = check.sound(&moves);
-        Self(
-            sound
+        let sound = check.sound(moves);
+        Self {
+            edits: sound
                 .into_iter()
                 .map(|own| (own.finding, own.edit))
                 .collect(),
-        )
+            fixed: RefCell::new(check.fixed),
+        }
     }
 
     pub(super) fn get(&self, finding: usize) -> Option<Edit> {
-        self.0.get(&finding).cloned()
+        self.edits.get(&finding).cloned()
+    }
+
+    /// The lint of this source, where the check of the edits has made it.
+    pub(super) fn take_lint(&self, source: &str) -> Option<PreparedLint> {
+        let mut fixed = self.fixed.borrow_mut();
+        fixed
+            .take_if(|(own, _)| own == source)
+            .map(|(_, lint)| lint)
     }
 }
 
@@ -114,56 +146,97 @@ struct Check<'a> {
     tree: &'a Tree,
     options: &'a LintOptions,
     left: usize,
+    /// The last source that kept the document.
+    fixed: Option<Fixed>,
+}
+
+/// What the document is after some moves.
+enum Outcome {
+    Kept,
+    /// For each move, whether its code block lacks the attributes.
+    Changed(Vec<bool>),
 }
 
 impl Check<'_> {
-    /// The moves that change nothing but the attributes of their code blocks.
-    fn sound(&mut self, moves: &[Move]) -> Vec<Move> {
-        if moves.is_empty() || self.left == 0 {
-            return Vec::new();
+    /// The moves that change nothing but the attributes of their code blocks. One that fails gets its other text first.
+    fn sound(&mut self, mut moves: Vec<Move>) -> Vec<Move> {
+        while !moves.is_empty() && self.left > 0 {
+            self.left -= 1;
+            let lacking = match self.outcome(&moves) {
+                Some(Outcome::Kept) => return moves,
+                Some(Outcome::Changed(lacking)) => lacking,
+                None => return Vec::new(),
+            };
+            if moves.len() > 1 && !lacking.contains(&true) {
+                return self.sound_halves(moves);
+            }
+            let alone = moves.len() == 1;
+            let mut lacking = lacking.into_iter();
+            moves.retain_mut(|own| {
+                if !alone && lacking.next() != Some(true) {
+                    return true;
+                }
+                let other = own.other.take();
+                let spelled = other.is_some();
+                own.edit.1 = other.unwrap_or_default();
+                spelled
+            });
         }
-        self.left -= 1;
-        if self.keeps_document(moves) {
-            return moves.to_vec();
-        }
-        if moves.len() == 1 {
-            return Vec::new();
-        }
-        let (first, second) = moves.split_at(moves.len() / 2);
-        let mut sound = self.sound(first);
+        Vec::new()
+    }
+
+    fn sound_halves(&mut self, mut moves: Vec<Move>) -> Vec<Move> {
+        let second = moves.split_off(moves.len() / 2);
+        let mut sound = self.sound(moves);
         let other = self.sound(second);
         // Each half holds on its own, but both go into one source.
         let joined = !sound.is_empty() && !other.is_empty();
         sound.extend(other);
-        if !joined || self.keeps_document(&sound) {
-            sound
-        } else {
-            Vec::new()
+        if joined && !matches!(self.outcome(&sound), Some(Outcome::Kept)) {
+            return Vec::new();
         }
+        sound
     }
 
-    fn keeps_document(&self, moves: &[Move]) -> bool {
+    fn outcome(&mut self, moves: &[Move]) -> Option<Outcome> {
         let mut fixed = String::with_capacity(self.source.len());
         let mut at = 0;
+        let mut fence_ends = Vec::with_capacity(moves.len());
         for own in moves {
             let ((start, end), text) = &own.edit;
-            let Some(before) = self.source.get(at..*start) else {
-                return false;
-            };
-            fixed.push_str(before);
+            fixed.push_str(self.source.get(at..*start)?);
             fixed.push_str(text);
+            fence_ends.push(fixed.len());
             at = *end;
         }
-        fixed.push_str(self.source.get(at..).unwrap_or_default());
-        let Ok(read) = api::prepare_lint(fixed.as_bytes(), self.options) else {
-            return false;
-        };
+        fixed.push_str(self.source.get(at..)?);
+        let read = api::prepare_lint(fixed.as_bytes(), self.options).ok()?;
         let added = moves
             .iter()
             .map(|own| (own.block, own.added.clone()))
             .collect();
-        api::adds_only_code_attrs(self.tree, &added, read.document())
+        if api::adds_only_code_attrs(self.tree, &added, read.document()) {
+            self.fixed = Some((fixed, read));
+            return Some(Outcome::Kept);
+        }
+        let fences = Fences::collect(read.document().document());
+        let lacks = |(own, end): (&Move, usize)| {
+            let fence = fences.containing(end.saturating_sub(1));
+            fence.is_none_or(|(_, fence)| !holds(&fence.attrs, &own.added))
+        };
+        Some(Outcome::Changed(
+            moves.iter().zip(fence_ends).map(lacks).collect(),
+        ))
     }
+}
+
+fn holds(attrs: &Attrs, added: &Attrs) -> bool {
+    let named = |key: &String| attrs.key_values.iter().any(|(own, _)| own == key);
+    added
+        .classes
+        .iter()
+        .all(|name| attrs.classes.contains(name))
+        && added.key_values.iter().all(|(key, _)| named(key))
 }
 
 fn candidate(
@@ -187,6 +260,7 @@ fn candidate(
     }
     let added = words.attributes(&own.attrs);
     let suffix_start = source.get(..start)?.trim_end_matches([' ', '\t']).len();
+    let mut other = None;
     let edit = if added.is_empty() {
         ((suffix_start, end), String::new())
     } else if attributes_above {
@@ -196,35 +270,17 @@ fn candidate(
     } else {
         let prefix = source.get(line_start..fence_start)?;
         let opener = source.get(fence_start..suffix_start)?;
-        let text = below_attributes(source, line_start, own.behind, prefix, opener, &added);
+        let text;
+        (text, other) = below_attributes(source, line_start, own.front, prefix, opener, &added);
         ((line_start, end), text)
     };
     Some(Move {
         finding: start,
         block,
         edit,
+        other,
         added,
     })
-}
-
-/// The fence line with a new attribute line above it. The fence keeps its column.
-fn below_attributes(
-    source: &str,
-    line_start: usize,
-    behind: usize,
-    prefix: &str,
-    opener: &str,
-    added: &Attrs,
-) -> String {
-    let continuation = continuation(prefix);
-    let separator = if continuation == prefix {
-        separator(source, line_start, prefix, behind)
-    } else {
-        String::new()
-    };
-    let attributes = spelled(added);
-    let br = line_break(source.get(line_start..).unwrap_or_default());
-    format!("{separator}{prefix}{{{attributes}}}{br}{continuation}{opener}")
 }
 
 fn line_start(source: &str, at: usize) -> usize {
@@ -243,27 +299,47 @@ fn spelled(attrs: &Attrs) -> String {
     classes.chain(keys).collect::<Vec<_>>().join(" ")
 }
 
-/// Another block directly above would take the attribute line, or hold it as text, so a blank line comes between. Below
-/// a plus that attaches the code block it would end the attachment.
-fn separator(source: &str, line_start: usize, prefix: &str, behind: usize) -> String {
+/// The fence line with a new attribute line above it, and the same with or without a blank line between that one and the
+/// text above, where there is some. Another block there can take the attribute line, or hold it as text. The fence keeps
+/// its column.
+fn below_attributes(
+    source: &str,
+    line_start: usize,
+    front: Front,
+    prefix: &str,
+    opener: &str,
+    added: &Attrs,
+) -> (String, Option<String>) {
+    let continuation = continuation(prefix);
+    let attributes = spelled(added);
+    let br = line_break(source.get(line_start..).unwrap_or_default());
+    let direct = format!("{prefix}{{{attributes}}}{br}{continuation}{opener}");
     let above = source.get(..line_start).unwrap_or_default();
-    let mut lines = above.split_inclusive('\n').rev();
-    let content = |line: &str| line.trim_matches([' ', '\t', '>', '\r', '\n']).to_string();
-    let Some(last) = lines.next().filter(|line| !content(line).is_empty()) else {
-        return String::new();
-    };
+    let above = above.split_inclusive('\n').next_back().unwrap_or_default();
+    if continuation != prefix || above.trim().is_empty() {
+        return (direct, None);
+    }
+    let apart = format!("{}{}{direct}", prefix.trim_end(), line_break(above));
+    let in_heading = front.heading.is_some() && front.end + above.len() >= line_start;
+    if in_heading || (prefix.is_empty() && !attaches(source, line_start, front.end)) {
+        (apart, Some(direct))
+    } else {
+        (direct, Some(apart))
+    }
+}
+
+/// Whether a plus above, with only comments between, attaches the block at this line: a blank line would end that.
+fn attaches(source: &str, line_start: usize, behind: usize) -> bool {
+    let above = source.get(..line_start).unwrap_or_default();
     let mut at = line_start;
-    for line in std::iter::once(last).chain(lines) {
+    for line in above.split_inclusive('\n').rev() {
         at -= line.len();
-        let text = content(line);
-        if text == "+" && at >= behind {
-            return String::new();
-        }
+        let text = line.trim();
         if !text.starts_with("%%") {
-            break;
+            return text == "+" && at >= behind;
         }
     }
-    format!("{}{}", prefix.trim_end(), line_break(last))
+    false
 }
 
 /// The ending of the first line.
