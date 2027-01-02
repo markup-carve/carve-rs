@@ -37,6 +37,8 @@ mod node_decode_routes_5520;
 mod node_identity_6806;
 mod parse_paths_6005;
 mod quote_behind_colon_8728;
+#[path = "../support/record.rs"]
+mod record;
 mod record_vocab;
 mod render_diff_5660;
 mod render_diff_5715;
@@ -80,3 +82,5 @@ mod typed_pos_file_5632;
 mod typed_pos_file_5666;
 mod typed_writer_parity;
 mod unregistered_extension_8696;
+#[path = "../support/written_source.rs"]
+mod written_source;

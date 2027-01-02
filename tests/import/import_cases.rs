@@ -3,9 +3,10 @@
 //! trees and records, and the written `carve` source where an entry has one.
 use crate::common;
 use crate::holds;
+use crate::record::{Record, Sources, assert_known_fields, check_record};
 use crate::written_source::{conforms, reports_exactly};
 
-use carve::api::{self, Entry, Error, ImportOptions, Imported};
+use carve::api::{self, Error, ImportOptions, Imported};
 use common::{parse_json, sorted};
 use holds::Gate;
 use serde_json::{Value, json};
@@ -151,33 +152,6 @@ fn options(v: &Value) -> Result<ImportOptions, Error> {
     })
 }
 
-/// C2-T-019: LINE counts line feeds from 1, COLUMN the code points of the line.
-fn line_column(input: &str, offset: usize) -> (u64, u64) {
-    let before = input.get(..offset).unwrap_or(input);
-    let line = before.matches('\n').count() as u64 + 1;
-    let start = before.rfind('\n').map_or(0, |i| i + 1);
-    let column = before.get(start..).unwrap_or("").chars().count() as u64 + 1;
-    (line, column)
-}
-
-fn agrees(want: &Value, got: &Entry, input: &str) -> bool {
-    let code = want.as_str().or_else(|| want["code"].as_str());
-    let at = got.range.map(|r| line_column(input, r.start_offset));
-    code == Some(got.code.as_str())
-        && want["channel"]
-            .as_str()
-            .is_none_or(|v| v == got.channel.as_str())
-        && want["severity"]
-            .as_str()
-            .is_none_or(|v| v == got.severity.as_str())
-        && want["line"]
-            .as_u64()
-            .is_none_or(|v| at.is_some_and(|a| a.0 == v))
-        && want["column"]
-            .as_u64()
-            .is_none_or(|v| at.is_some_and(|a| a.1 == v))
-}
-
 fn children(imported: &Imported) -> Value {
     parse_json(&api::encode_tree_with(&imported.tree, {
         let mut value = api::EncodeOptions::default();
@@ -187,40 +161,13 @@ fn children(imported: &Imported) -> Value {
         .clone()
 }
 
-/// The stated fields that [`agrees`] leaves out.
-fn agrees_in_place(want: &Value, got: &Entry, input: &str) -> bool {
-    let end = got.range.map(|r| line_column(input, r.end_offset));
-    let same_text =
-        |key: &str, got: Option<&str>| want[key].as_str().is_none_or(|v| got == Some(v));
-    let same_number = |want: &Value, got: Option<u64>| want.as_u64().is_none_or(|v| got == Some(v));
-    let offset = |n: Option<usize>| n.and_then(|n| u64::try_from(n).ok());
-    same_text("path", got.path.as_deref())
-        && same_text("foreignType", got.foreign_type.as_deref())
-        && same_number(&want["endLine"], end.map(|e| e.0))
-        && same_number(&want["endColumn"], end.map(|e| e.1))
-        && same_number(
-            &want["range"]["startOffset"],
-            offset(got.range.map(|r| r.start_offset)),
-        )
-        && same_number(
-            &want["range"]["endOffset"],
-            offset(got.range.map(|r| r.end_offset)),
-        )
-}
-
-/// A case with a complete record allows no entry beyond the stated ones.
-fn check_complete(run: &mut Gate, id: &str, html: &str, got: &[Entry], expected: &Value) {
-    if expected["diagnosticsComplete"] != true {
-        return;
+/// The entries as the JSON boundary writes them.
+fn record_of(imported: &Imported) -> Record {
+    let entries = imported.diagnostics.iter().map(serde_json::to_value);
+    Record {
+        entries: entries.collect::<Result<_, _>>().expect("entries as JSON"),
+        suppressed: imported.suppressed_diagnostics as u64,
     }
-    let stated = expected["diagnostics"].as_array();
-    let stated = stated.map_or(&[][..], Vec::as_slice);
-    let complete = reports_exactly(got, stated, |want, entry| {
-        agrees(want, entry, html) && agrees_in_place(want, entry, html)
-    });
-    run.check_field(id, "diagnosticsComplete", complete, || {
-        format!("{html}\nexpected exactly {stated:?}; got {got:?}")
-    });
 }
 
 fn check_entry(
@@ -231,6 +178,7 @@ fn check_entry(
     host: &Value,
     expected: &Value,
 ) {
+    assert_known_fields(id, expected, &["carve", "children", "refusal"]);
     let opts = options(options_value);
     // C2-M-114: `maxNodes` takes the caller node budget path.
     let budget = options_value["maxNodes"]
@@ -270,6 +218,11 @@ fn check_entry(
             return;
         }
     };
+    let record = record_of(&imported);
+    let sources = Sources {
+        input: html,
+        files: None,
+    };
     if let Some(want) = expected.get("children") {
         let got = children(&imported);
         let (want, got) = (sorted(want), sorted(&got));
@@ -282,11 +235,8 @@ fn check_entry(
         let stated = expected["diagnostics"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
-        let same_losses = reports_exactly(&imported.diagnostics, stated, |d, g| {
-            agrees(d, g, html)
-                && d["path"]
-                    .as_str()
-                    .is_none_or(|path| g.path.as_deref() == Some(path))
+        let same_losses = reports_exactly(&record.entries, stated, |want, entry| {
+            sources.agrees(want, entry)
         });
         let options = api::FormatOptions::default();
         let ok = conforms(want, &imported.source, same_losses, &options);
@@ -294,29 +244,9 @@ fn check_entry(
             format!("{html}\n--- expected\n{want}\n--- got\n{}", imported.source)
         });
     }
-    for d in expected["diagnostics"].as_array().into_iter().flatten() {
-        let code = d.as_str().or_else(|| d["code"].as_str()).unwrap_or("");
-        run.check_field(
-            id,
-            &format!("diagnostic:{code}"),
-            imported.diagnostics.iter().any(|g| agrees(d, g, html)),
-            || format!("{html}\nexpected {d}; got {:?}", imported.diagnostics),
-        );
-    }
-    check_complete(run, id, html, &imported.diagnostics, expected);
-    for code in expected["notReported"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        run.check_field(
-            id,
-            &format!("notReported:{code}"),
-            !imported.diagnostics.iter().any(|g| g.code == code),
-            || format!("{html}\nunexpected {code}; got {:?}", imported.diagnostics),
-        );
-    }
+    check_record(expected, &record, &sources, &mut |field, ok, detail| {
+        run.check_field(id, field, ok, || format!("{html}\n{detail}"));
+    });
 }
 
 #[test]
