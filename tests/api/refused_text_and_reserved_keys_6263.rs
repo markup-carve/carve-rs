@@ -276,6 +276,35 @@ fn a_denied_value_of_a_definition_is_reported_at_each_use() {
 }
 
 #[test]
+fn a_denied_value_of_a_definition_is_found_by_its_key() {
+    let mut options = options(Profile::Full);
+    options.url_policy = UrlPolicy::Deny(vec!["https".into()]);
+    for (attributes, before) in [
+        (
+            r#"ping="https://e.test" title="https://e.test""#,
+            "{ping=\"",
+        ),
+        (
+            r#"title="https://e.test" ping="https://e.test""#,
+            " ping=\"",
+        ),
+        ("title='https://e.test' ping='https://e.test'", " ping='"),
+    ] {
+        let source = format!("[x][r]\n\n[r]: /u {{{attributes}}}\n");
+        let out = api::render_with_diagnostics(&source, &options).unwrap();
+        let [entry] = &out.diagnostics[..] else {
+            panic!("{source}: {:?}", out.diagnostics);
+        };
+        let range = entry.range.as_ref().unwrap();
+        assert_eq!(
+            &source[range.start_offset..range.end_offset],
+            "https://e.test"
+        );
+        assert!(source[..range.start_offset].ends_with(before), "{source}");
+    }
+}
+
+#[test]
 fn a_snippet_use_keeps_the_place_of_a_definition_attribute() {
     let source = "{$v}: [x][r]\n\nx {{ $v }}\n\n[r]: /u {data-marker=x}\n";
     let out = api::render_with_diagnostics(source, &RenderOptions::default()).unwrap();

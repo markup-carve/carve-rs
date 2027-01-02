@@ -49,7 +49,7 @@ pub(crate) enum DestinationOrigin {
     },
     Reference,
     Definition,
-    /// An attribute of the definition.
+    /// The attribute of the definition with this key.
     DefinitionAttribute(String),
     Generated,
     Other(String),
@@ -115,10 +115,10 @@ impl DestinationLoss {
         )
     }
 
-    /// The denied value, for an attribute of a definition.
-    pub(crate) fn definition_value(&self) -> Option<&str> {
+    /// The key of a denied attribute of a definition.
+    pub(crate) fn definition_key(&self) -> Option<&str> {
         match &self.origin {
-            DestinationOrigin::DefinitionAttribute(value) => Some(value),
+            DestinationOrigin::DefinitionAttribute(key) => Some(key),
             _ => None,
         }
     }
@@ -139,12 +139,14 @@ impl DestinationLoss {
                 return Some(source.pos(base + span.start, base + span.end));
             }
             DestinationOrigin::Image { brackets, value } => image_span(raw, *brackets, value)?,
-            DestinationOrigin::Attribute(value) | DestinationOrigin::DefinitionAttribute(value) => {
+            DestinationOrigin::Attribute(value) => {
                 let at = raw.rfind(value)?;
                 at..at + value.len()
             }
             DestinationOrigin::Definition => crate::resolve::files::definition_span(raw)?,
-            DestinationOrigin::Generated | DestinationOrigin::Reference => return None,
+            DestinationOrigin::Generated
+            | DestinationOrigin::Reference
+            | DestinationOrigin::DefinitionAttribute(_) => return None,
             DestinationOrigin::Other(value) => {
                 let at = raw.find(value)?;
                 at..at + value.len()

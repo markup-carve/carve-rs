@@ -343,7 +343,7 @@ impl<'r> Renderer<'r, '_> {
         self.losses.push("destination-denied");
         self.destination_losses.push(DestinationLoss {
             image: false,
-            origin: DestinationOrigin::DefinitionAttribute(value.to_owned()),
+            origin: DestinationOrigin::DefinitionAttribute(key.to_owned()),
             pos: definition.pos,
             file: definition.file.map(str::to_owned),
             site: Some((addr(n), destination::DestinationField::WholeNode)),

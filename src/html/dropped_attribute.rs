@@ -1,6 +1,6 @@
 //! C2-W-138: the range of a dropped reserved attribute is its key and value as written.
 
-use super::{CarrierLoss, Node};
+use super::{CarrierLoss, DestinationLoss, Node};
 use crate::ast::Pos;
 use crate::attr::{BlockMemo, KeyPart, cell_marks, key_parts, key_parts_from};
 use crate::source::{Source, SourceView};
@@ -77,17 +77,40 @@ impl DroppedAttributes {
     pub(crate) fn position(&mut self, loss: &CarrierLoss, source: &Source<'_>) -> Option<Pos> {
         let node = loss.pos?;
         let view = source.render_view();
-        let id = (
-            loss.file.clone(),
-            (node.start(), node.end()),
-            loss.own.clone(),
-        );
-        let blocks = self
-            .nodes
-            .entry(id)
-            .or_insert_with(|| WrittenBlocks::read(view, node, &loss.own));
+        let blocks = self.blocks(loss.file.as_ref(), node, &loss.own, view);
         let at = blocks.find(view, node, loss)?;
         Some(source.pos(at.start, at.end))
+    }
+
+    /// The place in `source` of the value that the definition of `loss` gives `key`.
+    pub(crate) fn definition_value(
+        &mut self,
+        loss: &DestinationLoss,
+        key: &str,
+        source: &Source<'_>,
+    ) -> Option<Pos> {
+        let node = loss.pos?;
+        let view = source.render_view();
+        let own = OwnSource::leaf(Some(&node));
+        let at = self.blocks(loss.file.as_ref(), node, &own, view).last(key)?;
+        let written = view.text().get(at.clone())?;
+        let (_, value) = written.split_once('=')?;
+        let quoted = ['"', '\''].into_iter().find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote));
+        let start = at.end - value.len() + usize::from(quoted.is_some());
+        let bare = quoted.unwrap_or(value);
+        Some(source.pos(start, start + bare.len()))
+    }
+
+    fn blocks(
+        &mut self,
+        file: Option<&String>,
+        node: Pos,
+        own: &OwnSource,
+        view: SourceView<'_>,
+    ) -> &WrittenBlocks {
+        let id = (file.cloned(), (node.start(), node.end()), own.clone());
+        let blocks = self.nodes.entry(id);
+        blocks.or_insert_with(|| WrittenBlocks::read(view, node, own))
     }
 }
 
@@ -170,6 +193,13 @@ impl WrittenBlocks {
                     .map(move |part| WrittenKey { part, place })
             })
             .collect()
+    }
+
+    /// The attribute that gives `key` its value.
+    fn last(&self, key: &str) -> Option<Range<usize>> {
+        let same = self.keys.iter();
+        let same = same.filter(|written| written.part.key.eq_ignore_ascii_case(key));
+        Some(same.max_by_key(|written| written.place)?.part.at.clone())
     }
 
     /// The last of the best places, since a later value of a key wins (C2-A-035).
