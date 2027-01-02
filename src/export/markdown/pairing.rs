@@ -66,7 +66,7 @@ fn with_literal<T>(x: &Exporter<'_>, read: impl FnOnce(Literal<'_>) -> T) -> T {
 }
 
 /// The text that stands for a refused link, without the characters that the export drops at its end.
-fn refused_literal(x: &Exporter<'_>, node: &Value) -> Option<String> {
+fn refused_literal(x: &Exporter<'_>, node: &impl crate::view::JsonTree) -> Option<String> {
     x.refused_link_text(node)
         .map(|text| strip_bidi(&clean(&text)))
 }
@@ -520,10 +520,9 @@ pub(super) fn first_character(
     from: usize,
     previous: &Value,
 ) -> Option<char> {
-    let writes = |n: &&&Value| {
-        !writes_nothing(n) && refused_literal(m.x, n).is_none_or(|text| !text.is_empty())
-    };
-    let node = list.iter().skip(from).find(writes)?;
+    let node = list.iter().skip(from).find(|n| {
+        !writes_nothing(n) && refused_literal(m.x, **n).is_none_or(|text| !text.is_empty())
+    })?;
     // The right of two adjacent marks on one delimiter character takes its HTML element where the run fails (`seam_safe`).
     if mark_delimiter(node).is_some() && shares_run(node, Some(previous)) {
         return Some('<');
