@@ -2,10 +2,9 @@
 //! depth of one file (C2-A-171), which the stack of a WASM build does not hold.
 
 use super::V;
-use crate::ast::preorder::reverse_from;
 use serde_json::{Map, Value};
 
-/// An array or an object whose entries are being built.
+/// An array or an object whose entries are being built. What needs no level of its own is in `built` from the start.
 struct Level<'a> {
     /// Its key in the level around it.
     key: &'a str,
@@ -19,12 +18,23 @@ impl<'a> Level<'a> {
     fn open(key: &'a str, value: V<'a>, entries: &mut Vec<(&'a str, V<'a>)>) -> Self {
         let first = entries.len();
         let built = if let Some(items) = value.as_array() {
-            entries.extend(items.iter().rev().map(|item| ("", item)));
-            Value::Array(Vec::with_capacity(items.len()))
+            let scalars: Option<Vec<_>> = items.iter().map(V::scalar_value).collect();
+            scalars
+                .unwrap_or_else(|| {
+                    entries.extend(items.iter().rev().map(|item| ("", item)));
+                    Vec::with_capacity(items.len())
+                })
+                .into()
         } else {
-            value.each(&mut |key, child| entries.push((key, child)));
-            reverse_from(entries, first);
-            Map::new().into()
+            let mut fields = Map::new();
+            value.each(&mut |key, child| {
+                if let Some(scalar) = child.scalar_value() {
+                    fields.insert(key.to_string(), scalar);
+                } else {
+                    entries.push((key, child));
+                }
+            });
+            fields.into()
         };
         Self { key, built, first }
     }

@@ -5,7 +5,7 @@ use crate::api::{
     Carve, ExtensionDeclaration, Input, ParseOptions, StandardExtension, WriterExtension,
     extensions,
 };
-use crate::write::lost_declarations::{reportable, written_names};
+use crate::write::lost_declarations::{plainly_written, reportable, written_names};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -28,29 +28,33 @@ pub(super) fn is_lost(tree: &Tree, opts: &WriteOptions, written: &WriterResult) 
     if declared.is_empty() {
         return false;
     }
-    let arena = crate::Arena::new();
-    let document = tree.document().in_arena(&arena);
     let reader = reader(opts);
-    let Claimed {
-        declarations: claimed,
-        sources,
-    } = Claimed::of(&reader);
-    // A reader with the extensions of the call makes no node from a source name that their matchers do not take.
-    let gives = |name: &str, source: &str| {
-        !claimed.iter().any(|own| own.name == name)
-            || sources.contains(&(name.to_string(), source.to_string()))
+    let claimed = Claimed::of(&reader);
+    let gives = |name: &str, source: &str| claimed.gives(name, source);
+    let nodes = &tree.document().children;
+    let plain = plainly_written(nodes, &declared, &written.diagnostics, gives);
+    let (used, unused): (Vec<_>, Vec<_>) = if let Some(names) = plain {
+        declared
+            .into_iter()
+            .partition(|entry| names.contains(entry.name.as_str()))
+    } else {
+        let arena = crate::Arena::new();
+        let document = tree.document().in_arena(&arena);
+        let names = written_names(crate::view::V::Doc(&document), &written.diagnostics, gives);
+        declared
+            .into_iter()
+            .partition(|entry| names.contains(&entry.name))
     };
-    let document = crate::view::V::Doc(&document);
-    let names = written_names(document, &written.diagnostics, gives);
-    let (used, unused): (Vec<_>, Vec<_>) = declared
-        .into_iter()
-        .partition(|entry| names.contains(&entry.name));
     // A reader with the extensions of the call declares its own entry; only another reader could declare a foreign one.
     let is_changed = |entry: &ExtensionDeclaration| {
-        let own = claimed.iter().find(|own| own.name == entry.name);
+        let mut own = claimed.declarations.iter();
+        let own = own.find(|own| own.name == entry.name);
         own.is_some_and(|own| own != entry)
     };
-    if used.into_iter().any(is_changed) || unused.iter().any(|entry| !claimed.contains(entry)) {
+    let is_unread = |entry: &&ExtensionDeclaration| {
+        !claimed.declarations.contains(entry) || !claimed.may_read(&entry.name, &written.output)
+    };
+    if used.into_iter().any(is_changed) || unused.iter().any(is_unread) {
         return true;
     }
     // The source can hold a form that a matcher claims although the tree holds no node of the extension.
@@ -106,6 +110,8 @@ fn claim_standard(host: &mut Carve, name: StandardExtension) {
 struct Claimed {
     declarations: Vec<ExtensionDeclaration>,
     sources: HashSet<(String, String)>,
+    /// Whether a claimer of the host can build core nodes, which a matcher takes without a source form.
+    is_built: bool,
 }
 
 impl Claimed {
@@ -124,7 +130,34 @@ impl Claimed {
             claimed.declarations.extend(declaration);
             claimed.sources.insert(pair);
         }
+        claimed.is_built = !host.matchers.engine_only();
         claimed
+    }
+
+    /// Whether the reader makes a node of the extension `name` from the source name `source`: no extension of the
+    /// call has one from a name that its matchers do not take.
+    fn gives(&self, name: &str, source: &str) -> bool {
+        !self.declarations.iter().any(|own| own.name == name)
+            || self
+                .sources
+                .iter()
+                .any(|(own, taken)| own == name && taken == source)
+    }
+
+    /// Whether a parse of `source` can claim a node of the extension `name`. A source name stands behind the colons
+    /// or the fence of its form, with only spaces between.
+    fn may_read(&self, name: &str, source: &str) -> bool {
+        let stands = |word: &str| {
+            source.match_indices(word).any(|(at, _)| {
+                let before = source.get(..at).unwrap_or_default();
+                before.trim_end_matches(' ').ends_with([':', '`', '~'])
+            })
+        };
+        self.is_built
+            || self
+                .sources
+                .iter()
+                .any(|(own, word)| own == name && stands(word))
     }
 }
 

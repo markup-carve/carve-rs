@@ -1,5 +1,7 @@
 //! C2-W-167, carve#8935: the writer reports the extension list of a document that the written source does not give back.
 
+use carve::api::ast::{BlockExtension, CodeBlock, Node};
+use carve::api::extensions::{Bundle, Claim, Claimed, Form, Matcher};
 use carve::api::{
     Carve, Extension, ExtensionDeclaration, FormatOptions, IncludeAnswer, Input, ParseOptions,
     RenderOptions, StandardExtension, Tree, TreeReadOptions, WriteOptions, decode_tree,
@@ -292,6 +294,59 @@ fn a_changed_declaration_is_a_loss_where_the_call_enables_the_extension() {
 fn an_enabled_extension_without_a_node_is_a_loss() {
     let tree = hi(&json!([declared("carve.spoiler")]));
     assert_eq!(losses(&tree, &with(&[StandardExtension::Spoiler])), [LIST]);
+}
+
+fn details(children: &Value) -> Value {
+    let tree = parsed("::: details\nt\n:::\n", StandardExtension::Details);
+    document(&tree["extensions"], children)
+}
+
+/// carve-rs#6540: the writer parses its output only where a source name stands in a place that a matcher reads.
+#[test]
+fn a_source_name_in_prose_gives_no_declaration_back() {
+    let options = with(&[StandardExtension::Details]);
+    for text in [
+        "the details here",
+        "details",
+        "a: details",
+        "x `details",
+        "::: details",
+    ] {
+        let node = json!({"type": "paragraph", "children": [{"type": "text", "value": text}]});
+        assert_eq!(losses(&details(&json!([node])), &options), [LIST], "{text}");
+    }
+}
+
+/// A claimer of the host can build a core node that another matcher takes, and no source name of that one is written.
+#[test]
+fn a_node_that_a_claimer_builds_gives_the_declaration_back() {
+    let claimer = |_: &Claim<'_>| {
+        let mut code = CodeBlock::default();
+        code.syntax = Some("math".into());
+        code.value = "x".into();
+        let mut node = BlockExtension::default();
+        node.name = "x.box".into();
+        node.version = "1".into();
+        node.fallback = vec![Node::Paragraph(Box::default())].into();
+        node.children = vec![Node::CodeBlock(Box::new(code))].into();
+        Some(Claimed::Block(node))
+    };
+    let mut bundle = Bundle::default();
+    let declaration = ExtensionDeclaration::new("x.box", "1");
+    bundle.extensions.push(Extension::new(declaration));
+    let matcher = Matcher::new("x.box", Form::Div, "box", claimer);
+    bundle.matchers.push(matcher);
+    let mut host = Carve::new();
+    host.register(bundle).expect("bundle");
+    host.enable_standard(StandardExtension::MathBlock, false)
+        .expect("extension");
+    let source = "::: box\nt\n:::\n";
+    let tree = host.parse(Input::Text(source), &ParseOptions::default());
+    let mut tree: Value = serde_json::from_str(&encode_tree(&tree.expect("parse"))).expect("json");
+    assert_eq!(tree["extensions"].as_array().map(Vec::len), Some(2));
+    tree["children"][0]["children"] = json!([]);
+    let plain = WriteOptions::default();
+    assert_eq!(written_by(&host, &tree, &plain), (source.into(), vec![]));
 }
 
 /// The nodes stand in the source of the included file, which the written directive names.
