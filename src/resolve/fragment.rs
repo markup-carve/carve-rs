@@ -12,7 +12,7 @@ use crate::options::RenderOptions;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::collections::hash_map::Entry;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// A cross-reference target: its id, its text and, under `xrefDisplay`, its caption title.
 pub(crate) type TargetText = (String, String, Option<String>);
@@ -40,9 +40,9 @@ pub(crate) struct Facts {
 }
 
 thread_local! {
-    static FACTS: RefCell<Option<Rc<Facts>>> = const { RefCell::new(None) };
+    static FACTS: RefCell<Option<Arc<Facts>>> = const { RefCell::new(None) };
     static INTERNAL_POSITIONS: Cell<bool> = const { Cell::new(false) };
-    static PROFILED: RefCell<Option<Rc<HashSet<String>>>> = const { RefCell::new(None) };
+    static PROFILED: RefCell<Option<Arc<HashSet<String>>>> = const { RefCell::new(None) };
 }
 
 /// The place of a node in its parent.
@@ -301,7 +301,7 @@ impl Facts {
     }
 
     /// Runs `f` with `facts` standing for the resolution of every tree it resolves.
-    pub(crate) fn scope<T>(facts: Option<&Rc<Self>>, internal: bool, f: impl FnOnce() -> T) -> T {
+    pub(crate) fn scope<T>(facts: Option<&Arc<Self>>, internal: bool, f: impl FnOnce() -> T) -> T {
         let _restore = crate::scoped::replace(&FACTS, facts.cloned());
         let _internal = crate::scoped::set(&INTERNAL_POSITIONS, internal);
         f()
@@ -337,13 +337,13 @@ impl Facts {
 
 /// Runs `f` for trees that are already in the form their profile writes, so no render degrades them again. `hidden`
 /// holds the ids of the headings the profile degraded.
-pub(crate) fn profiled_scope<T>(hidden: Option<&Rc<HashSet<String>>>, f: impl FnOnce() -> T) -> T {
+pub(crate) fn profiled_scope<T>(hidden: Option<&Arc<HashSet<String>>>, f: impl FnOnce() -> T) -> T {
     let _restore = crate::scoped::replace(&PROFILED, hidden.cloned());
     f()
 }
 
 /// The degraded headings of the tree in scope, `None` where its render runs the profile.
-pub(crate) fn profiled() -> Option<Rc<HashSet<String>>> {
+pub(crate) fn profiled() -> Option<Arc<HashSet<String>>> {
     PROFILED.with(|cell| cell.borrow().clone())
 }
 
@@ -390,13 +390,37 @@ fn clear_node_position(node: &mut Node<'_>) -> bool {
     true
 }
 
+/// The state of a fragment render, to go on with on another thread.
+pub(crate) struct Scope {
+    facts: Option<Arc<Facts>>,
+    profiled: Option<Arc<HashSet<String>>>,
+    internal: bool,
+}
+
+impl Scope {
+    /// The state this thread holds.
+    pub(crate) fn current() -> Self {
+        Self {
+            facts: current(),
+            profiled: profiled(),
+            internal: INTERNAL_POSITIONS.get(),
+        }
+    }
+
+    pub(crate) fn run<T>(self, f: impl FnOnce() -> T) -> T {
+        Facts::scope(self.facts.as_ref(), self.internal, || {
+            profiled_scope(self.profiled.as_ref(), f)
+        })
+    }
+}
+
 /// Whether this thread holds the state of a fragment render.
 pub(crate) fn in_scope() -> bool {
     current().is_some() || INTERNAL_POSITIONS.get() || profiled().is_some()
 }
 
 /// The facts in scope.
-pub(crate) fn current() -> Option<Rc<Facts>> {
+pub(crate) fn current() -> Option<Arc<Facts>> {
     FACTS.with(|cell| cell.borrow().clone())
 }
 

@@ -3,7 +3,7 @@
 
 use super::destination::DestinationField;
 use super::{DestinationLoss, DestinationOrigin, Renderer, TreeParts, attrs, esc, url};
-use crate::api::extension::Returned;
+use crate::api::extension::{OpenCall, Returned};
 use crate::api::extension::places::Place;
 use crate::api::{AttributeValue, Content, Element, Output};
 use crate::ast::deep::nodes_in_arena;
@@ -19,6 +19,8 @@ pub(crate) struct Hooked<'n, 'a> {
     /// The lists in the tree the output refers to.
     pub places: Vec<Place<'n, 'a>>,
     pub raw_as_text: bool,
+    /// Held until the output is written (C2-X-092).
+    pub call: OpenCall,
 }
 
 /// A host's extension renderers (C2-X-033, C2-X-052), asked before the
@@ -76,7 +78,7 @@ pub(crate) trait ExtensionHook {
     }
 }
 
-pub(crate) type SharedNotes = std::rc::Rc<[String]>;
+pub(crate) type SharedNotes = std::sync::Arc<[String]>;
 
 /// The state of a render that the core render of a returned slot goes on with.
 #[derive(Clone, Default)]

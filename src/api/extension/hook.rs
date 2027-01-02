@@ -2,7 +2,7 @@
 //! check of its output (C2-X-050, C2-X-084).
 
 use super::places::{Place, Places, owned_output};
-use super::{ArenaRenderer, Content, Error, Host, Output, RenderContext};
+use super::{ArenaRenderer, Content, Error, Host, OpenCall, Output, RenderContext};
 use crate::api::standard::tabs_output;
 use crate::ast::{Node, owned};
 use crate::html::{Hooked, NodeOrigin, ext_output::Enclosing};
@@ -43,7 +43,7 @@ impl crate::html::ExtensionHook for Host<'_> {
     }
 
     fn content(&self, content: &Content, kept: Option<&mut Kept>) -> crate::html::TreeParts {
-        Host::content(self, content, kept)
+        self.nested_content(content, kept)
     }
 
     fn render_owned<'n, 'a>(
@@ -53,13 +53,21 @@ impl crate::html::ExtensionHook for Host<'_> {
         depth: usize,
         captioned: bool,
     ) -> Option<Result<Hooked<'n, 'a>, ()>> {
-        let (name, version) = match node {
-            owned::Node::BlockExtension(e) => (e.name.as_str(), Some(e.version.as_str())),
-            owned::Node::InlineExtension(e) => (e.name.as_str(), e.version.as_deref()),
+        let (name, version, identity) = match node {
+            owned::Node::BlockExtension(e) => {
+                (e.name.as_str(), Some(e.version.as_str()), e.identity.get())
+            }
+            owned::Node::InlineExtension(e) => {
+                (e.name.as_str(), e.version.as_deref(), e.identity.get())
+            }
             _ => return None,
         };
+        let selected = self.selected(name, version)?;
+        let Some(call) = self.open.open(identity) else {
+            return Some(Err(()));
+        };
         let cx = self.context(block, depth, captioned);
-        let (output, trusted_raw) = match self.selected(name, version)? {
+        let (output, trusted_raw) = match selected {
             Selected::Tabs => {
                 let output = owned_output(node, |node, origin, places| {
                     self.tabs(node, origin, places, &cx)
@@ -72,7 +80,7 @@ impl crate::html::ExtensionHook for Host<'_> {
                 (output, trusted_raw)
             }
         };
-        Some(self.finished(output, Vec::new(), trusted_raw))
+        Some(self.finished(output, Vec::new(), trusted_raw, call))
     }
 
     fn render_node<'n, 'a>(
@@ -83,18 +91,22 @@ impl crate::html::ExtensionHook for Host<'_> {
         depth: usize,
         captioned: bool,
     ) -> Option<Result<Hooked<'n, 'a>, ()>> {
-        let (name, version) = match node {
-            Node::BlockExtension(e) => (e.name, Some(e.version)),
-            Node::InlineExtension(e) => (e.name, e.version),
+        let (name, version, identity) = match node {
+            Node::BlockExtension(e) => (e.name, Some(e.version), &e.identity),
+            Node::InlineExtension(e) => (e.name, e.version, &e.identity),
             _ => return None,
         };
         // C2-N-075: a slot keeps its include nodes, which only an owned copy takes apart.
         if origin.slot_include {
             return self.render_owned(&origin.node(node), block, depth, captioned);
         }
+        let selected = self.selected(name, version)?;
+        let Some(call) = self.open.open(identity.get()) else {
+            return Some(Err(()));
+        };
         let cx = self.context(block, depth, captioned);
         let places = Places::default();
-        let (output, trusted_raw) = match self.selected(name, version)? {
+        let (output, trusted_raw) = match selected {
             Selected::Tabs => (self.tabs(node, origin, &places, &cx), false),
             Selected::ImgFence => (img_fence(&origin.node(node), &cx), false),
             Selected::Registered(renderer, trusted_raw) => {
@@ -102,7 +114,7 @@ impl crate::html::ExtensionHook for Host<'_> {
                 (output, trusted_raw)
             }
         };
-        Some(self.finished(output, places.into_inner(), trusted_raw))
+        Some(self.finished(output, places.into_inner(), trusted_raw, call))
     }
 }
 
@@ -153,7 +165,8 @@ impl Host<'_> {
         output: Result<Output, Error>,
         places: Vec<Place<'n, 'a>>,
         trusted_raw: bool,
+        call: OpenCall,
     ) -> Result<Hooked<'n, 'a>, ()> {
-        Self::checked(output, &places, trusted_raw).map(|output| self.hooked(output, places))
+        Self::checked(output, &places, trusted_raw).map(|output| self.hooked(output, places, call))
     }
 }

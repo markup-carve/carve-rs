@@ -2,7 +2,7 @@
 //! extensions nest past the depth of one file in a chain of includes.
 
 use super::{Node, Renderer, Step};
-use crate::api::extension::places::Place;
+use crate::api::extension::{OpenCall, places::Place};
 use crate::api::{Content, Output};
 use crate::html::esc;
 use crate::html::ext_output::{EnclosingGuard, Hooked, Tags, close};
@@ -34,6 +34,7 @@ pub(in crate::html) struct OpenOutput<'r, 'a> {
     raw_as_text: bool,
     /// Held until the output is written.
     _enclosing: Option<EnclosingGuard<'r>>,
+    _call: OpenCall,
 }
 
 /// The state of the walk around a slot, which goes on behind it.
@@ -78,6 +79,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             places: hooked.places,
             raw_as_text: hooked.raw_as_text,
             _enclosing: enclosing,
+            _call: hooked.call,
         });
         self.steps.push(Step::Output);
     }

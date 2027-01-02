@@ -64,6 +64,11 @@ impl<'a> CallState<'a> {
         }
     }
 
+    /// Hands the ids to another thread, which gives them back.
+    pub(super) fn take_ids(&self) -> UsedIds {
+        self.ids.take().unwrap_or_else(self.used_ids)
+    }
+
     fn next_id(&self, prefix: &str) -> String {
         let mut ids = self.ids.borrow_mut();
         ids.get_or_insert_with(self.used_ids).next(prefix)
@@ -118,7 +123,7 @@ impl RenderContext<'_> {
         let opts = call.sent_opts.get_or_init(|| Arc::new(call.opts.clone()));
         SentContext {
             opts: Arc::clone(opts),
-            ids: call.ids.take().unwrap_or_else(call.used_ids),
+            ids: call.take_ids(),
             block: self.block,
             depth: self.depth,
             captioned: self.captioned,

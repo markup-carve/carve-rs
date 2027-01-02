@@ -112,6 +112,20 @@ pub(crate) fn with_side<R>(f: impl FnOnce(Option<&Side>) -> R) -> R {
     SIDE.with(|s| f(s.borrow().as_ref()))
 }
 
+/// The derived-text budget of the running render, for a thread that goes on with it.
+pub(crate) fn budget() -> Option<Budget> {
+    with_side(|side| side.and_then(|side| side.budget))
+}
+
+/// Runs `f` with `budget`, which a render in it inherits.
+pub(crate) fn with_budget<T>(budget: Option<Budget>, f: impl FnOnce() -> T) -> T {
+    let _side = install(budget.map(|budget| Side {
+        budget: Some(budget),
+        ..Side::default()
+    }));
+    f()
+}
+
 /// The [`first_twin`] of the include whose file holds the definition `n` is a copy of, 0 for the top level.
 pub(crate) fn copy_scope(n: &Node<'_>) -> Option<usize> {
     SIDE.with(|s| {

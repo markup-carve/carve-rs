@@ -12,5 +12,6 @@ mod fallback_language_8615;
 mod loss_places_9141;
 mod losses_6152_6154_8505;
 mod losses_6168;
+mod nested_renderer_calls_6478;
 mod typed_extension_path;
 mod xref_display_6807;

@@ -10,7 +10,7 @@ use crate::options::Mode;
 use crate::resolve::view::Reading;
 use crate::snippet::expand::Kept;
 use serde_json::Value;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -61,13 +61,17 @@ impl Channel {
     }
 }
 
+mod deep_content;
 mod harness;
 mod hook;
+mod open_calls;
 mod output;
 pub(crate) mod places;
 mod render_context;
 mod returned;
 pub(crate) use harness::{InsertTransform, SetLevelTransform, SetValueTransform};
+pub(crate) use open_calls::OpenCall;
+use open_calls::OpenCalls;
 pub(crate) use output::CoreReport;
 pub(crate) use output::is_void as is_void_element;
 pub use output::{Attribute, AttributeValue, Content, Element, MAX_OUTPUT_DEPTH, Output};
@@ -77,6 +81,10 @@ pub use render_context::{RenderContext, RenderNodes};
 pub(crate) use returned::Returned;
 
 /// A host renderer of extension nodes (C2-X-033, C2-X-034). It runs on the thread that called the engine.
+///
+/// The nodes of [`Output::Content`] can call renderers again, at most 256 calls inside each other (C2-X-092). The node
+/// of a deeper call is written as its fallback, with `extension-renderer-failed`. A clone of the node a renderer got
+/// is the same node: once it reached the limit, no renderer is called for it inside its own call.
 pub trait Renderer: Send + Sync {
     /// The output of one typed extension node (C2-X-083), which the host
     /// checks (C2-X-084) and writes (C2-X-085).
@@ -625,6 +633,9 @@ pub(crate) struct Host<'a> {
     quotes: Option<crate::resolve::plain::QuoteGlyphs>,
     opts: &'a RenderOptions,
     call: CallState<'a>,
+    open: OpenCalls,
+    /// The content nodes that are written inside each other now.
+    nested: Cell<usize>,
     /// What a fragment rendered inside a callback stands in.
     enclosing: RefCell<crate::html::ext_output::Enclosing>,
     /// The declarations of the view, so a slot's extension nodes read back.
@@ -649,6 +660,8 @@ impl<'a> Host<'a> {
             quotes: fields.quote_glyphs(),
             opts,
             call: CallState::new(opts, None, used_ids),
+            open: OpenCalls::default(),
+            nested: Cell::new(0),
             enclosing: RefCell::default(),
             declared: declared.filter(|d| d.is_array()),
             escape_opaque,
@@ -738,8 +751,14 @@ impl Host<'_> {
     }
 
     /// C2-H-222: in an old-only diff region a raw node is written as text.
-    const fn hooked<'n, 'a>(&self, output: Output, places: Vec<Place<'n, 'a>>) -> Hooked<'n, 'a> {
+    const fn hooked<'n, 'a>(
+        &self,
+        output: Output,
+        places: Vec<Place<'n, 'a>>,
+        call: OpenCall,
+    ) -> Hooked<'n, 'a> {
         Hooked {
+            call,
             output,
             places,
             raw_as_text: self.escape_opaque,

@@ -560,7 +560,7 @@ struct Index<'a, 'f> {
     targets: HashMap<String, &'a str>,
     hrefs: hrefs::Hrefs<'a>,
     /// The facts of the whole tree of a diff fragment, read in place of the tables above.
-    facts: Option<std::rc::Rc<fragment::Facts>>,
+    facts: Option<std::sync::Arc<fragment::Facts>>,
 }
 
 impl<'a> Index<'a, '_> {

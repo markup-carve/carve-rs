@@ -5,7 +5,7 @@ use crate::ast::owned::Node;
 use crate::ast::preorder::{self, View};
 use crate::resolve::fragment::Facts;
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// What a tree holds that reads other blocks: cross-references, numbered
 /// captions or equations, and reference links that can only name a heading (C2-I-084).
@@ -59,7 +59,7 @@ impl Reads {
 
 impl Carve {
     /// The facts of `tree` when one of its nodes reads them.
-    pub(super) fn fragment_facts(&self, tree: &Tree, opts: &RenderOptions) -> Option<Rc<Facts>> {
+    pub(super) fn fragment_facts(&self, tree: &Tree, opts: &RenderOptions) -> Option<Arc<Facts>> {
         let top = &tree.document().children;
         let reads = Reads::of(top);
         let xrefs = reads.xrefs;
@@ -68,7 +68,7 @@ impl Carve {
         }
         // C2-X-032: the facts come from the view of each extension node that the render writes.
         let renderers = self.extensions.rendered_in(opts, self.standard);
-        Some(Rc::new(crate::resolve::view::with_renderers(
+        Some(Arc::new(crate::resolve::view::with_renderers(
             renderers,
             || {
                 let _view = crate::resolve::view::scope();
