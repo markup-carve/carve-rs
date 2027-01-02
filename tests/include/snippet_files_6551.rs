@@ -432,3 +432,76 @@ fn an_image_of_the_document_that_takes_the_place_of_a_copy_does_not_get_its_file
     let html = rendered(&all_edited(host(vec![]), &edits), source, files);
     assert_eq!(images(&html), ["/host"], "{html}");
 }
+
+/// Changes the images in the paragraphs of the document and inserts a block at `at`.
+fn change_top_alts_and_insert(view: &mut Value, at: usize) {
+    strip_data(view);
+    for block in blocks(view).iter_mut().filter(|n| n["type"] == "paragraph") {
+        each(block, &mut |fields| {
+            if fields.get("type").is_some_and(|ty| ty == "image") {
+                fields.insert("alt".into(), json!("new"));
+            }
+        });
+    }
+    let more = json!({"type": "paragraph", "children": [{"type": "text", "value": "more"}]});
+    blocks(view).insert(at, more);
+}
+
+fn change_and_insert_first(view: &mut Value) {
+    change_top_alts_and_insert(view, 0);
+}
+
+fn change_and_insert_behind_first_copy(view: &mut Value) {
+    let copy = blocks(view).iter().position(|n| n["type"] == "paragraph");
+    change_top_alts_and_insert(view, copy.unwrap() + 1);
+}
+
+#[test]
+fn one_inserted_block_does_not_shift_the_files_of_the_copies() {
+    let files: Files = &[
+        ("a", "{$a}: ![A][r]\n\n[r]: /a\n"),
+        ("b", "{$b}: ![B][r]\n\n[r]: /b\n"),
+        ("c", "{$c}: ![C][r]\n\n[r]: /c\n"),
+    ];
+    let source =
+        "[r]: /outer\n\n{{ a }}\n\n{{ b }}\n\n{{ c }}\n\n{{ $a }}\n\n{{ $b }}\n\n{{ $c }}\n";
+    for insert in [
+        change_and_insert_first as fn(&mut Value),
+        change_and_insert_behind_first_copy,
+    ] {
+        for edits in [&[insert][..], &[drop_includes, insert]] {
+            for (tail, outer) in [("", &[][..]), ("\n![D][r]\n", &["/outer"][..])] {
+                let html = rendered(
+                    &all_edited(host(vec![]), edits),
+                    &format!("{source}{tail}"),
+                    files,
+                );
+                let expected = [&["/a", "/b", "/c"][..], outer].concat();
+                assert_eq!(images(&html), expected, "{html}");
+            }
+        }
+    }
+    let source = "[r]: /outer\n\n{{ q }}\n\n{{ $s }}\n\n![D][r]\n";
+    let html = rendered(&edited(host(vec![]), change_and_insert_first), source, &[Q]);
+    assert_eq!(images(&html), ["/q", "/outer"], "{html}");
+}
+
+/// Puts the blocks of the second include, with an edited definition, before the document.
+fn unwrap_second_and_edit(view: &mut Value) {
+    let at = blocks(view).iter().rposition(is_include).unwrap();
+    let mut include = blocks(view).remove(at);
+    edit_definitions(&mut include);
+    let inside = include["children"].as_array_mut().map(std::mem::take);
+    blocks(view).splice(0..0, inside.unwrap());
+}
+
+#[test]
+fn an_edit_of_a_moved_definition_is_not_lost_to_an_equal_one_in_an_include() {
+    let files: Files = &[
+        ("a", "{$a}: ![A][r]\n\n[r]: /u\n"),
+        ("b", "{$b}: ![B][r]\n\n[r]: /u\n"),
+    ];
+    let source = "[r]: /outer\n\n{{ a }}\n\n{{ b }}\n\n{{ $a }}\n\n{{ $b }}\n";
+    let html = rendered(&edited(host(vec![]), unwrap_second_and_edit), source, files);
+    assert_eq!(images(&html), ["/u", "/edited"], "{html}");
+}

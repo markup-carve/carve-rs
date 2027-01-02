@@ -281,6 +281,15 @@ fn split([start, end]: &[Vec<(Spot, Spot)>; 2]) -> usize {
     for pair in end {
         *change.entry(pair.1.number).or_default() -= fit(pair);
     }
+    // While a node of before is in both parts, it fits only once.
+    let ends: HashMap<_, _> = end.iter().map(|pair| (pair.0.number, pair)).collect();
+    for pair in start {
+        if let Some(twin) = ends.get(&pair.0.number).filter(|twin| twin.1.number > pair.1.number) {
+            let twice = fit(pair).min(fit(twin));
+            *change.entry(pair.1.number).or_default() -= twice;
+            *change.entry(twin.1.number).or_default() += twice;
+        }
+    }
     let (mut fits, mut best, mut split) = (0, 0, 0);
     for (number, change) in change {
         fits += change;

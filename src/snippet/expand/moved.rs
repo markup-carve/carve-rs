@@ -33,7 +33,7 @@ struct Defined {
 /// How closely two definitions have to agree, the closest first.
 #[derive(Clone, Copy)]
 enum Level {
-    /// Edited or not, where only the order tells equal ones apart.
+    /// Edited or not, where only the order tells equal ones of a file apart.
     Alike,
     Same,
     Edited,
@@ -198,11 +198,15 @@ impl Pairs {
         let content = |at: &usize| old.all.get(*at).map(|own| own.print.content);
         for (before, after) in open.into_values() {
             let same = before.iter().all(|at| content(at) == before.first().and_then(content));
+            let file = |list: &Definitions, at: usize| list.all.get(at).map(|own| own.file);
+            let same = match level {
+                Level::Alike => same && before.iter().zip(&after).all(|(own, at)| file(old, *own) == file(now, *at)),
+                _ => same,
+            };
             if !level.pairs_up(before.len(), after.len(), same) {
                 continue;
             }
             for (own, at) in before.into_iter().zip(after) {
-                let file = |list: &Definitions, at: usize| list.all.get(at).map(|own| own.file);
                 let stays = file(old, own).filter(|own| files.contains(own));
                 if (stays.is_none() || stays == file(now, at))
                     && let (Some(pair), Some(taken)) = (self.of.get_mut(own), self.taken.get_mut(at))
@@ -259,13 +263,11 @@ impl Moved<'_> {
             let now = pair.and_then(|at| Some((at, *self.nodes.get(at)?)));
             let mut node = now.map_or(n, |(_, now)| now).clone();
             if let Some(data) = data_mut(&mut node) {
-                match now {
-                    Some((at, _)) => name_file(data, MOVED, at),
+                if let Some((at, _)) = now {
+                    name_file(data, MOVED, at);
+                } else if let Some(named) = data.as_mut().and_then(|data| data.get_mut(COPY_FILE)?.as_object_mut()) {
                     // The number counts the definitions of an earlier view.
-                    None => {
-                        let named = data.as_mut().and_then(|data| data.get_mut(COPY_FILE)?.as_object_mut());
-                        named.and_then(|named| named.remove(MOVED));
-                    }
+                    named.remove(MOVED);
                 }
             }
             kept.push(node);
