@@ -398,3 +398,19 @@ fn the_reported_documents() {
         assert!(!left.contains("fence-title-syntax"), "{left}");
     }
 }
+
+#[test]
+fn fences_without_a_fix_do_not_hold_back_the_others() {
+    // An attribute line turns into text here, and a blank line ends the attachment.
+    let attached = "- +\n```js {1}\nx\n```\n\n***\n\n";
+    let free = "```js {1}\nx\n```\n\n";
+    let moved = "{data-highlight=1}\n```js\nx\n```\n\n";
+    for (many, others) in [(1, 1), (10, 20), (60, 40)] {
+        let held = attached.repeat(many);
+        let (fixed, _) = fix(&format!("{held}{}", free.repeat(others)));
+        assert_eq!(fixed, format!("{held}{}", moved.repeat(others)));
+        let mixed = free.to_string() + attached;
+        let expected = moved.to_string() + attached;
+        assert_eq!(fix(&mixed.repeat(many)).0, expected.repeat(many));
+    }
+}

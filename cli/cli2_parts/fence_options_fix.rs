@@ -7,11 +7,16 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-struct Fences(BTreeMap<usize, Fence>);
+struct Fences {
+    by_start: BTreeMap<usize, Fence>,
+    /// The containers around the node that is read.
+    depth: usize,
+}
 
 struct Fence {
     end: usize,
     attrs: Attrs,
+    depth: usize,
     front: Front,
 }
 
@@ -45,15 +50,18 @@ impl Fences {
             let fence = Fence {
                 end: pos.end_offset as usize,
                 attrs,
+                depth: self.depth,
                 front: Front {
                     heading: front.heading.filter(|column| *column < pos.start_column),
                     ..*front
                 },
             };
-            self.0.insert(pos.start_offset as usize, fence);
+            self.by_start.insert(pos.start_offset as usize, fence);
         }
         let mut within = Front::default();
+        self.depth += 1;
         node.for_each_child(&mut |child| self.visit(child, &mut within));
+        self.depth -= 1;
         if let Some(pos) = pos.filter(|_| !matches!(node, Node::Comment(_))) {
             *front = Front {
                 end: pos.end_offset as usize,
@@ -63,7 +71,7 @@ impl Fences {
     }
 
     fn containing(&self, offset: usize) -> Option<(usize, &Fence)> {
-        let (start, fence) = self.0.range(..=offset).next_back()?;
+        let (start, fence) = self.by_start.range(..=offset).next_back()?;
         (fence.end > offset).then_some((*start, fence))
     }
 }
@@ -80,6 +88,8 @@ struct Move {
     finding: usize,
     /// The start of the code block.
     block: usize,
+    /// The containers around it.
+    depth: usize,
     edit: Edit,
     /// The new text with a blank line where `edit` has none, or the other way round.
     other: Option<String>,
@@ -153,7 +163,7 @@ struct Check<'a> {
 /// What the document is after some moves.
 enum Outcome {
     Kept,
-    /// For each move, whether its code block lacks the attributes.
+    /// For each move, whether its code block lacks the attributes or left a container.
     Changed(Vec<bool>),
 }
 
@@ -222,7 +232,9 @@ impl Check<'_> {
         let fences = Fences::collect(read.document().document());
         let lacks = |(own, end): (&Move, usize)| {
             let fence = fences.containing(end.saturating_sub(1));
-            fence.is_none_or(|(_, fence)| !holds(&fence.attrs, &own.added))
+            fence.is_none_or(|(_, fence)| {
+                fence.depth != own.depth || !holds(&fence.attrs, &own.added)
+            })
         };
         Some(Outcome::Changed(
             moves.iter().zip(fence_ends).map(lacks).collect(),
@@ -277,6 +289,7 @@ fn candidate(
     Some(Move {
         finding: start,
         block,
+        depth: own.depth,
         edit,
         other,
         added,
