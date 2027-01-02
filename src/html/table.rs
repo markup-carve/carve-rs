@@ -69,6 +69,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             el.skip_keys = BARE_KEYS;
         }
         let open = format!("<table{}>", el.write(self.filter_of(n)));
+        self.unwritten_carriers(t);
         self.line(depth, &open);
         self.tables.push(Open {
             table: t,

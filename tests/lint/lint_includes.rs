@@ -241,3 +241,47 @@ fn c2_n_086_a_code_payload_finding_names_the_payload() {
         .collect();
     assert_eq!(found, [(Some(17), "/children/1/children/0".to_string())]);
 }
+
+/// C2-N-086: an id above the selected section counts as the first use. C2-N-087: the first reach gives the path.
+#[test]
+fn an_included_section_reports_an_id_of_the_rest_of_its_file() {
+    let file = "{#r}\np\n\n= T\n\n{#r}\nq\n\n{#r}\nz\n\n== U\n\n{#r}\nu\n\n= V\n\n{#r}\nv\n";
+    let first = [
+        (6, "/children/0/children/1"),
+        (9, "/children/0/children/2"),
+        (14, "/children/0/children/4"),
+    ];
+    for (source, expected) in [
+        ("{{ a.crv #T }}\n", &first[..]),
+        ("{{ a.crv #T }}\n\n{{ a.crv #T }}\n", &first),
+        (
+            "{{ a.crv #U }}\n\n{{ a.crv #T }}\n",
+            &[
+                (14, "/children/0/children/1"),
+                (6, "/children/1/children/1"),
+                (9, "/children/1/children/2"),
+            ],
+        ),
+        ("{{ a.crv #V }}\n", &[(19, "/children/0/children/1")]),
+        (
+            "> {{ a.crv #V }}\n",
+            &[(19, "/children/0/children/0/children/1")],
+        ),
+    ] {
+        let findings = lint(source, &options(file));
+        let mut found: Vec<_> = findings
+            .iter()
+            .filter(|d| d.code == "duplicate-id")
+            .map(|d| {
+                (
+                    d.pos.map_or(0, |p| p.start_line),
+                    d.path.as_deref().unwrap_or(""),
+                )
+            })
+            .collect();
+        let mut expected = expected.to_vec();
+        found.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(found, expected, "{source}");
+    }
+}

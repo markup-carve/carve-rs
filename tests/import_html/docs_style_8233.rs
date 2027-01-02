@@ -103,3 +103,17 @@ fn thousand_inherited_style_variants() {
         }
     }
 }
+
+/// C2-M-102: only ASCII whitespace is trimmed around the value (CC-9800).
+#[test]
+fn a_no_break_space_is_part_of_the_weight() {
+    for (weight, source) in [
+        ("&nbsp;bold", "[b]{style=\"font-weight: \u{a0}bold\"}\n"),
+        ("bold&nbsp;", "[b]{style=\"font-weight: bold\u{a0}\"}\n"),
+        ("\u{2003}700", "[b]{style=\"font-weight: \u{2003}700\"}\n"),
+        (" bold\t", "*b*\n"),
+    ] {
+        let html = format!("<p><span style=\"font-weight:{weight}\">b</span></p>");
+        assert_eq!(docs(&html), source, "{weight}");
+    }
+}

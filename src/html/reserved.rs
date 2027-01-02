@@ -7,7 +7,7 @@ use super::{
     CarrierLoss, DestinationLoss, DestinationOrigin, Node, OwnSource, Renderer, attrs, destination,
     url,
 };
-use crate::ast::Pos;
+use crate::ast::{Pos, Table};
 use crate::hash::{AddrMap, AddrSet};
 use crate::resolve::files::LinkDefinition;
 use crate::resolve::order::{addr, all_slots};
@@ -31,7 +31,7 @@ fn taken_nodes<'n, 'a>(n: &'n Node<'a>, taken: &[Taken]) -> AddrMap<usize, &'n N
     let wanted: AddrSet<usize> = taken
         .iter()
         .filter_map(|taken| match taken {
-            Taken::Node(at) => Some(*at),
+            Taken::Node(at) => Some(*at).filter(|at| *at != addr(n)),
             Taken::Keys(_) => None,
         })
         .collect();
@@ -120,18 +120,45 @@ impl<'r> Renderer<'r, '_> {
         self.filter()
     }
 
-    /// The reserved keys of the nodes whose attributes the renderer of `n` took.
+    /// The reserved keys of `n`, where its renderer took its attributes.
     pub(super) fn renderer_carriers(&mut self, n: &Node<'_>, hooked: &Hooked<'_, '_>) {
+        for taken in &hooked.carriers {
+            if match taken {
+                Taken::Node(at) => *at == addr(n),
+                Taken::Keys(keys) => has_keys(n, keys),
+            } {
+                self.carrier_losses_of(n);
+            }
+        }
+    }
+
+    /// The reserved keys of the nodes `n` holds whose attributes its renderer took, as the tabs of a tab set.
+    pub(super) fn held_carriers(&mut self, n: &Node<'_>, hooked: &Hooked<'_, '_>) {
         let nodes = taken_nodes(n, &hooked.carriers);
         for taken in &hooked.carriers {
-            match taken {
-                Taken::Node(at) => {
-                    if let Some(node) = nodes.get(at) {
-                        self.carrier_losses_of(node);
-                    }
-                }
-                Taken::Keys(keys) if has_keys(n, keys) => self.carrier_losses_of(n),
-                Taken::Keys(_) => {}
+            if let Taken::Node(at) = taken
+                && let Some(node) = nodes.get(at)
+            {
+                self.carrier_losses_of(node);
+            }
+        }
+    }
+
+    /// The reserved keys of what a table holds and no element carries: its columns and the short form of its caption.
+    pub(super) fn unwritten_carriers(&mut self, table: &Table<'_>) {
+        for column in &*table.columns {
+            self.carrier_losses_of(column);
+        }
+        let Some(Node::Caption(caption)) = table.caption.as_deref() else {
+            return;
+        };
+        let mut pending: Vec<_> = caption.short.iter().flat_map(|short| short.iter()).rev().collect();
+        while let Some(node) = pending.pop() {
+            self.carrier_losses_of(node);
+            let start = pending.len();
+            pending.extend(all_slots(node));
+            if let Some(held) = pending.get_mut(start..) {
+                held.reverse();
             }
         }
     }

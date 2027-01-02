@@ -16,9 +16,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Node::BlockExtension(e) => e.lang,
             _ => None,
         };
-        let f = self.filter_of(n);
         // C2-X-082: only a successful renderer consumes image options.
         let rendered = self.captioned_extension_html(n, depth + 1);
+        // C2-H-205: the entry of the extension stands before the ones of its attributes.
+        let f = self.filter_of(n);
         let (classes, keys) = match (n, n.attrs()) {
             (Node::BlockExtension(_), Some(a)) if rendered.is_some() => extension_options(a, false),
             (Node::CodeBlock(_) | Node::BlockExtension(_), Some(a)) => line_options(a, false),

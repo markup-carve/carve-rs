@@ -132,6 +132,15 @@ pub(crate) fn filtered_by_host(name: &str) -> bool {
 pub(super) struct Tags<'s, 'o, 'r, 'a> {
     pub renderer: &'s mut Renderer<'r, 'a>,
     pub node: &'o Node<'a>,
+    /// The denied values of the output itself.
+    pub denied: &'s mut Vec<DestinationLoss>,
+}
+
+/// Where the losses of an output start, and its denied values, which are known once it is written.
+pub(super) struct OwnLosses {
+    codes: usize,
+    destinations: usize,
+    pub denied: Vec<DestinationLoss>,
 }
 
 /// Writes one checked output with the renderer of the extension node.
@@ -209,10 +218,9 @@ impl Tags<'_, '_, '_, '_> {
     /// A value that a URL test blanked is a loss on the extension node: an entry of a list or `style`, or the whole
     /// value.
     fn denied(&mut self, origin: DestinationOrigin) {
-        let (renderer, node) = (&mut *self.renderer, self.node);
-        let file = renderer.file_of(node.pos());
-        renderer.losses.push("destination-denied");
-        renderer.destination_losses.push(DestinationLoss {
+        let node = self.node;
+        let file = self.renderer.file_of(node.pos());
+        self.denied.push(DestinationLoss {
             image: false,
             origin,
             pos: node.pos().copied(),
@@ -301,11 +309,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let Some(hook) = self.hook else {
             return;
         };
+        let mut own = self.own_losses(n, hooked);
         let arena = crate::Arena::new();
         Sink {
             tags: Tags {
                 renderer: self,
                 node: n,
+                denied: &mut own.denied,
             },
             hook,
             places: &hooked.places,
@@ -315,6 +325,26 @@ impl<'r, 'a> Renderer<'r, 'a> {
             returned: None,
         }
         .write(&hooked.output, out);
+        self.report_denied(own);
+    }
+
+    /// Reports the attributes that the renderer of `n` took, ahead of its output.
+    pub(super) fn own_losses(&mut self, n: &Node<'a>, hooked: &Hooked<'r, 'a>) -> OwnLosses {
+        let own = OwnLosses {
+            codes: self.losses.len(),
+            destinations: self.destination_losses.len(),
+            denied: Vec::new(),
+        };
+        self.held_carriers(n, hooked);
+        own
+    }
+
+    /// C2-H-205: the entries of a node stand before those of what it holds.
+    pub(super) fn report_denied(&mut self, own: OwnLosses) {
+        let codes = own.denied.iter().map(|_| "destination-denied");
+        self.losses.splice(own.codes..own.codes, codes);
+        self.destination_losses
+            .splice(own.destinations..own.destinations, own.denied);
     }
 
     /// The loss that says why a renderer kept the core output of `n`, before that output.

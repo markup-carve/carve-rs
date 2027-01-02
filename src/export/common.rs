@@ -387,7 +387,7 @@ impl<'v> Exporter<'v> {
     }
 
     /// C2-H-163: whether `comment` writes the link or autolink `node` as its text.
-    pub fn is_comment_text(&self, node: &Value) -> bool {
+    pub fn is_comment_text<T: crate::view::JsonTree>(&self, node: &T) -> bool {
         self.profile == crate::options::Profile::Comment
             && super::profile::comment_denied_link(node, &self.url_policy)
     }

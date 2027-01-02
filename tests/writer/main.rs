@@ -158,6 +158,7 @@ mod writer_live_text_8861;
 mod writer_lone_cr_bodies_8954;
 mod writer_lone_cr_item_8978;
 mod writer_loss_followers;
+mod writer_loss_places_6263;
 mod writer_lost_break_text_8742;
 mod writer_lost_breaks_6376;
 mod writer_lost_names_8966;

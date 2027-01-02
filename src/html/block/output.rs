@@ -5,7 +5,7 @@ use super::{Node, Renderer, Step};
 use crate::api::extension::places::Place;
 use crate::api::{Content, Output};
 use crate::html::esc;
-use crate::html::ext_output::{EnclosingGuard, Hooked, Tags, close};
+use crate::html::ext_output::{EnclosingGuard, Hooked, OwnLosses, Tags, close};
 use crate::include::expanded_children;
 use crate::resolve::order::addr;
 
@@ -32,6 +32,7 @@ pub(in crate::html) struct OpenOutput<'r, 'a> {
     rest: Vec<Part>,
     places: Vec<Place<'r, 'a>>,
     raw_as_text: bool,
+    losses: OwnLosses,
     /// Held until the output is written.
     _enclosing: Option<EnclosingGuard<'r>>,
 }
@@ -72,11 +73,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
             self.out = out;
             return;
         }
+        let losses = self.own_losses(n, &hooked);
         self.outputs.push(OpenOutput {
             node: n,
             rest: vec![Part::Write(hooked.output)],
             places: hooked.places,
             raw_as_text: hooked.raw_as_text,
+            losses,
             _enclosing: enclosing,
         });
         self.steps.push(Step::Output);
@@ -88,7 +91,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
             let (node, raw_as_text) = (open.node, open.raw_as_text);
             match open.rest.pop() {
                 None => {
-                    self.outputs.pop();
+                    if let Some(written) = self.outputs.pop() {
+                        self.report_denied(written.losses);
+                    }
                     return;
                 }
                 Some(Part::Close(name)) => close(&name, &mut self.out),
@@ -102,10 +107,17 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 }
                 Some(Part::Write(Output::Element(element))) => {
                     let mut out = std::mem::take(&mut self.out);
-                    let tags = &mut Tags { renderer: self, node };
+                    let mut denied = std::mem::take(&mut open.losses.denied);
+                    let tags = &mut Tags {
+                        renderer: self,
+                        node,
+                        denied: &mut denied,
+                    };
                     let filled = tags.open(&element, &mut out);
                     self.out = out;
-                    if let Some(open) = self.outputs.last_mut().filter(|_| filled) {
+                    let Some(open) = self.outputs.last_mut() else { return };
+                    open.losses.denied = denied;
+                    if filled {
                         open.rest.push(Part::Close(element.name));
                         open.rest.extend(element.children.into_iter().rev().map(Part::Write));
                     }
