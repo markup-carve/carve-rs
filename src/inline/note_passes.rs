@@ -104,6 +104,9 @@ pub(super) struct Notes {
     pub(super) own: OwnReads,
     /// Whether the last pass is only read once more, so that nothing is left to settle.
     replays: bool,
+    /// How far a note reaches that closes only as a pass reads ahead: what is settled up to there may
+    /// open it again.
+    pub(super) hidden_to: usize,
     /// Whether a hidden note is read ahead of the pass, which settles nothing: the pass settles
     /// the notes in source order.
     pub(super) ahead: bool,
@@ -117,6 +120,9 @@ pub(super) struct PassNotes {
     pub(super) caret_in_note: bool,
     /// Whether a note closed with a caret pair inside that opened.
     pub(super) nested: bool,
+    /// Whether a `%%` behind a note that the pass read as text may still close it. Only a pass in parts
+    /// that may end in notes asks.
+    pub(super) may_close: bool,
     /// What the note that stayed open reads.
     pub(super) reading: Option<BracketReading>,
 }
@@ -127,6 +133,21 @@ impl Notes {
             own,
             ..Self::default()
         }
+    }
+
+    /// For passes in parts that may end in notes, which go by what earlier reads recorded. `candidates`
+    /// is `None` for a pass in which every caret pair opens.
+    pub(super) fn in_part(candidates: Option<AddrMap<usize, Option<usize>>>, record: NoteRecord, own: OwnReads) -> Self {
+        Self { candidates, record, own, ..Self::default() }
+    }
+
+    pub(super) const fn candidates(&mut self) -> Option<&mut AddrMap<usize, Option<usize>>> {
+        self.candidates.as_mut()
+    }
+
+    /// The notes that are text, each with the end of its span.
+    pub(super) fn texts(&self) -> impl DoubleEndedIterator<Item = (usize, Option<usize>)> + '_ {
+        self.texts.0.iter().map(|note| (note.start, note.end))
     }
 
     pub(super) const fn is_first_pass(&self) -> bool {
@@ -181,8 +202,9 @@ impl Notes {
     /// The hidden note at `start` closed in front of `end` as the pass reads it, or never.
     pub(super) fn found_hidden(&mut self, start: usize, end: Option<usize>) {
         match (&mut self.candidates, end) {
-            (Some(notes), Some(_)) => {
+            (Some(notes), Some(close)) => {
                 notes.insert(start, end);
+                self.hidden_to = self.hidden_to.max(close);
             }
             _ => {
                 self.unclosed.insert(start);
@@ -197,16 +219,16 @@ impl Notes {
     }
 
     /// Takes what a pass read; returns whether the next pass reads otherwise.
-    pub(super) fn narrow(&mut self, pass: PassNotes) -> bool {
+    pub(super) fn narrow(&mut self, pass: &mut PassNotes, text: &str) -> bool {
         let Some(candidates) = &mut self.candidates else {
             if pass.caret_in_note {
-                self.candidates = Some(pass.read.into_iter().collect());
+                self.candidates = Some(pass.read.iter().copied().collect());
             }
             return pass.caret_in_note;
         };
         let mut changed = false;
         let mut failed = Vec::new();
-        for (start, end) in pass.read {
+        for &(start, end) in &pass.read {
             match (candidates.get_mut(&start), end) {
                 (Some(before), Some(_)) => *before = before.or(end),
                 (Some(_), None) => failed.push(start),
@@ -219,8 +241,8 @@ impl Notes {
         }
         changed |= !failed.is_empty();
         self.settle(&failed);
-        if let Some(reading) = pass.reading {
-            self.record.finish(reading);
+        if let Some(reading) = pass.reading.take() {
+            self.record.finish(reading, text);
         }
         changed
     }

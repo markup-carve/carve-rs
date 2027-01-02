@@ -1,8 +1,17 @@
 //! Inline footnotes in the scan (C2-I-089).
 use super::super::alt_images::AltRead;
 use super::super::note_passes::TextForm;
-use super::super::note_record::{Ahead, BracketReading};
-use super::{BKind, Bufs, FORM_START, K, Kind, Node, Scanner};
+use super::super::note_record::{Ahead, BracketReading, Origin};
+use super::{BKind, Bufs, FORM_START, K, Kind, Node, Scanner, Site};
+
+/// Whether a footnote reference starts at `at` whose brackets pair with each other too where the caret is
+/// text.
+fn is_plain_reference(text: &str, at: usize) -> bool {
+    let label = text.get(at..).and_then(|rest| rest.strip_prefix("[^")).unwrap_or_default();
+    let end = label.bytes().take_while(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(byte)).count();
+    let behind = label.as_bytes().get(end..).unwrap_or_default();
+    end > 0 && behind.first() == Some(&b']') && !matches!(behind.get(1), Some(b'(' | b'[' | b'{'))
+}
 
 impl<'e, 'a> Scanner<'_, 'e, 'a> {
     /// A caret pair here opens nothing: it stands in a note that may close, or in the span of one
@@ -15,7 +24,9 @@ impl<'e, 'a> Scanner<'_, 'e, 'a> {
         self.last_caret = Some(i);
         if self.notes_open > 0 {
             self.pass_notes.caret_in_note = true;
-            self.alts.caret_in_note.get_or_insert(i);
+            if self.part.is_none() || !is_plain_reference(self.t, i) {
+                self.alts.caret_in_note.get_or_insert(i);
+            }
         }
     }
 
@@ -25,7 +36,11 @@ impl<'e, 'a> Scanner<'_, 'e, 'a> {
         if self.carets_ordinary(i) {
             return false;
         }
-        match self.notes.text_form(i) {
+        let form = self.notes.text_form(i);
+        if form.is_some() && self.part.is_some() {
+            self.pass_notes.may_close |= !self.notes.record.stays_text(i, self.room());
+        }
+        match form {
             Some(TextForm::Closed) => {
                 self.flush();
                 self.text_from = Some(i);
@@ -46,7 +61,13 @@ impl<'e, 'a> Scanner<'_, 'e, 'a> {
         self.notes_open += 1;
         self.pass_notes.read.push((start, None));
         if self.notes.may_close(start) {
-            self.reading = Some(BracketReading::new(start + 1, self.open_delims.len()));
+            let reading = BracketReading::new(start + 1, self.open_delims.len());
+            self.reading = Some(if self.notes.record.has_detail() {
+                let room = self.room().saturating_sub(1);
+                reading.with_detail(Origin { at: start + 2, depth: 0, room })
+            } else {
+                reading
+            });
         }
     }
 
@@ -73,7 +94,7 @@ impl<'e, 'a> Scanner<'_, 'e, 'a> {
     /// Makes the note at `i` text when it does not close, where the record of a note in front of it
     /// can tell.
     fn settle_note(&mut self, i: usize) {
-        let room = self.env.depth_cap.saturating_sub(self.depth());
+        let room = self.room();
         if self.reading.is_some() || room == 0 || self.notes.ahead {
             return;
         }
@@ -110,7 +131,8 @@ impl<'e, 'a> Scanner<'_, 'e, 'a> {
     /// A scan that reads on from the note at `start`, with the entries in front taking room.
     fn ahead_of<'b>(&'b mut self, start: usize, bufs: &'b mut Bufs) -> Scanner<'b, 'e, 'a> {
         let in_front = self.depth();
-        let mut ahead = Scanner::new(self.c, self.env, Vec::new(), bufs, self.images, self.notes);
+        let site = Site { c: self.c, env: self.env, arena: self.arena };
+        let mut ahead = Scanner::new(site, Vec::new(), bufs, self.images, self.notes);
         ahead.text_notes_gone = in_front;
         ahead.open_images = self.open_images;
         ahead.alts = AltRead::ahead(&self.alts, start);
@@ -144,7 +166,7 @@ impl<'e, 'a> Scanner<'_, 'e, 'a> {
         let ahead = self.read_ahead(i, whole);
         self.notes
             .record
-            .learn(ahead)
+            .learn(ahead, self.t)
             .or_else(|| self.notes.record.closes(i, room, false))
     }
 

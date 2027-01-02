@@ -22,7 +22,6 @@ pub(super) struct Seg {
 }
 
 /// The joined content text and its source map.
-#[derive(Clone)]
 pub struct Content<'e, 'a> {
     pub text: String,
     segs: Vec<Seg>,
@@ -274,20 +273,6 @@ impl<'e, 'a> Content<'e, 'a> {
         }
         let at = g.s + (v - g.v);
         self.src.borrowed(at, at + s.len())
-    }
-
-    /// The arena of the tree.
-    #[must_use]
-    pub const fn arena(&self) -> &'a Arena {
-        self.arena
-    }
-
-    /// The same content for a draft whose nodes live in `arena`.
-    pub(super) fn in_arena<'d>(&self, arena: &'d Arena) -> Content<'e, 'd>
-    where
-        'a: 'd,
-    {
-        Content { arena, ..self.clone() }
     }
 
     /// The source text of `v0..v1` as `keep` gives it.

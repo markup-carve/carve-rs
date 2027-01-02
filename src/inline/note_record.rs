@@ -2,7 +2,16 @@
 //! closes each caret pair is an ordinary bracket, as it is inside every later note read on its own.
 //! So the brackets behind one open note tell of each later note whether it closes, and one more
 //! pass settles all of them.
+use detail::Joint;
+use std::cell::Cell;
 use std::collections::VecDeque;
+use std::rc::Rc;
+
+mod detail;
+mod parts;
+
+pub(super) use detail::{BracketDetail, Origin};
+pub(super) use parts::OpenAt;
 
 /// Notes may read what follows in more than one way: an atom that starts in one of them may hide a
 /// bracket of the next.
@@ -36,7 +45,7 @@ struct Row {
 pub(super) struct BracketReading {
     rows: Vec<Row>,
     /// Behind the last bracket.
-    rest: Course,
+    end: Course,
     /// The places of the open extension brackets on the bracket stack.
     extensions: Vec<usize>,
     /// The delimiters that were open where the note opened.
@@ -52,13 +61,35 @@ pub(super) struct BracketReading {
     tail_in_doubt: bool,
     /// The last closer that took such a tail.
     last_tail: Option<usize>,
+    /// The first place that reads as it did, now that more `%%` are settled.
+    holds_from: Cell<usize>,
+    /// The reading that it goes on like, from its bracket with this number on, and where.
+    rest: Option<(Rc<Self>, usize, usize)>,
+    /// For parts that may end in notes.
+    detail: Option<Box<BracketDetail>>,
 }
 
 impl BracketReading {
     pub(super) fn new(note_bracket: usize, delimiters_in_front: usize) -> Self {
-        let mut reading = Self {
+        let mut reading = Self::without_note(delimiters_in_front);
+        reading.write(note_bracket, Step::Opens, 0);
+        reading
+    }
+
+    /// A reading of every bracket from `origin` on, in a pass in which every caret pair opens.
+    pub(super) fn of_all(origin: Origin) -> Self {
+        Self::without_note(0).with_detail(origin)
+    }
+
+    pub(super) fn with_detail(mut self, origin: Origin) -> Self {
+        self.detail = Some(Box::new(BracketDetail::new(origin)));
+        self
+    }
+
+    fn without_note(delimiters_in_front: usize) -> Self {
+        Self {
             rows: Vec::new(),
-            rest: Course::default(),
+            end: Course::default(),
             extensions: Vec::new(),
             delimiters_in_front,
             delimiters: 0,
@@ -66,9 +97,10 @@ impl BracketReading {
             refused_extension: false,
             tail_in_doubt: false,
             last_tail: None,
-        };
-        reading.write(note_bracket, Step::Opens, 0);
-        reading
+            holds_from: Cell::new(0),
+            rest: None,
+            detail: None,
+        }
     }
 
     fn write(&mut self, at: usize, step: Step, open: usize) {
@@ -97,6 +129,18 @@ impl BracketReading {
         self.extensions.pop_if(|last| *last == place);
     }
 
+    /// A closer at `at` closed nothing. It may close a bracket that a later read leaves open.
+    pub(super) fn close_nothing(&mut self, at: usize) {
+        self.write(at, Step::Closes, 0);
+    }
+
+    pub(super) const fn detail(&mut self) -> Option<&mut BracketDetail> {
+        match &mut self.detail {
+            Some(detail) => Some(detail),
+            None => None,
+        }
+    }
+
     /// The closer at `at` took a tail that holds more than plain text.
     pub(super) const fn tail(&mut self, at: usize) {
         self.last_tail = Some(at);
@@ -116,14 +160,27 @@ impl BracketReading {
         self.refused_extension = true;
     }
 
+    /// The number of the bracket at `at`, where the reading still holds.
+    fn holds(&self, at: usize) -> Option<usize> {
+        if at < self.holds_from.get() { None } else { self.number(at) }
+    }
+
     /// The number of the bracket at `at`.
     fn number(&self, at: usize) -> Option<usize> {
         self.rows.binary_search_by_key(&at, |row| row.at).ok()
     }
 
+    /// The reading ends with the content `text`.
+    fn end_with_content(&mut self, text: &str) {
+        self.end(Course::default());
+        if let Some(detail) = &mut self.detail {
+            detail.finish(text, &self.rows, Joint { at: text.len(), rest: None });
+        }
+    }
+
     /// The reading ends: behind it the depth moves as `rest` tells.
     fn end(&mut self, rest: Course) {
-        self.rest = rest;
+        self.end = rest;
         let mut behind = rest;
         for row in self.rows.iter_mut().rev() {
             row.course.fall = behind.fall.max(behind.below);
@@ -135,22 +192,28 @@ impl BracketReading {
         }
     }
 
-    /// Goes on like `rest` from its bracket at `at` on.
-    fn join(&mut self, rest: &Self, at: usize) {
+    /// Goes on like `rest` from its bracket at `at` in `text` on.
+    fn join(&mut self, rest: &Rc<Self>, at: usize, text: &str) {
         self.delimiters = self.delimiters.max(rest.delimiters);
         self.refused += rest.refused;
         self.tail_in_doubt |= rest.tail_in_doubt || self.refused_extension && rest.last_tail >= Some(at);
         self.refused_extension |= rest.refused_extension;
         self.last_tail = self.last_tail.max(rest.last_tail);
-        let row = rest.number(at).and_then(|number| rest.rows.get(number));
-        self.end(row.map_or(rest.rest, |row| row.course));
+        let number = rest.number(at);
+        let row = number.and_then(|number| rest.rows.get(number));
+        self.end(row.map_or(rest.end, |row| row.course));
+        if let (Some(detail), Some(number)) = (&mut self.detail, number) {
+            let rest_detail = rest.detail.as_deref().map(|detail| (detail, number));
+            detail.finish(text, &self.rows, Joint { at, rest: rest_detail });
+            self.rest = Some((Rc::clone(rest), number, at));
+        }
     }
 
     /// Whether another reading with `open` brackets behind its note, none of an extension, goes on
     /// like this one from the bracket at `at` until its note closes. The closer of an extension
     /// takes no link tail, so none may close here either.
     fn goes_on_from(&self, at: usize, open: usize) -> bool {
-        let row = self.number(at).and_then(|number| self.rows.get(number));
+        let row = self.holds(at).and_then(|number| self.rows.get(number));
         row.is_some_and(|row| row.above_extension.is_none_or(|above| above >= open))
     }
 
@@ -160,7 +223,7 @@ impl BracketReading {
             return None;
         }
         let number = self.number(note_bracket)?;
-        let behind = self.rows.get(number + 1).map_or(self.rest, |row| row.course);
+        let behind = self.rows.get(number + 1).map_or(self.end, |row| row.course);
         let fall = behind.fall.max(behind.below);
         if behind.below > 0 || fall >= room {
             return Some(true);
@@ -182,9 +245,24 @@ pub(super) enum Ahead {
 #[derive(Default)]
 pub(super) struct NoteRecord {
     /// The readings up to the end of the content.
-    whole: VecDeque<BracketReading>,
+    whole: VecDeque<Rc<BracketReading>>,
     /// The last reading that met one of them.
-    joined: Option<BracketReading>,
+    joined: Option<Rc<BracketReading>>,
+    /// The last pass over the rest of the content in which every caret pair opened.
+    opened: Option<BracketReading>,
+    /// The readings of the notes in front of a walk in a note, and what is open in each there.
+    in_front: Vec<(Rc<BracketReading>, InFront)>,
+    /// The depth cap where the readings also tell what holds whatever becomes of each `%%`.
+    detail_cap: Option<usize>,
+}
+
+/// The brackets that are open in the reading of a note when another one in it closes.
+#[derive(Clone, Copy)]
+struct InFront {
+    depth: usize,
+    /// Those above the note, and how many more entries may be open.
+    above: usize,
+    room: usize,
 }
 
 impl NoteRecord {
@@ -193,12 +271,12 @@ impl NoteRecord {
     }
 
     /// The note of `reading` stayed open to the end of the content.
-    pub(super) fn finish(&mut self, mut reading: BracketReading) {
-        reading.end(Course::default());
+    pub(super) fn finish(&mut self, mut reading: BracketReading, text: &str) {
+        reading.end_with_content(text);
         if self.whole.len() == MOST_READINGS {
             self.whole.pop_front();
         }
-        self.whole.push_back(reading);
+        self.whole.push_back(Rc::new(reading));
     }
 
     /// The number of a reading that goes on from `at` like `reading` with `open` brackets behind
@@ -211,17 +289,17 @@ impl NoteRecord {
     }
 
     /// Takes over what was read ahead of a note; returns whether the note closes where that tells.
-    pub(super) fn learn(&mut self, ahead: Ahead) -> Option<bool> {
+    pub(super) fn learn(&mut self, ahead: Ahead, text: &str) -> Option<bool> {
         match ahead {
             Ahead::Closed => Some(true),
             Ahead::Open(reading) => {
-                self.finish(reading);
+                self.finish(reading, text);
                 Some(false)
             }
             Ahead::Meets(mut reading, number, at) => {
                 if let Some(rest) = self.whole.get(number) {
-                    reading.join(rest, at);
-                    self.joined = Some(reading);
+                    reading.join(rest, at, text);
+                    self.joined = Some(Rc::new(reading));
                 }
                 None
             }
@@ -233,11 +311,11 @@ impl NoteRecord {
     /// in front of it, so a fall by the whole room from any later point closes the note too. A
     /// `likely` answer leaves out the delimiters that found no room.
     pub(super) fn closes(&self, start: usize, room: usize, likely: bool) -> Option<bool> {
-        let bracket = start + 1;
-        self.joined
-            .iter()
-            .chain(&self.whole)
-            .find(|reading| reading.number(bracket).is_some())
-            .and_then(|reading| reading.closes(bracket, room, likely))
+        self.reading(start)?.closes(start + 1, room, likely)
+    }
+
+    /// The reading that holds the note at `start`.
+    fn reading(&self, start: usize) -> Option<&Rc<BracketReading>> {
+        self.joined.iter().chain(&self.whole).find(|reading| reading.holds(start + 1).is_some())
     }
 }

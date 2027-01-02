@@ -1,5 +1,6 @@
 //! A part of a content (C2-I-074): a scan that starts at a line with the entries that are open
 //! there, and stops at a line start from which on nothing changes how a `%%` in front reads.
+use super::super::note_record::OpenAt;
 use super::super::rest_record::{Closer, Front, Rest};
 use super::{BKind, Bracket, DepthMark, K, Scanner, Tok};
 
@@ -14,6 +15,30 @@ pub(in crate::inline) struct Mark {
     text_notes_gone: usize,
     /// The last `%%` kept in front.
     last_kept: Option<usize>,
+}
+
+/// The notes of a mark inside one (C2-I-089).
+impl Mark {
+    pub(in crate::inline) fn notes(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        self.brackets.iter().filter(|bracket| matches!(bracket.kind, BKind::Footnote { .. })).map(|bracket| bracket.start)
+    }
+
+    /// What is open here, and above the last note.
+    pub(in crate::inline) fn open(&self, cap: usize) -> OpenAt {
+        let is_note = |bracket: &Bracket| matches!(bracket.kind, BKind::Footnote { .. });
+        let entries = self.brackets.len() + self.open_delims.len() + self.text_notes_gone;
+        OpenAt {
+            at: self.at,
+            depth: self.brackets.len(),
+            above: self.brackets.iter().rev().take_while(|bracket| !is_note(bracket)).count(),
+            room: cap.saturating_sub(entries),
+        }
+    }
+
+    /// How many brackets are open above the one at `start`.
+    pub(in crate::inline) fn above(&self, start: usize) -> usize {
+        self.brackets.iter().rev().take_while(|bracket| bracket.start != start).count()
+    }
 }
 
 impl Mark {
@@ -45,9 +70,19 @@ impl Scanner<'_, '_, '_> {
             let front = Tok::new(bracket.start, bracket.start, K::Skip);
             self.toks.push(front);
             bracket.tok = self.toks.len();
-            if let BKind::Image { bang } = &mut bracket.kind {
-                *bang = bracket.tok - 1;
-                self.open_images += 1;
+            match &mut bracket.kind {
+                BKind::Image { bang } => {
+                    *bang = bracket.tok - 1;
+                    self.open_images += 1;
+                }
+                // Only a pass in parts that may end in notes starts inside one.
+                BKind::Footnote { number } => {
+                    *number = self.pass_notes.read.len();
+                    self.pass_notes.read.push((bracket.start, None));
+                    self.notes_open += 1;
+                }
+                BKind::TextNote => self.text_notes_open += 1,
+                BKind::Plain | BKind::Ext => {}
             }
             self.toks.push(Tok::new(bracket.start, bracket.inner, K::Pending));
         }
@@ -124,8 +159,13 @@ impl Scanner<'_, '_, '_> {
         if self.end == self.b.len() {
             return Mark::end(self.end);
         }
+        Mark { at: self.end, ..self.mark_here() }
+    }
+
+    /// How the scan stands now.
+    pub(in crate::inline) fn mark_here(&self) -> Mark {
         Mark {
-            at: self.end,
+            at: self.i,
             brackets: self.brackets.clone(),
             open_delims: self.open_delims.clone(),
             last_star: self.last_star,
