@@ -11,10 +11,22 @@ use crate::inline::line_comment_openers;
 use crate::write::cell_rows::CellRows;
 use crate::write::grammar::{self, LINE_COMMENT};
 use crate::write::hidden_losses::is_written_slot;
-use crate::write::node::for_each_slot;
+use crate::write::node::{for_each_slot, is_break};
 use crate::write::note_pairs::{is_lone_caret, lone_caret_opener};
 use crate::write::repair::node_ids;
 use crate::write::state::Loss;
+
+/// C2-B-238: how a line of the text `:` and an inline extension is written, which reads as a leaf extension where the
+/// colon is bare.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::write) enum LeafLines {
+    #[default]
+    Escaped,
+    /// C2-W-088: as the bare candidate writes it, so that its parse reports the lines behind it too.
+    Bare,
+    /// Bare, and the group holds such a line.
+    Written,
+}
 
 /// What the writer knows of the inline source forms of a tree.
 #[derive(Clone, Default)]
@@ -27,6 +39,8 @@ pub struct Sources {
     pub refused: AddrSet<usize>,
     /// Whether whole blocks are written. A repair probe writes a part of a list, which tells no place.
     pub settling: bool,
+    /// C2-W-088: what the bare candidate does with the colon of a line that reads as a leaf extension without its backslash.
+    pub(in crate::write) leaf_lines: LeafLines,
     /// C2-B-144: whether the content of a line block is written, where `%%` is text.
     pub in_line_block: bool,
     /// C2-W-022: where a no-break space at the end of a list is written as U+00A0.
@@ -186,9 +200,26 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
     if let Some(leaf) = last_text(w, node).filter(|leaf| text(*leaf).ends_with(':'))
         && first_leaf(w, nodes.get(at + 1..).unwrap_or_default().iter().copied())
             .is_some_and(|next| kind(next) == NodeKind::InlineExtension)
+        && !stays_bare(w, nodes, at, place)
     {
         w.add_escape(leaf, text(leaf).len() - 1);
     }
+}
+
+/// Whether `nodes[at]` is the colon of a line that only the bare candidate writes as a leaf extension. No line stands
+/// behind the last one, so that one keeps its backslash.
+fn stays_bare(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Place) -> bool {
+    let is_bare = w.sources.leaf_lines != LeafLines::Escaped
+        && matches!(place.before, None | Some('\n'))
+        && nodes.get(at).is_some_and(|node| text(*node) == ":")
+        && nodes
+            .get(at + 1)
+            .is_some_and(|node| kind(*node) == NodeKind::InlineExtension)
+        && nodes.get(at + 2).is_some_and(|node| is_break(Some(*node)));
+    if is_bare {
+        w.sources.leaf_lines = LeafLines::Written;
+    }
+    is_bare
 }
 
 /// A repair opened the place of `node` again, so the losses of its fallback do not count. It is lost anew where the

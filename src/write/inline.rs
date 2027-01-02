@@ -696,7 +696,9 @@ pub(super) use line_comment::{
 };
 use line_end::{enter_unmarked, line_end_space, trim_line_ends};
 pub(super) use line_end::{report_line_ends, with_read_line_ends};
-pub(super) use place::{Sources, content as unmarked_content, written_breaks, written_slots};
+pub(super) use place::{
+    LeafLines, Sources, content as unmarked_content, written_breaks, written_slots,
+};
 
 /// The end of the code span, braced comment, autolink or cross-reference that opens at `at` of `text` (C2-I-005):
 /// `Some(0)` if none opens, `None` if a code span or comment has no closer.

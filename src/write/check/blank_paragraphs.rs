@@ -18,6 +18,15 @@ pub(super) fn disappears_at_lf(node: V<'_>) -> bool {
             .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
 }
 
+/// Whether the first line of the paragraph `node` is a CR that joins the line ending (C2-W-016). Its marker is then
+/// written bare.
+pub(super) fn starts_at_lone_cr(node: V<'_>) -> bool {
+    let kids = children(node);
+    kind(node) == NodeKind::Paragraph
+        && (kids.first()).is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
+        && kids.get(1).is_none_or(|n| kind(n) == NodeKind::SoftBreak)
+}
+
 /// Whether `node` holds soft breaks and empty texts alone.
 fn holds_only_breaks(node: V<'_>) -> bool {
     let is_blank = |n| match kind(n) {
