@@ -475,6 +475,27 @@ fn a_last_fence_without_a_fix_does_not_hold_back_those_in_front_of_it() {
 }
 
 #[test]
+fn a_fence_behind_one_without_a_fix_is_checked_in_its_own_blocks() {
+    let open = "- +\n```js {1}\nx\n```\n  text\n- ```js\n  x\n  ```\n\n";
+    let fence = "```js {1}\nx\n```\n";
+    let moved = "{data-highlight=1}\n```js\nx\n```\n";
+    for (above, below) in [
+        ("---\n", "text\n\n---\n"),
+        ("::: note\n```js\ny\n```\n\n", ":::\n"),
+        ("> q\n\n", ""),
+    ] {
+        let blank = if above.ends_with("\n\n") { "" } else { "\n" };
+        for count in [1, 6] {
+            let source = format!("{open}{above}{fence}{below}\n").repeat(count);
+            let expected = format!("{open}{above}{blank}{moved}{below}\n").repeat(count);
+            assert_eq!(fix(&source).0, expected);
+            let crlf = source.replace('\n', "\r\n");
+            assert_eq!(fix(&crlf).0, expected.replace('\n', "\r\n"));
+        }
+    }
+}
+
+#[test]
 fn options_move_in_the_body_of_an_extension() {
     let flags = [
         "--extensions",

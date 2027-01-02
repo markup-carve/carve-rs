@@ -176,6 +176,8 @@ struct Check<'a> {
     source: &'a str,
     tree: &'a Tree,
     options: &'a LintOptions,
+    /// The source is a part of another one, so nothing needs its lint.
+    is_part: bool,
     left: usize,
     /// What is left of the checks after those that change only the first edit that fails in an item.
     first_until: usize,
@@ -207,6 +209,7 @@ impl<'a> Check<'a> {
             source,
             tree,
             options,
+            is_part: false,
             left,
             first_until: left - FIRST_CHECKS,
             settled: BTreeSet::new(),
@@ -238,7 +241,7 @@ impl<'a> Check<'a> {
                 if !alone && (state == State::Holds || (only_first && behind)) {
                     return true;
                 }
-                own.unsure |= failed.is_some() && (behind || state == State::Gone);
+                own.unsure |= failed.is_some();
                 failed = Some(own.group);
                 if let Some(other) = own.other.take() {
                     own.edit.1 = other;
@@ -303,14 +306,17 @@ impl<'a> Check<'a> {
         for moves in others.chunk_by(|a, b| part(a) == part(b)) {
             let start = moves.first().and_then(part).unwrap_or(0);
             let end = starts.range(start + 1..).next().copied();
+            // Front matter starts only in the first line, so the line break above stays in front.
+            let start = start.saturating_sub(1);
             let source = self.source.get(start..end.unwrap_or(self.source.len()));
             let Some(source) = source.filter(|source| source.len() < self.source.len()) else {
                 continue;
             };
-            let Ok(read) = api::prepare_lint(source.as_bytes(), self.options) else {
+            let Ok(read) = api::parse_for_lint(source, self.options) else {
                 continue;
             };
-            let mut check = Check::new(source, read.document(), self.options, LATE_CHECKS);
+            let mut check = Check::new(source, &read, self.options, LATE_CHECKS);
+            check.is_part = true;
             let moves = moves.iter().cloned();
             let found = check.sound(moves.map(|own| own.placed(|at| at - start)).collect());
             sound.extend(found.into_iter().map(|own| own.placed(|at| at + start)));
@@ -386,17 +392,28 @@ impl<'a> Check<'a> {
             at = *end;
         }
         fixed.push_str(self.source.get(at..)?);
+        if self.is_part {
+            let read = api::parse_for_lint(&fixed, self.options).ok()?;
+            return Some(self.judged(moves, &fence_ends, &fixed, &read));
+        }
         let read = api::prepare_lint(fixed.as_bytes(), self.options).ok()?;
+        let outcome = self.judged(moves, &fence_ends, &fixed, read.document());
+        if matches!(outcome, Outcome::Kept) {
+            self.fixed = Some((fixed, read));
+        }
+        Some(outcome)
+    }
+
+    fn judged(&self, moves: &[Move], ends: &[usize], fixed: &str, read: &Tree) -> Outcome {
         let added = moves
             .iter()
             .map(|own| (own.block, own.added.clone()))
             .collect();
-        if api::adds_only_code_attrs(self.tree, &added, read.document()) {
-            self.fixed = Some((fixed, read));
-            return Some(Outcome::Kept);
+        if api::adds_only_code_attrs(self.tree, &added, read) {
+            return Outcome::Kept;
         }
-        let fences = Fences::collect(read.document().document());
-        let state = |(own, end): (&Move, usize)| {
+        let fences = Fences::collect(read.document());
+        let state = |(own, end): (&Move, &usize)| {
             let at = end.saturating_sub(1);
             let Some((start, fence)) = fences.containing(at) else {
                 return State::Gone;
@@ -409,9 +426,7 @@ impl<'a> Check<'a> {
                 State::Fails
             }
         };
-        Some(Outcome::Changed(
-            moves.iter().zip(fence_ends).map(state).collect(),
-        ))
+        Outcome::Changed(moves.iter().zip(ends).map(state).collect())
     }
 }
 

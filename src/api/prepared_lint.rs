@@ -117,11 +117,7 @@ pub fn prepare_lint<'a>(
     options::check_lint(opts)?;
     let input = input.into();
     let stable = stable_lint_options(opts);
-    let parse_opts = RenderOptions {
-        heading_ids: stable.heading_ids,
-        includes: stable.includes.clone(),
-        ..RenderOptions::default()
-    };
+    let parse_opts = parse_options(&stable);
     check_length(input.len(), &parse_opts)?;
     // A byte source that is not UTF-8 parses at its original offsets, which the
     // lint of its decoded text does not share.
@@ -144,6 +140,27 @@ pub fn prepare_lint<'a>(
         lint_record,
         lint_suppressed,
     })
+}
+
+fn parse_options(stable: &LintOptions) -> RenderOptions {
+    RenderOptions {
+        heading_ids: stable.heading_ids,
+        includes: stable.includes.clone(),
+        ..RenderOptions::default()
+    }
+}
+
+/// The document of [`prepare_lint`] without its lint.
+#[cfg(feature = "fs")]
+pub(crate) fn parse_for_lint(source: &str, opts: &LintOptions) -> Result<Tree, Error> {
+    let stable = stable_lint_options(opts);
+    let parse_opts = parse_options(&stable);
+    let parsed = if stable.extensions.is_empty() {
+        parse_with_diagnostics(source, &parse_opts.parse_options())?
+    } else {
+        super::Carve::lint_host(&stable.extensions)?.parse_claiming(source, &parse_opts)?
+    };
+    Ok(parsed.tree)
 }
 
 /// The [`parse_with_diagnostics`] result of the pass a lint kept.
