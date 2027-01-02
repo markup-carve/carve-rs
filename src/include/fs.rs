@@ -34,6 +34,15 @@ pub fn resolver(root: &Path) -> Result<Resolver, RootError> {
 ///
 /// [`RootError`] for a relative or unreadable root.
 pub fn resolver_with(root: &Path, allow_absolute: bool) -> Result<Resolver, RootError> {
+    watched(root, allow_absolute, |_| {})
+}
+
+/// [`resolver_with`], which gives `read` the canonical path of each file it read. An id can lose bytes of that path.
+pub(crate) fn watched(
+    root: &Path,
+    allow_absolute: bool,
+    read: impl Fn(&Path) + Send + Sync + 'static,
+) -> Result<Resolver, RootError> {
     if !root.is_absolute() {
         return Err(RootError::NotAbsolute);
     }
@@ -42,7 +51,9 @@ pub fn resolver_with(root: &Path, allow_absolute: bool) -> Result<Resolver, Root
         return Err(RootError::Unreadable);
     }
     Ok(Arc::new(move |r: &Request<'_>| {
-        read(&root, r, allow_absolute)
+        let (answer, file) = read_file(&root, r, allow_absolute)?;
+        read(&file);
+        Ok(answer)
     }))
 }
 
@@ -149,7 +160,11 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-fn read(root: &Path, r: &Request<'_>, allow_absolute: bool) -> Result<super::IncludeAnswer, Cause> {
+fn read_file(
+    root: &Path,
+    r: &Request<'_>,
+    allow_absolute: bool,
+) -> Result<(super::IncludeAnswer, PathBuf), Cause> {
     if has_scheme(r.path)
         || r.path.is_empty()
         || (!allow_absolute && Path::new(r.path).is_absolute())
@@ -195,7 +210,7 @@ fn read(root: &Path, r: &Request<'_>, allow_absolute: bool) -> Result<super::Inc
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/");
-    Ok(super::IncludeAnswer::new(bytes, id))
+    Ok((super::IncludeAnswer::new(bytes, id), target))
 }
 
 #[cfg(unix)]

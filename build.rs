@@ -569,6 +569,7 @@ fn gen_quote_lookahead(out: &mut String, v: &Value) {
     for (name, field) in [
         ("QUOTE_READS_NEXT_CHARS", "after_chars"),
         ("QUOTE_CLOSES_BEFORE_CHARS", "chars"),
+        ("QUOTE_CHARS_CLOSE_AFTER", "chars_apply_after"),
     ] {
         let chars: String = arr(rule, field).iter().filter_map(Value::as_str).collect();
         let _ = writeln!(out, "pub const {name}: &str = {chars:?};");

@@ -612,7 +612,8 @@ fn duplicate_ids(tree: &Tree) -> usize {
         {
             duplicates += 1;
         }
-        true
+        // C2-A-039: an id in the value of a snippet definition is not compared.
+        !matches!(node, crate::ast::owned::Node::SnippetDefinition(_))
     });
     duplicates
 }

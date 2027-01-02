@@ -40,6 +40,59 @@ fn snippet_heading_fix_matches_carve_js() {
 }
 
 #[test]
+fn an_id_in_a_snippet_value_blocks_no_fix() {
+    let source = "{$v}: 2.4\n\n{$w}: [x]{#Orbit}\n\n= Orbit {{ $v }} {{ $w }}\n";
+    let output = "{$v}: 2.4\n\n{$w}: [x]{#Orbit}\n\n{#Orbit}\n= Orbit {{ $v }} {{ $w }}\n";
+    assert_eq!(fixed(source, &[]), output);
+}
+
+#[test]
+fn a_fix_takes_no_id_of_a_note_or_a_title() {
+    for (id, body) in [
+        ("fn1", "a^[n] [go](#fn1)"),
+        ("fnref1", "a[^k]\n\n[^k]: n"),
+        ("adm-1", "::: note \"T\"\nb\n:::"),
+    ] {
+        for value in ["B".to_string(), format!("[B]{{#{id}}}")] {
+            let heading = format!("= {} {{{{ $v }}}}", id.replace('-', " "));
+            let source = format!("{{$v}}: {value}\n\n{heading}\n\n{body}\n");
+            assert_eq!(fixed(&source, &[]), source);
+            // Nothing else in the document takes the id.
+            let free = format!("{{$v}}: {value}\n\n{heading}\n");
+            let output = format!("{{$v}}: {value}\n\n{{#{id}}}\n{heading}\n");
+            assert_eq!(fixed(&free, &[]), output);
+        }
+    }
+}
+
+#[test]
+fn only_an_id_that_the_render_gives_blocks_a_fix() {
+    for (heading, id, body) in [
+        ("fn7", "fn7", "a^[k]"),
+        ("fn1", "fn1", "a[^nope]"),
+        ("fn1", "fn1", "{$n}: x^[k]"),
+        ("fn1", "fn1", "[^k]: x^[k]"),
+        ("adm 1", "adm-1", "::: toc \"T\"\n:::"),
+        ("adm", "adm", "::: note \"T\"\nb\n:::"),
+        ("fn5", "fn5", "::: note\n`<a id=\"fn5\">`\n:::"),
+    ] {
+        let source = format!("{{$v}}: B\n\n= {heading} {{{{ $v }}}}\n\n{body}\n");
+        let output = format!("{{$v}}: B\n\n{{#{id}}}\n= {heading} {{{{ $v }}}}\n\n{body}\n");
+        assert_eq!(fixed(&source, &[]), output);
+    }
+    let source = "{$v}: m\n\n= ad{{ $v }}\n\n::: note \"T\"\nb\n:::\n\n[h](#adm)\n";
+    let output = "{$v}: m\n\n{#ad}\n= ad{{ $v }}\n\n::: note \"T\"\nb\n:::\n\n[h](#ad)\n";
+    assert_eq!(fixed(source, &[]), output);
+    // The fix would free `fn1` and `adm-1`, and the id of the note or title would move there.
+    for source in [
+        "{$v}: 1\n\n= fn{{ $v }}\n\na^[k] [n](#fn1-2) [h](#fn1)\n",
+        "{$v}: 1\n\n= adm {{ $v }}\n\n::: note \"T\"\nb\n:::\n\n[n](#adm-1-2)\n",
+    ] {
+        assert_eq!(fixed(source, &[]), source);
+    }
+}
+
+#[test]
 fn snippet_heading_five_cli_regressions() {
     let cases = [
         (

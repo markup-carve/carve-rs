@@ -337,6 +337,7 @@ pub(super) fn run<'a, 't: 'a>(
         model,
         super::data_model::TreeFacts::read(
             ranges,
+            holders,
             values,
             Some(tree),
             source.len(),

@@ -1,6 +1,6 @@
 use super::LintOptions;
 use crate::api;
-use crate::options::HeadingIds;
+use crate::options::{HeadingIds, RenderOptions};
 use crate::view::V;
 use crate::write::node::for_each_slot;
 use serde_json::Value;
@@ -137,7 +137,7 @@ fn raw_words(all: &[&Value]) -> Option<HashSet<String>> {
     let mut found = HashSet::new();
     for node in all {
         if !matches!(
-            node.get("type").and_then(Value::as_str),
+            kind(node),
             Some("raw_block" | "raw_inline")
         ) {
             continue;
@@ -236,7 +236,7 @@ fn stem(id: &str) -> Option<&str> {
 
 fn is_raw(node: &Value) -> bool {
     matches!(
-        node.get("type").and_then(Value::as_str),
+        kind(node),
         Some("raw_block" | "raw_inline")
     )
 }
@@ -249,21 +249,53 @@ struct Ids {
     stems: HashSet<String>,
 }
 
-fn resolved_ids(resolved: &[&Value], authored: &[&Value]) -> Ids {
+/// The ids that the render gives notes, their marks and titled blocks (C2-H-156, C2-H-202).
+fn allocated_ids(source: &str, resolved: &[&Value], options: &RenderOptions) -> Vec<String> {
+    let allocates = |node: &&Value| {
+        matches!(
+            kind(node),
+            Some("footnote_ref" | "inline_footnote" | "admonition" | "directive")
+        )
+    };
+    if !resolved.iter().any(allocates) {
+        return Vec::new();
+    }
+    let html = api::render(source, options).unwrap_or_default();
+    // Text writes its `<` escaped, so each one opens a tag.
+    html.split('<')
+        .filter_map(|tag| tag.split('>').next()?.split_once(" id=\""))
+        .filter_map(|(_, rest)| rest.split('"').next())
+        .filter(|id| id.starts_with("fn") || id.starts_with("adm-"))
+        .map(str::to_string)
+        .collect()
+}
+
+fn kind(node: &Value) -> Option<&str> {
+    node.get("type").and_then(Value::as_str)
+}
+
+fn resolved_ids(resolved: &[&Value], authored: &[&Value], allocated: Vec<String>) -> Ids {
     let mut ids = Ids {
         generated: HashMap::new(),
         taken: HashSet::new(),
         stems: HashSet::new(),
     };
+    // C2-A-039: an id in the value of a snippet definition is no anchor.
+    let mut values = Vec::new();
+    for definition in resolved.iter().filter(|n| kind(n) == Some("snippet_definition")) {
+        walk(definition, &mut values);
+    }
+    let dropped: HashSet<_> = values.into_iter().map(std::ptr::from_ref).collect();
     for node in resolved {
         if let Some(id) = node
             .get("attrs")
             .and_then(|a| a.get("id"))
             .and_then(Value::as_str)
+            .filter(|_| !dropped.contains(&std::ptr::from_ref(*node)))
         {
             ids.taken.insert(id.to_string());
         }
-        if node.get("type").and_then(Value::as_str) != Some("heading") {
+        if kind(node) != Some("heading") {
             continue;
         }
         if let (Some(at), Some(id)) = (
@@ -274,6 +306,12 @@ fn resolved_ids(resolved: &[&Value], authored: &[&Value]) -> Ids {
             ids.taken.insert(id.to_string());
             ids.stems.extend(stem(id).map(str::to_string));
         }
+    }
+    for id in allocated {
+        // `adm-1` has no counter behind its number, as `adm-1-2` has.
+        let counted = stem(&id).filter(|stem| stem.ends_with(|c: char| c.is_ascii_digit()));
+        ids.stems.extend(counted.map(str::to_string));
+        ids.taken.insert(id);
     }
     for node in authored.iter().filter(|n| is_raw(n)) {
         if let Some(raw) = node.get("value").and_then(Value::as_str) {
@@ -328,7 +366,7 @@ fn reference_edits(context: &Context, old: &str, id: &str) -> Option<Vec<Edit>> 
         .into_iter()
         .flatten()
         .filter(|node| {
-            node.get("type").and_then(Value::as_str) != Some("link")
+            kind(node) != Some("link")
                 || node.get("refForm").is_none()
         })
         .map(|node| reference_edit(context.source, node, old, id))
@@ -408,19 +446,24 @@ pub fn apply(
     // The headings of an included file take ids too, and this pass does not read them.
     if all
         .iter()
-        .any(|n| n.get("type").and_then(Value::as_str) == Some("include"))
+        .any(|n| kind(n) == Some("include"))
     {
         return None;
     }
+    let render_options = parse_options.render_options();
     let (resolved, _, _) =
-        crate::resolved_owned_expanded(tree.document(), &parse_options.render_options(), &mut Vec::new());
+        crate::resolved_owned_expanded(tree.document(), &render_options, &mut Vec::new());
     let resolved = api::deep_json(&crate::owned_json(&resolved)).ok()?;
     let mut resolved_nodes = Vec::new();
     walk(&resolved, &mut resolved_nodes);
     let mut context = Context {
         source,
         mode: options.heading_ids,
-        ids: resolved_ids(&resolved_nodes, &all),
+        ids: resolved_ids(
+            &resolved_nodes,
+            &all,
+            allocated_ids(source, &resolved_nodes, &render_options),
+        ),
         references: references_by_id(&all),
         raw,
     };
@@ -436,7 +479,7 @@ pub fn apply(
     let mut count = 0;
     for heading in all
         .iter()
-        .filter(|n| n.get("type").and_then(Value::as_str) == Some("heading"))
+        .filter(|n| kind(n) == Some("heading"))
     {
         if let Some((use_start, plan)) = heading_plan(heading, &mut context)
             && reported.contains(&use_start)

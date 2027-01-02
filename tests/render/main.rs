@@ -34,6 +34,7 @@ mod raw_format_dropped_path_6233;
 mod render_cost_5829;
 mod render_loss_included_by_4862;
 mod snippet_finding_paths_7791;
+mod snippet_value_ids_9024;
 mod supplied_span_counts_7738;
 mod supplied_span_no_join_7745;
 mod svg_sanitize;

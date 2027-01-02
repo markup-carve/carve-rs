@@ -154,6 +154,10 @@ pub(super) fn view_ids(view: &Value) -> HashSet<String> {
             let id = value.get("generatedId").and_then(Value::as_str);
             ids.extend(id.map(str::to_string));
         }
+        // C2-H-024: an id in the value of a snippet definition is not reserved.
+        if ty(value) == "snippet_definition" {
+            continue;
+        }
         for (_, inner) in map
             .iter()
             .filter(|(key, _)| SLOT_FIELDS.contains(&key.as_str()))

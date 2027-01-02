@@ -2,7 +2,10 @@
 //! `smartTypographyTree`.
 
 use crate::chars::is_flank_space;
-use crate::tables::{QUOTE_CLOSES_BEFORE_CHARS, QUOTE_OPENS_AFTER_CHARS, QUOTE_READS_NEXT_CHARS};
+use crate::tables::{
+    QUOTE_CHARS_CLOSE_AFTER, QUOTE_CLOSES_BEFORE_CHARS, QUOTE_OPENS_AFTER_CHARS,
+    QUOTE_READS_NEXT_CHARS,
+};
 
 /// What stands directly behind a quote.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -25,12 +28,17 @@ impl Next {
         }
     }
 
-    /// Whether this closes a quote behind a colon or an equals sign.
-    fn closes(self) -> bool {
+    /// Whether this closes a quote behind `previous`, a colon or an equals sign.
+    fn closes(self, previous: char) -> bool {
         match self {
             Self::End => true,
             Self::Node => false,
-            Self::Char(c) => is_flank_space(c) || QUOTE_CLOSES_BEFORE_CHARS.contains(c),
+            // A value behind `=` may start with punctuation.
+            Self::Char(c) => {
+                is_flank_space(c)
+                    || QUOTE_CHARS_CLOSE_AFTER.contains(previous)
+                        && QUOTE_CLOSES_BEFORE_CHARS.contains(c)
+            }
         }
     }
 }
@@ -43,7 +51,7 @@ pub fn reads_next(previous: char) -> bool {
 /// Whether a quote behind the character `previous` opens.
 pub fn opens_behind(previous: char, next: Next) -> bool {
     if reads_next(previous) {
-        return !next.closes();
+        return !next.closes(previous);
     }
     is_flank_space(previous) || QUOTE_OPENS_AFTER_CHARS.contains(previous)
 }

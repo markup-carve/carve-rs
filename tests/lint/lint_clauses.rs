@@ -115,11 +115,8 @@ fn included_by_agrees(chain: &[Value], actual: &Diagnostic) -> bool {
 #[rustfmt::skip]
 const HELD: Holds = &[
     ("CC-9596", "carve-rs#6263: the anonymous div has no finding"),
-    ("CC-9652", "carve#9024: a heading id that holds a snippet use"),
     ("CC-9665", "carve#8906: a cell that spans rows and columns"),
     ("CC-9678", "carve#8906: a cell that spans rows and columns"),
-    ("CC-9701", "carve#9024: a heading id that holds a snippet use"),
-    ("CC-9702", "carve#9024: a heading id that holds a snippet use"),
     ("CC-9814", "carve#8736: a duplicate id in an included file"),
 ];
 
