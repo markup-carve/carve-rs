@@ -175,7 +175,7 @@ fn highlighted(source: &str) -> Value {
 }
 
 /// The findings that `lint --fix` may fix, and whether one of them rewrites references in other blocks.
-fn fixable(source: &str) -> (Vec<Range<usize>>, bool) {
+fn fixable(source: &str) -> (Vec<(String, Range<usize>)>, bool) {
     let found = api::lint(source, &LintOptions::default())
         .unwrap()
         .diagnostics;
@@ -191,8 +191,8 @@ fn fixable(source: &str) -> (Vec<Range<usize>>, bool) {
     let ranges = found
         .iter()
         .filter(|entry| fixes(entry.code.as_str()))
-        .filter_map(|entry| entry.range)
-        .map(|range| range.start_offset..range.end_offset);
+        .filter_map(|entry| Some((entry.code.as_str().to_string(), entry.range?)))
+        .map(|(code, range)| (code, range.start_offset..range.end_offset));
     (ranges.collect(), elsewhere)
 }
 
@@ -219,10 +219,15 @@ fn a_fixed_corpus_document_keeps_every_block_without_a_finding() {
             };
             let own = offset("startOffset")..offset("endOffset");
             let meets = |found: &Range<usize>| found.start < own.end && own.start < found.end;
-            if elsewhere || findings.iter().any(meets) {
-                // `thematic-break-spelling` turns a paragraph into a break.
-                let same = before["type"] == after["type"] || after["type"] == "thematic_break";
-                assert!(same, "{source:?}\n{fixed:?}");
+            let met: Vec<_> = findings.iter().filter(|(_, range)| meets(range)).collect();
+            if met
+                .iter()
+                .any(|(code, _)| code == "thematic-break-spelling")
+            {
+                assert_eq!(before["type"], "paragraph", "{source:?}");
+                assert_eq!(after["type"], "thematic_break", "{source:?}");
+            } else if elsewhere || !met.is_empty() {
+                assert_eq!(before["type"], after["type"], "{source:?}\n{fixed:?}");
             } else {
                 assert_eq!(before, after, "{source:?}\n{fixed:?}");
             }
@@ -371,6 +376,15 @@ fn the_reported_documents() {
         (
             "-{title=\"a\tb\"} ```js {1}\n                run()\n                ```\n",
             "-{title=\"a\tb\"} {data-highlight=1}\n                ```js\n                run()\n                ```\n",
+        ),
+        (
+            "-{title=\"a\u{FEFF}b\"} ```js {1}\n               run()\n               ```\n",
+            "-{title=\"a\u{FEFF}b\"} {data-highlight=1}\n               ```js\n               run()\n               ```\n",
+        ),
+        // A no-break space is text.
+        (
+            "\u{A0}\n```js {1}\nrun()\n```\n",
+            "\u{A0}\n\n{data-highlight=1}\n```js\nrun()\n```\n",
         ),
         (
             "\u{FEFF}> ```js {1}\n> run()\n> ```\n",

@@ -316,7 +316,7 @@ fn below_attributes(
     let direct = format!("{prefix}{{{attributes}}}{br}{continuation}{opener}");
     let above = source.get(..line_start).unwrap_or_default();
     let above = above.split_inclusive('\n').next_back().unwrap_or_default();
-    if continuation != prefix || above.trim().is_empty() {
+    if continuation != prefix || above.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
         return (direct, None);
     }
     let apart = format!("{}{}{direct}", prefix.trim_end(), line_break(above));
@@ -405,12 +405,11 @@ fn title_end(title: &str) -> Option<usize> {
 fn continuation(prefix: &str) -> String {
     let mut out = String::with_capacity(prefix.len());
     let mut column = 0;
-    let mut rest = prefix;
+    // A byte order mark has no column.
+    let mut rest = prefix.strip_prefix('\u{FEFF}').unwrap_or(prefix);
     while let Some(first) = rest.chars().next() {
         let length = match first {
             ' ' | '\t' | '>' => 1,
-            // A byte order mark has no column.
-            '\u{FEFF}' => first.len_utf8(),
             _ => marker_length(rest),
         };
         let (own, behind) = rest.split_at(length);
@@ -428,7 +427,6 @@ fn continuation(prefix: &str) -> String {
 const fn column_after(column: usize, c: char) -> usize {
     match c {
         '\t' => column + TAB_STOP - column % TAB_STOP,
-        '\u{FEFF}' => column,
         _ => column + 1,
     }
 }
