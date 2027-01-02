@@ -317,6 +317,26 @@ fn a_source_name_in_prose_gives_no_declaration_back() {
     }
 }
 
+#[test]
+fn a_node_in_the_locator_of_a_citation_gives_the_declaration_back() {
+    let node = json!({"type": "inline_extension", "name": "x.y", "version": "1", "children": [],
+        "fallback": [{"type": "text", "value": "f"}], "source": {"form": "inline", "name": "y", "body": "b"}});
+    let citation = |locator: &Value| {
+        let citation = json!({"type": "citation", "key": "doe", "namespace": "citation",
+            "locator": {"label": "page", "children": [locator]}});
+        let group =
+            json!({"type": "citation_group", "raw": "[@doe, p. :y[b]]", "children": [citation]});
+        let children = json!([{"type": "paragraph", "children": [group]}]);
+        let include =
+            json!({"type": "include", "path": "c.crv", "file": "c.crv", "children": children});
+        document(&json!([declared("x.y")]), &json!([include]))
+    };
+    let plain = WriteOptions::default();
+    assert!(losses(&citation(&node), &plain).is_empty());
+    let text = json!({"type": "text", "value": "4"});
+    assert_eq!(losses(&citation(&text), &plain), [LIST]);
+}
+
 /// A claimer of the host can build a core node that another matcher takes, and no source name of that one is written.
 #[test]
 fn a_node_that_a_claimer_builds_gives_the_declaration_back() {

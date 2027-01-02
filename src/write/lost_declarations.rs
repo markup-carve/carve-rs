@@ -6,7 +6,7 @@ use super::node::{s, ty};
 use super::unhosted_fields::{Step, is_extension, walk};
 use crate::api::{Entry, ExtensionDeclaration};
 use crate::ast::owned::{ExtensionSource, Node};
-use crate::ast::preorder::{self, View, Walk};
+use crate::ast::preorder::{View, Walk};
 use crate::view::V;
 use std::collections::HashSet;
 
@@ -41,13 +41,14 @@ pub(crate) fn plainly_written<'d>(
     let mut open: HashSet<&str> = declared.iter().map(|entry| entry.name.as_str()).collect();
     let mut names = HashSet::new();
     let mut undecided = HashSet::new();
-    let mut walk = Walk::new(nodes, ());
+    // The state tells whether the node stands below a fallback.
+    let mut walk = Walk::new(nodes, false);
     while !open.is_empty()
-        && let Some((node, ())) = walk.next()
+        && let Some((node, below)) = walk.next()
     {
         if let Some(extension) = Extension::of(node) {
             if let Some(name) = open.get(extension.name).copied() {
-                let is_written = !has_losses
+                let is_written = !(has_losses || below)
                     && extension.is_qualified
                     && extension
                         .source
@@ -59,13 +60,15 @@ pub(crate) fn plainly_written<'d>(
                     undecided.insert(name);
                 }
             }
-            preorder::visit(extension.fallback, View::All, |below| {
-                let below = Extension::of(below);
-                undecided.extend(below.and_then(|below| open.get(below.name).copied()));
-                true
-            });
+            walk.list(extension.fallback, true);
         }
-        walk.enter(node, View::Shown, &());
+        // The walk leaves out this slot of a citation.
+        if let Node::Citation(citation) = node
+            && let Some(locator) = &citation.locator
+        {
+            walk.list(&locator.children, below);
+        }
+        walk.enter(node, View::Shown, &below);
     }
     undecided.is_subset(&names).then_some(names)
 }
