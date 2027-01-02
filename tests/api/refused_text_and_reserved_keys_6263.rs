@@ -225,6 +225,12 @@ fn a_refused_address_does_not_read_as_a_link_in_markdown() {
         ("[www.example.com](https:x)\n", "www\\.example.com\n"),
         ("a[https](https:x)://b.example\n", "ahttps://b.example\n"),
         ("[https](https:x)://b.example\n", "https\\://b.example\n"),
+        ("[\\_a](https:x)[b\\_](https:x)\n", "\\_ab\\_\n"),
+        (
+            "[\\_\\_a](https:x) [b\\_\\_](https:x)\n",
+            "\\_\\_a b\\_\\_\n",
+        ),
+        ("<https://x.y/_a> b\\_\n", "https\\://x.y/\\_a b\\_\n"),
     ] {
         let tree = api::parse(source, &ParseOptions::default()).unwrap();
         let written = export::to_markdown(&tree, &options).unwrap();
@@ -274,6 +280,7 @@ fn a_tab_set_reports_its_output_before_its_attribute() {
     );
 }
 
+#[derive(Clone)]
 struct ReadsTwice;
 
 impl Renderer for ReadsTwice {
@@ -285,21 +292,65 @@ impl Renderer for ReadsTwice {
     }
 }
 
-#[test]
-fn a_renderer_that_reads_its_attributes_twice_loses_them_once() {
+/// Reads its own attributes and those of its first body block, each twice.
+#[derive(Clone)]
+struct ReadsChild;
+
+impl Renderer for ReadsChild {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let api::ast::Node::BlockExtension(details) = node else {
+            return Err(Error::option("renderer", "details"));
+        };
+        let body = details.slots.as_ref().and_then(|slots| slots.get("body"));
+        let child = body.and_then(|body| body.as_slice().first()).unwrap();
+        for read in [child, node, child, node] {
+            assert!(cx.attributes(read).is_empty());
+        }
+        Ok(Element::new("div").into())
+    }
+}
+
+fn details_losses(
+    source: &str,
+    renderer: &(impl Renderer + Clone + 'static),
+) -> Vec<(String, String)> {
     let mut bundle = extensions::details(extensions::DetailsOptions::default()).without_renderers();
     let extensions = bundle.extensions.into_iter();
     bundle.extensions = extensions
-        .map(|extension| extension.with_renderer(Channel::Interactive, ReadsTwice))
+        .map(|extension| extension.with_renderer(Channel::Interactive, renderer.clone()))
         .collect();
     let mut host = Carve::new();
     host.register(bundle).unwrap();
-    let source = "{data-marker=x}\n::: details S\nx\n:::\n";
     let out = host
         .render_with_diagnostics(source, &RenderOptions::default())
         .unwrap();
-    let found = out.diagnostics.iter().filter(|entry| entry.code == CARRIER);
-    assert_eq!(found.count(), 1);
+    let found = out.diagnostics.into_iter();
+    let losses = found.map(|entry| (entry.code.to_string(), entry.path.unwrap_or_default()));
+    losses.collect()
+}
+
+#[test]
+fn a_renderer_that_reads_attributes_twice_loses_them_once_per_node() {
+    let own = (CARRIER, "/children/0");
+    let held = (CARRIER, "/children/0/slots/body/0");
+    let source = "{data-marker=x}\n::: details \"S\"\nx\n:::\n";
+    assert_eq!(details_losses(source, &ReadsTwice), entries(&[own]));
+    for key in ["x", "y"] {
+        let source =
+            format!("{{data-marker=x}}\n::: details \"S\"\n{{data-marker={key}}}\nx\n:::\n");
+        assert_eq!(
+            details_losses(&source, &ReadsTwice),
+            entries(&[own]),
+            "{key}"
+        );
+        assert_eq!(
+            details_losses(&source, &ReadsChild),
+            entries(&[own, held]),
+            "{key}"
+        );
+    }
+    let source = "::: details \"S\"\n{data-marker=x}\nx\n\n{data-marker=x}\ny\n:::\n";
+    assert_eq!(details_losses(source, &ReadsChild), entries(&[held]));
 }
 
 #[test]

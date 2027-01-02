@@ -1,10 +1,10 @@
 //! Private Markdown export pairing stage.
 
 use super::{
-    HashSet, NodeId, R, State, Value, VerseMode, autolink_escapes, children, clean, cleaned_len,
-    delimited_node, element, escape_text_autolinks, flanking_fallback, flanking_safe, flanks,
-    has_attributes, inline, inline_underscore_pairs, is_joining, is_skipped_break, is_word,
-    may_flank, merged_underscore_pairs, pairs_of, sv, ty,
+    Exporter, HashSet, Literal, NodeId, R, State, Value, VerseMode, autolink_escapes, children,
+    clean, cleaned_len, delimited_node, element, escape_text_autolinks, flanking_fallback,
+    flanking_safe, flanks, has_attributes, inline, inline_underscore_pairs, is_joining,
+    is_skipped_break, is_word, may_flank, merged_underscore_pairs, pairs_of, sv, ty,
 };
 
 /// The list of inlines to write: in a title, each strong without attributes
@@ -60,6 +60,11 @@ pub(super) fn flattened_inlines(node: &Value) -> Option<&[Value]> {
     }
 }
 
+/// Runs `read` with the literal text of a node: C2-H-163 makes a refused link of `comment` literal text too.
+fn with_literal<T>(x: &Exporter<'_>, read: impl FnOnce(Literal<'_>) -> T) -> T {
+    read(&|node| inline_literal(node).or_else(|| x.refused_link_text(node).map(|t| clean(&t))))
+}
+
 /// The outermost inline list outside link text decides the autolink escapes
 /// for every list it writes.
 pub(super) fn enter_autolink_line<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value]) -> bool {
@@ -67,13 +72,9 @@ pub(super) fn enter_autolink_line<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value])
         return false;
     }
     m.autolink_line = true;
-    // C2-H-163: a refused link of `comment` is literal text too.
-    let x = &m.x;
-    m.autolinks = autolink_escapes(
-        nodes,
-        &|node| inline_literal(node).or_else(|| x.refused_link_text(node).map(|t| clean(&t))),
-        flattened_inlines,
-    );
+    m.autolinks = with_literal(m.x, |literal| {
+        autolink_escapes(nodes, literal, flattened_inlines)
+    });
     true
 }
 
@@ -118,7 +119,7 @@ pub(super) fn inlines<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
         None
     };
     let prior_pairs = if list.len() > 1 {
-        inline_underscore_pairs(&list).map(|local| {
+        with_literal(m.x, |literal| inline_underscore_pairs(&list, literal)).map(|local| {
             let merged = merged_underscore_pairs(m.underscore_pairs.as_ref(), local);
             m.underscore_pairs.replace(merged)
         })

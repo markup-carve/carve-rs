@@ -192,10 +192,8 @@ impl RenderContext<'_> {
             let keys = keys
                 .iter()
                 .map(|(key, value)| (key.to_string(), value.to_string()));
-            self.call
-                .carriers
-                .borrow_mut()
-                .push(Taken::Keys(keys.collect()));
+            let taken = Taken::Copy(std::ptr::from_ref(node).addr(), keys.collect());
+            self.call.carriers.borrow_mut().push(taken);
         }
         let source_line = (self.block && self.call.opts.source_lines)
             .then(|| node.pos().map(|pos| pos.start_line))

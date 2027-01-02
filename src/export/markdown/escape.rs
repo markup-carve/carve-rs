@@ -83,7 +83,7 @@ pub(super) fn cleaned_len(text: &str) -> usize {
 }
 
 /// Whether any node of the view holds a literal underscore, so a list without one skips the view.
-pub(super) fn has_literal_underscore(nodes: &[Value]) -> bool {
+pub(super) fn has_literal_underscore(nodes: &[Value], literal: Literal<'_>) -> bool {
     nodes.iter().any(|node| {
         let has = |key: &str| sv(node, key).is_some_and(|v| v.contains('_'));
         match ty(node) {
@@ -91,23 +91,28 @@ pub(super) fn has_literal_underscore(nodes: &[Value]) -> bool {
             "mention" => sv(node, "label").map_or_else(|| has("target"), |l| l.contains('_')),
             "tag" | "symbol" => has("name"),
             "citation_group" => has("raw"),
+            "link" | "autolink" if literal(node).is_some_and(|text| text.contains('_')) => true,
             _ => node
                 .get("children")
                 .and_then(Value::as_array)
-                .is_some_and(|kids| has_literal_underscore(kids)),
+                .is_some_and(|kids| has_literal_underscore(kids, literal)),
         }
     })
 }
 
 /// A view of literal text across flattened nodes, with each underscore mapped back to its node.
-pub(super) fn inline_underscore_pairs<'v>(list: &[&'v Value]) -> Option<Pairs<'v>> {
+pub(super) fn inline_underscore_pairs<'v>(
+    list: &[&'v Value],
+    literal: Literal<'_>,
+) -> Option<Pairs<'v>> {
     fn visit<'n>(
         nodes: impl Iterator<Item = &'n Value>,
         view: &mut Vec<char>,
         marks: &mut Vec<(NodeId<'n>, usize, usize)>,
+        literal: Literal<'_>,
     ) {
         for node in nodes {
-            if let Some(value) = inline_literal(node) {
+            if let Some(value) = literal(node) {
                 for (local, c) in value.chars().enumerate() {
                     if c == '_' {
                         marks.push((NodeId::of(node), local, view.len() + local));
@@ -134,7 +139,7 @@ pub(super) fn inline_underscore_pairs<'v>(list: &[&'v Value]) -> Option<Pairs<'v
                         if !flattened {
                             view.push('~');
                         }
-                        visit(kids.iter(), view, marks);
+                        visit(kids.iter(), view, marks, literal);
                         if !flattened {
                             view.push('~');
                         }
@@ -147,13 +152,13 @@ pub(super) fn inline_underscore_pairs<'v>(list: &[&'v Value]) -> Option<Pairs<'v
     }
     if !list
         .iter()
-        .any(|node| has_literal_underscore(std::slice::from_ref(*node)))
+        .any(|node| has_literal_underscore(std::slice::from_ref(*node), literal))
     {
         return None;
     }
     let mut view = Vec::new();
     let mut marks = Vec::new();
-    visit(list.iter().copied(), &mut view, &mut marks);
+    visit(list.iter().copied(), &mut view, &mut marks, literal);
     if marks.is_empty() || view.iter().filter(|c| **c == '_').nth(1).is_none() {
         return None;
     }

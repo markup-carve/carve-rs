@@ -29,8 +29,8 @@ pub(crate) enum Taken {
     Node(usize),
     /// A node that the extension node holds, by its number in there; 0 is the extension node.
     Number(usize),
-    /// The keys and values of an owned copy, in source order.
-    Keys(Vec<(String, String)>),
+    /// An owned copy, by its address while the renderer ran and by its keys and values in source order.
+    Copy(usize, Vec<(String, String)>),
 }
 
 /// A host's extension renderers (C2-X-033, C2-X-052), asked before the
@@ -353,10 +353,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             destinations: self.destination_losses.len(),
             denied: Vec::new(),
         };
-        if reports_own {
-            self.renderer_carriers(n, hooked);
-        }
-        self.held_carriers(n, hooked);
+        self.renderer_carriers(n, hooked, reports_own);
         own
     }
 
