@@ -282,7 +282,7 @@ impl<'v> Named<'v> {
 
     /// The names to write, by the number of the node.
     fn lost_names(&self, view: &Document) -> HashMap<usize, usize> {
-        let mut lost = Lost::default();
+        let mut lost = Lost::new(&self.state, self.given, view);
         for (key, after) in self.spots_of(view, |key| self.spots.contains_key(key)) {
             if let Some(before) = self.spots.get(&key) {
                 lost.find_equal(&key, before, &after);
@@ -293,13 +293,13 @@ impl<'v> Named<'v> {
         }
         if lost.any_left() {
             self.add_rekeyed(&mut lost, view);
-            lost.find_in_place(&self.state, self.given, view);
+            lost.find_in_place();
         }
         lost.names
     }
 
     /// Adds the nodes whose key no node with a name had.
-    fn add_rekeyed(&self, lost: &mut Lost, view: &Document) {
+    fn add_rekeyed(&self, lost: &mut Lost<'_>, view: &Document) {
         let [before, now] = [self.given, view].map(|view| self.spots_of(view, |key| !self.spots.contains_key(key)));
         for (key, after) in &now {
             lost.add_rekeyed(key, before.get(key).map_or(&[], Vec::as_slice), after);

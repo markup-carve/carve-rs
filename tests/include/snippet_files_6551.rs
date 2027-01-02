@@ -505,3 +505,55 @@ fn an_edit_of_a_moved_definition_is_not_lost_to_an_equal_one_in_an_include() {
     let html = rendered(&edited(host(vec![]), unwrap_second_and_edit), source, files);
     assert_eq!(images(&html), ["/u", "/edited"], "{html}");
 }
+
+/// Edits only the images in the paragraphs of the document, so a copy no longer equals the image in its definition.
+fn change_copies_and_strip_all(view: &mut Value) {
+    change_and_insert_first(view);
+    strip_data_and_positions(view);
+}
+
+/// Edits every second image in the paragraphs of the document.
+fn change_second_image(view: &mut Value) {
+    strip_data(view);
+    let mut count = 0;
+    for block in blocks(view).iter_mut().filter(|n| n["type"] == "paragraph") {
+        each(block, &mut |fields| {
+            if fields.get("type").is_some_and(|ty| ty == "image") {
+                count += 1;
+                if count % 2 == 0 {
+                    fields.insert("alt".into(), json!("new"));
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn an_unchanged_node_keeps_its_own_file_when_an_equal_one_is_edited() {
+    let files: Files = &[
+        ("a", "{$a}: ![A][r]\n\n[r]: /a\n"),
+        ("c", "{$c}: ![A][r] ![Z][r]\n\n[r]: /c\n"),
+    ];
+    let source =
+        "[r]: /outer\n\n{{ a }}\n\n{{ c }}\n\n{{ $c }}\n\n{{ $a }}\n\n{{ $c }}\n\n![A][r]\n";
+    for edit in [change_copies_and_strip_all, change_second_image] {
+        let html = rendered(&edited(host(vec![]), edit), source, files);
+        assert_eq!(
+            images(&html),
+            ["/c", "/c", "/a", "/c", "/c", "/outer"],
+            "{html}"
+        );
+    }
+}
+
+fn drop_copy_and_strip_all(view: &mut Value) {
+    blocks(view).remove(0);
+    strip_data_and_positions(view);
+}
+
+#[test]
+fn an_image_of_the_document_does_not_get_the_file_of_an_equal_removed_copy() {
+    let source = "{{ $s }}\n\n![A][r]\n\n[r]: /outer\n\n{{ q }}\n";
+    let html = rendered(&edited(host(vec![]), drop_copy_and_strip_all), source, &[Q]);
+    assert_eq!(images(&html), ["/outer"], "{html}");
+}

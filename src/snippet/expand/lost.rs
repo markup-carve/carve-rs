@@ -4,6 +4,7 @@
 use crate::ast::owned::{Document, Node};
 use crate::ast::preorder::{Lists, View, reverse_from};
 use crate::resolve::files::{CONTENT, OWN};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::mem::{Discriminant, discriminant};
@@ -110,20 +111,80 @@ fn places(state: &RandomState, view: &Document) -> Vec<Place> {
     nodes.filter(|(n, _)| Key::of(n).is_some()).map(|(_, place)| place).collect()
 }
 
+/// The places of the nodes before and after a transform, read where a name is gone.
+struct Both<'v> {
+    state: &'v RandomState,
+    views: [&'v Document; 2],
+    places: OnceCell<[Vec<Place>; 2]>,
+}
+
+impl Both<'_> {
+    /// Those of `old` and `now` that stand in the same place.
+    fn aligned(&self, old: &[Found], now: &[Found], can_be: impl Fn(&Spot, &Spot) -> bool) -> Vec<(Spot, Spot)> {
+        let [before, after] = self.places.get_or_init(|| self.views.map(|view| places(self.state, view)));
+        let pairs = [0, 1].map(|side| {
+            let at = |places: &[Place], own: &Spot| places.get(own.number).and_then(|place| place.get(side)).copied();
+            let old = old.iter().map(|(kind, own)| ((*kind, at(before, own)), *own));
+            let old: HashMap<_, Spot> = old.collect();
+            let pairs = now.iter().filter_map(|(kind, own)| Some((*old.get(&(*kind, at(after, own)))?, *own)));
+            pairs.filter(|(old, own)| old.can_become(own) && can_be(old, own)).collect::<Vec<_>>()
+        });
+        let [first, last] = splits(&pairs);
+        let [start, end] = pairs;
+        let ends: HashMap<_, _> = end.iter().map(|(old, own)| (own.number, old.name)).collect();
+        let (start, mut gone) = (start.into_iter().filter(|(_, own)| own.number < last), HashSet::new());
+        let start = start.map(|(mut old, own)| {
+            // The count from the end fits as well, and an equal node elsewhere can be the one.
+            let other = ends.get(&own.number).is_some_and(|name| *name != old.name);
+            if own.number >= first && other && old.content == own.content {
+                old.name = None;
+            }
+            (old, own)
+        });
+        let end = end.into_iter().filter(|(_, own)| own.number >= last);
+        start.chain(end).filter(|(old, _)| gone.insert(old.number)).collect()
+    }
+}
+
+/// A node with what kind of key it has.
+type Found = (Discriminant<Key>, Spot);
+
+/// Takes the nodes of `pairs` out of both lists.
+fn take_out(pairs: &[(Spot, Spot)], old: &mut Vec<Found>, now: &mut Vec<Found>) {
+    let (gone, found): (HashSet<_>, HashSet<_>) = pairs.iter().map(|(old, own)| (old.number, own.number)).unzip();
+    old.retain(|(_, own)| !gone.contains(&own.number));
+    now.retain(|(_, own)| !found.contains(&own.number));
+}
+
 /// The names that a transform took, by the number of the node, and what is left to compare.
-#[derive(Default)]
-pub(super) struct Lost {
+pub(super) struct Lost<'v> {
+    both: Both<'v>,
     pub(super) names: HashMap<usize, usize>,
     /// The nodes of before that are not found again, also those without a name.
-    left: Vec<(Discriminant<Key>, Spot)>,
+    left: Vec<Found>,
     /// The nodes without a name that equal none of before.
-    open: Vec<(Discriminant<Key>, Spot)>,
+    open: Vec<Found>,
     /// The nodes that kept their name but had another key.
-    kept: Vec<(Discriminant<Key>, Spot)>,
+    kept: Vec<Found>,
     met: HashSet<Key>,
 }
 
-impl Lost {
+impl<'v> Lost<'v> {
+    pub(super) fn new(state: &'v RandomState, before: &'v Document, after: &'v Document) -> Self {
+        Self {
+            both: Both {
+                state,
+                views: [before, after],
+                places: OnceCell::new(),
+            },
+            names: HashMap::new(),
+            left: Vec::new(),
+            open: Vec::new(),
+            kept: Vec::new(),
+            met: HashSet::new(),
+        }
+    }
+
     fn give(&mut self, own: &Spot, name: Option<usize>) {
         self.names.extend(name.map(|name| (own.number, name)));
     }
@@ -153,18 +214,40 @@ impl Lost {
             }
             return;
         }
-        let (mut left, kept) = without_kept(before, after);
-        let mut open: Vec<Spot> = after.iter().filter(|own| own.name.is_none()).copied().collect();
+        let kind = discriminant(key);
+        let (left, kept) = without_kept(before, after);
+        self.kept.extend(kept.into_iter().map(|own| (kind, own)));
+        let mut left: Vec<Found> = left.into_iter().map(|own| (kind, own)).collect();
+        let open = after.iter().filter(|own| own.name.is_none());
+        let mut open: Vec<Found> = open.map(|own| (kind, *own)).collect();
+        if left.iter().any(|(_, own)| own.name.is_some()) && !open.is_empty() {
+            // A node that stayed is not one of the equal nodes elsewhere. One that still has its position is found by that.
+            let prints: HashSet<Print> = open.iter().map(|(_, own)| own.print()).collect();
+            let pairs = self.both.aligned(&left, &open, |old, own| {
+                old.content == own.content && (old.placed == own.placed || !prints.contains(&old.print()))
+            });
+            for (old, own) in &pairs {
+                self.give(own, old.name);
+            }
+            take_out(&pairs, &mut left, &mut open);
+            self.find_elsewhere(&mut left, &mut open);
+        }
+        self.left.extend(left);
+        self.open.extend(open);
+    }
+
+    /// Gives the nodes that are `open` the names of equal nodes that are `left`.
+    fn find_elsewhere(&mut self, left: &mut Vec<Found>, open: &mut Vec<Found>) {
         // A copy has no position, so a node with one is only compared with others that have one.
         let groups: [fn(&Spot) -> Option<Print>; 2] = [|own| Some(own.print()), |own| (!own.placed).then_some((own.content, false))];
         for (at, group) in groups.into_iter().enumerate() {
             let old_group = |own: &Spot| if at == 0 { own.print() } else { (own.content, false) };
             let mut old: HashMap<Print, Vec<Option<usize>>> = HashMap::new();
-            for own in &left {
+            for (_, own) in &*left {
                 old.entry(old_group(own)).or_default().push(own.name);
             }
             let mut equal: HashMap<Print, Vec<Spot>> = HashMap::new();
-            open.retain(|own| {
+            open.retain(|(_, own)| {
                 let Some(print) = group(own).filter(|print| old.contains_key(print)) else {
                     return true;
                 };
@@ -177,12 +260,8 @@ impl Lost {
                     self.give(own, name);
                 }
             }
-            left.retain(|own| !equal.contains_key(&old_group(own)));
+            left.retain(|(_, own)| !equal.contains_key(&old_group(own)));
         }
-        let kind = discriminant(key);
-        self.kept.extend(kept.into_iter().map(|own| (kind, own)));
-        self.left.extend(left.into_iter().map(|own| (kind, own)));
-        self.open.extend(open.into_iter().map(|own| (kind, own)));
     }
 
     /// Adds the nodes `after` a transform of a key that no node with a name had, other than those of `before`.
@@ -212,45 +291,17 @@ impl Lost {
     }
 
     /// Gives a node that a transform edited the name of the one that stood in its place. A node elsewhere is a new one.
-    pub(super) fn find_in_place(&mut self, state: &RandomState, before: &Document, after: &Document) {
+    pub(super) fn find_in_place(&mut self) {
         if self.open.is_empty() {
             return;
         }
-        let (before, after) = (places(state, before), places(state, after));
         // A node that kept its name is not lost, whatever key it has now.
-        for kept in [true, false] {
-            let pairs = [0, 1].map(|side| self.pairs(&before, &after, side, kept));
-            let split = split(&pairs);
-            let [start, end] = &pairs;
-            let start = start.iter().filter(|(_, own)| own.number < split);
-            let end = end.iter().filter(|(_, own)| own.number >= split);
-            let (mut gone, mut found) = (HashSet::new(), HashSet::new());
-            for (old, own) in start.chain(end) {
-                if gone.contains(&old.number) || found.contains(&own.number) {
-                    continue;
-                }
-                gone.insert(old.number);
-                found.insert(own.number);
-                if !kept {
-                    self.give(own, old.name);
-                }
-            }
-            self.left.retain(|(_, own)| !gone.contains(&own.number));
-            self.kept.retain(|(_, own)| !found.contains(&own.number));
-            if kept {
-                self.drop_kept();
-            }
+        let pairs = self.both.aligned(&self.left, &self.kept, |old, own| old.name == own.name);
+        take_out(&pairs, &mut self.left, &mut self.kept);
+        self.drop_kept();
+        for (old, own) in self.both.aligned(&self.left, &self.open, |_, _| true) {
+            self.give(&own, old.name);
         }
-    }
-
-    /// The nodes that are left, each with the one of after in its place, counted from one side.
-    fn pairs(&self, before: &[Place], after: &[Place], side: usize, kept: bool) -> Vec<(Spot, Spot)> {
-        let at = |places: &[Place], own: &Spot| places.get(own.number).and_then(|place| place.get(side)).copied();
-        let old = self.left.iter().map(|(kind, own)| ((*kind, at(before, own)), *own));
-        let old: HashMap<_, Spot> = old.collect();
-        let nodes = if kept { &self.kept } else { &self.open };
-        let pairs = nodes.iter().filter_map(|(kind, own)| Some((*old.get(&(*kind, at(after, own)))?, *own)));
-        pairs.filter(|(old, own)| old.can_become(own) && (!kept || old.name == own.name)).collect()
     }
 
     /// Takes out the nodes that as many others with their name can be.
@@ -270,9 +321,9 @@ impl Lost {
     }
 }
 
-/// The number of the node from which on the places count from the end. A transform that adds or removes blocks leaves the
+/// The first and the last number of a node from which on the places can count from the end. A transform that adds or removes blocks leaves the
 /// places before them from the start, and those behind them from the end.
-fn split([start, end]: &[Vec<(Spot, Spot)>; 2]) -> usize {
+fn splits([start, end]: &[Vec<(Spot, Spot)>; 2]) -> [usize; 2] {
     let fit = |(old, own): &(Spot, Spot)| if old.content == own.content { 2_i64 } else { 1 };
     let mut change: BTreeMap<usize, i64> = BTreeMap::new();
     for pair in start {
@@ -290,14 +341,16 @@ fn split([start, end]: &[Vec<(Spot, Spot)>; 2]) -> usize {
             *change.entry(twin.1.number).or_default() += twice;
         }
     }
-    let (mut fits, mut best, mut split) = (0, 0, 0);
+    let (mut fits, mut best, mut splits) = (0, 0, [0, 0]);
     for (number, change) in change {
         fits += change;
-        if fits >= best {
-            (best, split) = (fits, number + 1);
+        if fits > best {
+            (best, splits) = (fits, [number + 1; 2]);
+        } else if fits == best {
+            splits[1] = number + 1;
         }
     }
-    split
+    splits
 }
 
 /// The names of `count` equal nodes, which had the names `old`. Where that is open, a node that may have had no name stays
