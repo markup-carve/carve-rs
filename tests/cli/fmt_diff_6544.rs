@@ -1,11 +1,11 @@
 //! carve-rs#6544: the patch of `fmt --diff` holds every changed line and applies.
 use crate::cli_stdin::WriteStdin;
-use std::path::PathBuf;
+use crate::temp_dir::TempDir;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn run(program: &str, args: &[&str], input: &str) -> (Option<i32>, String) {
-    let mut child = Command::new(program)
-        .args(args)
+fn run(command: &mut Command, input: &str) -> (Option<i32>, String) {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -25,7 +25,24 @@ fn run(program: &str, args: &[&str], input: &str) -> (Option<i32>, String) {
 }
 
 fn carve(args: &[&str], input: &str) -> (Option<i32>, String) {
-    run(env!("CARGO_BIN_EXE_carve"), args, input)
+    run(Command::new(env!("CARGO_BIN_EXE_carve")).args(args), input)
+}
+
+/// Git in `dir`, without the configuration of the user.
+fn git(dir: &Path, args: &[&str], input: &str) -> Option<i32> {
+    let mut command = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(key);
+        }
+    }
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", dir.join("no-config"))
+        .args(["-c", "core.autocrlf=false"])
+        .args(args)
+        .current_dir(dir);
+    run(&mut command, input).0
 }
 
 fn hunk(input: &str) -> String {
@@ -57,8 +74,7 @@ fn an_empty_side_starts_at_line_zero() {
 
 #[test]
 fn git_applies_each_patch_and_gets_the_formatted_file() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("diff-6544-{}", std::process::id()));
+    let root = TempDir::new("diff-6544");
     for (index, input) in [
         "",
         "\n\n",
@@ -73,12 +89,11 @@ fn git_applies_each_patch_and_gets_the_formatted_file() {
     .into_iter()
     .enumerate()
     {
-        let dir = root.join(index.to_string());
+        let dir = root.path().join(index.to_string());
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.crv");
         std::fs::write(&file, input).unwrap();
-        let at = ["-C", dir.to_str().unwrap()];
-        run("git", &[&at[..], &["init", "-q"]].concat(), "");
+        assert_eq!(git(&dir, &["init", "-q"], ""), Some(0));
         let formatted = carve(&["fmt", "-"], input).1;
         let output = Command::new(env!("CARGO_BIN_EXE_carve"))
             .args(["fmt", "--diff", "a.crv"])
@@ -90,7 +105,7 @@ fn git_applies_each_patch_and_gets_the_formatted_file() {
             assert_eq!(diff, "", "{input:?}");
             continue;
         }
-        let applied = run("git", &[&at[..], &["apply", "-"]].concat(), &diff).0;
+        let applied = git(&dir, &["apply", "-"], &diff);
         assert_eq!(applied, Some(0), "{input:?}\n{diff}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), formatted);
     }

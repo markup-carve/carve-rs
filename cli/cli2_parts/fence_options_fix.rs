@@ -108,6 +108,8 @@ struct Move {
     /// The new text with a blank line where `edit` has none, or the other way round.
     other: Option<String>,
     added: Attrs,
+    /// It may have failed only because of one in front of it.
+    unsure: bool,
 }
 
 /// The edits of the options in one source, by the start of their finding. With all of them made, the document is the
@@ -140,6 +142,7 @@ impl FenceEdits {
             tree,
             options,
             left: MAX_CHECKS,
+            settled: BTreeSet::new(),
             fixed: None,
         };
         let sound = check.sound(moves.clone());
@@ -171,6 +174,8 @@ struct Check<'a> {
     tree: &'a Tree,
     options: &'a LintOptions,
     left: usize,
+    /// The findings whose edit fails whatever stands in front of it.
+    settled: BTreeSet<usize>,
     /// The last source that kept the document.
     fixed: Option<Fixed>,
 }
@@ -178,8 +183,17 @@ struct Check<'a> {
 /// What the document is after some moves.
 enum Outcome {
     Kept,
-    /// For each move, whether its code block lacks the attributes or left a container.
-    Changed(Vec<bool>),
+    Changed(Vec<State>),
+}
+
+/// What became of the code block of a move.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Holds,
+    /// It lacks the attributes or left a container.
+    Fails,
+    /// No code block starts there: another one may run on over it.
+    Gone,
 }
 
 impl Check<'_> {
@@ -187,29 +201,36 @@ impl Check<'_> {
     fn sound(&mut self, mut moves: Vec<Move>) -> Vec<Move> {
         while !moves.is_empty() && self.left > 0 {
             self.left -= 1;
-            let lacking = match self.outcome(&moves) {
+            let states = match self.outcome(&moves) {
                 Some(Outcome::Kept) => return moves,
-                Some(Outcome::Changed(lacking)) => lacking,
+                Some(Outcome::Changed(states)) => states,
                 None => return Vec::new(),
             };
-            if moves.len() > 1 && !lacking.contains(&true) {
+            if moves.len() > 1 && states.iter().all(|state| *state == State::Holds) {
                 return self.sound_halves(moves);
             }
             let alone = moves.len() == 1;
             // One that fails can break the container of those behind it.
             let only_first = self.left >= MAX_CHECKS - FIRST_CHECKS;
-            let mut lacking = lacking.into_iter();
+            let mut states = states.into_iter();
             let mut failed = None;
+            let settled = &mut self.settled;
             moves.retain_mut(|own| {
-                let fails = alone || lacking.next() == Some(true);
-                if !fails || (only_first && failed == Some(own.group)) {
+                let state = states.next().unwrap_or(State::Fails);
+                let behind = failed == Some(own.group);
+                if !alone && (state == State::Holds || (only_first && behind)) {
                     return true;
                 }
+                own.unsure |= failed.is_some() && (behind || state == State::Gone);
                 failed = Some(own.group);
-                let other = own.other.take();
-                let spelled = other.is_some();
-                own.edit.1 = other.unwrap_or_default();
-                spelled
+                if let Some(other) = own.other.take() {
+                    own.edit.1 = other;
+                    return true;
+                }
+                if !own.unsure {
+                    settled.insert(own.finding);
+                }
+                false
             });
         }
         Vec::new()
@@ -218,10 +239,10 @@ impl Check<'_> {
     /// The sound moves and the last ones of the others that go with them.
     fn sound_late(&mut self, mut sound: Vec<Move>, mut others: Vec<Move>) -> Vec<Move> {
         let taken: BTreeSet<usize> = sound.iter().map(|own| own.finding).collect();
-        others.retain(|own| !taken.contains(&own.finding));
+        others.retain(|own| !taken.contains(&own.finding) && !self.settled.contains(&own.finding));
         let mut count = 1;
         for _ in 0..LATE_CHECKS {
-            if others.len() < 2 || count == 0 {
+            if others.is_empty() {
                 break;
             }
             let start = others.len().saturating_sub(count);
@@ -233,8 +254,13 @@ impl Check<'_> {
                 sound = joined;
                 others.truncate(start);
                 count *= 2;
-            } else {
+            } else if late.len() > 1 {
                 count = late.len() / 2;
+            } else if let Some(mut own) = others.pop()
+                && let Some(other) = own.other.take()
+            {
+                own.edit.1 = other;
+                others.push(own);
             }
         }
         sound
@@ -275,16 +301,29 @@ impl Check<'_> {
             return Some(Outcome::Kept);
         }
         let fences = Fences::collect(read.document().document());
-        let lacks = |(own, end): (&Move, usize)| {
-            let fence = fences.containing(end.saturating_sub(1));
-            fence.is_none_or(|(_, fence)| {
-                fence.depth != own.depth || !holds(&fence.attrs, &own.added)
-            })
+        let state = |(own, end): (&Move, usize)| {
+            let at = end.saturating_sub(1);
+            let Some((start, fence)) = fences.containing(at) else {
+                return State::Gone;
+            };
+            if fence.depth == own.depth && holds(&fence.attrs, &own.added) {
+                State::Holds
+            } else if runs_over(fixed.get(start..at).unwrap_or_default()) {
+                State::Gone
+            } else {
+                State::Fails
+            }
         };
         Some(Outcome::Changed(
-            moves.iter().zip(fence_ends).map(lacks).collect(),
+            moves.iter().zip(fence_ends).map(state).collect(),
         ))
     }
+}
+
+/// Whether a code block has its own fence above the last line of this text.
+fn runs_over(text: &str) -> bool {
+    text.rsplit_once('\n')
+        .is_some_and(|(above, _)| above.contains("```") || above.contains("~~~"))
 }
 
 fn holds(attrs: &Attrs, added: &Attrs) -> bool {
@@ -339,6 +378,7 @@ fn candidate(
         edit,
         other,
         added,
+        unsure: false,
     })
 }
 

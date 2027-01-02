@@ -1,6 +1,7 @@
 //! carve-rs#6544: `lint --fix` changes nothing of a document but the findings it fixes (C2-T-049).
 use crate::cli_stdin::WriteStdin;
 use crate::common::parse_json;
+use crate::temp_dir::TempDir;
 use carve::api::{self, EncodeOptions, LintOptions, ParseOptions};
 use serde_json::{Value, json};
 use std::ops::Range;
@@ -32,9 +33,8 @@ fn fix(input: &str) -> (String, String) {
 
 /// The fixed text of each source, from one run per batch.
 fn fix_all(name: &str, sources: &[String]) -> Vec<String> {
-    let root =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
+    let dir = TempDir::new(name);
+    let root = dir.path();
     let names: Vec<String> = (0..sources.len()).map(|at| format!("{at}.crv")).collect();
     for (name, source) in names.iter().zip(sources) {
         std::fs::write(root.join(name), source).unwrap();
@@ -44,7 +44,7 @@ fn fix_all(name: &str, sources: &[String]) -> Vec<String> {
         let output = Command::new(env!("CARGO_BIN_EXE_carve"))
             .args(["lint", "--fix", "--write"])
             .args(*batch)
-            .current_dir(&root)
+            .current_dir(root)
             .output()
             .unwrap();
         assert_ne!(output.status.code(), Some(2), "{output:?}");
@@ -435,5 +435,26 @@ fn a_fence_without_a_fix_does_not_hold_back_those_behind_it() {
     for count in [1, 5] {
         let (fixed, _) = fix(&format!("{open}{}", free.repeat(count)));
         assert_eq!(fixed, format!("{open}{}", free_moved.repeat(count)));
+    }
+}
+
+#[test]
+fn a_last_fence_without_a_fix_does_not_hold_back_those_in_front_of_it() {
+    let held = "- +\n```js \"a \\\" b\" {1}\nx\n```\n";
+    let open = "- +\n```js {1}\nx\n```\n  text\n- ```js\n  x\n  ```\n\n***\n\n";
+    let free = "```js {1}\nx\n```\n\n";
+    let free_moved = "{data-highlight=1}\n```js\nx\n```\n\n";
+    let defined = "> [x]: /u\n> ```js {1}\n> x\n> ```\n\n";
+    let defined_moved = "> [x]: /u\n>\n> {data-highlight=1}\n> ```js\n> x\n> ```\n\n";
+    for (between, moved) in [
+        (free.to_string(), free_moved.to_string()),
+        (free.repeat(5), free_moved.repeat(5)),
+        (defined.to_string(), defined_moved.to_string()),
+    ] {
+        for count in [0, 1, 30] {
+            let held = format!("{held}\n***\n\n").repeat(count);
+            let (fixed, _) = fix(&format!("{open}{between}{held}"));
+            assert_eq!(fixed, format!("{open}{moved}{held}"));
+        }
     }
 }
