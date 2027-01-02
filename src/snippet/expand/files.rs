@@ -305,7 +305,6 @@ impl Named {
     /// Adds each of the `missing` files where its include stood, with only its definitions. It is not written.
     fn add_files(&self, view: &mut Document, missing: &[usize]) {
         let moved = self.defined.moved(view, |n| self.content(n));
-        let gone: HashSet<_> = missing.iter().copied().collect();
         let mut inside: HashMap<usize, Vec<Node>> = HashMap::new();
         // A file goes into the one around it, so that one comes later.
         for number in missing.iter().rev() {
@@ -315,7 +314,7 @@ impl Named {
             let mut include = file.include.clone();
             name_file(&mut include.data, RESTORED, 1);
             let own = include.children.take().unwrap_or_default();
-            let mut children = moved.restored(*number, &own, &self.around(file, &gone));
+            let mut children = moved.restored(*number, &own, &self.around(file));
             children.extend(inside.remove(number).unwrap_or_default());
             include.children = Some(children.into());
             inside.entry(file.parent).or_default().push(Node::Include(Box::new(include)));
@@ -328,17 +327,10 @@ impl Named {
         view.children.extend(top.into_iter().flatten());
     }
 
-    /// The files around `file`, the closest first, with the definitions of those that are `gone`.
-    fn around(&self, file: &NamedFile, gone: &HashSet<usize>) -> Vec<(usize, Option<&[Node]>)> {
-        let mut around = Vec::new();
-        let mut parent = Some(file.parent);
-        while let Some(number) = parent {
-            let outer = self.files.get(&number);
-            let own = outer.filter(|_| gone.contains(&number));
-            around.push((number, own.and_then(|own| own.include.children.as_deref())));
-            parent = outer.map(|own| own.parent);
-        }
-        around
+    /// The files around `file`, the closest first.
+    fn around(&self, file: &NamedFile) -> Vec<usize> {
+        let outer = |number: &usize| self.files.get(number).map(|own| own.parent);
+        std::iter::successors(Some(file.parent), outer).collect()
     }
 }
 

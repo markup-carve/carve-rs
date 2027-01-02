@@ -687,3 +687,44 @@ fn an_image_of_the_document_that_loses_its_position_stays_one_of_the_document() 
         .collect();
     assert_eq!(classes, [false, true, false], "{html}");
 }
+
+/// Drops the first include of what an unwrapped include held, and edits the rest.
+fn unwrap_drop_and_edit(view: &mut Value) {
+    unwrap_includes(view);
+    drop_includes(view);
+    unwrap_and_edit(view);
+}
+
+fn unwrap_drop_edit_and_strip_positions(view: &mut Value) {
+    unwrap_drop_and_edit(view);
+    each(view, &mut |fields| {
+        fields.remove("pos");
+    });
+}
+
+#[test]
+fn an_edited_definition_is_not_taken_for_that_of_another_file() {
+    let files: Files = &[
+        (
+            "q",
+            "{$s}: ![A][r] x[^n]\n\n[r]: /old/q\n\n[^n]: Original q\n",
+        ),
+        ("p", "{{ a }}\n\n{$p}: ![P][r]\n\n[r]: /old/p\n"),
+        ("a", "{$a}: ![A][r]\n\n[r]: /old/a\n"),
+    ];
+    let source = "{{ q }}\n\n{{ $s }}\n\n[r]: /old/host\n\n[^n]: Original host\n";
+    for edit in [unwrap_and_edit, unwrap_edit_and_strip_positions] {
+        let html = rendered(&edited(host(vec![]), edit), source, files);
+        assert_eq!(images(&html), ["/edited/q"], "{html}");
+        assert!(
+            html.contains("Edited q") && !html.contains("host"),
+            "{html}"
+        );
+    }
+    let source = "{{ p }}\n\n{{ $a }}\n\n{{ $p }}\n";
+    for edit in [unwrap_drop_and_edit, unwrap_drop_edit_and_strip_positions] {
+        let html = rendered(&edited(host(vec![]), edit), source, files);
+        assert_eq!(images(&html)[0], "/old/a", "{html}");
+        assert!(images(&html)[1].ends_with("/p"), "{html}");
+    }
+}

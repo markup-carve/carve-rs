@@ -38,6 +38,11 @@ enum Level {
 impl Level {
     const ALL: [Self; 4] = [Self::Same, Self::Edited, Self::Shifted, Self::Bare];
 
+    /// Whether equal text was compared. Else only the order and the number of the nodes tell.
+    const fn tells_nodes_apart(self) -> bool {
+        matches!(self, Self::Same | Self::Shifted)
+    }
+
     /// What two definitions share at this level. `None` where it tells nothing.
     fn of(self, print: &Print, now: bool) -> Option<Print> {
         let (span, content) = match self {
@@ -102,9 +107,13 @@ impl Definitions {
             taken: vec![false; now.all.len()],
         };
         for level in Level::ALL {
-            // What a file that is still there defines stays in it.
-            pairs.find(self, &now, level, |own| files.contains(&own.file).then_some(Some(own.file)));
-            pairs.find(self, &now, level, |own| (!files.contains(&own.file)).then_some(None));
+            if level.tells_nodes_apart() {
+                // What a file that is still there defines stays in it.
+                pairs.find(self, &now, level, |own| files.contains(&own.file).then_some(Some(own.file)));
+                pairs.find(self, &now, level, |own| (!files.contains(&own.file)).then_some(None));
+            } else {
+                pairs.find_edited(self, &now, level, &files);
+            }
         }
         let mut found: HashMap<usize, Vec<Option<usize>>> = HashMap::new();
         for (own, pair) in self.all.iter().zip(pairs.of) {
@@ -114,7 +123,9 @@ impl Definitions {
         for (at, own) in now.all.iter().enumerate() {
             first.entry((own.file, own.print.name.clone())).or_insert(at);
         }
-        Moved { nodes, now, found, first }
+        let gone = self.all.iter().filter(|own| !files.contains(&own.file));
+        let gone = gone.map(|own| (own.file, own.print.name.clone())).collect();
+        Moved { nodes, now, found, first, gone }
     }
 }
 
@@ -149,6 +160,36 @@ impl Pairs {
             }
         }
     }
+
+    /// Pairs edited definitions in document order, where none is gone or new. Else a file could get what another says.
+    fn find_edited(&mut self, old: &Definitions, now: &Definitions, level: Level, files: &HashSet<usize>) {
+        let mut open: HashMap<Print, (Vec<usize>, Vec<usize>)> = HashMap::new();
+        for (at, own) in old.all.iter().enumerate() {
+            if self.of.get(at) == Some(&None)
+                && let Some(print) = level.of(&own.print, false)
+            {
+                open.entry(print).or_default().0.push(at);
+            }
+        }
+        for (at, own) in now.all.iter().enumerate() {
+            if self.taken.get(at) == Some(&false)
+                && let Some(print) = level.of(&own.print, true)
+            {
+                open.entry(print).or_default().1.push(at);
+            }
+        }
+        for (before, after) in open.into_values().filter(|(before, after)| before.len() == after.len()) {
+            for (own, at) in before.into_iter().zip(after) {
+                let file = |list: &Definitions, at: usize| list.all.get(at).map(|own| own.file);
+                let stays = file(old, own).filter(|own| files.contains(own));
+                if stays.is_none() || stays == file(now, at) {
+                    if let (Some(pair), Some(taken)) = (self.of.get_mut(own), self.taken.get_mut(at)) {
+                        (*pair, *taken) = (Some(at), true);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Where the definitions stand after a transform.
@@ -159,13 +200,15 @@ pub(super) struct Moved<'n> {
     found: HashMap<usize, Vec<Option<usize>>>,
     /// The definition that a lookup in a file finds.
     first: HashMap<(usize, Name), usize>,
+    /// What the files that are gone defined.
+    gone: HashSet<(usize, Name)>,
 }
 
 impl Moved<'_> {
     /// The definitions of the file with the `number`, as the transform left them. `around` are the files around it, the
-    /// closest first, with the definitions of those that are gone too. A note that a lookup finds further out is left out,
+    /// closest first. A note that a lookup finds further out is left out,
     /// since it would be written twice.
-    pub(super) fn restored(&self, number: usize, own: &[Node], around: &[(usize, Option<&[Node]>)]) -> Vec<Node> {
+    pub(super) fn restored(&self, number: usize, own: &[Node], around: &[usize]) -> Vec<Node> {
         let pairs = self.found.get(&number).map_or(&[][..], Vec::as_slice);
         let mut notes: HashMap<Name, bool> = HashMap::new();
         let mut kept = Vec::new();
@@ -183,16 +226,18 @@ impl Moved<'_> {
         kept
     }
 
-    fn found_around(&self, name: &Name, pair: Option<usize>, around: &[(usize, Option<&[Node]>)]) -> bool {
+    fn found_around(&self, name: &Name, pair: Option<usize>, around: &[usize]) -> bool {
         let Some(pair) = pair else {
             return false;
         };
         let content = |at: usize| self.now.all.get(at).map(|own| own.print.content);
-        for (file, gone) in around {
-            if gone.is_some_and(|own| own.iter().any(|n| self::name(n).as_ref() == Some(name))) {
+        for file in around {
+            let place = (*file, name.clone());
+            // That file comes back as well.
+            if self.gone.contains(&place) {
                 return false;
             }
-            if let Some(first) = self.first.get(&(*file, name.clone())) {
+            if let Some(first) = self.first.get(&place) {
                 return *first == pair || content(*first) == content(pair);
             }
         }
