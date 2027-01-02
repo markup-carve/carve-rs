@@ -19,16 +19,9 @@ impl Renderer<'_, '_> {
         let first = nodes.first()?;
         match first {
             Node::AbbreviationDef(_) => {
-                let run = nodes
-                    .iter()
-                    .enumerate()
-                    .take_while(|(at, node)| {
-                        matches!(node, Node::AbbreviationDef(_))
-                            && self.document_index(list, index + at, node).is_some()
-                    })
-                    .count();
-                // C2-N-079: a definition of an included file gets no template.
-                (run > 0).then(|| self.abbreviation_run(nodes.get(..run).unwrap_or(nodes), depth))
+                let length = self.abbreviations(list, index);
+                let run: Vec<&Node> = nodes.iter().take(length).collect();
+                (length > 0).then(|| self.abbreviation_run(&run, depth))
             }
             Node::SnippetDefinition(_) => Some(self.snippet_run(nodes, depth)),
             Node::Frontmatter(_) if self.body_depth.is_none() => {
@@ -38,6 +31,18 @@ impl Renderer<'_, '_> {
             }
             _ => None,
         }
+    }
+
+    /// The length of the run of abbreviation definitions at `index`. C2-N-079: a definition of an
+    /// included file gets no template.
+    pub(super) fn abbreviations(&self, list: &[Node], index: usize) -> usize {
+        let nodes = list.iter().enumerate().skip(index);
+        nodes
+            .take_while(|(at, node)| {
+                matches!(node, Node::AbbreviationDef(_))
+                    && self.document_index(list, *at, node).is_some()
+            })
+            .count()
     }
 
     /// The place of `node` among the children of the document, `None` for one of an included file.
@@ -85,7 +90,7 @@ impl Renderer<'_, '_> {
     }
 
     /// Writes a maximal run and returns its length.
-    pub(super) fn abbreviation_run(&mut self, nodes: &[Node], depth: usize) -> usize {
+    pub(super) fn abbreviation_run(&mut self, nodes: &[&Node], depth: usize) -> usize {
         let mut source = String::new();
         let mut n = 0;
         for node in nodes {
@@ -198,13 +203,19 @@ impl Renderer<'_, '_> {
             .iter()
             .take_while(|n| matches!(n, Node::SnippetDefinition(_)))
             .collect();
+        self.snippet_template(&run, depth);
+        run.len()
+    }
+
+    /// The template of the snippet definitions in `run`.
+    pub(super) fn snippet_template(&mut self, run: &[&Node], depth: usize) {
         let included = crate::snippet::expand::with_side(|side| {
             side.is_some_and(|s| {
                 run.iter()
                     .any(|n| s.included_defs.contains(&n.payload_addr()))
             })
         });
-        let spelling = self.speller.template_blocks(&run);
+        let spelling = self.speller.template_blocks(run);
         self.losses
             .extend(spelling.losses.into_iter().map(|loss| loss.code));
         let text = escape_template(
@@ -222,6 +233,5 @@ impl Renderer<'_, '_> {
             depth,
             &format!("<template data-carve-snippets{scope}>{text}</template>"),
         );
-        run.len()
     }
 }

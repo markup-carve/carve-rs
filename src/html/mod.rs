@@ -444,6 +444,9 @@ pub(crate) struct Renderer<'r, 'a> {
     steps: Vec<block::Step<'r, 'a>>,
     /// The tables that are open, the innermost last.
     tables: Vec<table::Open<'r, 'a>>,
+    /// The extensions whose output is open, the innermost last, and the state around each open slot.
+    outputs: Vec<block::OpenOutput<'r, 'a>>,
+    around: Vec<block::Around<'r, 'a>>,
     /// Reused between leaves, empty outside an inline walk.
     inline_steps: Vec<inline::Step<'r, 'a>>,
 }
@@ -628,6 +631,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             body_depth: None,
             steps: Vec::new(),
             tables: Vec::new(),
+            outputs: Vec::new(),
+            around: Vec::new(),
             inline_steps: Vec::new(),
         }
     }
@@ -655,15 +660,17 @@ impl<'r, 'a> Renderer<'r, 'a> {
         depth: usize,
     ) -> Option<bool> {
         let hook = self.hook?;
-        let _enclosing = self.share_enclosing(hook, n);
-        let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
+        let enclosing = self.share_enclosing(hook, n);
+        let addr = crate::resolve::order::addr(n);
+        let captioned = self.caption_inner == Some(addr);
         let slot_includes = self.slot_includes.get_or_init(|| {
             let mut out = crate::hash::AddrSet::default();
             crate::include::in_slots(&*self.doc.children, &mut out);
             out
         });
         let origin = NodeOrigin {
-            slot_include: slot_includes.contains(&crate::resolve::order::addr(n)),
+            slot_include: slot_includes.contains(&addr)
+                && !self.files.is_some_and(|files| files.placed.contains(&addr)),
             ..self.origin()
         };
         let Ok(hooked) = hook.render_node(n, &origin, block, depth, captioned)? else {
@@ -673,10 +680,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         };
         match out {
             Some(out) => self.hooked_into(n, &hooked, out),
-            None => self.line_with(depth, |r, out| {
-                r.hooked_into(n, &hooked, out);
-                true
-            }),
+            None => self.hooked_block(n, hooked, enclosing, depth),
         }
         Some(true)
     }

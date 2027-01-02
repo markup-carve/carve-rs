@@ -10,6 +10,7 @@ use crate::ast::preorder::{View, WalkMut};
 use crate::ast::{self, Node, owned};
 use crate::html::{NodeOrigin, blocks_text, esc};
 use crate::resolve::plain::{generated_smart, text_of_with_style};
+use crate::resolve::view::Reading;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -523,6 +524,10 @@ impl<'n, 'a> Figure<'_, 'n, 'a> {
 }
 
 impl PlaceRenderer for Chart {
+    fn reading(&self) -> Reading {
+        Reading::Node
+    }
+
     fn render<'n, 'a>(
         &self,
         node: &'n Node<'a>,
