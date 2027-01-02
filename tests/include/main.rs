@@ -4,6 +4,7 @@ mod cli_stdin;
 mod code_quote_8873;
 #[path = "../support/common.rs"]
 mod common;
+mod extension_slots_6515;
 mod headings_8925;
 #[path = "../support/holds.rs"]
 mod holds;

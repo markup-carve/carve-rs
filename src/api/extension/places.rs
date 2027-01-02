@@ -4,6 +4,7 @@
 use super::{ArenaRenderer, Content, CoreReport, Element, Error, Output, RenderContext};
 use crate::ast::{self, Node, owned};
 use crate::html::{NodeOrigin, wraps_fallback};
+use crate::resolve::view::Reading;
 use std::cell::RefCell;
 
 /// One list below the rendered extension node.
@@ -112,6 +113,11 @@ pub(crate) trait PlaceRenderer: Send + Sync {
         places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error>;
+
+    /// How it uses the slots of its node. Any other reading than [`Reading::Lists`] has to be named.
+    fn reading(&self) -> Reading {
+        Reading::Lists
+    }
 }
 
 pub(crate) struct InPlace<R>(pub R);
@@ -125,6 +131,10 @@ impl<R: PlaceRenderer> ArenaRenderer for InPlace<R> {
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
         self.0.render(node, origin, places, cx)
+    }
+
+    fn reading(&self) -> Reading {
+        self.0.reading()
     }
 
     fn render_owned(&self, node: &owned::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
