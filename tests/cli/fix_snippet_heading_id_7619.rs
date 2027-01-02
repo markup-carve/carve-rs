@@ -40,6 +40,13 @@ fn snippet_heading_fix_matches_carve_js() {
 }
 
 #[test]
+fn an_id_in_a_snippet_value_blocks_no_fix() {
+    let source = "{$v}: 2.4\n\n{$w}: [x]{#Orbit}\n\n= Orbit {{ $v }} {{ $w }}\n";
+    let output = "{$v}: 2.4\n\n{$w}: [x]{#Orbit}\n\n{#Orbit}\n= Orbit {{ $v }} {{ $w }}\n";
+    assert_eq!(fixed(source, &[]), output);
+}
+
+#[test]
 fn snippet_heading_five_cli_regressions() {
     let cases = [
         (

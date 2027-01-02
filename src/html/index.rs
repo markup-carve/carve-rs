@@ -389,7 +389,10 @@ fn reserve_ids(nodes: &[Node], taken: &mut slug::Taken) {
         {
             taken.reserve(id);
         }
-        walk.descend(n, ());
+        // C2-H-024: no element carries an id in the value of a snippet definition.
+        if !matches!(n, Node::SnippetDefinition(_)) {
+            walk.descend(n, ());
+        }
     }
 }
 

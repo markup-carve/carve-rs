@@ -33,12 +33,6 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-9087", "html"),
     ("CC-9088", "html"),
     ("CC-9089", "html"),
-    // carve#9024: a heading id that holds a snippet use.
-    ("CC-9650", "html"),
-    ("CC-9651", "html"),
-    // carve#8989: a quoted value that starts with punctuation.
-    ("CC-9655", "html"),
-    ("CC-9655", "children"),
     // carve#8906: a cell that spans rows and columns.
     ("CC-9660", "html"),
     ("CC-9660", "children"),

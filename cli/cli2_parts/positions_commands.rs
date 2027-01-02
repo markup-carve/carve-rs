@@ -386,7 +386,9 @@ fn ast_file(
 ) -> Result<i32, i32> {
     if str_value(args, "view") == Some("render") {
         let positions = bool_value(args, "positions", true);
-        output(&render_view_text(host, bytes, opts, positions).map_err(api_fail)?)?;
+        let view = render_view_text(host, bytes, opts, positions).map_err(api_fail)?;
+        refuse_replaced_include(args)?;
+        output(&view)?;
         if str_value(args, "report-includes").is_some() {
             let tree = host.parse(bytes, &opts.parse_options()).map_err(api_fail)?;
             include_reports.push(include_report(path, opts, &tree));
@@ -394,6 +396,7 @@ fn ast_file(
         return Ok(0);
     }
     let tree = host.parse(bytes, &opts.parse_options()).map_err(api_fail)?;
+    refuse_replaced_include(args)?;
     let positions = bool_value(args, "positions", true);
     let mut encode_options = api::EncodeOptions::default();
     encode_options.positions = positions;
@@ -445,6 +448,7 @@ fn diagnostics_file(
     diagnostics: &mut Vec<Value>,
 ) -> Result<i32, i32> {
     let parsed = host.parse_with_diagnostics(bytes, &opts.parse_options()).map_err(api_fail)?;
+    refuse_replaced_include(args)?;
     if bool_value(args, "json", false) {
         diagnostics.push(loss_report(
             path,

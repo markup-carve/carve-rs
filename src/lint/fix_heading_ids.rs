@@ -249,21 +249,32 @@ struct Ids {
     stems: HashSet<String>,
 }
 
+fn kind(node: &Value) -> Option<&str> {
+    node.get("type").and_then(Value::as_str)
+}
+
 fn resolved_ids(resolved: &[&Value], authored: &[&Value]) -> Ids {
     let mut ids = Ids {
         generated: HashMap::new(),
         taken: HashSet::new(),
         stems: HashSet::new(),
     };
+    // C2-A-039: an id in the value of a snippet definition is no anchor.
+    let mut values = Vec::new();
+    for definition in resolved.iter().filter(|n| kind(n) == Some("snippet_definition")) {
+        walk(definition, &mut values);
+    }
+    let dropped: HashSet<_> = values.into_iter().map(std::ptr::from_ref).collect();
     for node in resolved {
         if let Some(id) = node
             .get("attrs")
             .and_then(|a| a.get("id"))
             .and_then(Value::as_str)
+            .filter(|_| !dropped.contains(&std::ptr::from_ref(*node)))
         {
             ids.taken.insert(id.to_string());
         }
-        if node.get("type").and_then(Value::as_str) != Some("heading") {
+        if kind(node) != Some("heading") {
             continue;
         }
         if let (Some(at), Some(id)) = (
@@ -408,7 +419,7 @@ pub fn apply(
     // The headings of an included file take ids too, and this pass does not read them.
     if all
         .iter()
-        .any(|n| n.get("type").and_then(Value::as_str) == Some("include"))
+        .any(|n| kind(n) == Some("include"))
     {
         return None;
     }
@@ -436,7 +447,7 @@ pub fn apply(
     let mut count = 0;
     for heading in all
         .iter()
-        .filter(|n| n.get("type").and_then(Value::as_str) == Some("heading"))
+        .filter(|n| kind(n) == Some("heading"))
     {
         if let Some((use_start, plan)) = heading_plan(heading, &mut context)
             && reported.contains(&use_start)

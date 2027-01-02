@@ -11,6 +11,8 @@ struct Args {
     product: std::cell::RefCell<Option<String>>,
     /// How many results `product` took, empty ones included.
     product_parts: std::cell::Cell<usize>,
+    /// The first report path that leads to a file an include read (C2-T-015).
+    replaced_include: Arc<std::sync::OnceLock<String>>,
 }
 
 fn fail(category: &str, message: impl std::fmt::Display) -> i32 {
@@ -316,63 +318,6 @@ fn validate_format_output(parsed: &Args) -> Result<(), String> {
     Ok(())
 }
 
-/// C2-T-015, C2-T-053: a report never replaces an input, the product or the other report.
-fn validate_report_paths(parsed: &Args) -> Result<(), String> {
-    let reports: Vec<&str> = ["report-includes", "report-losses"]
-        .into_iter()
-        .filter_map(|name| str_value(parsed, name))
-        .filter(|path| *path != "-")
-        .collect();
-    for report in &reports {
-        if str_value(parsed, "output").is_some_and(|out| written_to_one_file(report, out)) {
-            return Err("output and report cannot share a path".into());
-        }
-        if parsed
-            .files
-            .iter()
-            .any(|input| input != "-" && report_replaces(report, input))
-        {
-            return Err(format!("a report cannot replace an input: {report}"));
-        }
-    }
-    if let [a, b] = reports[..]
-        && written_to_one_file(a, b)
-    {
-        return Err("two reports cannot write the same path".into());
-    }
-    Ok(())
-}
-
-fn report_replaces(report: &str, path: &str) -> bool {
-    absolute(report) == absolute(path) || !is_open_stream(report) && leads_to_one_file(report, path)
-}
-
-/// Either path may be an open stream, which is compared by its absolute path only.
-fn written_to_one_file(a: &str, b: &str) -> bool {
-    report_replaces(a, b) && report_replaces(b, a)
-}
-
-fn is_open_stream(path: &str) -> bool {
-    // Behind the descriptor of a folder, `..` leads elsewhere than the text says.
-    if Path::new(path)
-        .components()
-        .any(|part| part == std::path::Component::ParentDir)
-    {
-        return false;
-    }
-    let path = absolute(path);
-    ["/dev/stdout", "/dev/stderr"]
-        .iter()
-        .any(|stream| path == Path::new(stream))
-        // Only a number names a stream; a path below the descriptor of a folder names a file.
-        || ["/dev/fd", "/proc/self/fd"].iter().any(|dir| {
-            path.strip_prefix(dir)
-                .ok()
-                .and_then(Path::to_str)
-                .is_some_and(|fd| !fd.is_empty() && fd.bytes().all(|byte| byte.is_ascii_digit()))
-        })
-}
-
 fn validate_input(parsed: &Args) -> Result<(), String> {
     if parsed.values.contains_key("id-prefix")
         && str_value(parsed, "to").is_some_and(|to| to != "html")
@@ -535,7 +480,7 @@ fn includes(path: &str, args: &Args, options: &mut RenderOptions) -> Result<(), 
             root.display()
         ))
     })?;
-    let mut inc = crate::include::Includes::new(resolver);
+    let mut inc = crate::include::Includes::new(watch_reports(args, &root, resolver));
     if path != "-" {
         inc.file = std::fs::canonicalize(path)
             .ok()

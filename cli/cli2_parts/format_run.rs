@@ -396,11 +396,9 @@ fn render_input(
             Some(tree),
         ))
     } else {
-        Ok((
-            host.render_with_diagnostics(bytes, opts)
-                .map_err(api_fail)?,
-            None,
-        ))
+        let rendered = host.render_with_diagnostics(bytes, opts).map_err(api_fail)?;
+        refuse_replaced_include(args)?;
+        Ok((rendered, None))
     }
 }
 fn tree_if_needed(

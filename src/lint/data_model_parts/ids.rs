@@ -65,12 +65,32 @@ fn append_note_ids<'a>(
     }
 }
 
+/// C2-A-039: whether each holder stands in the value of a snippet definition. A holder comes after the one around it.
+fn snippet_holders(ranges: &[Range<'_>], holders: &[Holder]) -> Vec<bool> {
+    let mut inside: Vec<bool> = Vec::with_capacity(holders.len());
+    for holder in holders {
+        let definition = holder
+            .range
+            .and_then(|at| ranges.get(at as usize))
+            .is_some_and(|range| range.kind == "snippet_definition");
+        let around = holder.up.and_then(|up| inside.get(up as usize));
+        inside.push(definition || around == Some(&true));
+    }
+    inside
+}
+
+fn in_snippet_value(range: &Range<'_>, holders: &[bool]) -> bool {
+    range.holder.and_then(|at| holders.get(at as usize)) == Some(&true)
+}
+
 fn reserve_generated_prefixes(
+    ranges: &[Range<'_>],
     values: &[crate::view::V<'_>],
+    snippets: &[bool],
     taken: &mut crate::resolve::slug::Taken,
 ) {
-    for value in values {
-        if value.at("type").as_str() == Some("include") {
+    for (range, value) in ranges.iter().zip(values) {
+        if value.at("type").as_str() == Some("include") || in_snippet_value(range, snippets) {
             continue;
         }
         for id in [value.at("attrs").at("id"), value.at("generatedId")] {
@@ -152,6 +172,7 @@ fn append_anchor_names<'v>(range: &Range<'_>, value: crate::view::V<'v>, out: &m
 impl<'a> TreeFacts<'a> {
     pub fn read<'v: 'a>(
         ranges: &[Range<'a>],
+        holders: &[Holder],
         values: &[crate::view::V<'v>],
         document: Option<crate::view::V<'v>>,
         source_len: usize,
@@ -162,14 +183,17 @@ impl<'a> TreeFacts<'a> {
         let mut footnote_refs = HashMap::new();
         let mut anchor_names = Vec::new();
         let mut taken = crate::resolve::slug::Taken::default();
-        reserve_generated_prefixes(values, &mut taken);
+        let snippets = snippet_holders(ranges, holders);
+        reserve_generated_prefixes(ranges, values, &snippets, &mut taken);
         let collisions = !taken.is_empty();
         let admonitions = generated_admonition_ids(ranges, values, &mut taken, collisions);
         for (at, (range, value)) in ranges.iter().zip(values).enumerate() {
             if matches!(range.kind, "link" | "image") && value.get("key").is_some() {
                 keyed.insert(at as u32);
             }
-            append_tree_node_ids(range, *value, &mut ids, &mut seen);
+            if !in_snippet_value(range, &snippets) {
+                append_tree_node_ids(range, *value, &mut ids, &mut seen);
+            }
             if let Some(id) = admonitions.get(&at) {
                 push_id(
                     &mut ids,

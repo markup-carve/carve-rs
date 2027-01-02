@@ -12,10 +12,6 @@ use std::process::{Command, Stdio};
 
 /// `(case id, cause)` of cases this engine does not pass yet; a held case that passes fails the run.
 const HELD: &[(&str, &str)] = &[
-    ("CC-9653", "carve#9003: a report over a file the run reads"),
-    ("CC-9654", "carve#9003: a report over a file the run reads"),
-    ("CC-9658", "carve#9003: a report over a file the run reads"),
-    ("CC-9700", "carve#9003: a report over a file the run reads"),
     ("CC-9706", "carve#8933: text beside the code of a pre"),
     ("CC-9707", "carve#8933: text beside the code of a pre"),
 ];

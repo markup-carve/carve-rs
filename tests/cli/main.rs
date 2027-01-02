@@ -43,6 +43,7 @@ mod output_alias_5839;
 mod output_kept;
 mod raw_html_note_8872;
 mod render_view_7414;
+mod report_over_include_9003;
 mod semantic_name_fixes_7781;
 mod semantic_name_includes_7781;
 mod strict_excess_cells_9004;

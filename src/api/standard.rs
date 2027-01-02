@@ -719,7 +719,8 @@ impl UsedIds {
             if let crate::ast::Node::Heading(heading) = node {
                 used.ids.extend(heading.generated_id.map(str::to_string));
             }
-            true
+            // C2-H-024: an id in the value of a snippet definition is not reserved.
+            !matches!(node, crate::ast::Node::SnippetDefinition(_))
         });
         used
     }

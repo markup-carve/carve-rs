@@ -19,9 +19,23 @@ const QUOTES: &[(&str, &str)] = &[
         "<strong>“a:”</strong> <a href=\"/u\">“b=”</a> “c:” “d=”&nbsp;e:“<a href=\"/v\">f</a>” “g:”<br>\n“h=”",
     ),
     ("a:\"\\, b:\"\\* c:\"... d:\"--", "a:”, b:“* c:”… d:“–"),
-    ("a:\"\nb=\"{%n%}, c:\"{%n%}{%m%}d", "a:”\nb=”, c:“d"),
+    ("a:\"\nb=\"{%n%}, c:\"{%n%}{%m%}d", "a:”\nb=“, c:“d"),
     ("\"c:\" %% x\nd='e=' %% y", "“c:”\nd=‘e=’"),
     ("j:'90s k:'t l:'", "j:’90s k:‘t l:’"),
+    // carve#8989: behind `=` the value may start with punctuation.
+    (
+        "path=\"./data\", ext=\".crv\" and sep=\",\".",
+        "path=“./data”, ext=“.crv” and sep=“,”.",
+    ),
+    (
+        "a='.' b='!x' c='?' d=')' e=']' f=';' g=':h'",
+        "a=‘.’ b=‘!x’ c=‘?’ d=‘)’ e=‘]’ f=‘;’ g=‘:h’",
+    ),
+    ("k:\".x\" k:'.x'", "k:”.x” k:’.x’"),
+    (
+        "\"a=\" b, *\"c=\"* \"d=\"",
+        "“a=” b, <strong>“c=”</strong> “d=”",
+    ),
     (
         "{+\"a:\"+} {=\"b:\"=} /\"c:\"/",
         "<ins>“a:”</ins> <mark>“b:”</mark> <em>“c:”</em>",

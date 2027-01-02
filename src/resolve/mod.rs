@@ -298,7 +298,12 @@ pub(crate) fn gathered(n: &Node<'_>) -> bool {
     n.attrs().is_some()
         || matches!(
             n,
-            Node::Link(_) | Node::Image(_) | Node::Xref(_) | Node::Abbreviation(_) | Node::Table(_)
+            Node::Link(_)
+                | Node::Image(_)
+                | Node::Xref(_)
+                | Node::Abbreviation(_)
+                | Node::Table(_)
+                | Node::SnippetDefinition(_)
         )
 }
 
