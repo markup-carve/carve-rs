@@ -18,8 +18,14 @@ pub(super) fn merge(
     }
     let mut list = current.unwrap_or_default().to_vec();
     for declaration in used {
-        if !list.iter().any(|entry| entry.name == declaration.name) {
+        let Some(entry) = list.iter_mut().find(|e| e.name == declaration.name) else {
             list.push(declaration.clone());
+            continue;
+        };
+        if entry.version == declaration.version {
+            let missing = declaration.slots.iter();
+            let missing: Vec<_> = missing.filter(|slot| !entry.slots.contains(slot)).collect();
+            entry.slots.extend(missing.into_iter().cloned());
         }
     }
     list.sort_by(|a, b| a.name.cmp(&b.name));

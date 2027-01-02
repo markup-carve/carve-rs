@@ -6,7 +6,7 @@ use crate::api::extension::{ArenaRenderer, EngineTransform, engine_transform, pl
 use crate::api::{Channel, DocumentTransform, Error, Extension, Tree};
 use crate::ast::owned;
 use crate::html::frozen_use::{FrozenUse, HEADING_NUMBERS, HEADING_PERMALINKS};
-use json_walk::{rewrite, visit, visit_read};
+use json_walk::{rewrite, rewrite_placed, visit, visit_read};
 pub(super) use references::unplace_copied_marks;
 use references::{Reference, marked_data};
 use serde_json::{Map, Value, json};
@@ -67,12 +67,11 @@ fn derived(nodes: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// Whether a title it copied may hold an extension, so that [`tree::lower_fallbacks`] has to follow.
-fn freeze_xrefs(doc: &mut Value, owner: &str) -> bool {
+fn freeze_xrefs(doc: &mut Value, owner: &str) {
     let mut by_id = BTreeMap::new();
     visit_read(doc, &mut |node| heading_title(node, &mut by_id));
     if by_id.is_empty() {
-        return false;
+        return;
     }
     let mut titles = tree::Titles::new(
         by_id
@@ -83,12 +82,11 @@ fn freeze_xrefs(doc: &mut Value, owner: &str) -> bool {
             })
             .collect(),
     );
-    rewrite(doc, &mut |node, _| {
+    rewrite_placed(doc, &mut |node, place| {
         let key = title_xref_key(node)?;
-        let children = titles.frozen_json(key, owner)?.to_vec();
+        let children = titles.frozen_json(key, place, owner)?.to_vec();
         Some(vec![frozen_xref_link(node, key, children, owner)])
     });
-    titles.hold_extension()
 }
 
 fn frozen_xref_link(node: &Value, key: &str, children: Vec<Value>, owner: &str) -> Value {
@@ -297,9 +295,8 @@ impl DocumentTransform for HeadingPermalinks {
         let mut doc = view.into_document();
         declare(&mut doc, HEADING_PERMALINKS, &[]);
         references::freeze(&mut doc, HEADING_PERMALINKS);
-        let mut copies_extension = false;
-        let mut view = edit(&Tree::lazy_view(doc, top), |doc| {
-            copies_extension = freeze_xrefs(doc, HEADING_PERMALINKS);
+        edit(&Tree::lazy_view(doc, top), |doc| {
+            freeze_xrefs(doc, HEADING_PERMALINKS);
             if self.0.lowercase_ids {
                 retarget_lowered_ids(doc, &self.0.levels);
             }
@@ -352,11 +349,7 @@ impl DocumentTransform for HeadingPermalinks {
                     }
                 }
             });
-        })?;
-        if copies_extension {
-            view.document.with_mut(tree::lower_fallbacks);
-        }
-        Ok(view)
+        })
     }
 }
 

@@ -231,12 +231,19 @@ pub(super) fn heading_texts(doc: &mut owned::Document) -> Titles {
     Titles::new(by_id)
 }
 
+/// Where a copy of a title goes. A fallback takes core content only (C2-X-022).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Place {
+    Shown,
+    Fallback,
+}
+
 /// Heading titles by id and the copies a cross-reference writes of them.
 pub(super) struct Titles {
     texts: BTreeMap<String, Vec<Node>>,
     plain: HashMap<String, String>,
-    frozen: HashMap<String, Vec<Node>>,
-    frozen_json: HashMap<String, Vec<Value>>,
+    frozen: BTreeMap<Place, HashMap<String, Vec<Node>>>,
+    frozen_json: BTreeMap<Place, HashMap<String, Vec<Value>>>,
 }
 
 impl Titles {
@@ -244,19 +251,13 @@ impl Titles {
         Self {
             texts,
             plain: HashMap::new(),
-            frozen: HashMap::new(),
-            frozen_json: HashMap::new(),
+            frozen: BTreeMap::new(),
+            frozen_json: BTreeMap::new(),
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
         self.texts.is_empty()
-    }
-
-    pub(super) fn hold_extension(&self) -> bool {
-        self.texts
-            .values()
-            .any(|t| core_fallback::holds_extension(t))
     }
 
     fn plain(&mut self, key: &str) -> Option<String> {
@@ -302,75 +303,82 @@ impl Titles {
     }
 
     /// The children of the link a title cross-reference to `key` becomes.
-    pub(super) fn frozen(&mut self, key: &str, owner: &str) -> Option<&[Node]> {
-        if !self.frozen.contains_key(key) {
+    fn frozen(&mut self, key: &str, place: Place, owner: &str) -> Option<&[Node]> {
+        if !self.frozen.entry(place).or_default().contains_key(key) {
             let title = self.texts.get(key)?.clone();
-            let copy = self.copy(&title, owner);
-            self.frozen.insert(key.to_string(), copy);
+            let mut copy = self.copy(&title, owner);
+            if place == Place::Fallback {
+                let mut core = owned::Children::from(copy);
+                core_fallback::lower(&mut core);
+                copy = core.into_iter().collect();
+            }
+            self.frozen
+                .entry(place)
+                .or_default()
+                .insert(key.to_string(), copy);
         }
-        self.frozen.get(key).map(Vec::as_slice)
+        self.frozen.get(&place)?.get(key).map(Vec::as_slice)
     }
 
-    pub(super) fn frozen_json(&mut self, key: &str, owner: &str) -> Option<&[Value]> {
-        if !self.frozen_json.contains_key(key) {
+    pub(super) fn frozen_json(&mut self, key: &str, place: Place, owner: &str) -> Option<&[Value]> {
+        if !self.frozen_json.entry(place).or_default().contains_key(key) {
             let json = self
-                .frozen(key, owner)?
+                .frozen(key, place, owner)?
                 .iter()
                 .filter_map(|n| crate::ast::owned::to_value(n).ok())
                 .collect();
-            self.frozen_json.insert(key.to_string(), json);
+            self.frozen_json
+                .entry(place)
+                .or_default()
+                .insert(key.to_string(), json);
         }
-        self.frozen_json.get(key).map(Vec::as_slice)
+        self.frozen_json.get(&place)?.get(key).map(Vec::as_slice)
     }
-}
-
-/// C2-X-022: gives the fallbacks core content again after a title was copied into them.
-pub(super) fn lower_fallbacks(doc: &mut owned::Document) {
-    visit_mut(&mut doc.children, View::Shown, |node| {
-        match node {
-            Node::BlockExtension(ext) => core_fallback::lower(&mut ext.fallback),
-            Node::InlineExtension(ext) => {
-                if let Some(fallback) = &mut ext.fallback {
-                    core_fallback::lower(fallback);
-                }
-            }
-            _ => {}
-        }
-        true
-    });
 }
 
 pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner: &str) {
     if titles.is_empty() {
         return;
     }
-    visit_mut(&mut doc.children, View::All, |node| {
-        let Node::Xref(x) = &*node else {
-            return true;
+    visit_mut(&mut doc.children, View::Shown, |node| {
+        let fallback = match node {
+            Node::BlockExtension(ext) => Some(&mut ext.fallback),
+            Node::InlineExtension(ext) => ext.fallback.as_mut(),
+            _ => None,
         };
-        if !is_title_xref(x) {
-            return true;
+        if let Some(fallback) = fallback {
+            visit_mut(fallback, View::All, |node| {
+                !freeze_xref(node, titles, Place::Fallback, owner)
+            });
         }
-        let key = x.key.to_string();
-        let Some(children) = titles.frozen(&key, owner) else {
-            return true;
-        };
-        *node = Node::Link(Box::new(owned::Link {
-            href: Some(format!("#{key}").into()),
-            attrs: x.attrs.clone(),
-            data: Some(Box::new(marked_data(
-                x.data.clone(),
-                owner,
-                FrozenUse::Xref { key: &key },
-            ))),
-            children: children.iter().cloned().collect(),
-            ..Default::default()
-        }));
-        false
+        !freeze_xref(node, titles, Place::Shown, owner)
     });
-    if titles.hold_extension() {
-        lower_fallbacks(doc);
+}
+
+/// Whether `node` was a cross-reference to a title and is now a link.
+fn freeze_xref(node: &mut Node, titles: &mut Titles, place: Place, owner: &str) -> bool {
+    let Node::Xref(x) = &*node else {
+        return false;
+    };
+    if !is_title_xref(x) {
+        return false;
     }
+    let key = x.key.to_string();
+    let Some(children) = titles.frozen(&key, place, owner) else {
+        return false;
+    };
+    *node = Node::Link(Box::new(owned::Link {
+        href: Some(format!("#{key}").into()),
+        attrs: x.attrs.clone(),
+        data: Some(Box::new(marked_data(
+            x.data.clone(),
+            owner,
+            FrozenUse::Xref { key: &key },
+        ))),
+        children: children.iter().cloned().collect(),
+        ..Default::default()
+    }));
+    true
 }
 
 type Entry = (u8, String, Vec<Node>);

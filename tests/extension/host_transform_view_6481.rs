@@ -302,6 +302,49 @@ fn a_frozen_title_keeps_the_fallback_of_a_claimed_extension_core() {
     }
 }
 
+/// The copy goes into every fallback of the view, those in metadata too, and its title may hold an extension in metadata.
+#[test]
+fn a_frozen_title_is_core_in_the_fallbacks_of_metadata() {
+    let extension = |name: &str, field: &str, node: serde_json::Value| serde_json::json!({"type": "inline_extension", "name": name, "children": [], field: [node]});
+    let text = serde_json::json!({"type": "text", "value": "hi"});
+    for frozen in ["carve.headingNumbers", "carve.headingPermalinks"] {
+        let tree = declaring(
+            "a </#B>\n\n{#B}\n== Other [x]{.c}\n",
+            ("ex.note", "1"),
+            |wire| {
+                let mut plain = extension("x", "children", text.clone());
+                plain.as_object_mut().unwrap().remove("fallback");
+                let title = wire["children"][1]["children"].as_array_mut().unwrap();
+                title.last_mut().unwrap()["metadata"] = serde_json::json!({"title": [plain]});
+                let xref = wire["children"][0]["children"][1].clone();
+                let mut note = extension("ex.note", "fallback", xref);
+                note["version"] = "1".into();
+                wire["metadata"] = serde_json::json!({"title": [note.clone()]});
+                wire["children"][0]["children"][1] = note;
+            },
+        );
+        let mut carve = Carve::new();
+        enable(&mut carve, frozen);
+        let out = with_reread(&carve, &Arc::default())
+            .render_tree_with_diagnostics(&tree, &RenderOptions::default())
+            .unwrap();
+        let failed = |e: &&api::Entry| e.message.contains("host.transform");
+        assert_eq!(out.diagnostics.iter().find(failed), None, "{frozen}");
+    }
+}
+
+/// A tree may declare the extension of the table without the slot that the transform fills.
+#[test]
+fn an_inserted_table_adds_its_slot_to_the_declaration() {
+    let tree = declaring("= A\n", ("carve.toc", "1"), |_| ());
+    let seen = Arc::default();
+    let out = with_reread(&host([toc()]), &seen)
+        .render_tree_with_diagnostics(&tree, &RenderOptions::default())
+        .unwrap();
+    assert_eq!(out.diagnostics, []);
+    assert_eq!(*seen.lock().unwrap(), [declared("carve.toc", &["list"])]);
+}
+
 /// C2-H-083: a reference that still has its key is not frozen, so a mark in its `data` is stale.
 #[test]
 fn a_mark_on_a_link_with_a_key_changes_nothing() {

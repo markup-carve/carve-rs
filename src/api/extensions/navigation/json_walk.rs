@@ -1,6 +1,7 @@
 //! Walks of a tree in JSON form in document order. The open values wait in a `Vec`: a chain of includes nests past the
 //! depth of one file, and the host sizes the stack on WASM.
 
+use super::tree::Place;
 use crate::ast::preorder::reverse_from;
 use crate::hash::AddrMap;
 use serde_json::{Map, Value};
@@ -53,7 +54,20 @@ pub(super) fn visit_read(value: &Value, f: &mut impl FnMut(&Map<String, Value>))
 /// Puts the nodes that `f` gives for a list item in its place. `f` gets the types of the nodes around the item too, and
 /// is not called for the nodes it gives.
 pub(super) fn rewrite(value: &mut Value, f: &mut impl FnMut(&Value, &[&str]) -> Option<Nodes>) {
-    let mut replaced = replacements(value, f);
+    let replaced = replacements(value, &mut |node, around, _| f(node, around));
+    replace(value, replaced);
+}
+
+/// [`rewrite`] where `f` gets the place of the item instead.
+pub(super) fn rewrite_placed(
+    value: &mut Value,
+    f: &mut impl FnMut(&Value, Place) -> Option<Nodes>,
+) {
+    let replaced = replacements(value, &mut |node, _, place| f(node, place));
+    replace(value, replaced);
+}
+
+fn replace(value: &mut Value, mut replaced: Replaced) {
     let mut open = vec![value];
     while !replaced.is_empty()
         && let Some(value) = open.pop()
@@ -75,24 +89,34 @@ fn addr(item: &Value) -> usize {
     std::ptr::from_ref(item).addr()
 }
 
-fn replacements(value: &Value, f: &mut impl FnMut(&Value, &[&str]) -> Option<Nodes>) -> Replaced {
+fn replacements(
+    value: &Value,
+    f: &mut impl FnMut(&Value, &[&str], Place) -> Option<Nodes>,
+) -> Replaced {
     let mut replaced = Replaced::default();
     let mut around = Vec::new();
-    let mut open = vec![(value, 0, false)];
-    while let Some((value, level, is_item)) = open.pop() {
+    let mut open = vec![(value, 0, false, Place::Shown)];
+    while let Some((value, level, is_item, place)) = open.pop() {
         around.truncate(level);
-        if is_item && let Some(nodes) = f(value, &around) {
+        if is_item && let Some(nodes) = f(value, &around, place) {
             replaced.insert(addr(value), nodes);
             continue;
         }
         let first = open.len();
         if let Some(items) = value.as_array() {
-            open.extend(items.iter().map(|item| (item, level, true)));
+            open.extend(items.iter().map(|item| (item, level, true, place)));
         } else if let Some(map) = value.as_object() {
             let ty = map.get("type").and_then(|ty| ty.as_str());
             around.push(ty.unwrap_or_default());
             let inner = map.iter().filter(|(key, _)| !is_inert(key));
-            open.extend(inner.map(|(_, child)| (child, level + 1, false)));
+            open.extend(inner.map(|(key, child)| {
+                let place = if key == "fallback" {
+                    Place::Fallback
+                } else {
+                    place
+                };
+                (child, level + 1, false, place)
+            }));
         }
         reverse_from(&mut open, first);
     }
