@@ -115,10 +115,6 @@ fn included_by_agrees(chain: &[Value], actual: &Diagnostic) -> bool {
 #[rustfmt::skip]
 const HELD: Holds = &[
     ("CC-9596", "carve-rs#6263: the anonymous div has no finding"),
-    ("CC-9632", "carve#8986: a list behind a quote mark on the marker line"),
-    ("CC-9633", "carve#8986: a list behind a quote mark on the marker line"),
-    ("CC-9634", "carve#8986: a list behind a quote mark on the marker line"),
-    ("CC-9635", "carve#8986: a list behind a quote mark on the marker line"),
     ("CC-9652", "carve#9024: a heading id that holds a snippet use"),
     ("CC-9665", "carve#8906: a cell that spans rows and columns"),
     ("CC-9678", "carve#8906: a cell that spans rows and columns"),

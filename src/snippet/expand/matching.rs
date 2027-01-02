@@ -2,6 +2,7 @@
 
 use super::fingerprint::Fingerprints;
 use super::{AddrMap, Node};
+use crate::hash::AddrSet;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 
@@ -11,6 +12,15 @@ pub(super) struct Seen {
     at: At,
     print: u64,
     kind: &'static str,
+}
+
+impl Seen {
+    /// Keeps the nodes that `carries` and those equal to one: each finds itself again, not a node that carries.
+    pub(super) fn with_equal<C>(nodes: &mut Vec<(Self, C)>, carries: impl Fn(&C) -> bool) {
+        let carrying = nodes.iter().filter(|(_, c)| carries(c));
+        let prints: AddrSet<u64> = carrying.map(|(seen, _)| seen.print).collect();
+        nodes.retain(|(seen, c)| carries(c) || seen.at.group != Group::Apart && prints.contains(&seen.print));
+    }
 }
 
 /// Where a node stands in a view.
@@ -32,17 +42,12 @@ enum Group {
     Main,
     /// In the fallback of the extension with this number, which holds the same content in a slot.
     Spare(usize),
-    /// In the list a table of contents makes of the headings: no copy of a use.
-    Generated,
+    /// No copy of a use: in the list a table of contents makes of the headings, or in a snippet definition.
+    Apart,
 }
 
 /// Makes the place of a node from that of its parent, its parent and its index there.
 type Below<'f, 'a> = dyn FnMut(At, Option<&Node<'a>>, usize) -> At + 'f;
-
-/// Visits every node in document order.
-pub(super) fn each_node<'a>(nodes: &[Node<'a>], f: &mut dyn FnMut(&Node<'a>)) {
-    each_place(nodes, &mut |at, _, _| at, &mut |n, _| f(n));
-}
 
 /// A node that [`each_place`] has not reached: its parent and the place of it, its index there and its group.
 struct Waiting<'r, 'a> {
@@ -81,8 +86,8 @@ fn each_place<'a>(
                 at.group
             } else if fallback.contains(&std::ptr::from_ref(node)) {
                 Group::Spare(at.number)
-            } else if list.contains(&std::ptr::from_ref(node)) {
-                Group::Generated
+            } else if list.contains(&std::ptr::from_ref(node)) || matches!(n, Node::SnippetDefinition(_)) {
+                Group::Apart
             } else {
                 Group::Main
             };
@@ -228,10 +233,10 @@ fn next_free(equal: Option<&mut VecDeque<usize>>, taken: &[bool]) -> Option<usiz
     std::iter::from_fn(|| equal.pop_front()).find(|at| taken.get(*at) == Some(&false))
 }
 
-/// Each `open` kept node takes, in four passes over the nodes no earlier pass took: an equal
-/// node at its place; an equal node in an equal parent (a transform moved the parent); an equal
-/// node anywhere (a transform moved it); a node of its type at its place (a transform changed
-/// it). `to` picks the found nodes: those of a [`Group::Spare`] or of [`Group::Main`].
+/// Each `open` kept node takes, in five passes over the nodes no earlier pass took: an equal
+/// node at its place in an equal parent; an equal node in an equal parent (a transform moved the
+/// parent); an equal node at its place; an equal node anywhere (a transform moved it); a node of
+/// its type at its place (a transform changed it). `to` picks the found nodes: those of a [`Group::Spare`] or of [`Group::Main`].
 fn match_group<C>(
     kept: &[(Seen, C)],
     found: &[Seen],
@@ -245,7 +250,7 @@ fn match_group<C>(
     let mut moved: HashMap<(u64, u64), VecDeque<usize>> = HashMap::new();
     let free = found.iter().enumerate().zip(&*taken).filter(|(_, taken)| !**taken);
     for ((at, seen), _) in free {
-        if seen.at.group == Group::Generated || spare(seen) != to {
+        if seen.at.group == Group::Apart || spare(seen) != to {
             continue;
         }
         places.insert(seen.at.place, at);
@@ -269,8 +274,9 @@ fn match_group<C>(
             }
         }
     };
-    pass(&mut |k, _| at_place(k, |k, f| k.print == f.print));
+    pass(&mut |k, _| at_place(k, |k, f| k.print == f.print && k.at.within == f.at.within));
     pass(&mut |k, taken| next_free(moved.get_mut(&(k.at.within, k.print)), taken));
+    pass(&mut |k, _| at_place(k, |k, f| k.print == f.print));
     pass(&mut |k, taken| next_free(prints.get_mut(&k.print), taken));
     pass(&mut |k, _| at_place(k, |k, f| k.kind == f.kind));
     target

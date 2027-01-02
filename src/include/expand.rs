@@ -573,17 +573,21 @@ fn select_code<'a>(
     range: LineRange,
 ) -> Result<Selected<'a>, Failure> {
     let children = match code::child(node, text, lines, range, exp.arena)? {
-        Some((child, malformed)) => {
-            if malformed {
-                let pos = child.pos().copied();
+        Some((child, unclosed)) => {
+            let children = exp.arena.one(child);
+            if unclosed.is_some() {
+                // The quote can stand in a record that the selection leaves out, so its place finds no owner.
+                if let (Some(owners), [child]) = (&mut exp.owners, &*children) {
+                    owners.node(child, exp.diags.len());
+                }
                 exp.diags.push(Diagnostic::new(
                     "delimited-table-malformed",
                     &[],
                     Some(id),
-                    pos,
+                    unclosed,
                 ));
             }
-            exp.arena.one(child)
+            children
         }
         None => &mut [],
     };

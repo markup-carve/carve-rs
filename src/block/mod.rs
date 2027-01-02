@@ -1,6 +1,7 @@
 //! The block pass (C2-B): reads the source line by line, keeps the stack of
 //! open containers and the open leaf, and emits events.
 
+pub(crate) mod columns;
 pub mod events;
 pub mod include;
 pub mod line;

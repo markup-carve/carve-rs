@@ -9,16 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 /// `(case id, cause)`.
-const HELD: Holds = &[
-    (
-        "CC-9630",
-        "carve#8986: a list behind a quote mark on the marker line",
-    ),
-    (
-        "CC-9631",
-        "carve#8986: a list behind a quote mark on the marker line",
-    ),
-];
+const HELD: Holds = &[];
 
 #[test]
 fn every_layout_clause_has_its_required_sidecar_facts() {

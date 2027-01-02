@@ -1,7 +1,7 @@
 //! Which edits an attempt of the fixes holds back after a run.
 use super::{
-    CodeText, FENCE_TITLE, Finding, Fixer, HEADING_IDS, KeptText, Linted, PLUS_ATTACH, PLUS_BULLET,
-    Run, SEMANTIC_NAMES, Site, final_range,
+    CodeText, FENCE_TITLE, Finding, Fixer, HEADING_IDS, KeptText, Linted, MAX_PASSES, PLUS_ATTACH,
+    PLUS_BULLET, Run, SEMANTIC_NAMES, Site, final_range,
 };
 use crate::api;
 use serde_json::Value;
@@ -71,16 +71,12 @@ impl Fixer<'_> {
             .iter()
             .map(|finding| finding.key.rule.as_str())
             .collect();
-        // Without the bullets, the text that they make code of may take its fixes.
-        if rules.contains(PLUS_BULLET) && fixed.has_outside(PLUS_BULLET, kept) {
-            self.exclude_rule(PLUS_BULLET, &run.applied);
-            if self.excluded.len() > before {
-                return true;
-            }
-        }
         for rule in rules {
-            if !matches!(rule, HEADING_IDS | SEMANTIC_NAMES | FENCE_TITLE)
-                && fixed.has_outside(rule, kept)
+            // A `+` that opens no item with `-` either holds back no other bullet, unless the passes did not suffice.
+            let alone = rule == PLUS_BULLET && run.maps.len() < MAX_PASSES;
+            if !alone
+                && !matches!(rule, HEADING_IDS | SEMANTIC_NAMES | FENCE_TITLE)
+                && fixed.has_outside(rule, kept, &run.left)
             {
                 self.exclude_rule(rule, &run.applied);
             }
