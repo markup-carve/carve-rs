@@ -8,7 +8,7 @@ use crate::ast::preorder::{self, View};
 use crate::html::Hooked;
 use crate::options::Mode;
 use crate::resolve::view::Reading;
-use crate::snippet::expand::Kept;
+use crate::snippet::expand::{Kept, Named, without_restored};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -541,27 +541,36 @@ impl Registry {
                 continue;
             };
             // C2-N-092: host code can take the files from the nodes; engine transforms keep them.
-            let named = match transform {
-                TransformSlot::Host(_) => crate::snippet::expand::Named::of(view.document()),
-                TransformSlot::Engine(_) => None,
-            };
+            let host = matches!(transform, TransformSlot::Host(_));
+            let hidden = host.then(|| without_restored(view.document())).flatten();
+            let given = hidden.as_ref().unwrap_or_else(|| view.document());
+            let named = host.then(|| Named::of(view.document(), given)).flatten();
+            let mut input = view.clone();
+            if let Some(hidden) = &hidden {
+                input.document.with_mut(|doc| doc.clone_from(hidden));
+                input.json = std::sync::OnceLock::new();
+            }
             // An unchanged view has the same duplicate count, so counting
             // every result keeps the outcome without comparing wire forms.
-            let failure = match transform.transform(view.clone(), opts) {
-                Ok(next) => {
-                    let before = *held.get_or_insert_with(|| duplicate_ids(&view));
-                    let after = duplicate_ids(&next);
+            let failure = match transform.transform(input, opts) {
+                Ok(mut next) => {
+                    // The definitions that are taken out can hold an id.
+                    let before = match &hidden {
+                        Some(hidden) => duplicate_ids(hidden),
+                        None => *held.get_or_insert_with(|| duplicate_ids(view.document())),
+                    };
+                    let after = duplicate_ids(next.document());
                     if after > before {
                         Some("an inserted node takes an id a preceding node holds".to_string())
                     } else {
                         held = Some(after);
-                        view = next;
                         if let Some(named) = named
-                            && view.document.with_mut(|doc| named.mend(doc))
+                            && next.document.with_mut(|doc| named.mend(doc))
                         {
-                            view.json = std::sync::OnceLock::new();
+                            next.json = std::sync::OnceLock::new();
                             held = None;
                         }
+                        view = next;
                         None
                     }
                 }
@@ -598,15 +607,15 @@ fn failure_entry(code: &str, message: &str) -> Entry {
 }
 
 /// The authored ids of a view that a preceding node already holds.
-fn duplicate_ids(tree: &Tree) -> usize {
+fn duplicate_ids(view: &crate::ast::owned::Document) -> usize {
     let mut seen: HashSet<String> = HashSet::new();
     let mut duplicates = 0;
-    if let Some(id) = tree.document().attrs.as_ref().and_then(|a| a.id.as_ref()) {
+    if let Some(id) = view.attrs.as_ref().and_then(|a| a.id.as_ref()) {
         seen.insert(id.clone());
     }
     // A claimed node's fallback is an inert record of the authored source.
     // Its ids coexist with those in the rendered slot, by design.
-    preorder::visit(&tree.document().children, View::Shown, |node| {
+    preorder::visit(&view.children, View::Shown, |node| {
         if let Some(id) = node.attrs().and_then(|a| a.id.as_ref())
             && !seen.insert(id.clone())
         {

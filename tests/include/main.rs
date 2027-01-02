@@ -22,6 +22,7 @@ mod include_vectors;
 mod included_by_6812;
 mod losses_with_extensions_6321;
 mod resolve_examples;
+mod snippet_files_6551;
 mod snippet_files_8925;
 mod titles_8925;
 mod tree_render_includes;
