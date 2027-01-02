@@ -126,6 +126,16 @@ struct WrittenBlocks {
 struct WrittenKey {
     part: KeyPart,
     place: Place,
+    /// A blank stands before the block. A definition reads a glued one as a part of its destination.
+    spaced: bool,
+}
+
+impl WrittenKey {
+    /// The highest rank gives a key its value. In a link definition the block behind the destination wins over the lines
+    /// above.
+    fn rank(&self, is_definition: bool) -> (bool, Place) {
+        (is_definition && self.spaced && self.place == Place::End, self.place)
+    }
 }
 
 /// Where an attribute block stands in its node. A later variant wins over an earlier one.
@@ -190,23 +200,27 @@ impl WrittenBlocks {
             .into_iter()
             .flat_map(|block| {
                 let place = place(block.span.start);
+                let before = text.as_bytes().get(..block.span.start).and_then(<[u8]>::last);
+                let spaced = before.is_some_and(u8::is_ascii_whitespace);
                 block
                     .keys
                     .into_iter()
-                    .map(move |part| WrittenKey { part, place })
+                    .map(move |part| WrittenKey {
+                        part,
+                        place,
+                        spaced,
+                    })
             })
             .collect()
     }
 
-    /// The attribute that gives `key` its value in a link definition, where the block behind the destination wins over
-    /// the lines above.
+    /// The attribute that gives `key` its value in a link definition.
     fn last(&self, key: &str) -> Option<Range<usize>> {
         let values = self.values.get_or_init(|| {
             let mut best: HashMap<String, &WrittenKey> = HashMap::new();
             for written in &self.keys {
                 let known = best.entry(written.part.key.to_ascii_lowercase()).or_insert(written);
-                let wins = |place| (place == Place::End, place);
-                if wins(written.place) >= wins(known.place) {
+                if written.rank(true) >= known.rank(true) {
                     *known = written;
                 }
             }
@@ -224,7 +238,7 @@ impl WrittenBlocks {
             .keys
             .iter()
             .filter(|written| is_lost(&written.part))
-            .max_by_key(|written| (loss.is_definition && written.place == Place::End, written.place))
+            .max_by_key(|written| written.rank(loss.is_definition))
             .map(|written| &written.part);
         let hidden = || {
             let parts = self.hidden.get_or_init(|| {
