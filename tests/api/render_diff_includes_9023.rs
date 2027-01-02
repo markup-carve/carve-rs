@@ -854,3 +854,36 @@ fn a_cross_reference_reads_the_first_target_of_its_id() {
         "{html}"
     );
 }
+
+#[test]
+fn an_equal_caption_of_two_paragraphs_has_no_mark() {
+    let tree = |title: &str, word: &str| {
+        let text = format!("{{#x}}\n= {title}\n\n{{#y}}\n= Same\n\n> {word}\n^ c </#y>\n");
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&api::encode_tree(&read(&text, &[]))).unwrap();
+        let caption = doc["children"][2]["caption"]["children"]
+            .as_array_mut()
+            .unwrap();
+        caption.push(caption[0].clone());
+        let json = doc
+            .to_string()
+            .replace("\"href\":\"#y\",", "")
+            .replace(",\"href\":\"#y\"", "");
+        assert!(!json.contains("#y"), "{json}");
+        api::decode_tree(&json, &api::TreeReadOptions::default()).unwrap()
+    };
+    let html = between(
+        &tree("Old", "q"),
+        &tree("New", "r"),
+        &RenderOptions::default(),
+    );
+    let caption = html.split("<figcaption>").nth(1).unwrap();
+    assert!(
+        !caption
+            .split("</figcaption>")
+            .next()
+            .unwrap()
+            .contains("carve-diff"),
+        "{html}"
+    );
+}

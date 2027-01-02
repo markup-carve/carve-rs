@@ -463,8 +463,16 @@ impl Diff<'_> {
         let text = if let ([old], [next]) = (children(old), children(next)) {
             self.inlines(children(old), children(next))?
         } else {
-            let before = self.fragment(Source::Deleted, a)?;
-            let old = own_caption(&before, table).map_or("", |at| inside(&before[at]));
+            let text = |source, node| -> Result<String, Error> {
+                let html = self.fragment(source, node)?;
+                Ok(own_caption(&html, table)
+                    .map_or_else(String::new, |at| inside(&html[at]).into()))
+            };
+            let live = compare::number_notes(a, text(Source::LiveOld, a)?);
+            if same_rendered(&live, &compare::number_notes(b, text(Source::Next, b)?)) {
+                return Ok(html.to_string());
+            }
+            let old = &text(Source::Deleted, a)?;
             marker(Kind::Old, old) + &marker(Kind::New, inside(&html[found.clone()]))
         };
         let marked = with_inside(&html[found.clone()], &text);
