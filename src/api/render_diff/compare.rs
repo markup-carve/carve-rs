@@ -2,6 +2,7 @@
 //! a reference link whose definition changed stays the same only while its renders agree.
 
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
+use crate::resolve::files::COPY_FILE;
 use crate::view::JsonTree;
 use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
@@ -12,12 +13,26 @@ use std::sync::LazyLock;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Compared {
     Authored,
+    /// As authored, and each copy from the same file.
+    Scoped,
     Shape,
     Resolved,
 }
 
+/// Whether `data` holds only the numbers of files, which count the includes of one side.
+fn only_files<T: JsonTree>(data: &T) -> bool {
+    let mut keys = data.entries().into_iter().flatten().map(|(key, _)| key);
+    keys.next() == Some(COPY_FILE) && keys.next().is_none()
+}
+
 fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
     if matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId") {
+        return false;
+    }
+    // Another number can mean another file, so the renders of the two decide then.
+    if !matches!(compared, Compared::Resolved | Compared::Scoped)
+        && (key == COPY_FILE || key == "data" && node.field(key).is_some_and(only_files))
+    {
         return false;
     }
     let view = node.view();
@@ -231,8 +246,9 @@ impl<T: JsonTree + PartialEq> PartialEq for Authored<'_, T> {
     }
 }
 
+/// Whether two trees show the same (C2-H-219). The file of a copy tells what it looks up, and no render decides here.
 pub(super) fn equal<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
-    compared_equal(a, b, Compared::Authored)
+    compared_equal(a, b, Compared::Scoped)
 }
 
 pub(super) fn compatible<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
@@ -251,14 +267,26 @@ fn definitions<T: JsonTree + PartialEq>(base: &T) -> HashMap<(&str, &str), &T> {
     found
 }
 
+/// Whether only a node with its key uses a definition of this type.
+fn named(ty: &str) -> bool {
+    matches!(ty, "link_reference_definition" | "footnote")
+}
+
 /// The definitions that differ between the two sides, by key; `None` when a definition that
 /// applies without a key, such as an abbreviation, differs.
 pub(super) struct ChangedDefinitions(Option<HashSet<String>>);
 
 impl ChangedDefinitions {
-    pub(super) fn between<T: JsonTree + PartialEq>(old_base: &T, next_base: &T) -> Self {
+    /// `included` are those of the included files.
+    pub(super) fn between<T: JsonTree + PartialEq>(
+        old_base: &T,
+        next_base: &T,
+        included: Self,
+    ) -> Self {
         let (old, next) = (definitions(old_base), definitions(next_base));
-        let mut keys = HashSet::new();
+        let Some(mut keys) = included.0 else {
+            return included;
+        };
         for &(ty, key) in old.keys().chain(next.keys()) {
             if old
                 .get(&(ty, key))
@@ -267,12 +295,18 @@ impl ChangedDefinitions {
             {
                 continue;
             }
-            if !matches!(ty, "link_reference_definition" | "footnote") {
+            if !named(ty) {
                 return Self(None);
             }
             keys.insert(key.to_string());
         }
         Self(Some(keys))
+    }
+
+    /// Those with a type and key in `changed`.
+    pub(super) fn of<'k>(changed: impl Iterator<Item = (&'k str, &'k str)>) -> Self {
+        let key = |(ty, key): (&str, &str)| named(ty).then(|| key.to_string());
+        Self(changed.map(key).collect())
     }
 
     /// Whether an anchored pair may render differently through a changed definition.

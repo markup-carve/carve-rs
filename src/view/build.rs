@@ -1,9 +1,9 @@
-//! The JSON value of a view, built with its open levels in a list: the tree of a chain of includes nests past the
-//! depth of one file (C2-A-171), which the stack of a WASM build does not hold.
+//! The JSON value of a view. Below the first levels the open ones wait in a list: the tree of a chain of includes nests
+//! past the depth of one file (C2-A-171), which the stack of a WASM build does not hold.
 
 use super::V;
 use crate::ast::preorder::reverse_from;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// An array or an object whose entries are being built.
 struct Level<'a> {
@@ -20,7 +20,7 @@ impl<'a> Level<'a> {
         let first = entries.len();
         let built = if let Some(items) = value.as_array() {
             entries.extend(items.iter().rev().map(|item| ("", item)));
-            Value::Array(Vec::with_capacity(items.len()))
+            json!([])
         } else {
             value.each(&mut |key, child| entries.push((key, child)));
             reverse_from(entries, first);
@@ -38,8 +38,29 @@ impl<'a> Level<'a> {
     }
 }
 
-/// The JSON value of the array or object `root`.
-pub(super) fn value_of(root: V<'_>) -> Value {
+/// The levels that are built on the stack, which is cheaper than the list: most trees have no more.
+pub(super) const LEVELS_ON_STACK: usize = 16;
+
+/// The JSON value of `view`, built with at most `levels` stack frames.
+pub(super) fn nested(view: V<'_>, levels: usize) -> Value {
+    if let Some(value) = view.scalar_value() {
+        return value;
+    }
+    let Some(levels) = levels.checked_sub(1) else {
+        return listed(view);
+    };
+    if let Some(items) = view.as_array() {
+        return items.iter().map(|item| nested(item, levels)).collect();
+    }
+    let mut fields = Map::new();
+    view.each(&mut |key, child| {
+        fields.insert(key.to_string(), nested(child, levels));
+    });
+    fields.into()
+}
+
+/// The JSON value of the array or object `root`, without a stack frame for a level.
+fn listed(root: V<'_>) -> Value {
     let mut entries = Vec::new();
     let mut around: Vec<Level<'_>> = Vec::new();
     let mut level = Level::open("", root, &mut entries);
@@ -114,5 +135,17 @@ mod tests {
         assert_eq!(children.as_array().map(Vec::len), Some(5));
         assert_eq!(V::Nodes(doc.children).to_value(), children);
         assert_eq!(V::Json(&children).to_value(), children);
+    }
+
+    /// More levels than are built on the stack, so the list builds the rest.
+    #[test]
+    fn a_tree_below_the_levels_on_the_stack_equals_what_serde_writes() {
+        let source = format!("{}[a]{{.b}} :e[x]\n", "> ".repeat(40));
+        let arena = Arena::new();
+        let doc = crate::parse_resolved_in(&source, &crate::RenderOptions::default(), &arena)
+            .unwrap_or_default();
+        let children = serde_json::to_value(&*doc.children).unwrap_or_default();
+        assert!(children.pointer(&"/0/children".repeat(40)).is_some());
+        assert_eq!(V::Nodes(doc.children).to_value(), children);
     }
 }

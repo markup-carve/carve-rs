@@ -241,7 +241,11 @@ impl<'r, 'a> Collector<'r, 'a> {
                 Node::Include(x) => {
                     if let Some(children) = x.children.as_deref() {
                         file = self.file(children, Some(file));
-                        self.included.insert(node.payload_addr(), file);
+                        let at = node.payload_addr();
+                        self.included.insert(at, file);
+                        // A copy names the include by its twin, which the export may not walk.
+                        let twin = crate::snippet::expand::first_twin(at);
+                        self.included.entry(twin).or_insert(file);
                     }
                 }
                 _ => {}

@@ -132,8 +132,10 @@ fn every_staged_diff_render_case_passes() {
         }
         let opts = options(case);
         let host = host(case);
+        let source_lines = opts.source_lines;
         let parse = |side: &str| {
             let mut opts = opts.parse_options();
+            opts.positions = source_lines;
             opts.includes = case.get(format!("{side}Files")).map(serving);
             host.parse(case[side].as_str().unwrap(), &opts).unwrap()
         };

@@ -7,6 +7,7 @@ use super::{Entry, Error, RenderOptions, Tree};
 use crate::ast::preorder::{self, View};
 use crate::html::Hooked;
 use crate::options::Mode;
+use crate::resolve::view::Reading;
 use crate::snippet::expand::Kept;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -111,6 +112,11 @@ pub(crate) trait ArenaRenderer: Send + Sync {
     /// code may read a nested extension node itself.
     fn forwards(&self) -> bool {
         true
+    }
+
+    /// How the renderer uses the slots of its node.
+    fn reading(&self) -> Reading {
+        Reading::Node
     }
 }
 
@@ -354,11 +360,13 @@ impl Registry {
         let channel = Channel::of(opts.mode);
         let mut names = Vec::new();
         let mut forwarding = Vec::new();
+        let mut readings = Vec::new();
         for e in &self.list {
             let Some((_, renderer)) = e.renderers.iter().find(|(c, _)| *c == channel) else {
                 continue;
             };
             let name = (e.declaration.name.clone(), e.declaration.version.clone());
+            readings.push((name.0.clone(), name.1.clone(), renderer.reading()));
             if renderer.forwards() {
                 forwarding.push(name.clone());
             }
@@ -375,6 +383,13 @@ impl Registry {
         for (name, on) in standard_names {
             if on {
                 let name = (name.to_string(), "1".to_string());
+                let reading = if name.0 == "carve.tabs" {
+                    Reading::Tabs
+                } else {
+                    Reading::Node
+                };
+                // A standard renderer goes before one that a host registers for its name.
+                readings.insert(0, (name.0.clone(), name.1.clone(), reading));
                 // The tabs renderer reads its tab nodes itself and forwards
                 // the lists in them.
                 forwarding.push(if name.0 == "carve.tabs" {
@@ -388,6 +403,7 @@ impl Registry {
         crate::resolve::view::Renderers {
             names,
             forwarding,
+            readings,
             block: crate::html::profile::admits(opts.profile, "block_extension", true),
             inline: crate::html::profile::admits(opts.profile, "inline_extension", false),
         }
@@ -524,6 +540,11 @@ impl Registry {
             let Some(transform) = &ext.transform else {
                 continue;
             };
+            // C2-N-092: host code can take the files from the nodes; engine transforms keep them.
+            let named = match transform {
+                TransformSlot::Host(_) => crate::snippet::expand::Named::of(view.document()),
+                TransformSlot::Engine(_) => None,
+            };
             // An unchanged view has the same duplicate count, so counting
             // every result keeps the outcome without comparing wire forms.
             let failure = match transform.transform(view.clone(), opts) {
@@ -535,6 +556,12 @@ impl Registry {
                     } else {
                         held = Some(after);
                         view = next;
+                        if let Some(named) = named
+                            && view.document.with_mut(|doc| named.mend(doc))
+                        {
+                            view.json = std::sync::OnceLock::new();
+                            held = None;
+                        }
                         None
                     }
                 }

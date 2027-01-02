@@ -20,6 +20,8 @@ mod fix_map;
 mod fix_pass;
 #[path = "cli2_parts/fix_references.rs"]
 mod fix_references;
+#[path = "cli2_parts/flatten_definitions.rs"]
+mod flatten_definitions;
 #[path = "lint_llms.rs"]
 mod lint_llms;
 #[path = "cli2_parts/semantic_fix.rs"]
