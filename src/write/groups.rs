@@ -295,20 +295,43 @@ pub(super) fn loses_less(
 
 /// How many nodes of `group` the parse of `source` misses or adds. Nodes are the same where their kind and their
 /// strings are, so a link with another key counts as changed. A sign needs its [`stage_b::SignKey`] too.
-fn node_changes(w: &mut Writer<'_>, group: Arr<'_>, source: String, reads: GroupReads<'_>) -> u64 {
+pub(super) fn node_changes(
+    w: &mut Writer<'_>,
+    group: Arr<'_>,
+    source: String,
+    reads: GroupReads<'_>,
+) -> u64 {
+    let counts = node_differences(w, group, source, reads);
+    counts.values().map(|count| count.unsigned_abs()).sum()
+}
+
+/// What tells the node `at` of `nodes` from others in [`node_differences`].
+pub(super) fn node_key(nodes: Arr<'_>, at: usize) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    if let Some(node) = nodes.get(at) {
+        (kind(node) as usize).hash(&mut hasher);
+        node.each(&mut |name, value| {
+            if let Some(value) = value.as_str() {
+                (name, value).hash(&mut hasher);
+            }
+        });
+    }
+    stage_b::SignKey::of(nodes, at).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The nodes that [`node_changes`] counts: how many of each hash the parse misses, or adds below zero.
+pub(super) fn node_differences(
+    w: &mut Writer<'_>,
+    group: Arr<'_>,
+    source: String,
+    reads: GroupReads<'_>,
+) -> HashMap<u64, i64> {
     let count = |nodes: Arr<'_>, step: i64, counts: &mut HashMap<u64, i64>| {
         let mut pending = vec![nodes];
         while let Some(nodes) = pending.pop() {
             for (at, node) in nodes.iter().enumerate() {
-                let mut hasher = DefaultHasher::new();
-                (kind(node) as usize).hash(&mut hasher);
-                node.each(&mut |name, value| {
-                    if let Some(value) = value.as_str() {
-                        (name, value).hash(&mut hasher);
-                    }
-                });
-                stage_b::SignKey::of(nodes, at).hash(&mut hasher);
-                *counts.entry(hasher.finish()).or_default() += step;
+                *counts.entry(node_key(nodes, at)).or_default() += step;
                 for_each_slot(node, false, &mut |slot, _, _| pending.push(slot));
             }
         }
@@ -318,7 +341,8 @@ fn node_changes(w: &mut Writer<'_>, group: Arr<'_>, source: String, reads: Group
     reads.read(w, source, |_, parsed| {
         count(children(parsed), -1, &mut counts);
     });
-    counts.values().map(|count| count.unsigned_abs()).sum()
+    counts.retain(|_, count| *count != 0);
+    counts
 }
 
 /// C2-W-146: a step that reads back takes the losses of its group back and gets the pair rounds of any other form.
