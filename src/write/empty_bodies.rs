@@ -14,7 +14,7 @@ use super::node::{children, kind, pointer, span, text, ty};
 use super::trim::moved_layout;
 use super::unhosted_fields::{field_losses, losses_below};
 use super::{Settings, Value, facts, for_each_owned_node_mut};
-use crate::api::{ByteRange, Entry};
+use crate::api::{ByteRange, Entry, WriterMark};
 use crate::ast::owned::{Children, Comment, Document, Node};
 use crate::ast::{CommentForm, NodeKind};
 use crate::view::{Arr, V};
@@ -505,8 +505,11 @@ pub(crate) fn with_filled_bodies<S>(
         }
         let mut refused = bodies.scan.refused.clone();
         // A lost item shifts the comparison, so the loss of an extension behind it is no proof without the mark.
-        for entry in entries.iter_mut().filter(|entry| entry.holds_fallback) {
-            entry.holds_fallback = false;
+        for entry in entries
+            .iter_mut()
+            .filter(|entry| entry.mark == WriterMark::Fallback)
+        {
+            entry.mark = WriterMark::None;
             if let Some(path) = entry.path.clone().filter(|path| has_source(doc, path)) {
                 refused.insert(path);
                 given_way.push(entry.clone());
@@ -532,7 +535,12 @@ pub(crate) fn with_filled_bodies<S>(
         entries.append(&mut given_way);
         for entry in &mut entries {
             let path = entry.path.as_ref();
-            entry.holds_fallback = path.is_some_and(|path| bodies.scan.refused.contains(path));
+            let is_refused = path.is_some_and(|path| bodies.scan.refused.contains(path));
+            entry.mark = if is_refused {
+                WriterMark::Fallback
+            } else {
+                WriterMark::None
+            };
         }
         return (source, bodies.with_losses(doc, entries));
     }

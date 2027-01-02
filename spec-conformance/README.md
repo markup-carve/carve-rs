@@ -15,15 +15,13 @@ The shared import fixture contract is in [`import/`](import/README.md). Its HTML
 
 `writer-escape-sample.json` pins 41 format cases covering the C2-W-088 and C2-W-125 repair families for carve#6579, plus the regression example from carve#6574. `node scripts/next2-readiness.mjs --writer-escape-sample --skip-upgrade` runs this fixed sample against the three engines. The clause cases are referenced by ID, so their expected bytes are not copied. In the generated writer table, `when_glued_target_is_tree_node` gives the alternate C2-W-090 placement before a sigil when its following bracket or backtick opens a node of the tree.
 
-`diff-render.json` holds the staged `renderDiff` cases (DR-001 to DR-054). Each case gives `before` and `after` as Carve source to parse with positions off, the render `options`, and exact `expected.html`. Its `status` is `staged`: the readiness runner does not load it, so an engine without this new library call does not fail existing conformance. When an engine implements the call, it runs this file directly; the shared readiness gate can adopt it after all three ports land.
+`diff-render.json` holds the staged `renderDiff` cases (DR-001 to DR-095). Each case gives `before` and `after` as Carve source to parse with positions off (on where `options` holds `sourceLines`, whose line numbers come from them, C2-A-138), the render `options`, and exact `expected.html`. `beforeFiles` and `afterFiles`, where present, hold the files a resolver serves while it parses that side, in the form of `files` in a clause case; each name is also its id, and a path without an entry is not found. `expectedFail` names the engines whose measured output differs from the case. An engine drops its name when it passes. Its `status` is `staged`: the readiness runner does not load it, so an engine without this new library call does not fail existing conformance. When an engine implements the call, it runs this file directly; the shared readiness gate can adopt it after all three ports land.
 
 `merge-source-patch.json` holds 81 staged clause cases (CC-3124 to CC-3194, CC-3315 to CC-3317, CC-8116 to CC-8121 and CC-8127) for the four new library calls and `carve merge`: 19 tree merge, 19 command, 16 source-patch creation, 15 application and 12 formatter-patch scenarios. Each case names its deciding C2-T clause, input scenario and expected outcome. The cases are staged because their exact tree and byte-edit fixtures can be materialized only as the engine ports add these calls. The readiness runner does not load them yet; a port must check every case for its surface before activating it in the shared gate.
 
 `restore-capabilities.json` holds 57 staged cases (CC-3195 to CC-3250 and CC-3298) for reversible tree patches, table preservation assessment and BBCode import. Engine ports materialize exact 3.0 trees and diagnostics before readiness adoption. The BBCode mapping is in `data/bbcode-import.json`; the BBCode cases that name `expected.fixtures` hold their input and result in `import/bbcode/clause-cases.json`. These cases are not loaded by the current readiness runner.
 
 `lint-pairs.json` gives every live lint-channel rule of `data/lint-rules.json` one clause case that reports it (`trigger`, with that rule's expected `findings`) and one that does not (`nearMiss`), both run through `lint` with the pair's `options` (C2-W-106). `scripts/lint-pairs.mjs` generates it from `clause-cases/`: a pair without `files` wins, then the lowest trigger id, then the lowest near-miss id. `npm test` fails when it is stale or a rule has no such pair. Engines read this file for their per-rule catalog check.
-
-`writer-limits.json` holds the staged write case CC-9493 of C2-W-145, a supplied `colspan` of 100,000,000, in the form of a clause case. An engine without the limit does not finish it, and the readiness runner writes all cases in one process, so the runner does not load this file. An engine runs it directly once it has the limit. When the readiness baseline of all three engines has the limit, the case moves to `clause-cases/C2-W-145.json`.
 
 `id-prefix.json` holds the staged C2-H-223 HTML cases (IP-001 to IP-011). Each case records the unprefixed output in `before` and the output with `idPrefix` in `expected`. Its `status` is `staged`, so the shared readiness runner does not load it. A port runs these cases directly before adopting them into the shared gate.
 
@@ -137,7 +135,7 @@ Two branches that add cases for the same clause conflict, and two branches that 
 }
 ```
 
-The check fails a code that `data/lint-rules.json` does not list or lists as obsolete or void, a `channel` or `severity` that differs from the catalog, a position outside the text it is counted in, and a code that is both expected and excluded.
+The check fails a code that `data/lint-rules.json` does not list or lists as obsolete or void (an `export` case may also expect the export-only code of its export that a clause names, as C2-T-084 names `markdown-abbreviation-dropped`, and so may a line of a `cli` case that runs that export), a `channel` or `severity` that differs from the catalog, a position outside the text it is counted in, and a code that is both expected and excluded.
 
 ### Layout and writing
 
@@ -194,7 +192,7 @@ A `cli` case runs the program (`tooling.md`, C2-T-002) with `args`, the argument
 }
 ```
 
-The check fails a command or a flag that `data/cli.json` does not list for the command, unless the case expects the category `usage`; a category whose status differs from the one `data/cli.json` gives it; and a field of a command line expected from a library call, or the other way round.
+The check fails a command or a flag that `data/cli.json` does not list for the command (a row of `engine_flags` counts where all three engines offer it, as they do `--to`), unless the case expects the category `usage`; a category whose status differs from the one `data/cli.json` gives it; and a field of a command line expected from a library call, or the other way round.
 
 ### Positions
 

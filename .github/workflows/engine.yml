@@ -79,6 +79,24 @@ jobs:
           python3 tools/check_stage_deps.py
           python3 tools/check_test_programs.py
 
+  # release.yml compiles the packaged crate on the newest stable Rust with warnings denied. The jobs above deny them on
+  # 1.89.0 only, so without this job a new deprecation shows up first when a release starts.
+  stable-warnings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Library and command line
+        run: cargo check --locked --lib --bins
+      - name: Library and command line as published
+        env:
+          CARVE_PUBLIC_ONLY: "1"
+        run: cargo check --locked --lib --bins
+
   # `import` runs the targets named in IMPORT_TARGETS. `rest` runs every other
   # target, so a new test group is covered without an edit here.
   tests:

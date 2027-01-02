@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 #[path = "cli2_parts/fence_options_fix.rs"]
 mod fence_options_fix;
@@ -18,6 +20,8 @@ mod fix_map;
 mod fix_pass;
 #[path = "cli2_parts/fix_references.rs"]
 mod fix_references;
+#[path = "cli2_parts/flatten_definitions.rs"]
+mod flatten_definitions;
 #[path = "lint_llms.rs"]
 mod lint_llms;
 #[path = "cli2_parts/semantic_fix.rs"]

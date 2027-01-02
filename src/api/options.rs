@@ -20,8 +20,11 @@ fn stages(call: &str) -> Option<&'static [Stage]> {
         "render" | "renderWithDiagnostics" | "renderView" => {
             &[Stage::Parse, Stage::Resolve, Stage::Render]
         }
-        "format" | "formatWithDiagnostics" | "formatSourcePatch" => &[Stage::Format, Stage::Parse],
-        "write" | "writeWithDiagnostics" => &[Stage::Format],
+        "format"
+        | "formatWithDiagnostics"
+        | "formatSourcePatch"
+        | "write"
+        | "writeWithDiagnostics" => &[Stage::Format],
         "lint" => &[Stage::Lint, Stage::Parse],
         "importDocument" => &[Stage::Import],
         "decodeTree" | "validateTree" | "mergeTree" | "createSourcePatch" => &[Stage::Tree],
@@ -41,6 +44,21 @@ fn stages(call: &str) -> Option<&'static [Stage]> {
         "headingId" => &[Stage::Resolve],
         _ => return None,
     })
+}
+
+/// C2-N-005: a call whose output is Carve source reads no `includes`.
+pub(crate) fn refuse_format_includes(call: &str) -> Result<(), Error> {
+    if matches!(
+        call,
+        "format" | "formatWithDiagnostics" | "formatSourcePatch"
+    ) {
+        return Err(unread("includes", call));
+    }
+    Ok(())
+}
+
+fn unread(option: &str, call: &str) -> Error {
+    Error::unread_option(option, format!("the call {call} does not read it"))
 }
 
 fn channel_ids(channel: &str) -> Vec<String> {
@@ -216,7 +234,6 @@ fn from_json_in(
     out.format.align_tables = out.write.align_tables;
     out.format.extensions = selected;
     out.format.heading_ids = out.options.heading_ids;
-    out.format.includes.clone_from(&out.options.includes);
     Ok(out)
 }
 
@@ -231,20 +248,14 @@ fn set_named_option(
     // option is accepted here until that snapshot advances with its other cases.
     if name == "xrefDisplay" {
         if !call_stages.contains(&Stage::Render) {
-            return Err(Error::unread_option(
-                name,
-                format!("the call {call} does not read it"),
-            ));
+            return Err(unread(name, call));
         }
         out.options.xref_display = boolean(name, value)?;
         return Ok(());
     }
     if name == "idPrefix" {
         if !call_stages.contains(&Stage::Render) {
-            return Err(Error::unread_option(
-                name,
-                format!("the call {call} does not read it"),
-            ));
+            return Err(unread(name, call));
         }
         let value = value
             .as_str()
@@ -257,10 +268,7 @@ fn set_named_option(
         return Err(Error::unknown_option(name, "unknown option"));
     };
     if !row.read_by(call_stages) {
-        return Err(Error::unread_option(
-            name,
-            format!("the call {call} does not read it"),
-        ));
+        return Err(unread(name, call));
     }
     set(out, name, value)
 }

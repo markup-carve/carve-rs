@@ -90,7 +90,7 @@ fn loss(state: &mut State<'_>, path: &str, message: &str) {
         foreign_type: None,
         assessment: None,
         included_by: Vec::new(),
-        holds_fallback: false,
+        mark: crate::api::WriterMark::None,
     });
 }
 

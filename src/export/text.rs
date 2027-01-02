@@ -638,7 +638,13 @@ fn cell_text<'v>(s: &mut State<'_, 'v>, cell: &'v Value) -> R {
             out.push('\n');
         }
     }
-    Ok(one_line(&out))
+    let line = one_line(&out);
+    // A terminal draws a tab up to its next tab stop, which would move the border behind the cell.
+    Ok(if s.ansi {
+        line.replace('\t', " ")
+    } else {
+        line
+    })
 }
 
 fn row_cells<'v>(s: &mut State<'_, 'v>, row: &'v Value) -> Result<Vec<Cell>, Error> {

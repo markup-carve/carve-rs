@@ -10,11 +10,9 @@ use super::super::read_form::{
     leading_comments,
 };
 use super::super::state::Writer;
-use super::compare::{
-    compare_block, compare_block_lines, compare_leaf_content, missing_block, written_leaf,
-};
+use super::blank_paragraphs::{holds_cr_lines, lose_blank_paragraph, takes_no_block};
+use super::compare::{compare_block, compare_block_lines, compare_leaf_content, written_leaf};
 use super::line_ends::lose_unwritten_end;
-use super::unheld::disappears_at_lf;
 use super::{Check, RepairProcedure, escape_line_start};
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
@@ -112,7 +110,8 @@ fn blank_line_blocks<'t>(
     e: N<'t>,
 ) -> Option<Vec<ReadBlock<'t>>> {
     let is_leaf = matches!(kind(e), NodeKind::Paragraph | NodeKind::Heading);
-    if !is_leaf || c.procedure != RepairProcedure::StageB || caption(e).is_some() {
+    let is_split = is_leaf && caption(e).is_none() && !holds_cr_lines(e);
+    if !is_split || c.procedure != RepairProcedure::StageB {
         return None;
     }
     let nodes = written_leaf(w, e);
@@ -186,13 +185,13 @@ fn is_blank_paragraph(node: V<'_>) -> bool {
         && is_blank_content(children(node))
 }
 
-/// Reports `node` where the parse holds no block for it. False where it holds one.
-fn lose_unread_block<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>) -> bool {
-    if disappears_at_lf(node) {
-        missing_block(w, c, node);
+/// Reports `node` where it takes no block of the parse, see [`takes_no_block`]. False where it takes one.
+fn lose_unread_block<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>, is_short: bool) -> bool {
+    if takes_no_block(node) {
+        lose_blank_paragraph(w, c, node);
         return true;
     }
-    let is_blank = is_blank_paragraph(node);
+    let is_blank = is_short && is_blank_paragraph(node);
     if is_blank {
         c.losses.push((node, None));
     }
@@ -203,12 +202,12 @@ fn compare_read<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, blocks: &[ReadBlock<'
     let mut read = as_.iter();
     let (mut skipped, mut split) = (0, 0);
     for block in blocks {
-        if let ReadBlock::Whole(e) = block
-            && blocks.len() > as_.len() + skipped
-            && lose_unread_block(w, c, *e)
-        {
-            skipped += 1;
-            continue;
+        if let ReadBlock::Whole(e) = block {
+            let is_short = blocks.len() > as_.len() + skipped;
+            if lose_unread_block(w, c, *e, is_short) {
+                skipped += 1;
+                continue;
+            }
         }
         let Some(a) = read.next() else { break };
         let is_aligned = match block {

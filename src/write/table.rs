@@ -15,6 +15,7 @@ use super::state::{Writer, emit, lose, lose_key};
 use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WIDE};
 use crate::ast::NodeKind;
 use crate::block::table::separators;
+use crate::percentage::percentage_text;
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, ch};
 
@@ -30,8 +31,6 @@ fn columns(table: V<'_>) -> Arr<'_> {
     list(table, "columns").unwrap_or_else(Arr::empty)
 }
 
-mod percentage;
-use percentage::percentage_text;
 mod rowless;
 use rowless::{is_rowless, lose_empty_groups};
 pub(super) use rowless::{report_rowless_tables, written_entries};

@@ -3,6 +3,7 @@
 use super::Renderer;
 use crate::ast::preorder::{View, Walk};
 use crate::ast::{Document, Node};
+use crate::include::is_definition;
 use crate::resolve::plain::{QuoteGlyphs, text_of_with_style};
 use std::borrow::Cow;
 
@@ -79,6 +80,10 @@ struct TaskTextCollector<'r, 'a> {
 impl TaskTextCollector<'_, '_> {
     fn visit(&mut self, mut walk: Walk<'_, Node<'_>, ()>) {
         while let Some((node, ())) = walk.next() {
+            // One that an include brings in gives the name no text.
+            if is_definition(node) {
+                continue;
+            }
             let inline = match node {
                 Node::Paragraph(p) => Some(&*p.children),
                 Node::Heading(h) => Some(&*h.children),

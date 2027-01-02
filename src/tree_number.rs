@@ -52,6 +52,31 @@ pub(crate) fn spell(x: f64, out: &mut Vec<u8>) {
     }
 }
 
+/// Finite `x` of at least 0 with the digits of [`spell`] and never an exponent.
+pub(crate) fn plain(x: f64) -> String {
+    if x == 0.0 {
+        return "0".to_string();
+    }
+    let mut buffer = zmij::Buffer::new();
+    let Some((_, digits, point)) = decimal(buffer.format_finite(x).as_bytes()) else {
+        return String::new();
+    };
+    let mut digits: String = digits.into_iter().map(char::from).collect();
+    let Ok(int) = usize::try_from(point) else {
+        let zeros = usize::try_from(-point).unwrap_or(0);
+        return format!("0.{}{digits}", "0".repeat(zeros));
+    };
+    if int == 0 {
+        return format!("0.{digits}");
+    }
+    if int < digits.len() {
+        digits.insert(int, '.');
+    } else {
+        digits.push_str(&"0".repeat(int - digits.len()));
+    }
+    digits
+}
+
 /// A decimal number as sign, significant digits and the exponent `e` of
 /// `0.digits * 10^e`; zero has no digits.
 fn decimal(token: &[u8]) -> Option<(bool, Vec<u8>, i64)> {

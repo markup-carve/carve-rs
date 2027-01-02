@@ -3,7 +3,7 @@
 use super::node::{id, span};
 use super::state::Writer;
 use super::{TEXT_AT, node, raw_text, state};
-use crate::api::{ByteRange, Entry};
+use crate::api::{ByteRange, Entry, WriterMark};
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::V;
 
@@ -82,7 +82,11 @@ pub(super) fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
                     end_offset,
                 });
             Entry {
-                holds_fallback: l.holds_fallback,
+                mark: if l.holds_fallback {
+                    WriterMark::Fallback
+                } else {
+                    WriterMark::None
+                },
                 ..loss_entry(l.code, l.message.clone(), path, range)
             }
         })
@@ -170,7 +174,7 @@ pub(super) fn loss_entry(
         foreign_type: None,
         assessment: None,
         included_by: Vec::new(),
-        holds_fallback: false,
+        mark: WriterMark::None,
     }
 }
 

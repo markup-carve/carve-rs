@@ -41,7 +41,7 @@ pub(crate) fn losses(input: &str, lines: &[usize]) -> Vec<Entry> {
 }
 
 /// Line starts after LF, CRLF and a lone CR, as the hub reads lines.
-fn line_starts(input: &str) -> Vec<usize> {
+pub(super) fn line_starts(input: &str) -> Vec<usize> {
     let mut starts = vec![0];
     let mut bytes = input.bytes().enumerate().peekable();
     while let Some((at, byte)) = bytes.next() {
@@ -88,7 +88,7 @@ fn entry(span: Option<(usize, usize)>) -> Entry {
         file: None,
         foreign_type: Some("codeFencedFenceMeta".into()),
         included_by: Vec::new(),
-        holds_fallback: false,
+        mark: crate::api::WriterMark::None,
         assessment: None,
     }
 }

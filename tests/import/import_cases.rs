@@ -11,7 +11,40 @@ use holds::Gate;
 use serde_json::{Value, json};
 
 /// `(entry id, checked field)` of the import clause cases held, each with the clause or cause.
-const HELD: &[(&str, &str)] = &[];
+const HELD: &[(&str, &str)] = &[
+    // carve#8906: a cell that spans rows and columns.
+    ("CC-1456", "carve"),
+    ("CC-1456", "diagnosticsComplete"),
+    // carve#8933: text beside the code of a pre.
+    ("CC-9695", "diagnostic:import-structure-repaired"),
+    ("CC-9695", "diagnosticsComplete"),
+    ("CC-9696", "diagnostic:import-structure-repaired"),
+    ("CC-9696", "diagnosticsComplete"),
+    ("CC-9698", "carve"),
+    ("CC-9698", "children"),
+    ("CC-9699", "carve"),
+    ("CC-9699", "children"),
+    ("CC-9703", "carve"),
+    ("CC-9703", "children"),
+    ("CC-9703", "diagnostic:import-structure-repaired"),
+    ("CC-9703", "diagnosticsComplete"),
+    ("CC-9708", "carve"),
+    ("CC-9708", "children"),
+    ("CC-9709", "carve"),
+    ("CC-9709", "children"),
+    ("CC-9710", "carve"),
+    ("CC-9710", "children"),
+    ("CC-9710", "diagnostic:import-structure-repaired"),
+    ("CC-9710", "diagnosticsComplete"),
+    ("CC-9711", "carve"),
+    ("CC-9711", "children"),
+    ("CC-9712", "carve"),
+    ("CC-9712", "children"),
+    ("CC-9712", "diagnostic:import-attribute-dropped"),
+    ("CC-9712", "diagnosticsComplete"),
+    // carve#8736: a generated import case.
+    ("CC-9800", "carve"),
+];
 
 /// `(entry id, checked field)` of the import examples held.
 const EXAMPLES_HELD: &[(&str, &str)] = &[];
@@ -72,6 +105,8 @@ const WITH_CARVE_CLAUSE: &[&str] = &[
     "CC-9005", "CC-9006", "CC-9007", "CC-9008", "CC-9010", "CC-9032", "CC-9033", "CC-9046",
     "CC-9057", "CC-9058", "CC-9059", "CC-9102", "CC-9144", "CC-9189", "CC-9190", "CC-9191",
     "CC-9210", "CC-9211", "CC-9213", "CC-9215", "CC-9216", "CC-9301", "CC-9302", "CC-9303",
+    "CC-9695", "CC-9696", "CC-9697", "CC-9698", "CC-9699", "CC-9703", "CC-9704", "CC-9705",
+    "CC-9708", "CC-9709", "CC-9710", "CC-9711", "CC-9712", "CC-9800",
 ];
 
 fn load(name: &str) -> Value {
@@ -150,6 +185,42 @@ fn children(imported: &Imported) -> Value {
         value
     }))["children"]
         .clone()
+}
+
+/// The stated fields that [`agrees`] leaves out.
+fn agrees_in_place(want: &Value, got: &Entry, input: &str) -> bool {
+    let end = got.range.map(|r| line_column(input, r.end_offset));
+    let same_text =
+        |key: &str, got: Option<&str>| want[key].as_str().is_none_or(|v| got == Some(v));
+    let same_number = |want: &Value, got: Option<u64>| want.as_u64().is_none_or(|v| got == Some(v));
+    let offset = |n: Option<usize>| n.and_then(|n| u64::try_from(n).ok());
+    same_text("path", got.path.as_deref())
+        && same_text("foreignType", got.foreign_type.as_deref())
+        && same_number(&want["endLine"], end.map(|e| e.0))
+        && same_number(&want["endColumn"], end.map(|e| e.1))
+        && same_number(
+            &want["range"]["startOffset"],
+            offset(got.range.map(|r| r.start_offset)),
+        )
+        && same_number(
+            &want["range"]["endOffset"],
+            offset(got.range.map(|r| r.end_offset)),
+        )
+}
+
+/// A case with a complete record allows no entry beyond the stated ones.
+fn check_complete(run: &mut Gate, id: &str, html: &str, got: &[Entry], expected: &Value) {
+    if expected["diagnosticsComplete"] != true {
+        return;
+    }
+    let stated = expected["diagnostics"].as_array();
+    let stated = stated.map_or(&[][..], Vec::as_slice);
+    let complete = reports_exactly(got, stated, |want, entry| {
+        agrees(want, entry, html) && agrees_in_place(want, entry, html)
+    });
+    run.check_field(id, "diagnosticsComplete", complete, || {
+        format!("{html}\nexpected exactly {stated:?}; got {got:?}")
+    });
 }
 
 fn check_entry(
@@ -232,6 +303,7 @@ fn check_entry(
             || format!("{html}\nexpected {d}; got {:?}", imported.diagnostics),
         );
     }
+    check_complete(run, id, html, &imported.diagnostics, expected);
     for code in expected["notReported"]
         .as_array()
         .into_iter()

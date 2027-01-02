@@ -227,8 +227,6 @@ fn render_record_options(opts: &RenderOptions) -> RenderOptions {
 
 #[test]
 fn cli_render_skips_only_parse_paths() -> Result<(), api::Error> {
-    use std::sync::Arc;
-
     let mut opts = RenderOptions::default();
     opts.includes = Some(api::Includes::new(Arc::new(|request| {
         Ok(api::IncludeAnswer::new(
@@ -267,11 +265,11 @@ fn render_file(
     bytes: &[u8],
     standard: &StandardExtensions,
     opts: &RenderOptions,
-    loss_reports: &mut Vec<Value>,
-    include_reports: &mut Vec<Value>,
+    reports: &mut RunReports,
 ) -> Result<i32, i32> {
     let host = &standard.host;
-    let full_losses = render_record_options(opts);
+    let mut full_losses = render_record_options(opts);
+    let escaped_raw_html = full_losses.raw_html_escaped.insert(Arc::default()).clone();
     let (rendered, tree) = render_input(args, path, bytes, standard, &full_losses)?;
     let parsed_tree = tree_if_needed(args, bytes, host, opts, tree.as_ref())?;
     let resolved_tree = tree.as_ref().or(parsed_tree.as_ref().map(|p| &p.tree));
@@ -289,7 +287,7 @@ fn render_file(
                 .chain(written.iter().flat_map(|out| &out.diagnostics))
                 .any(|e| e.channel != "render-loss"));
     if str_value(args, "report-losses").is_some() {
-        loss_reports.push(loss_report(
+        reports.losses.push(loss_report(
             path,
             &retained,
             bytes,
@@ -298,7 +296,7 @@ fn render_file(
         ));
     }
     if str_value(args, "report-includes").is_some() {
-        include_reports.push(include_report(path, opts, resolved_tree.unwrap()));
+        reports.includes.push(include_report(path, opts, resolved_tree.unwrap()));
     }
     let strict = opts.strict_losses && lost;
     if strict {
@@ -316,6 +314,7 @@ fn render_file(
         product(args, &out.output)?;
     } else {
         product(args, &format!("{}\n", rendered.html))?;
+        reports.escaped_raw_html |= escaped_raw_html.load(Ordering::Relaxed);
     }
     Ok(i32::from(strict_entry))
 }
@@ -576,28 +575,20 @@ pub fn run(arguments: &[String]) -> i32 {
     let ran = run_files(&args, &standard, staged, &mut reports);
     // A run without a result leaves the file as it was. The results before a failure are written, as on stdout.
     let product = args.product.take().or_else(|| (ran == Ok(0)).then(String::new));
-    // In place: a renamed new file would lose links, the owner and the access list.
-    if let Some((path, text)) = str_value(&args, "output").zip(product)
+    if let Some((path, text)) = str_value(&args, "output").zip(product) {
         // C2-T-053: an input that the run has no result for stays.
-        && !args.files.iter().enumerate().any(|(at, input)| {
+        let keeps_input = args.files.iter().enumerate().any(|(at, input)| {
             input != "-" && !reports.results.get(at).is_some_and(|had| *had) && same_output_file(input, path)
-        })
-        && let Err(e) = std::fs::write(path, text)
-    {
-        return fail("output-unwritable", format!("{path}: {e}"));
+        });
+        if keeps_input {
+            // C2-H-052: the HTML of the run is discarded, so none was output.
+            reports.escaped_raw_html = false;
+        // In place: a renamed new file would lose links, the owner and the access list.
+        } else if let Err(e) = std::fs::write(path, text) {
+            return fail("output-unwritable", format!("{path}: {e}"));
+        }
     }
-    let status = match ran {
-        Ok(status) => status,
-        Err(code) => return code,
-    };
-    finish_run_output(
-        &args,
-        status,
-        &reports.losses,
-        &reports.includes,
-        &reports.diagnostics,
-        &reports.llms,
-    )
+    finish_run(&args, ran, &reports)
 }
 
 /// The bytes of each input that is the output file too. An unreadable one ends the run before the results of the

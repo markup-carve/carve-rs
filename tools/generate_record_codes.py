@@ -33,7 +33,8 @@ EXTRA_CODES = """raw-span-whitespace-trimmed link-fragment-case-rewritten
 markdown-container-flattened markdown-caption-flattened markdown-attributes-dropped
 fence-title-dropped raw-html-escaped table-header-row-demoted
 table-header-cell-demoted list-style-dropped table-span-flattened
-ruby-flattened editorial-comment-flattened""".split()
+ruby-flattened editorial-comment-flattened markdown-abbreviation-dropped
+markdown-metadata-dropped""".split()
 
 
 def variant(code: str) -> str:

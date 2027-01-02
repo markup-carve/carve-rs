@@ -582,6 +582,7 @@ impl Trimmer<'_> {
         if let Value::Object(mut fields) = trimmed {
             *value = fields.remove(field).unwrap_or(Value::Null);
         }
+        self.paths.is_changed |= paths.is_changed;
         for (at, kept) in paths.kept {
             self.paths.kept.insert(format!("{parent}{at}"), kept);
         }
@@ -642,6 +643,7 @@ impl Visit for Trimmer<'_> {
             if let Some(TrimmedText { value: kept, cuts }) =
                 trimmable_text(node, behind, self.line_ends)
             {
+                self.paths.is_changed = true;
                 if !cuts.is_empty() {
                     self.paths.cuts.insert(format!("{path}/{index}"), cuts);
                 }

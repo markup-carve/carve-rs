@@ -549,6 +549,7 @@ The 0.1.14 test suite pins outputs that 0.2 changes on purpose. Each entry gives
   - A code value that starts with a line break, `` {"type":"code","value":"\n`"} `` between the texts `before` and `after`, was refused as unspellable; 0.2 writes ``` before ``\n` `` after ``` (C2-W-077).
   - A line comment value that ends in a space, such as text `"x "` before a comment `"y "`, was written `x %% y`; 0.2 reports `field-unspellable` and returns no source (C2-W-117, C2-W-134).
   - Text `x_` before the tag `#tag` was refused; 0.2 writes `x_#tag y`, which reads back as the same tree, because `_` is not a letter or number (C2-I-090).
+  - A tree whose `extensions` list the written source does not give back reports `field-unspellable` at `/extensions`, and `write` returns no source (C2-W-167).
 
 ### Markdown export (`render --to markdown`, `export::to_markdown`)
 
@@ -557,6 +558,8 @@ These inputs are the 0.2 sources that the upgrade rows give for the 0.1.14 test 
 - A thematic break in a nested list: `- - text\n\n  ***\n- c\n` (U-018) exported as `- - text\n  ---\n\n- c\n`, which GFM reads back as a loose list; 0.2 writes `- - text\n\n  ---\n- c\n`.
 - Two quotes in an item (U-014): `- x\n\n  > q\n\n  > r\n` exported as one quote, `- x\n  > q\n  > r\n`; 0.2 writes `- x\n  > q\n\n  > r\n`, two quotes on GFM import.
 - A body row before the header row: `|{>} R1 |\n|= H2 |\n| D |\n` (U-162) exported with the header moved up, `| H2 |\n| --- |\n| R1 |\n| D |\n`; 0.2 keeps the row order behind an empty GFM header, `|  |\n| ---: |\n| R1 |\n| H2 |\n| D |\n`, and reports `table-header-row-demoted`. The HTML of the Carve source is the same in both versions.
+- An abbreviation definition is left out, because Markdown readers show its line as text: `*[A]: b\n\nA\n` exported as `*[A]: b\n\n<abbr title="b">A</abbr>\n`; 0.2 writes `<abbr title="b">A</abbr>\n`. A definition that no `<abbr>` carries is reported as `markdown-abbreviation-dropped`. Markdown read back into Carve therefore has no definition, and a use of the term added to the Markdown file later gets no expansion (C2-T-084).
+- A metadata block that is not the leading frontmatter is left out and reported as `markdown-metadata-dropped`, also in an included file: `Text.\n\n---\nx: 1\n---\n\nMore.\n` exports as `Text.\n\nMore.\n` (C2-T-086).
 
 ### Trees and positions
 

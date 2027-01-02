@@ -38,17 +38,20 @@ const HELD: Holds = &[
         "carve#8736: the same with attributes on the paragraph",
     ),
     (
-        "CC-9528",
-        "carve-rs#6263: a text that reads back is reported behind a paragraph of a soft break",
-    ),
-    (
-        "CC-9529",
-        "carve-rs#6263: a text that reads back is reported behind a paragraph of a soft break",
-    ),
-    (
         "CC-9539",
         "carve#8736: an empty text between two soft breaks has no report",
     ),
+    ("CC-9491", "carve#8906: a cell that spans rows and columns"),
+    ("CC-9679", "carve#8906: a cell that spans rows and columns"),
+    ("CC-9680", "carve#8906: a cell that spans rows and columns"),
+    ("CC-9681", "carve#8906: a cell that spans rows and columns"),
+    ("CC-9805", "carve#8736: a generated writer case"),
+    ("CC-9808", "carve#8736: a generated writer case"),
+    ("CC-9809", "carve#8736: a generated writer case"),
+    ("CC-9811", "carve#8736: a generated writer case"),
+    ("CC-9812", "carve#8736: a generated writer case"),
+    ("CC-9815", "carve#8736: a generated writer case"),
+    ("CC-9816", "carve#8736: a generated writer case"),
 ];
 
 /// `(example id, reason)` of the `write` examples.

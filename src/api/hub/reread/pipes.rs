@@ -6,17 +6,29 @@
 //! elsewhere the key alone is.
 
 use super::super::enclosing::enclosing;
+use super::super::numeric_refs::unheld;
 use comrak::nodes::{AstNode, NodeValue};
 
 /// Punctuation that stands in for the pipe; the first one the input lacks.
 const KEYS: [char; 4] = ['\u{2016}', '\u{2051}', '\u{2E17}', '\u{203B}'];
+/// More of it, for an input that holds all of [`KEYS`], without the U+203D of `reread::Keys`.
+const MORE_KEYS: [std::ops::RangeInclusive<char>; 5] = [
+    '\u{2020}'..='\u{2027}',
+    '\u{2030}'..='\u{203C}',
+    '\u{203E}'..='\u{2043}',
+    '\u{2E00}'..='\u{2E2E}',
+    '\u{2047}'..='\u{2050}',
+];
 
-/// The input with each such pipe swapped for the key, or `None`.
+/// The input with each pipe behind an even run of backslashes swapped for the key, or `None`.
 pub(in crate::api::hub) fn rewrite(input: &str) -> Option<(String, char)> {
     if !input.contains("\\\\|") {
         return None;
     }
-    let key = KEYS.into_iter().find(|&k| !input.contains(k))?;
+    let key = unheld(
+        input,
+        KEYS.into_iter().chain(MORE_KEYS.into_iter().flatten()),
+    )?;
     let mut out = String::with_capacity(input.len() + 16);
     let mut run = 0usize;
     for ch in input.chars() {

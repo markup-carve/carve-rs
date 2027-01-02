@@ -414,6 +414,13 @@ impl Registry {
         }
     }
 
+    /// Puts `extension` in the place of any registered one of its name.
+    pub(crate) fn put(&mut self, extension: Extension) {
+        let name = &extension.declaration.name;
+        self.list.retain(|e| e.declaration.name != *name);
+        self.list.push(Arc::new(extension));
+    }
+
     pub(crate) fn register(&mut self, extension: Extension) -> Result<(), Error> {
         let d = &extension.declaration;
         if !d.name.contains('.') || d.name.starts_with('.') || d.name.ends_with('.') {
@@ -559,7 +566,7 @@ fn failure_entry(code: &str, message: &str) -> Entry {
         foreign_type: None,
         assessment: None,
         included_by: Vec::new(),
-        holds_fallback: false,
+        mark: crate::api::WriterMark::None,
     }
 }
 

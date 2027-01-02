@@ -6,6 +6,7 @@ use crate::import::list_table_hint;
 use serde_json::Value;
 
 mod bbcode;
+mod byte_order_mark;
 #[cfg(any(carve_internal, feature = "fs"))]
 mod directory;
 mod djot_keys;
@@ -279,6 +280,26 @@ impl super::Carve {
         repair_local_fragments: bool,
         published_ids: Option<&[String]>,
     ) -> Result<Imported, Error> {
+        match byte_order_mark::text_behind(input, opts.from) {
+            Some(text) => byte_order_mark::counted(self.import_text(
+                text,
+                opts,
+                limits,
+                repair_local_fragments,
+                published_ids,
+            )),
+            None => self.import_text(input, opts, limits, repair_local_fragments, published_ids),
+        }
+    }
+
+    fn import_text(
+        &self,
+        input: &str,
+        opts: &ImportOptions,
+        limits: &LossOptions,
+        repair_local_fragments: bool,
+        published_ids: Option<&[String]>,
+    ) -> Result<Imported, Error> {
         let format = opts.from;
         check_call(opts, limits, format)?;
         let markdown = matches!(
@@ -517,13 +538,14 @@ impl super::Carve {
                     .iter()
                     .any(|code| code.as_str() == e.code.as_str())
         });
-        // C2-M-082, C2-T-079: only an HTML or BBCode import refuses; the other formats mark each loss an error, as
-        // carve-js does.
+        // C2-M-082, C2-T-079, C2-T-085: an HTML or BBCode import refuses, and a GFM import with excess table cells;
+        // the other formats mark each loss an error, as carve-js does.
         if opts.strict_losses {
             if matches!(
                 from,
                 super::ImportFormat::Html | super::ImportFormat::Bbcode
-            ) {
+            ) || diagnostics.iter().any(super::hub::excess_cells::is_loss)
+            {
                 let lost = losses(&diagnostics);
                 if !lost.is_empty() {
                     return Err(Error::Render { diagnostics: lost });
@@ -607,6 +629,9 @@ fn hub_diagnostics(
             &sink.fence_meta_lines,
         ));
     }
+    if !sink.table_rows.is_empty() {
+        diagnostics.extend(super::hub::excess_cells::losses(input, &sink.table_rows));
+    }
     if format == super::ImportFormat::Djot {
         let line_ends = &sink.djot_line_ends;
         let read = if line_ends.is_empty() {
@@ -647,7 +672,7 @@ fn trimmed_raw_spans(input: &str, lines: &[usize]) -> Vec<Entry> {
                 file: None,
                 foreign_type: Some("htmlText".into()),
                 included_by: Vec::new(),
-                holds_fallback: false,
+                mark: crate::api::WriterMark::None,
                 assessment: None,
             }
         })

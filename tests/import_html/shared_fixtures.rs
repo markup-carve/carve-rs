@@ -267,11 +267,7 @@ fn loss_problems(expected: &Expected, diagnostics: Vec<api::Entry>) -> Vec<Strin
 /// Pinned fixtures whose expected bytes a later fix moved, as carve-js and carve main already have them. Each entry
 /// gives the bytes that replace the pinned `carve` and drops its tree and losses; drop the entry once the fixture at
 /// the pin agrees.
-const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[
-    // carve#9018, C2-M-022: a `<br>` in a code span is one space.
-    ("test-html-8484e8b355", "| a\\ |\n+ `c d`b |\n"),
-    ("test-html-a3482dcc8f", "::: |\nz\n` `\n:::\n"),
-];
+const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[];
 
 fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
     if let Some((_, carve)) = CORRECTED_AHEAD_OF_PIN.iter().find(|(id, _)| *id == case.id) {
@@ -348,7 +344,13 @@ fn shared_html_import_cases() {
 
 /// Holds of the pinned manifest that carve-rs passes ahead of the pin, with the carve PR that retires them. Once the
 /// pin carries that PR the id is no longer held, and the run asks to drop it here.
-const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[];
+const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
+    ("ticket-carve-9004", "carve#9004"),
+    ("ticket-carve-9004-empty", "carve#9004"),
+    ("ticket-carve-9004-quote", "carve#9004"),
+    ("ticket-carve-9004-rows", "carve#9004"),
+    ("ticket-carve-9004-strict", "carve#9004"),
+];
 
 /// `(fixture id, its cause)` of the pinned fixtures that a later ruling changes, until the pin moves past them.
 const SUPERSEDED: &[(&str, &str)] = &[];

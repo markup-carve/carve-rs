@@ -4,7 +4,8 @@ use super::super::node::{N, caption, children, has, id, is_break, is_inline_pare
 use super::super::raw_text;
 use super::super::state::{PLACE_COLUMNS, Writer};
 use super::across::interrupts_paragraph;
-use super::opened_line::repair_opened_line;
+use super::blank_paragraphs::{lose_blank_paragraph, takes_no_block};
+use super::opened_line::{escape_closers, escape_later_closers, repair_opened_line};
 use super::opener_shape::{has_opener_shape, is_pending, nested_opener};
 use super::placed_lines::{lose_split_nodes, splits};
 use super::resume::{resume_ended_leaf, resume_leaf_line};
@@ -670,19 +671,6 @@ pub fn escape_openers<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, parsed: V<'_>, 
     }
 }
 
-/// A paragraph made solely of a CR joins the line ending (C2-W-016).
-/// Its successor still owns the next actual block.
-pub(super) fn disappears_at_lf(node: V<'_>) -> bool {
-    if kind(node) != NodeKind::Paragraph {
-        return false;
-    }
-    let kids = children(node);
-    kids.len() == 1
-        && kids
-            .first()
-            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
-}
-
 /// Compares `es` where they do not read back in their own blocks. False where they do.
 fn compare_unlike<'t>(
     w: &mut Writer<'t>,
@@ -727,6 +715,7 @@ fn compare_aligned<'t>(
     let mut skipped = 0;
     let mut further = 0;
     let mut aligned = 0;
+    let mut unread = None;
     let is_written = super::super::table::written_entries(owner);
     for (index, e) in es.iter().enumerate() {
         if index < aligned {
@@ -736,18 +725,25 @@ fn compare_aligned<'t>(
             skipped += 1;
             continue;
         }
-        let Some(a) = as_.get(at) else { break };
-        let losses = c.losses.len();
-        if es.len() > as_.len() + skipped && disappears_at_lf(e) {
-            missing_block(w, c, e);
+        if takes_no_block(e) {
+            lose_blank_paragraph(w, c, e);
             skipped += 1;
             continue;
         }
+        let Some(a) = as_.get(at) else {
+            // Behind a split text `lose_unaligned` names another block.
+            unread = (index == as_.len() + skipped).then_some(index);
+            break;
+        };
+        let (losses, changes) = (c.losses.len(), c.changes());
         if !compare_block(w, c, e, a) {
             if kind(a) != NodeKind::Paragraph {
                 repair_opened_line(w, c, &refs(children(e)), e, Some(a), None);
             }
             return resume_leaf_line(w, c, e, as_, at);
+        }
+        if is_closed_early(c, e, a, (losses, changes)) {
+            return escape_later_closers(w, c, es.from(index + 1));
         }
         let split = lose_behind(w, c, e, as_.from(at), losses);
         resume_ended_leaf(w, c, e, as_, at);
@@ -762,12 +758,30 @@ fn compare_aligned<'t>(
     }
     if es.len() + further == as_.len() + skipped
         || c.changes() > before
-        || es.iter().any(|e| lost_or_split(w, e))
+        || loss_explains(w, es, unread)
     {
         return;
     }
     c.misaligned = true;
     lose_unaligned(w, c, es, as_, (owner, skipped));
+}
+
+/// Whether a line closed the line block `e` early and now asks for its escape. What follows in the parse is then the
+/// rest of `e` and not the next block. `before` counts the losses and changes ahead of `e`.
+fn is_closed_early(c: &Check<'_>, e: V<'_>, a: V<'_>, before: (usize, usize)) -> bool {
+    kind(e) == NodeKind::LineBlock
+        && children(e).len() > children(a).len()
+        && c.losses.len() == before.0
+        && c.changes() > before.1
+}
+
+/// Whether a loss in `es` explains that the parse holds another count of blocks. Where the block at `unread` is the first
+/// without a parse, no loss behind it does, nor a paragraph of blank lines, which is counted already.
+fn loss_explains(w: &Writer<'_>, es: Arr<'_>, unread: Option<usize>) -> bool {
+    let Some(unread) = unread else {
+        return es.iter().any(|e| lost_or_split(w, e));
+    };
+    (es.iter().take(unread + 1)).any(|e| lost_or_split(w, e) && !takes_no_block(e))
 }
 
 /// Reports what the blocks `es` of `owner` and their parse `as_` do not both hold, `skipped` blocks aside.
@@ -779,8 +793,8 @@ fn lose_unaligned<'t>(
     (owner, skipped): (N<'t>, usize),
 ) {
     let missing = es.get(as_.len() + skipped);
-    if let (true, Some(m)) = (kind(owner) == NodeKind::LineBlock, missing) {
-        escape_line_start(w, c, &refs(children(m)), 0, m);
+    if kind(owner) == NodeKind::LineBlock && missing.is_some() {
+        escape_closers(w, c, es.from(as_.len() + skipped));
     } else if let (true, Some(m)) = (es.len() > as_.len(), missing) {
         missing_block(w, c, m);
     } else if kind(owner) == NodeKind::ListItem

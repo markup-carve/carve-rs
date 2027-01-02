@@ -1,6 +1,7 @@
 //! C2-W-117: a text and a non-breaking space lose `attrs`, `lang` and `dir` at the field. C2-X-057: the fallback of a
 //! wiki is one text.
 
+use crate::tree_losses::beside_the_list;
 use carve::api::{self, Carve, ParseOptions, StandardExtension, TreeReadOptions, WriteOptions};
 use serde_json::{Value, json};
 
@@ -21,9 +22,8 @@ fn write_with(
         options.extensions.push(name.parse()?);
     }
     let written = host.write_with_diagnostics(&tree, &options)?;
-    let losses = written
-        .diagnostics
-        .iter()
+    let losses = beside_the_list(&written.diagnostics)
+        .into_iter()
         .map(|loss| format!("{} {}", loss.code, loss.path.as_deref().unwrap_or("")));
     Ok((written.source, losses.collect()))
 }

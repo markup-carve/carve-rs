@@ -24,17 +24,19 @@ fn compat01_markdown_12258146a7f3() {
 }
 
 // tests/unused_definition_survives.rs :: an_abbreviation_definition_survives_markdown [line 31]
+// C2-T-084 leaves the definition out.
 #[test]
 fn compat01_markdown_8150946002c9() {
-    assert_eq!(output("*[AB]: expansion\n"), "*[AB]: expansion\n");
+    assert_eq!(output("*[AB]: expansion\n"), "");
 }
 
 // tests/unused_definition_survives.rs :: an_abbreviation_definition_survives_beside_its_use [line 49]
+// C2-T-084 leaves the definition out.
 #[test]
 fn compat01_markdown_c4b5124a9a36() {
     assert_eq!(
         output("*[AB]: expansion\n\nAB here.\n"),
-        "*[AB]: expansion\n\n<abbr title=\"expansion\">AB</abbr> here.\n"
+        "<abbr title=\"expansion\">AB</abbr> here.\n"
     );
 }
 
