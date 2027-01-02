@@ -244,7 +244,7 @@ impl<'t> PartImages<'t> {
             return false;
         };
         signs.open_from = Some(from);
-        signs.told_lowest = self.lines_of(signs.told_near).lowest_behind(at);
+        signs.told_lowest = self.lines_of(signs.told_near).lowest_behind(&line);
         true
     }
 

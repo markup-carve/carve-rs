@@ -29,26 +29,32 @@ struct Run {
 
 /// The line starts of a pass in which every caret pair opens. Another such pass that starts a line at
 /// one of them reads the rest alike, its notes included.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(in crate::inline) struct FirstLines {
+    /// Without those behind which a closer takes its tail by a bracket in front.
     starts: Vec<OpenAt>,
-    /// The last closer whose tail depends on what it closes in front of its line.
-    tail_to: Option<usize>,
+    /// The first such bracket.
+    tail_from: usize,
     /// The most entries that were open where an opener was read.
     peak: usize,
 }
 
+impl Default for FirstLines {
+    fn default() -> Self {
+        Self { starts: Vec::new(), tail_from: usize::MAX, peak: 0 }
+    }
+}
+
 impl FirstLines {
     pub(in crate::inline) fn new(detail: &BracketDetail, peak: usize) -> Self {
-        let (starts, tail_to) = detail.line_starts();
-        Self { starts, tail_to, peak }
+        let (starts, tail_from) = detail.line_starts();
+        Self { starts, tail_from, peak }
     }
 
     /// The pass goes on `from` a place on as `rest` tells.
     pub(super) fn go_on(&mut self, from: usize, mut rest: Self) {
-        self.starts.truncate(self.starts.partition_point(|line| line.at < from));
+        self.starts.truncate(self.starts.partition_point(|line| line.at < from && line.at <= rest.tail_from));
         self.starts.append(&mut rest.starts);
-        self.tail_to = self.tail_to.filter(|&tail| tail < from).max(rest.tail_to);
         self.peak = self.peak.max(rest.peak);
     }
 
@@ -59,7 +65,7 @@ impl FirstLines {
 
     pub(super) fn line(&self, at: usize) -> Option<&OpenAt> {
         let number = self.starts.binary_search_by_key(&at, |line| line.at).ok()?;
-        self.starts.get(number).filter(|_| self.tail_to < Some(at))
+        self.starts.get(number)
     }
 
     /// Whether the notes behind a pass that stands at the line start `open` are those of this one, the
@@ -133,11 +139,14 @@ impl OpenLines {
         self.images.extend_from_slice(images);
     }
 
-    /// How many brackets stay open behind the line start `at`, or `None` where the rest closes one more.
-    pub(super) fn lowest_behind(&self, at: usize) -> Option<usize> {
-        let number = self.starts.binary_search_by_key(&at, |start| start.at).ok()?;
+    /// How many of the brackets open at `line` stay open behind it, or `None` where the rest closes one
+    /// more. The pass may have had others below those that the rest closes.
+    pub(super) fn lowest_behind(&self, line: &LineStart) -> Option<usize> {
+        let number = self.starts.binary_search_by_key(&line.at, |start| start.at).ok()?;
+        let known = self.starts.get(number)?;
         let run = self.runs.partition_point(|run| run.first <= number).checked_sub(1)?;
-        self.runs.get(run)?.lowest
+        let closed = known.brackets.saturating_sub(self.runs.get(run)?.lowest?);
+        Some(line.brackets.saturating_sub(closed))
     }
 
     /// The start of the first image in front of `line` that forms behind it, or `NEVER`. `None` where

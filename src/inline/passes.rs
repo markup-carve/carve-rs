@@ -196,15 +196,19 @@ impl<'r, 'e, 'a> Passes<'r, 'e, 'a> {
     }
 
     /// The reads guessed: the second reading settles the `%%` instead, where it can tell each of them.
+    /// The guess stands where it shows more images, so that none is lost.
     fn read_second(&mut self, read: Read<'a>) -> Read<'a> {
         let Some(comments) = super::second::settle(self.c, self.env, self.bufs) else {
             return read;
         };
         let start = Mark::default();
+        let shown = read.alts.images().len();
+        #[cfg(test)]
+        let shown = if modes::mode() == modes::Mode::Second { 0 } else { shown };
         let guessed = std::mem::replace(&mut self.images, AltImages::of_comments(comments));
         self.own = OwnReads::new(self.c.text.len());
         let read = self.settle_notes(read.out.toks, &start);
-        if !self.reads_again(&read, 0) {
+        if read.alts.images().len() >= shown && !self.reads_again(&read, 0) {
             #[cfg(test)]
             modes::count_settled();
             return read;

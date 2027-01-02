@@ -90,6 +90,10 @@ fn changes_tail(text: &[u8], at: usize) -> bool {
         _ => return false,
     };
     let tail = text.get(at + 2..).unwrap_or_default();
+    // An empty pair is a tail only behind a label that is not.
+    if text.get(at + 1..at + 3) == Some(b"[]") {
+        return true;
+    }
     let end = tail.iter().find(|byte| !byte.is_ascii_alphanumeric() && !marks.contains(byte));
     end != Some(&close)
 }
@@ -134,8 +138,9 @@ pub(in crate::inline) struct BracketDetail {
     lines: Vec<LineRow>,
     /// The `%%` that were read as text, which may yet be comments.
     percents: Vec<usize>,
-    /// The last closer of a bracket in front of its line whose tail depends on what it closes.
-    tail_to: Option<usize>,
+    /// Each closer of a bracket in front of its line whose tail depends on what it closes, behind the
+    /// place of that bracket.
+    tails: Vec<(usize, usize)>,
     /// The most entries that were open where an opener was read.
     pub(super) peak: usize,
     rows: Vec<RowDetail>,
@@ -156,7 +161,7 @@ impl BracketDetail {
             origin,
             lines: Vec::new(),
             percents: Vec::new(),
-            tail_to: None,
+            tails: Vec::new(),
             peak: 0,
             rows: Vec::new(),
             rest_depths: OnceCell::new(),
@@ -175,14 +180,14 @@ impl BracketDetail {
     pub(in crate::inline) fn close(&mut self, text: &str, at: usize, open: Option<usize>) {
         let line = self.lines.last().map_or(self.origin.at, |line| line.at);
         if open.is_none_or(|open| open < line) && changes_tail(text.as_bytes(), at) {
-            self.tail_to = Some(at);
+            self.tails.push((open.unwrap_or(0), at));
         }
     }
 
     /// Whether each closer behind `at` takes the same tail where it closes another bracket in front of
     /// its line.
     pub(super) fn keeps_tails(&self, at: usize) -> bool {
-        self.tail_to.is_none_or(|tail| at > tail)
+        self.tails.last().is_none_or(|&(_, tail)| at > tail)
     }
 
     /// The reading of `rows` ends.
@@ -226,10 +231,22 @@ impl BracketDetail {
         }
     }
 
-    /// Each line start, as the pass stood there, and what `keeps_tails` goes by.
-    pub(in crate::inline) fn line_starts(&self) -> (Vec<OpenAt>, Option<usize>) {
-        let lines = self.lines.iter().map(|line| OpenAt { at: line.at, depth: line.depth, above: 0, room: line.room });
-        (lines.collect(), self.tail_to)
+    /// Each line start, as the pass stood there, in front of which no closer behind it with such a tail
+    /// has its bracket, and the first place that one of those brackets stands at.
+    pub(in crate::inline) fn line_starts(&self) -> (Vec<OpenAt>, usize) {
+        let mut tails = self.tails.iter().rev().peekable();
+        let mut first = usize::MAX;
+        let mut starts = Vec::with_capacity(self.lines.len());
+        for line in self.lines.iter().rev() {
+            while let Some(&(open, _)) = tails.next_if(|tail| tail.1 >= line.at) {
+                first = first.min(open);
+            }
+            if line.at <= first {
+                starts.push(OpenAt { at: line.at, depth: line.depth, above: 0, room: line.room });
+            }
+        }
+        starts.reverse();
+        (starts, tails.map(|tail| tail.0).fold(first, usize::min))
     }
 
     fn line(&self, at: usize) -> Option<&LineRow> {

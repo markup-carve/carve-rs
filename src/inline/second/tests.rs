@@ -55,14 +55,40 @@ mod walk {
     }
 
     #[test]
+    fn an_empty_pair_that_is_no_tail_of_an_empty_label() {
+        check(&(long_image() + "![^[[ %%[\n][](`)` %%]]()`"));
+    }
+
+    #[test]
     fn a_first_pass_between_that_bares_the_note() {
         check(&(long_image() + "![[ %%^[^[](`)\n^[^[](`)]][ %%](`)\nx %%]\n^[^[](`)]]()`"));
+    }
+
+    /// The second reading takes other passes here than the rule does, and would lose the image.
+    #[test]
+    fn no_image_of_the_first_reading_is_lost() {
+        for rest in [
+            "![ %%\n^[^[](`)]^[![[ %%^[^[](`)[[](`)]]]^[[^[]^[^[](`)]]()`",
+            "^[^[](`)]^[^[](`)`![[ %%^[^[](`)\n[[x](`)]]][ %%](`)\n]^[[^[]^[^[](`)]]()`",
+        ] {
+            check(&(long_image() + rest));
+        }
     }
 
     #[test]
     fn a_rest_that_closes_brackets_behind_the_part() {
         check_second("![[ %%]`\nx %%]\n` %%[\n]]]()");
         check_second("![[![ %%`\nx %%]\n[` %%]\n]()");
+    }
+
+    #[test]
+    fn a_rest_that_was_told_of_below_other_brackets() {
+        check(&("![![ %%]`\n".to_owned() + &"x %%*\n".repeat(200) + "`\nx\n" + &OPEN_NOTE.repeat(50)));
+    }
+
+    #[test]
+    fn a_tail_by_a_bracket_on_the_line_in_front() {
+        check(&(OPEN_IMAGES.repeat(50) + "^[^[x\n](https://a.com)"));
     }
 
     #[test]
