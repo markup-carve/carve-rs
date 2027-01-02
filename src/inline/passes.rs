@@ -206,7 +206,7 @@ impl<'r, 'e, 'a> Passes<'r, 'e, 'a> {
         #[cfg(test)]
         let shown = if modes::mode() == modes::Mode::Second { 0 } else { shown };
         let guessed = std::mem::replace(&mut self.images, AltImages::of_comments(comments));
-        self.own = OwnReads::new(self.c.text.len());
+        let own = std::mem::replace(&mut self.own, OwnReads::new(self.c.text.len()));
         let read = self.settle_notes(read.out.toks, &start);
         if read.alts.images().len() >= shown && !self.reads_again(&read, 0) {
             #[cfg(test)]
@@ -214,6 +214,7 @@ impl<'r, 'e, 'a> Passes<'r, 'e, 'a> {
             return read;
         }
         self.images = guessed;
+        self.own = own;
         self.settle_notes(read.out.toks, &start)
     }
 
