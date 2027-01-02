@@ -1,4 +1,5 @@
 //! Keep generated labels in deleted fragments at their original document positions.
+use super::includes::in_place;
 use super::{Diff, Error, Tree};
 use crate::view::JsonTree;
 use std::collections::HashMap;
@@ -65,14 +66,16 @@ fn placing_directive<T: JsonTree>(root: &T) -> Option<usize> {
     if !has_note_call(root) {
         return None;
     }
-    root.field("children")
-        .and_then(T::items)?
-        .iter()
-        .find(|child| {
-            child.field("type").and_then(T::string) == Some("directive")
-                && child.field("kind").and_then(T::string) == Some("footnotes")
-        })
+    notes_directive(root.field("children").and_then(T::items)?)
         .map(|child| std::ptr::from_ref(child) as usize)
+}
+
+/// The directive of a document that places the footnote section (C2-H-158).
+pub(super) fn notes_directive<T: JsonTree>(blocks: &[T]) -> Option<&T> {
+    in_place(blocks).find(|block| {
+        block.field("type").and_then(T::string) == Some("directive")
+            && block.field("kind").and_then(T::string) == Some("footnotes")
+    })
 }
 
 pub(super) fn reconcile_if_needed(

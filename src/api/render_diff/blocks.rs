@@ -11,15 +11,18 @@ use serde_json::json;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-static TABLE_CAPTION: LazyLock<regex::Regex> =
-    LazyLock::new(|| fixed(r"(?s)<caption[^>]*>.*?</caption>"));
+/// The next part of the table ends the caption, as raw HTML in it can hold a tag of the same name.
+static TABLE_CAPTION: LazyLock<regex::Regex> = LazyLock::new(|| {
+    fixed(r"(?s)(<caption[^>]*>.*?</caption>)\n *(?:<(?:colgroup|thead|tbody|tfoot)\b|</table>)")
+});
 
 /// The caption of the outermost figure or table. The body before the caption of a figure can hold captions of its own,
 /// and raw HTML in it a tag of the same name.
 fn own_caption(html: &str, table: bool) -> Option<Range<usize>> {
     const CLOSE: &str = "</figcaption>";
     if table {
-        return TABLE_CAPTION.find(html).map(|found| found.range());
+        let found = TABLE_CAPTION.captures(html)?;
+        return found.get(1).map(|caption| caption.range());
     }
     let start = html.rfind("\n  <figcaption")? + 3;
     let end = html.rfind(CLOSE)? + CLOSE.len();
@@ -117,7 +120,7 @@ impl Diff<'_> {
     }
 
     /// Runs `body` with the parts of two paired blocks read in the files of these.
-    fn in_files<T>(&self, a: &Value, b: &Value, body: impl FnOnce() -> T) -> T {
+    pub(super) fn in_files<T>(&self, a: &Value, b: &Value, body: impl FnOnce() -> T) -> T {
         self.old_files
             .within(a, || self.next_files.within(b, body))
     }

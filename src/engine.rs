@@ -206,11 +206,19 @@ pub fn render_tree_with_diagnostics(
 
 /// A supplied tree with its snippet uses expanded (C2-N-091): the view a
 /// two-tree comparison reads, as a render would show it (C2-H-219).
-pub(crate) fn expanded_owned(tree: &ast::owned::Document, opts: &RenderOptions) -> ast::owned::Document {
+pub(crate) fn expanded_owned(
+    tree: &ast::owned::Document,
+    opts: &RenderOptions,
+) -> (ast::owned::Document, snippet::expand::Kept) {
     let arena = Arena::new();
     let mut doc = tree.in_arena_deep(&arena);
-    let _snippets = snippets::expand_for(&mut doc, opts, &arena, &mut Vec::new(), snippet::expand::TreeKind::OwnedView);
-    doc.owned_deep(&arena)
+    let snippets = snippets::expand_for(&mut doc, opts, &arena, &mut Vec::new(), snippet::expand::TreeKind::OwnedView);
+    let kept = if opts.roundtrip && snippets.is_some() {
+        snippet::expand::keep(doc.children)
+    } else {
+        snippet::expand::Kept::default()
+    };
+    (doc.owned_deep(&arena), kept)
 }
 
 /// The resolved view as an owned tree, for the document transforms: its

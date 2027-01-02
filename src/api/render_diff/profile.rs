@@ -123,18 +123,19 @@ impl Carve {
 
     fn task_labels(
         &self,
-        tree: &mut Value,
+        tree: &Value,
         source: &Tree,
         opts: &RenderOptions,
         hidden: Option<&Rc<HashSet<String>>>,
         internal_positions: bool,
     ) -> Result<TaskLabels, Error> {
         let authored = task_labels(&self.render_tree(source, opts)?);
-        let view = Tree::trusted_view(std::mem::take(tree), None)?;
+        let mut view = tree.clone();
+        crate::snippet::expand::fragment::strip(&mut view);
+        let view = Tree::trusted_view(view, None)?;
         let rendered = Facts::scope(None, internal_positions, || {
             crate::resolve::fragment::profiled_scope(hidden, || self.render_tree(&view, opts))
         });
-        *tree = view.value()?;
         let degraded = task_labels(&rendered?);
         if authored.len() != degraded.len() || authored == degraded {
             return Ok(TaskLabels::default());

@@ -45,6 +45,12 @@ pub(crate) struct Kept {
     budget: Option<Budget>,
 }
 
+impl Kept {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+}
+
 /// The side tables of the running render, keyed by the content of each node.
 pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
     with_side(|side| {

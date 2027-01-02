@@ -157,7 +157,7 @@ fn marked_whole(html: &str, kind: Kind) -> String {
 
 impl Diff<'_> {
     /// Runs `body` with headings rendered without a section wrapper, as below the document level.
-    fn with_inner<T>(&self, body: impl FnOnce() -> T) -> T {
+    pub(super) fn with_inner<T>(&self, body: impl FnOnce() -> T) -> T {
         self.nested.set(self.nested.get() + 1);
         let out = body();
         self.nested.set(self.nested.get() - 1);

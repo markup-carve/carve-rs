@@ -11,6 +11,7 @@ use super::{
 };
 use crate::options::RenderOptions;
 use crate::parse_paths::duplicates::Duplicates;
+use crate::snippet::expand::Kept;
 
 /// Claims change heading plain text and can invalidate resolved references.
 pub(super) fn re_resolve_claimed(tree: &mut Tree, opts: &RenderOptions) -> Result<(), Error> {
@@ -428,11 +429,11 @@ impl Carve {
         &self,
         tree: &Tree,
         opts: &RenderOptions,
-    ) -> Result<Option<Tree>, Error> {
+    ) -> Result<Option<(Tree, Kept)>, Error> {
         if !self.has_document_transforms() {
             return Ok(None);
         }
-        let run = || -> Result<Tree, Error> {
+        let run = || -> Result<(Tree, Kept), Error> {
             let mut tree = Tree::lazy_view(tree.document().clone(), tree.top.clone());
             if opts.heading_shift != 0 {
                 tree.document.with_mut(|doc| {
@@ -453,7 +454,7 @@ impl Carve {
                     self.extensions.transform_owned(&mut resolved);
                 });
                 crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
-                return Ok(Tree::lazy_view(resolved, tree.top.clone()));
+                return Ok((Tree::lazy_view(resolved, tree.top.clone()), kept));
             }
             let view = Tree::lazy_view(resolved, tree.top.clone());
             let apply = || self.extensions.transform(view, opts);
@@ -463,7 +464,7 @@ impl Carve {
                 crate::resolve::fragment::restore_internal_positions(doc, &positions);
             });
             view.json = std::sync::OnceLock::new();
-            Ok(view)
+            Ok((view, kept))
         };
         Ok(Some(crate::resolve::view::with_renderers(
             self.extensions.rendered_in(opts, self.standard),
@@ -510,7 +511,7 @@ impl Carve {
         // C2-N-091: the view they receive is expanded; the findings of the expansion stand for it.
         let mut snippets = Vec::new();
         let mut authored = None;
-        let mut kept = crate::snippet::expand::Kept::default();
+        let mut kept = Kept::default();
         let (view, mut transform_entries) =
             if self.has_document_transforms() && self.extensions.owned_transforms_only() {
                 let (mut resolved, marks, carried) =

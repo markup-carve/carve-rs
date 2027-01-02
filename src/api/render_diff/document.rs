@@ -1,0 +1,242 @@
+//! The blocks of the document in their sections, and the footnote section at its place.
+
+use super::includes::in_place;
+use super::layout::indent_html;
+use super::old_identity::notes_directive;
+use super::{
+    Diff, Error, Kind, Step, Tree, Value, align, block_marker, children, compatible, inert, kind,
+};
+
+/// The marked footnote section, and which side writes one.
+#[derive(Default)]
+struct Notes {
+    html: String,
+    old: bool,
+    next: bool,
+}
+
+/// The footnote section and the directive that places it on each side (C2-H-158).
+struct Placement<'a> {
+    notes: Notes,
+    old: Option<&'a Value>,
+    next: Option<&'a Value>,
+}
+
+fn is_node(node: Option<&Value>, other: Option<&Value>) -> bool {
+    node.zip(other).is_some_and(|(a, b)| std::ptr::eq(a, b))
+}
+
+fn depth(levels: usize) -> i32 {
+    i32::try_from(levels).unwrap_or(i32::MAX)
+}
+
+/// The parts that write something, one below the other.
+fn stacked(parts: impl IntoIterator<Item = String>) -> String {
+    let written = parts.into_iter().filter(|part| !part.is_empty());
+    written.collect::<Vec<_>>().join("\n")
+}
+
+fn heading_section(html: &str) -> Option<(String, String)> {
+    let first = html.find('\n')?;
+    let last = html.rfind('\n')?;
+    if last <= first || !html.ends_with("</section>") {
+        return None;
+    }
+    let body = indent_html(&html[first + 1..last], -1);
+    Some((html[..first].to_string(), body))
+}
+
+/// The section at column 0. It ends at the closing lines of its own column, as raw HTML in a note can hold a tag of any
+/// kind.
+fn note_section(html: &str) -> String {
+    let Some(start) = html.find("<section role=\"doc-endnotes\"") else {
+        return String::new();
+    };
+    let line = html[..start].rfind('\n').map_or(0, |at| at + 1);
+    let indent = &html[line..start];
+    let close = format!("\n{indent}  </ol>\n{indent}</section>");
+    html[start..].find(&close).map_or_else(String::new, |at| {
+        let section = &html[line..start + at + close.len()];
+        indent_html(section, -depth(indent.len() / 2))
+    })
+}
+
+/// The open sections of the document, and its lines.
+#[derive(Default)]
+struct Sections {
+    levels: Vec<i64>,
+    out: Vec<String>,
+}
+
+impl Sections {
+    fn write(&mut self, html: &str) {
+        if !html.is_empty() {
+            self.out.push(indent_html(html, depth(self.levels.len())));
+        }
+    }
+
+    /// Closes the sections at `level` and below.
+    fn close(&mut self, level: i64) {
+        while self.levels.last().is_some_and(|last| *last >= level) {
+            self.levels.pop();
+            let indent = "  ".repeat(self.levels.len());
+            self.out.push(format!("{indent}</section>"));
+        }
+    }
+
+    fn open(&mut self, level: i64, tag: &str) {
+        self.close(level);
+        let indent = "  ".repeat(self.levels.len());
+        self.out.push(format!("{indent}{tag}"));
+        self.levels.push(level);
+    }
+}
+
+impl Diff<'_> {
+    fn notes(&self, before: &Tree, after: &Tree) -> Result<Notes, Error> {
+        let deleted = || {
+            let mut options = self.old_options();
+            options.heading_shift = self.live_opts.heading_shift;
+            self.old_host().render_tree(before, &options)
+        };
+        // The old side reports its losses under `strict_losses`, whether its notes changed or not.
+        let strict = self.live_opts.strict_losses.then(deleted).transpose()?;
+        let next = note_section(&self.host.render_tree(after, self.live_opts)?);
+        let (live, comparable) = self.comparable_notes(before, after, &next)?;
+        let sides = (!live.is_empty(), !next.is_empty());
+        let html = if live == comparable {
+            next
+        } else {
+            let old = note_section(&strict.map_or_else(deleted, Ok)?);
+            stacked([
+                block_marker(Kind::Old, &inert(&old)),
+                block_marker(Kind::New, &next),
+            ])
+        };
+        Ok(Notes {
+            html,
+            old: sides.0,
+            next: sides.1,
+        })
+    }
+
+    /// C2-H-220: both sides under the same options, as a deleted region omits what a live one writes.
+    fn comparable_notes(
+        &self,
+        before: &Tree,
+        after: &Tree,
+        next: &str,
+    ) -> Result<(String, String), Error> {
+        let mut options = self.live_opts.clone();
+        options.strict_losses = false;
+        options.roundtrip = false;
+        options.source_lines = false;
+        let old = note_section(&self.host.render_tree(before, &options)?);
+        let next = if self.live_opts.roundtrip || self.live_opts.source_lines {
+            note_section(&self.host.render_tree(after, &options)?)
+        } else {
+            next.to_string()
+        };
+        Ok((old, next))
+    }
+
+    /// The document and its notes, below it or where a directive places them.
+    pub(super) fn page(
+        &self,
+        before: &Tree,
+        after: &Tree,
+        with_notes: bool,
+    ) -> Result<String, Error> {
+        let notes = if with_notes {
+            self.notes(before, after)?
+        } else {
+            Notes::default()
+        };
+        let (old, next) = (children(self.old), children(self.next));
+        let mut placement = Placement {
+            old: notes.old.then(|| notes_directive(old)).flatten(),
+            next: (notes.old || notes.next)
+                .then(|| notes_directive(next))
+                .flatten(),
+            notes,
+        };
+        let body = self.document(&placement)?;
+        let below = match placement.next {
+            None => std::mem::take(&mut placement.notes.html),
+            Some(_) => String::new(),
+        };
+        Ok(stacked([body, below]))
+    }
+
+    fn document(&self, placement: &Placement<'_>) -> Result<String, Error> {
+        let (old, next) = (children(self.old), children(self.next));
+        let mut sections = Sections::default();
+        for step in align(in_place(old), in_place(next), Some(compatible)) {
+            if !self.section_heading(step, &mut sections)? {
+                sections.write(&self.document_block(step, placement)?);
+            }
+        }
+        sections.close(i64::MIN);
+        Ok(sections.out.join("\n"))
+    }
+
+    /// Opens the section of a heading of the after tree, `false` where `step` holds none.
+    fn section_heading(&self, step: Step<'_>, sections: &mut Sections) -> Result<bool, Error> {
+        let heading = step.next.filter(|node| kind(node) == "heading");
+        let Some(heading) = heading.filter(|_| self.opts.sections) else {
+            return Ok(false);
+        };
+        let html = if step.kind == Kind::New {
+            self.fragment(self.next, heading, false)?
+        } else {
+            self.block(step)?
+        };
+        let Some((open, body)) = heading_section(&html) else {
+            return Ok(false);
+        };
+        sections.open(heading["level"].as_i64().unwrap_or(1), &open);
+        sections.write(&if step.kind == Kind::New {
+            block_marker(Kind::New, &body)
+        } else {
+            body
+        });
+        Ok(true)
+    }
+
+    fn document_block(&self, step: Step<'_>, placement: &Placement<'_>) -> Result<String, Error> {
+        if is_node(step.next, placement.next) {
+            return self.placed_notes(step, placement);
+        }
+        match step.old {
+            Some(old) if step.next.is_none() && is_node(Some(old), placement.old) => {
+                Ok(block_marker(Kind::Old, &self.directive_body(old, true)?))
+            }
+            _ => self.block(step),
+        }
+    }
+
+    /// C2-H-158: a directive that places the notes writes its blocks and the section, and no element of its own.
+    fn placed_notes(&self, step: Step<'_>, placement: &Placement<'_>) -> Result<String, Error> {
+        let notes = placement.notes.html.clone();
+        let Some(next) = step.next.filter(|_| placement.notes.next) else {
+            return Ok(stacked([notes, self.block(step)?]));
+        };
+        let body = match step.old {
+            Some(old) if is_node(Some(old), placement.old) => self.in_files(old, next, || {
+                self.with_inner(|| self.blocks(children(old), children(next)))
+            })?,
+            _ => block_marker(Kind::New, &self.directive_body(next, false)?),
+        };
+        Ok(stacked([body, notes]))
+    }
+
+    fn directive_body(&self, directive: &Value, deleted: bool) -> Result<String, Error> {
+        let doc = if deleted { self.old } else { self.next };
+        let blocks = in_place(children(directive));
+        let html = self.with_inner(|| {
+            let html = blocks.map(|block| self.fragment(doc, block, deleted));
+            html.collect::<Result<Vec<_>, _>>()
+        })?;
+        Ok(stacked(html))
+    }
+}

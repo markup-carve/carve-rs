@@ -3,6 +3,7 @@
 
 use super::includes::{in_place, included_blocks};
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
+use crate::snippet::expand::fragment::FIELD as CARRIER;
 use crate::view::JsonTree;
 use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
@@ -39,7 +40,7 @@ fn blocks_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Comp
 }
 
 fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
-    if matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId") {
+    if matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId" | CARRIER) {
         return false;
     }
     let view = node.view();
