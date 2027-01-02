@@ -887,3 +887,36 @@ fn an_equal_caption_of_two_paragraphs_has_no_mark() {
         "{html}"
     );
 }
+
+#[test]
+fn a_note_number_in_a_caption_of_two_paragraphs_is_marked() {
+    let tree = |word: &str| {
+        let parsed = read(&format!("> {word}\n^ c[^2]\n\n[^1]: n\n\n[^2]: m\n"), &[]);
+        let mut doc: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+        let caption = doc["children"][0]["caption"]["children"]
+            .as_array_mut()
+            .unwrap();
+        caption.push(
+            serde_json::json!({"type": "paragraph", "children": [{"type": "text", "value": "d"}]}),
+        );
+        api::decode_tree(&doc.to_string(), &api::TreeReadOptions::default()).unwrap()
+    };
+    let html = between(&tree("q[^1]"), &tree("q"), &RenderOptions::default());
+    let caption = html.split("<figcaption>").nth(1).unwrap();
+    let caption = caption.split("</figcaption>").next().unwrap();
+    assert!(
+        caption.contains(DEL) && caption.contains("<sup>2</sup>"),
+        "{html}"
+    );
+    assert!(
+        caption.contains(INS) && caption.contains("<sup>1</sup>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn deleted_text_that_reads_like_an_attribute_is_kept() {
+    let html = whole("x `a id=\"x\"`\n", "x `a id=\"y\"`\n");
+    assert!(html.contains("<code>a id=\"x\"</code></del>"), "{html}");
+    assert!(html.contains("<code>a id=\"y\"</code></ins>"), "{html}");
+}
