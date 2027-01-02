@@ -327,28 +327,36 @@ fn a_denied_value_of_a_definition_is_found_by_its_key() {
 fn a_loss_of_a_definition_names_the_attribute_that_wins() {
     let mut options = options(Profile::Full);
     options.url_policy = UrlPolicy::Deny(vec!["https".into()]);
-    for (lead, end, written) in [
-        ("ping=\"/abc\"", " {ping=\"https://a\"}", "https://a"),
-        ("ping=\"https://b\"", " {ping=\"https://a\"}  ", "https://a"),
-        ("ping=\"https://b\"", " {title=t}", "https://b"),
-        ("data-marker=x", " {data-marker=x}", "data-marker=x"),
-        // A glued block is a part of the destination.
-        ("ping=\"https://b\"", "{ping=abc}", "https://b"),
+    // The mark stands before the attribute that wins.
+    for definition in [
+        "{ping=\"/abc\"}\n[r]: /u {@ping=\"https://a\"}",
+        "{ping=\"https://a\"}\n[r]: /u {@ping=\"https://a\"}  ",
+        "{ping=\"https://a\"}\n[r]: /u \"t\" {@ping=\"https://a\"}",
+        "{ping=\"https://a\"}\n[r]: /u\n  {@ping=\"https://a\"}",
+        "{ping=\"https://a\"}\n[r]: /u\n  \"t\" {@ping=\"https://a\"}",
+        "> {ping=\"https://a\"}\n> [r]: /u\n>   {@ping=\"https://a\"}",
+        "- {ping=\"https://a\"}\n  [r]: /u {@ping=\"https://a\"}",
+        "{@ping=\"https://a\"}\n[r]: /u {title=t}",
+        "{data-marker=x}\n[r]: /u {@data-marker=x}",
+        "{ping=\"https://a\"}\n%% c\n{@ping=\"https://a\"}\n[r]: /u",
+        // These blocks are the destination, its end, or a part of the title.
+        "{@ping=\"https://a\"}\n[r]: {ping=abc}",
+        "{@ping=\"https://a\"}\n[r]: /u{ping=abc}",
+        "{@data-marker=x}\n[r]: /u{data-marker=x}",
+        "{a=1}\n%% c\n{@data-marker=x}\n[r]: /u{data-marker=x}",
+        "{@ping=\"https://a\"}\n[r]: /u \"t {ping=abc}\"",
     ] {
-        let source = format!("[x][r]\n\n{{{lead}}}\n[r]: /u{end}\n");
+        let marked = format!("[x][r]\n\n{definition}\n\ny\n");
+        let (source, expected) = (marked.replace('@', ""), marked.find('@').unwrap());
         let out = api::render_with_diagnostics(&source, &options).unwrap();
         let [entry] = &out.diagnostics[..] else {
             panic!("{source}: {:?}", out.diagnostics);
         };
-        let range = entry.range.as_ref().unwrap();
-        assert_eq!(&source[range.start_offset..range.end_offset], written);
-        let wins_at_end = end.contains(written);
-        assert_eq!(range.start_offset > source.find("[r]:").unwrap(), wins_at_end, "{source}");
+        let found = entry.range.as_ref().unwrap().start_offset;
+        // The range of a denied value starts behind its key.
+        let key = if entry.code.as_str() == DENIED { "ping=\"".len() } else { 0 };
+        assert_eq!(found, expected + key, "{source}");
     }
-    let source = "[x][r]\n\n{data-marker=x}\n[r]: /u{data-marker=x}\n";
-    let out = api::render_with_diagnostics(source, &options).unwrap();
-    let range = out.diagnostics[0].range.as_ref().unwrap();
-    assert_eq!(range.start_offset, source.find("data-marker").unwrap());
 }
 
 #[test]

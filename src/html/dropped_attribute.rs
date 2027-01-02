@@ -3,6 +3,7 @@
 use super::{CarrierLoss, DestinationLoss, Node};
 use crate::ast::Pos;
 use crate::attr::{BlockMemo, KeyPart, cell_marks, key_parts, key_parts_from};
+use crate::block::shapes::link_def;
 use crate::source::{Source, SourceView};
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -77,7 +78,7 @@ impl DroppedAttributes {
     pub(crate) fn position(&mut self, loss: &CarrierLoss, source: &Source<'_>) -> Option<Pos> {
         let node = loss.pos?;
         let view = source.render_view();
-        let blocks = self.blocks(loss.file.as_ref(), node, &loss.own, view);
+        let blocks = self.blocks(loss.file.as_ref(), node, (&loss.own, loss.is_definition), view);
         let at = blocks.find(view, node, loss)?;
         Some(source.pos(at.start, at.end))
     }
@@ -92,7 +93,7 @@ impl DroppedAttributes {
         let node = loss.pos?;
         let view = source.render_view();
         let own = OwnSource::leaf(Some(&node));
-        let at = self.blocks(loss.file.as_ref(), node, &own, view).last(key)?;
+        let at = self.blocks(loss.file.as_ref(), node, (&own, true), view).last(key)?;
         let written = view.text().get(at.clone())?;
         let (_, value) = written.split_once('=')?;
         let quoted = ['"', '\''].into_iter().find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote));
@@ -105,12 +106,12 @@ impl DroppedAttributes {
         &mut self,
         file: Option<&String>,
         node: Pos,
-        own: &OwnSource,
+        (own, is_definition): (&OwnSource, bool),
         view: SourceView<'_>,
     ) -> &WrittenBlocks {
         let id = (file.cloned(), (node.start(), node.end()), own.clone());
         let blocks = self.nodes.entry(id);
-        blocks.or_insert_with(|| WrittenBlocks::read(view, node, own))
+        blocks.or_insert_with(|| WrittenBlocks::read(view, node, own, is_definition))
     }
 }
 
@@ -126,16 +127,6 @@ struct WrittenBlocks {
 struct WrittenKey {
     part: KeyPart,
     place: Place,
-    /// A blank stands before the block. A definition reads a glued one as a part of its destination.
-    spaced: bool,
-}
-
-impl WrittenKey {
-    /// The highest rank gives a key its value. In a link definition the block behind the destination wins over the lines
-    /// above.
-    fn rank(&self, is_definition: bool) -> (bool, Place) {
-        (is_definition && self.spaced && self.place == Place::End, self.place)
-    }
 }
 
 /// Where an attribute block stands in its node. A later variant wins over an earlier one.
@@ -148,6 +139,8 @@ enum Place {
     End,
     /// The attribute lines above a block.
     Lead,
+    /// Behind the destination or title of a link definition.
+    Tail,
 }
 
 /// An attribute block and its key parts.
@@ -157,15 +150,52 @@ struct Block {
 }
 
 impl WrittenBlocks {
-    fn read(view: SourceView<'_>, node: Pos, own: &OwnSource) -> Self {
+    fn read(view: SourceView<'_>, node: Pos, own: &OwnSource, is_definition: bool) -> Self {
         let start = view.decoded_offset(node.start());
         let end = view.decoded_offset(node.end());
         let text = view.text().get(..end).unwrap_or_default();
+        let blocks = attribute_blocks(text, own, view);
         Self {
-            keys: Self::placed(text, start, attribute_blocks(text, own, view), own.literal),
+            keys: if is_definition {
+                Self::of_definition(text, start, blocks)
+            } else {
+                Self::placed(text, start, blocks, own.literal)
+            },
             hidden: OnceCell::new(),
             values: OnceCell::new(),
         }
+    }
+
+    /// The keys of `blocks` in the link definition that is `text` from `start` on. A block can also be a part of its
+    /// label, destination or title (C2-B-083).
+    fn of_definition(text: &str, start: usize, blocks: Vec<Block>) -> Vec<WrittenKey> {
+        // Only attribute and comment lines stand above the line with the label, and only a title or a block below it.
+        let (mut line, mut at) = (start, start);
+        for part in text.get(start..).unwrap_or_default().split_inclusive('\n') {
+            if part.trim_start_matches(QUOTED_BLANKS).starts_with('[') {
+                line = at;
+            }
+            at += part.len();
+        }
+        let is_tail = |span: &Range<usize>| {
+            let before = text.get(line..span.start).unwrap_or_default();
+            let head = before.trim_start_matches(QUOTED_BLANKS).trim_end();
+            is_blank(text, span.end..text.len())
+                && before.ends_with([' ', '\t', '\n'])
+                && (head.contains('\n') || before.ends_with('\n') || link_def(head).is_some())
+        };
+        let placed = blocks.into_iter().flat_map(|block| {
+            let place = if block.span.start < line {
+                Place::Lead
+            } else if is_tail(&block.span) {
+                Place::Tail
+            } else {
+                Place::Elsewhere
+            };
+            let keys = block.keys.into_iter();
+            keys.map(move |part| WrittenKey { part, place })
+        });
+        placed.collect()
     }
 
     /// The keys of `blocks` in the node that is `text` from `start` on.
@@ -200,16 +230,10 @@ impl WrittenBlocks {
             .into_iter()
             .flat_map(|block| {
                 let place = place(block.span.start);
-                let before = text.as_bytes().get(..block.span.start).and_then(<[u8]>::last);
-                let spaced = before.is_some_and(u8::is_ascii_whitespace);
                 block
                     .keys
                     .into_iter()
-                    .map(move |part| WrittenKey {
-                        part,
-                        place,
-                        spaced,
-                    })
+                    .map(move |part| WrittenKey { part, place })
             })
             .collect()
     }
@@ -220,7 +244,7 @@ impl WrittenBlocks {
             let mut best: HashMap<String, &WrittenKey> = HashMap::new();
             for written in &self.keys {
                 let known = best.entry(written.part.key.to_ascii_lowercase()).or_insert(written);
-                if written.rank(true) >= known.rank(true) {
+                if written.place >= known.place {
                     *known = written;
                 }
             }
@@ -238,7 +262,7 @@ impl WrittenBlocks {
             .keys
             .iter()
             .filter(|written| is_lost(&written.part))
-            .max_by_key(|written| written.rank(loss.is_definition))
+            .max_by_key(|written| written.place)
             .map(|written| &written.part);
         let hidden = || {
             let parts = self.hidden.get_or_init(|| {
@@ -251,6 +275,9 @@ impl WrittenBlocks {
         Some(found.or_else(hidden)?.at.clone())
     }
 }
+
+/// What can stand before the text of a line in a block quote.
+const QUOTED_BLANKS: [char; 3] = [' ', '\t', '>'];
 
 /// How many braces at the end of a node [`hidden_blocks`] tries, which keeps it linear.
 const HIDDEN_OPENERS: usize = 32;
