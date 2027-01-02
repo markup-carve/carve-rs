@@ -1,6 +1,6 @@
 use super::LintOptions;
 use crate::api;
-use crate::options::HeadingIds;
+use crate::options::{HeadingIds, RenderOptions};
 use crate::view::V;
 use crate::write::node::for_each_slot;
 use serde_json::Value;
@@ -137,7 +137,7 @@ fn raw_words(all: &[&Value]) -> Option<HashSet<String>> {
     let mut found = HashSet::new();
     for node in all {
         if !matches!(
-            node.get("type").and_then(Value::as_str),
+            kind(node),
             Some("raw_block" | "raw_inline")
         ) {
             continue;
@@ -236,7 +236,7 @@ fn stem(id: &str) -> Option<&str> {
 
 fn is_raw(node: &Value) -> bool {
     matches!(
-        node.get("type").and_then(Value::as_str),
+        kind(node),
         Some("raw_block" | "raw_inline")
     )
 }
@@ -247,38 +247,37 @@ struct Ids {
     taken: HashSet<String>,
     /// Generated ids without their last number: such an id may be the `-2` of a repeated one and shift with it.
     stems: HashSet<String>,
-    /// Whether the document has notes, whose ids are `fnN` and `fnrefN` (C2-H-202).
-    notes: bool,
-    /// Whether a titled block can take an id `adm-N` (C2-H-156).
-    titles: bool,
 }
 
-impl Ids {
-    fn has(&self, id: &str) -> bool {
-        let counter = |rest: &str| {
-            rest.starts_with(|c: char| c.is_ascii_digit())
-                && rest.bytes().all(|b| b.is_ascii_digit() || b == b'-')
-        };
-        let note = id.strip_prefix("fnref").or_else(|| id.strip_prefix("fn"));
-        self.taken.contains(id)
-            || self.notes && note.is_some_and(counter)
-            || self.titles && id.strip_prefix("adm-").is_some_and(counter)
+/// The ids that the render gives notes, their marks and titled blocks (C2-H-156, C2-H-202).
+fn allocated_ids(source: &str, resolved: &[&Value], options: &RenderOptions) -> Vec<String> {
+    let allocates = |node: &&Value| {
+        matches!(
+            kind(node),
+            Some("footnote_ref" | "inline_footnote" | "admonition" | "directive")
+        )
+    };
+    if !resolved.iter().any(allocates) {
+        return Vec::new();
     }
+    let html = api::render(source, options).unwrap_or_default();
+    html.split(" id=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|id| id.starts_with("fn") || id.starts_with("adm-"))
+        .map(str::to_string)
+        .collect()
 }
 
 fn kind(node: &Value) -> Option<&str> {
     node.get("type").and_then(Value::as_str)
 }
 
-fn resolved_ids(resolved: &[&Value], authored: &[&Value]) -> Ids {
+fn resolved_ids(resolved: &[&Value], authored: &[&Value], allocated: Vec<String>) -> Ids {
     let mut ids = Ids {
         generated: HashMap::new(),
         taken: HashSet::new(),
         stems: HashSet::new(),
-        notes: resolved.iter().any(|n| matches!(kind(n), Some("footnote_ref" | "inline_footnote"))),
-        titles: resolved.iter().any(|n| {
-            matches!(kind(n), Some("admonition" | "directive")) && n.get("title").is_some()
-        }),
     };
     // C2-A-039: an id in the value of a snippet definition is no anchor.
     let mut values = Vec::new();
@@ -306,6 +305,10 @@ fn resolved_ids(resolved: &[&Value], authored: &[&Value]) -> Ids {
             ids.taken.insert(id.to_string());
             ids.stems.extend(stem(id).map(str::to_string));
         }
+    }
+    for id in allocated {
+        ids.stems.extend(stem(&id).map(str::to_string));
+        ids.taken.insert(id);
     }
     for node in authored.iter().filter(|n| is_raw(n)) {
         if let Some(raw) = node.get("value").and_then(Value::as_str) {
@@ -347,7 +350,7 @@ fn new_id(heading: &Value, old: &str, context: &Context) -> Option<String> {
         return None;
     }
     let id = api::heading_id(text.trim(), context.mode)?;
-    if ids.has(&id) && id != old {
+    if ids.taken.contains(&id) && id != old {
         return None;
     }
     id_block(&id).map(|_| id)
@@ -360,7 +363,7 @@ fn reference_edits(context: &Context, old: &str, id: &str) -> Option<Vec<Edit>> 
         .into_iter()
         .flatten()
         .filter(|node| {
-            node.get("type").and_then(Value::as_str) != Some("link")
+            kind(node) != Some("link")
                 || node.get("refForm").is_none()
         })
         .map(|node| reference_edit(context.source, node, old, id))
@@ -444,15 +447,20 @@ pub fn apply(
     {
         return None;
     }
+    let render_options = parse_options.render_options();
     let (resolved, _, _) =
-        crate::resolved_owned_expanded(tree.document(), &parse_options.render_options(), &mut Vec::new());
+        crate::resolved_owned_expanded(tree.document(), &render_options, &mut Vec::new());
     let resolved = api::deep_json(&crate::owned_json(&resolved)).ok()?;
     let mut resolved_nodes = Vec::new();
     walk(&resolved, &mut resolved_nodes);
     let mut context = Context {
         source,
         mode: options.heading_ids,
-        ids: resolved_ids(&resolved_nodes, &all),
+        ids: resolved_ids(
+            &resolved_nodes,
+            &all,
+            allocated_ids(source, &resolved_nodes, &render_options),
+        ),
         references: references_by_id(&all),
         raw,
     };

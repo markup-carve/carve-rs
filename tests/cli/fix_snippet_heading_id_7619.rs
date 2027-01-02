@@ -66,6 +66,28 @@ fn a_fix_takes_no_id_of_a_note_or_a_title() {
 }
 
 #[test]
+fn only_an_id_that_the_render_gives_blocks_a_fix() {
+    for (heading, id, body) in [
+        ("fn7", "fn7", "a^[k]"),
+        ("fn1", "fn1", "a[^nope]"),
+        ("fn1", "fn1", "{$n}: x^[k]"),
+        ("fn1", "fn1", "[^k]: x^[k]"),
+        ("adm 1", "adm-1", "::: toc \"T\"\n:::"),
+    ] {
+        let source = format!("{{$v}}: B\n\n= {heading} {{{{ $v }}}}\n\n{body}\n");
+        let output = format!("{{$v}}: B\n\n{{#{id}}}\n= {heading} {{{{ $v }}}}\n\n{body}\n");
+        assert_eq!(fixed(&source, &[]), output);
+    }
+    // The fix would free `fn1` and `adm-1`, and the id of the note or title would move there.
+    for source in [
+        "{$v}: 1\n\n= fn{{ $v }}\n\na^[k] [n](#fn1-2) [h](#fn1)\n",
+        "{$v}: 1\n\n= adm {{ $v }}\n\n::: note \"T\"\nb\n:::\n\n[n](#adm-1-2)\n",
+    ] {
+        assert_eq!(fixed(source, &[]), source);
+    }
+}
+
+#[test]
 fn snippet_heading_five_cli_regressions() {
     let cases = [
         (
