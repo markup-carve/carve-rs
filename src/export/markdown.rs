@@ -14,7 +14,7 @@ use super::common::{
 use super::list_table::{
     Content, Converted, Source, list_table_as_table, list_table_div_as_table, list_table_rows,
 };
-use super::markdown_autolinks::{Escapes, autolink_escapes};
+use super::markdown_autolinks::{Escapes, Literal, autolink_escapes};
 use super::markdown_carriers::{Markers, markers};
 use super::places::NodeId;
 use crate::api::Error;
@@ -130,7 +130,5 @@ use inline::{
     punctuation_readers, single_line,
 };
 use metadata::{block_frontmatter, frontmatter, unwritten_note_definitions};
-use pairing::{
-    autolinks_of, flattened_inlines, inline_literal, inlines, mark_delimiter, slot_inlines,
-};
+use pairing::{autolinks_of, flattened_inlines, inlines, mark_delimiter, slot_inlines};
 use table::{converted_table, table};

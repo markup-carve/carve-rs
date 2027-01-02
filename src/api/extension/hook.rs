@@ -10,19 +10,6 @@ use crate::resolve::fragment::suspended;
 use crate::snippet::expand::Kept;
 
 impl crate::html::ExtensionHook for Host<'_> {
-    fn takes(&self, node: &Node<'_>) -> bool {
-        match node {
-            Node::BlockExtension(e) => self.selected(e.name, Some(e.version)).is_some(),
-            Node::InlineExtension(e) => self.selected(e.name, e.version).is_some(),
-            _ => false,
-        }
-    }
-
-    fn writes_tabs(&self, node: &Node<'_>) -> bool {
-        matches!(node, Node::BlockExtension(e)
-            if matches!(self.selected(e.name, Some(e.version)), Some(Selected::Tabs)))
-    }
-
     fn enclosing(&self) -> Enclosing {
         self.enclosing.borrow().clone()
     }
@@ -61,7 +48,7 @@ impl crate::html::ExtensionHook for Host<'_> {
         let cx = self.context(block, depth, captioned);
         let (output, trusted_raw) = match self.selected(name, version)? {
             Selected::Tabs => {
-                let output = owned_output(node, |node, origin, places| {
+                let output = owned_output(node, &cx, |node, origin, places| {
                     self.tabs(node, origin, places, &cx)
                 });
                 (output, false)
@@ -154,6 +141,8 @@ impl Host<'_> {
         places: Vec<Place<'n, 'a>>,
         trusted_raw: bool,
     ) -> Result<Hooked<'n, 'a>, ()> {
-        Self::checked(output, &places, trusted_raw).map(|output| self.hooked(output, places))
+        let carriers = self.call.take_carriers();
+        Self::checked(output, &places, trusted_raw)
+            .map(|output| self.hooked(output, places, carriers))
     }
 }

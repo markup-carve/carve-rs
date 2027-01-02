@@ -156,7 +156,7 @@ fn writes_no_body(table: V<'_>) -> bool {
     let empty = |v: &str| crate::tree::table::body_counts(v).is_some_and(|c| c.is_empty());
     kept_value(table, "body-rows").is_some_and(empty)
         && kept_value(table, "body-header-rows").is_none_or(empty)
-        && kept_value(table, "body-header-cols").is_none_or(str::is_empty)
+        && kept_value(table, "body-header-cols").is_none()
 }
 
 /// C2-B-178, C2-B-187: the head that the written rows and keys give without `header-rows`.

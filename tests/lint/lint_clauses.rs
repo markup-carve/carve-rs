@@ -120,7 +120,6 @@ const HELD: Holds = &[
     ("CC-9678", "carve#8906: a cell that spans rows and columns"),
     ("CC-9701", "carve#9024: a heading id that holds a snippet use"),
     ("CC-9702", "carve#9024: a heading id that holds a snippet use"),
-    ("CC-9814", "carve#8736: a duplicate id in an included file"),
 ];
 
 #[test]

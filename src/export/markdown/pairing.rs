@@ -1,10 +1,10 @@
 //! Private Markdown export pairing stage.
 
 use super::{
-    HashSet, NodeId, R, State, Value, VerseMode, autolink_escapes, children, clean, cleaned_len,
-    delimited_node, element, escape_text_autolinks, flanking_fallback, flanking_safe, flanks,
-    has_attributes, inline, inline_underscore_pairs, is_joining, is_skipped_break, is_word,
-    may_flank, merged_underscore_pairs, pairs_of, sv, ty,
+    Exporter, HashSet, Literal, NodeId, R, State, Value, VerseMode, autolink_escapes, children,
+    clean, cleaned_len, delimited_node, element, escape_text_autolinks, flanking_fallback,
+    flanking_safe, flanks, has_attributes, inline, inline_underscore_pairs, is_joining,
+    is_skipped_break, is_word, may_flank, merged_underscore_pairs, pairs_of, strip_bidi, sv, ty,
 };
 
 /// The list of inlines to write: in a title, each strong without attributes
@@ -60,6 +60,17 @@ pub(super) fn flattened_inlines(node: &Value) -> Option<&[Value]> {
     }
 }
 
+/// Runs `read` with the literal text of a node: C2-H-163 makes a refused link of `comment` literal text too.
+fn with_literal<T>(x: &Exporter<'_>, read: impl FnOnce(Literal<'_>) -> T) -> T {
+    read(&|node| inline_literal(node).or_else(|| refused_literal(x, node)))
+}
+
+/// The text that stands for a refused link, without the characters that the export drops at its end.
+fn refused_literal(x: &Exporter<'_>, node: &impl crate::view::JsonTree) -> Option<String> {
+    x.refused_link_text(node)
+        .map(|text| strip_bidi(&clean(&text)))
+}
+
 /// The outermost inline list outside link text decides the autolink escapes
 /// for every list it writes.
 pub(super) fn enter_autolink_line<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value]) -> bool {
@@ -67,7 +78,9 @@ pub(super) fn enter_autolink_line<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value])
         return false;
     }
     m.autolink_line = true;
-    m.autolinks = autolink_escapes(nodes, inline_literal, flattened_inlines);
+    m.autolinks = with_literal(m.x, |literal| {
+        autolink_escapes(nodes, literal, flattened_inlines)
+    });
     true
 }
 
@@ -112,7 +125,7 @@ pub(super) fn inlines<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
         None
     };
     let prior_pairs = if list.len() > 1 {
-        inline_underscore_pairs(&list).map(|local| {
+        with_literal(m.x, |literal| inline_underscore_pairs(&list, literal)).map(|local| {
             let merged = merged_underscore_pairs(m.underscore_pairs.as_ref(), local);
             m.underscore_pairs.replace(merged)
         })
@@ -148,7 +161,7 @@ pub(super) fn inlines<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
             }
         };
         let written = if mark_delimiter(node).is_some() {
-            seam_safe(node, written, &out, &list, at)
+            seam_safe(m.x, node, written, &out, &list, at)
         } else {
             written
         };
@@ -339,7 +352,7 @@ pub(super) fn inline_at<'v>(m: &mut State<'_, 'v>, list: &[&'v Value], at: usize
         return Ok(String::new());
     };
     let kind = ty(node);
-    if kind == "delete" && adjacent_deletion(list, at) {
+    if kind == "delete" && adjacent_deletion(m.x, list, at) {
         return element(m, "del", node, &["critic-delete"]);
     }
     if !matches!(kind, "emphasis" | "strong") || m.open.is_empty() {
@@ -473,14 +486,19 @@ pub(super) fn last_exported(text: &str) -> Option<char> {
     text.chars().rev().find(|&c| exported_char(c))
 }
 
-pub(super) fn writes_nothing(node: &Value) -> bool {
-    ty(node) == "comment" || (ty(node) == "text" && sv(node, "value").unwrap_or("").is_empty())
+/// Whether `node` leaves no character between its neighbors: a comment, or a text or refused link without text.
+fn is_silent(x: &Exporter<'_>, node: &Value) -> bool {
+    match ty(node) {
+        "comment" => true,
+        "text" => sv(node, "value").unwrap_or("").is_empty(),
+        _ => refused_literal(x, node).is_some_and(|text| text.is_empty()),
+    }
 }
 
-pub(super) fn adjacent_deletion(list: &[&Value], at: usize) -> bool {
+pub(super) fn adjacent_deletion(x: &Exporter<'_>, list: &[&Value], at: usize) -> bool {
     let is_delete = |node: Option<&&Value>| node.is_some_and(|n| ty(n) == "delete");
-    is_delete(list.iter().take(at).rev().find(|n| !writes_nothing(n)))
-        || is_delete(list.iter().skip(at + 1).find(|n| !writes_nothing(n)))
+    is_delete(list.iter().take(at).rev().find(|n| !is_silent(x, n)))
+        || is_delete(list.iter().skip(at + 1).find(|n| !is_silent(x, n)))
 }
 
 /// Two emitted tilde runs would join into one GFM delimiter run, even across a node that wrote nothing.
@@ -507,7 +525,7 @@ pub(super) fn first_character(
     from: usize,
     previous: &Value,
 ) -> Option<char> {
-    let node = list.iter().skip(from).find(|n| !writes_nothing(n))?;
+    let node = list.iter().skip(from).find(|n| !is_silent(m.x, n))?;
     // The right of two adjacent marks on one delimiter character takes its HTML element where the run fails (`seam_safe`).
     if mark_delimiter(node).is_some() && shares_run(node, Some(previous)) {
         return Some('<');
@@ -534,6 +552,7 @@ pub(super) fn shares_run(node: &Value, previous: Option<&Value>) -> bool {
 /// carve#2045: touching delimiter runs of one character read as one run. The right of two adjacent marks takes its
 /// HTML element, unless they are an emphasis and a strong whose joined run can both close the left and open the right.
 pub(super) fn seam_safe(
+    x: &Exporter<'_>,
     node: &Value,
     written: String,
     out: &str,
@@ -544,7 +563,7 @@ pub(super) fn seam_safe(
         .iter()
         .take(at)
         .rev()
-        .find(|n| !writes_nothing(n))
+        .find(|n| !is_silent(x, n))
         .copied();
     let (Some(previous), Some(delimiter)) = (previous, mark_delimiter(node)) else {
         return written;
@@ -592,7 +611,11 @@ pub(super) fn leading_character(m: &State<'_, '_>, node: &Value) -> Option<char>
         "soft_break" | "hard_break" => '\n',
         "code" => '`',
         "smart_punctuation" => return m.x.smart_text(node).chars().next(),
-        "link" | "image" | "autolink" => '[',
+        "link" | "autolink" => {
+            let refused = refused_literal(m.x, node);
+            return refused.map_or(Some('['), |text| text.chars().next());
+        }
+        "image" => '[',
         // Every other inline starts with markup or a letter of its own; a letter stands for both.
         _ => 'a',
     })

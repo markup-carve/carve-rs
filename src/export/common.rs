@@ -386,22 +386,38 @@ impl<'v> Exporter<'v> {
         String::new()
     }
 
-    /// carve-js `commentDeniedLink`: reports the destination and gives the
-    /// degraded text of the link's children, or `None` for any other link.
+    /// C2-H-163: whether `comment` writes the link or autolink `node` as its text.
+    pub fn is_comment_text<T: crate::view::JsonTree>(&self, node: &T) -> bool {
+        self.profile == crate::options::Profile::Comment
+            && super::profile::comment_denied_link(node, &self.url_policy)
+    }
+
+    /// C2-H-163: reports the refused destination under `comment` and gives the text that stands for the link, or `None`
+    /// for any other link.
     pub fn comment_link_text(&mut self, node: &'v Value) -> Option<String> {
-        if self.profile != crate::options::Profile::Comment
-            || !super::profile::comment_denied_link(node, &self.url_policy)
-        {
+        let text = self.refused_link_text(node)?;
+        self.allowed_destination(sv(node, "href").unwrap_or(""), node);
+        Some(text)
+    }
+
+    /// [`Shared::comment_link_text`] without the report.
+    pub fn refused_link_text<T: crate::view::JsonTree>(&self, node: &T) -> Option<String> {
+        if !self.is_comment_text(node) {
             return None;
         }
-        self.allowed_destination(sv(node, "href").unwrap_or(""), node);
+        let value = |key| node.field(key).and_then(T::string);
+        if value("type") == Some("autolink") {
+            let text = value("text").or_else(|| value("href"));
+            return Some(text.unwrap_or("").into());
+        }
         let text = super::profile::Text {
             xrefs: &self.xref_text,
             smart: self.smart_typography,
             quotes: self.quote_glyphs.as_ref(),
             heading_shift: 0,
         };
-        Some(text.inlines(children(node), false))
+        let children = node.field("children").and_then(T::items);
+        Some(text.inlines(children.unwrap_or(&[]), false))
     }
 
     pub fn raw_dropped(&mut self, node: &'v Value, block: bool) {

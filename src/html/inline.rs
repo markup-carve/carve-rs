@@ -7,6 +7,7 @@ mod walk;
 
 pub(super) use lines::hide_comment_lines;
 use links::attr_text;
+pub(super) use links::{KeyOrigin, Merged};
 pub(crate) use links::{bare_or_quoted, block_text};
 pub(super) use walk::Step;
 use walk::Work;
@@ -140,11 +141,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
         match n {
             Node::Link(l) => self.link(n, l, out, work),
             Node::Autolink(a) => self.autolink(n, a, out),
-            Node::Image(i) => self.image(n, i, None, None, out),
+            Node::Image(i) => self.image(n, i, None, out),
             Node::FootnoteRef(_) | Node::InlineFootnote(_) => self.note_mark(n, out),
             Node::Xref(x) => self.xref(n, x, out),
-            Node::Span(s) => self.span(s, out, work),
-            Node::Math(m) => self.math(m, out),
+            Node::Span(s) => self.span(n, s, out, work),
+            Node::Math(m) => self.math(n, m, out),
             _ => self.inline_inner_other(n, out, work),
         }
     }
@@ -186,11 +187,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     Some(v) => inner.push_str(v),
                     None => esc::text(&format!(":{}:", s.name), &mut inner),
                 }
-                self.wrap_span(s.attrs, s.lang, s.dir, &inner, out);
+                self.wrap_span(n, s.attrs, s.lang, s.dir, &inner, out);
             }
             Node::RawInline(r) => self.raw_inline(n, r, out),
             Node::InlineExtension(e) => self.inline_extension(n, e, out, work),
-            Node::Ruby(r) => self.ruby(r, out, work),
+            Node::Ruby(r) => self.ruby(n, r, out, work),
             _ => self.wrapper(n, out, work),
         }
     }
@@ -206,7 +207,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 let mut el = El::new(a.attrs, a.lang).with_dir(a.dir);
                 el.structural.push(("title", Some((*e).into())));
                 out.push_str("<abbr");
-                el.write_into(self.filter(), out);
+                el.write_into(self.filter_of(n), out);
                 out.push('>');
                 esc::text(a.key, out);
                 out.push_str("</abbr>");
@@ -215,13 +216,19 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    fn ruby(&self, r: &'r ast::Ruby<'a>, out: &mut String, work: &mut Work<'r, 'a>) {
+    fn ruby(
+        &mut self,
+        n: &Node<'a>,
+        r: &'r ast::Ruby<'a>,
+        out: &mut String,
+        work: &mut Work<'r, 'a>,
+    ) {
         let _ = write!(
             out,
             "<ruby{}>",
             El::new(r.attrs, r.lang)
                 .with_dir(r.dir)
-                .write(self.filter())
+                .write(self.filter_of(n))
         );
         work.push(Step::Close("ruby"));
         for pair in r.pairs.iter().rev() {
@@ -261,7 +268,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 }
             }
             Node::Comment(_) => {}
-            Node::CriticComment(c) => self.critic_comment(c, out),
+            Node::CriticComment(c) => self.critic_comment(n, c, out),
             Node::CitationGroup(c) => esc::text(c.raw, out),
             Node::CaptionNumber(c) => match c.n {
                 Some(v) if self.opts.roundtrip => {
@@ -276,7 +283,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// C2-H-210: the span of an editorial comment.
-    fn critic_comment(&self, c: &ast::CriticComment<'_>, out: &mut String) {
+    fn critic_comment(&mut self, n: &Node<'_>, c: &ast::CriticComment<'_>, out: &mut String) {
         if c.attrs.is_none() && c.lang.is_none() && c.dir.is_none() {
             out.push_str("<span class=\"critic-comment\">");
         } else {
@@ -284,7 +291,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             let mut el = El::new(c.attrs, c.lang).with_dir(c.dir);
             el.base.push("critic-comment".into());
             el.rename = COMMENT_REVISION_KEYS;
-            el.write_into(self.filter(), out);
+            el.write_into(self.filter_of(n), out);
             out.push('>');
         }
         esc::text(c.value, out);
@@ -302,7 +309,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     {
                         let mut el = El::new(c.attrs, c.lang).with_dir(c.dir);
                         el.snippet = snippet;
-                        el.write_into(self.filter(), out);
+                        el.write_into(self.filter_of(n), out);
                     }
                     out.push('>');
                     esc::text(c.value, out);
@@ -312,7 +319,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     let inner = esc::text_str(l.value);
                     if l.attrs.is_some_and(|a| !a.is_empty()) || l.lang.is_some() || l.dir.is_some()
                     {
-                        self.wrap_span(l.attrs, l.lang, l.dir, &inner, out);
+                        self.wrap_span(n, l.attrs, l.lang, l.dir, &inner, out);
                     } else {
                         out.push_str(&inner);
                     }
@@ -336,7 +343,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// The attributes of a wrapper element; nothing for a bare one.
-    fn wrapper_attrs(&self, n: &Node<'_>, out: &mut String) {
+    fn wrapper_attrs(&mut self, n: &Node<'_>, out: &mut String) {
         let (attrs, lang, dir) = (n.attrs(), lang_of(n), n.dir());
         let small = matches!(n, Node::SmallCaps(_));
         let snippet = self.snippet_tail(n);
@@ -351,11 +358,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if matches!(n, Node::Insert(_) | Node::Delete(_)) {
             el.rename = REVISION_KEYS;
         }
-        el.write_into(self.filter(), out);
+        el.write_into(self.filter_of(n), out);
     }
 
     fn wrap_span(
-        &self,
+        &mut self,
+        n: &Node<'_>,
         attrs: Option<&Attrs>,
         lang: Option<&str>,
         dir: Option<&str>,
@@ -366,7 +374,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             let _ = write!(
                 out,
                 "<span{}>{inner}</span>",
-                El::new(attrs, lang).with_dir(dir).write(self.filter())
+                El::new(attrs, lang).with_dir(dir).write(self.filter_of(n))
             );
         } else {
             out.push_str(inner);
@@ -399,6 +407,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         };
         let mut el = El::new(n.attrs(), lang_of(n)).with_dir(n.dir());
+        let f = self.filter_of(n);
         el.element = Some("a");
         el.id = self
             .mark_ids
@@ -422,7 +431,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
             el.carriers
                 .push(("data-carve-snippet-mark", Some(mark.to_string().into())));
         }
-        let f = self.filter();
         let target = if self.in_link > 0 {
             &mut self.pending
         } else {
@@ -456,7 +464,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             el.carriers.push(("data-carve-xref", None));
         }
         out.push_str("<a");
-        el.write_into(self.filter(), out);
+        el.write_into(self.filter_of(n), out);
         out.push('>');
         self.xref_label(target, x.key, x.display, generated, out);
         out.push_str("</a>");
@@ -478,7 +486,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// C2-H-075, C2-H-099, C2-H-175.
-    fn span(&mut self, s: &'r ast::Span<'a>, out: &mut String, work: &mut Work<'r, 'a>) {
+    fn span(
+        &mut self,
+        n: &Node<'a>,
+        s: &'r ast::Span<'a>,
+        out: &mut String,
+        work: &mut Work<'r, 'a>,
+    ) {
         let keys = self
             .hook
             .and_then(super::ExtensionHook::semantic_keys)
@@ -496,7 +510,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         let Some(((outer, target, value), inner)) = found.split_last() else {
             out.push_str("<span");
-            el.write_into(self.filter(), out);
+            el.write_into(self.filter_of(n), out);
             out.push('>');
             work.push(Step::Close("span"));
             work.children(s.children);
@@ -510,7 +524,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         {
             el.structural.push((t, Some(value.clone().into())));
         }
-        let _ = write!(out, "<{outer}{}>", el.write(self.filter()));
+        let _ = write!(out, "<{outer}{}>", el.write(self.filter_of(n)));
         for (tag, target, value) in inner.iter().rev() {
             out.push('<');
             out.push_str(tag);
@@ -532,7 +546,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// C2-H-072, C2-H-151, C2-H-168.
-    fn math(&mut self, m: &ast::Math, out: &mut String) {
+    fn math(&mut self, n: &Node<'a>, m: &ast::Math, out: &mut String) {
         let mut el = El::new(m.attrs, m.lang).with_dir(m.dir);
         el.base.push("math".into());
         el.base
@@ -543,7 +557,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         } else {
             ("\\(", "\\)")
         };
-        let _ = write!(out, "<span{}>{open}", el.write(self.filter()));
+        let _ = write!(out, "<span{}>{open}", el.write(self.filter_of(n)));
         esc::text(m.value, out);
         let _ = write!(out, "{close}</span>");
         if let (true, Some(n), Some(p)) = (m.display, m.number, &m.number_prefix) {
@@ -603,7 +617,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             let wrapped = super::wraps_fallback(n);
             if wrapped {
                 let el = El::new(e.attrs, e.lang).with_dir(e.dir);
-                let _ = write!(out, "<span{}>", el.write(self.filter()));
+                let _ = write!(out, "<span{}>", el.write(self.filter_of(n)));
             }
             if wrapped {
                 work.push(Step::Close("span"));
@@ -616,7 +630,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let mut el = El::new(e.attrs, e.lang).with_dir(e.dir);
         el.base.push(format!("ext-{}", e.name));
         out.push_str("<span");
-        el.write_into(self.filter(), out);
+        el.write_into(self.filter_of(n), out);
         out.push('>');
         work.push(Step::Close("span"));
         work.children(e.children);

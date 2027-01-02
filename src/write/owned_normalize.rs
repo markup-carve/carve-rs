@@ -730,7 +730,13 @@ fn start_of(node: &Node, behind: Behind, at: LineEnds) -> Option<Behind> {
             return trim::start_of_text(&text.value, behind, at);
         }
         Node::CitationGroup(group) => group.raw.is_empty(),
-        Node::Ruby(ruby) => ruby.pairs.is_empty(),
+        Node::Ruby(ruby) => {
+            let base = match ruby.pairs.first()? {
+                Node::RubyPair(pair) => &*pair.base,
+                _ => &[],
+            };
+            return Some(trim::start_of_ruby(base, |n, b| start_of(n, b, at)));
+        }
         _ => is_empty_pair(node),
     };
     (!writes_nothing).then_some(Behind::Content)

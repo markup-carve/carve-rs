@@ -153,24 +153,21 @@ impl Filter<'_> {
 
     /// C2-H-163: the text of a refused destination.
     fn refused<T: JsonTree>(&self, node: &T, view: View<'_>) -> Option<String> {
-        let policy = self.denied?;
-        match ty(node) {
-            "autolink" if !crate::html::url::allowed(sv(node, "href").unwrap_or(""), policy) => {
-                Some(sv(node, "text").or_else(|| sv(node, "href"))?.into())
-            }
-            "link" if self.is_text_link(node) => {
-                let text = Text {
-                    smart: true,
-                    ..self.text
-                };
-                Some(text.text(
-                    node.field("children").and_then(T::items).unwrap_or(&[]),
-                    false,
-                    Some(view.label),
-                ))
-            }
-            _ => None,
+        if !self.is_text_link(node) {
+            return None;
         }
+        if ty(node) == "autolink" {
+            return Some(sv(node, "text").or_else(|| sv(node, "href"))?.into());
+        }
+        let text = Text {
+            smart: true,
+            ..self.text
+        };
+        Some(text.text(
+            node.field("children").and_then(T::items).unwrap_or(&[]),
+            false,
+            Some(view.label),
+        ))
     }
 
     /// C2-H-019, C2-H-069: comments and breaks alone, each hard break one that a comment line takes with it.

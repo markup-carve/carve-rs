@@ -8,6 +8,8 @@ use super::{Attribute, Content, Output, RenderOptions};
 use crate::api::ast::Node;
 use crate::api::deep_view::over_nodes;
 use crate::api::standard::UsedIds;
+use crate::html::ext_output::Taken;
+use crate::html::reserved;
 use crate::options::{Mode, Profile, UrlPolicy};
 
 mod sealed {
@@ -48,6 +50,14 @@ pub(super) struct CallState<'a> {
     used_ids: &'a dyn Fn() -> UsedIds,
     /// The copy of `opts` that the thread of the host reads.
     sent_opts: OnceCell<Arc<RenderOptions>>,
+    /// The nodes with a reserved key whose attributes a renderer read.
+    carriers: RefCell<Vec<Taken>>,
+}
+
+/// What a call on the thread of the host hands back.
+pub(super) struct Received {
+    ids: Option<UsedIds>,
+    carriers: Vec<Taken>,
 }
 
 impl<'a> CallState<'a> {
@@ -61,7 +71,18 @@ impl<'a> CallState<'a> {
             ids: RefCell::new(ids),
             used_ids,
             sent_opts: OnceCell::new(),
+            carriers: RefCell::default(),
         }
+    }
+
+    pub(super) fn receive(&self, received: Received) {
+        self.ids.replace(received.ids);
+        self.carriers.borrow_mut().extend(received.carriers);
+    }
+
+    /// The nodes read since the last call.
+    pub(super) fn take_carriers(&self) -> Vec<Taken> {
+        self.carriers.take()
     }
 
     fn next_id(&self, prefix: &str) -> String {
@@ -91,7 +112,7 @@ pub(super) struct SentContext {
 }
 
 impl SentContext {
-    pub(super) fn with<T>(self, run: impl FnOnce(&RenderContext<'_>) -> T) -> (T, Option<UsedIds>) {
+    pub(super) fn with<T>(self, run: impl FnOnce(&RenderContext<'_>) -> T) -> (T, Received) {
         let call = CallState::new(&self.opts, Some(self.ids), &UsedIds::default);
         let out = run(&RenderContext {
             call: &call,
@@ -99,7 +120,11 @@ impl SentContext {
             depth: self.depth,
             captioned: self.captioned,
         });
-        (out, call.ids.into_inner())
+        let received = Received {
+            ids: call.ids.into_inner(),
+            carriers: call.carriers.into_inner(),
+        };
+        (out, received)
     }
 }
 
@@ -162,6 +187,15 @@ impl RenderContext<'_> {
     #[must_use]
     pub fn attributes(&self, node: &Node) -> Vec<Attribute> {
         let mut pairs: Vec<Attribute> = Vec::new();
+        let keys = node.attrs().map_or(&[][..], |attrs| &attrs.key_values);
+        if keys.iter().any(|(key, _)| reserved(key)) {
+            let taken = Taken::Copy {
+                at: std::ptr::from_ref(node).addr(),
+                keys: keys.to_vec(),
+                number: None,
+            };
+            self.call.carriers.borrow_mut().push(taken);
+        }
         let source_line = (self.block && self.call.opts.source_lines)
             .then(|| node.pos().map(|pos| pos.start_line))
             .flatten();
@@ -183,8 +217,20 @@ impl RenderContext<'_> {
         pairs
     }
 
+    /// Numbers the nodes read in `node`, which the renderer got.
+    pub(super) fn number_copies(&self, node: &Node) {
+        crate::html::number_copies(node, &mut self.call.carriers.borrow_mut());
+    }
+
+    /// Names the nodes read in `node`, a copy, by their numbers in it.
+    pub(super) fn number_carriers(&self, node: &crate::ast::Node<'_>) {
+        let taken = self.call.carriers.take();
+        let taken = crate::html::carriers_by_number(node, taken);
+        self.call.carriers.replace(taken);
+    }
+
     /// Authored attributes without the block's generated source line.
-    pub(crate) fn authored_attributes(node: &crate::ast::Node<'_>) -> Vec<Attribute> {
+    pub(crate) fn authored_attributes(&self, node: &crate::ast::Node<'_>) -> Vec<Attribute> {
         use crate::ast::Node;
         let mut pairs = Vec::new();
         let lang = match node {
@@ -193,6 +239,11 @@ impl RenderContext<'_> {
             Node::ListItem(item) => item.lang,
             _ => None,
         };
+        let keys = node.attrs().map_or(&[][..], |attrs| attrs.key_values);
+        if keys.iter().any(|(key, _)| reserved(key)) {
+            let taken = Taken::Node(crate::resolve::order::addr(node));
+            self.call.carriers.borrow_mut().push(taken);
+        }
         let attrs = node.attrs().map(crate::ast::Attrs::owned);
         authored_pairs(attrs.as_ref(), (lang, node.dir()), false, &mut pairs);
         pairs
@@ -273,7 +324,7 @@ fn authored_pairs(
     source_line: bool,
     pairs: &mut Vec<Attribute>,
 ) {
-    use crate::html::{attrs::RESERVED, url};
+    use crate::html::url;
     if let Some(attrs) = attrs {
         identity(attrs, pairs);
     }
@@ -287,7 +338,7 @@ fn authored_pairs(
     for (key, value) in &attrs.key_values {
         let (key, value) = (key.as_str(), value.as_str());
         let skipped = url::dropped_name(key)
-            || RESERVED.iter().any(|r| r.eq_ignore_ascii_case(key))
+            || reserved(key)
             || (source_line && key.eq_ignore_ascii_case("data-source-line"))
             || pairs.iter().any(|p| p.name.eq_ignore_ascii_case(key));
         if skipped {

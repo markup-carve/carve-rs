@@ -982,6 +982,12 @@ fn inline_image<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
 }
 
 fn inline_autolink<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
+    // In link text an autolink has no destination to refuse.
+    if s.x.link_depth == 0
+        && let Some(text) = s.x.comment_link_text(node)
+    {
+        return Ok(s.clean(&text));
+    }
     Ok({
         let text = s.clean(sv(node, "text").or_else(|| sv(node, "href")).unwrap_or(""));
         if s.x.link_depth > 0 {

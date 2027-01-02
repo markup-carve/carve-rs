@@ -21,6 +21,7 @@ pub(crate) use ext_output::{ExtensionHook, Hooked};
 mod index;
 mod inline;
 mod reserved;
+pub(crate) use reserved::{by_number as carriers_by_number, number_copies, reserved};
 mod snippets;
 pub(crate) use index::{document_target_texts, xref_targets_with_quotes};
 pub(crate) use dropped_attribute::{DroppedAttributes, OwnSource};
@@ -160,8 +161,7 @@ pub(crate) fn render_body_parts<'a>(
     r.shift_override = shift_override;
     r.body_depth = body_depth;
     r.document();
-    let (notes, placing) = (std::mem::take(&mut r.order.notes), r.placing);
-    let mut parts = TreeParts {
+    TreeParts {
         html: r.out,
         losses: r.losses,
         derived: r.derived.failure(),
@@ -178,9 +178,7 @@ pub(crate) fn render_body_parts<'a>(
         returned: r.returned_losses,
         paths: HashMap::new(),
         pending: r.pending,
-    };
-    extension_loss::attributes_behind_extensions(&mut parts, doc.children, &notes, placing);
-    parts
+    }
 }
 
 /// Renders with losses while retaining the matching UTF-8 source text for
@@ -197,7 +195,7 @@ pub fn render_with_losses_source(
         let normalized = crate::source::Source::new(src);
         render_mapped_source(doc, None, opts, normalized.render_view(), true, None)
     } else {
-        render_source(doc, None, opts, src, true, None, true)
+        render_source(doc, None, opts, src, true, None)
     }
 }
 
@@ -216,7 +214,6 @@ pub fn render_with_losses_source_bytes(
 
 /// `render_with_losses_source`; `ordered` false when resolve found no note,
 /// cross-reference or titled block, so the renderer needs no order of its own.
-/// `key_values` false promises that no node of `doc` has key-value attributes.
 pub(crate) fn render_source(
     doc: &Document<'_>,
     arena: Option<&crate::Arena>,
@@ -224,12 +221,11 @@ pub(crate) fn render_source(
     src: &str,
     ordered: bool,
     details: Option<&mut LossDetails>,
-    key_values: bool,
 ) -> (String, Vec<&'static str>) {
     let mut r = Renderer::with_order(doc, opts, ordered, &crate::STANDARD_SPELLER);
     r.src = Some(SourceView::direct(src));
     r.arena = arena;
-    r.document_with(key_values);
+    r.document();
     if let Some(details) = details {
         details.extend(&mut r);
     }
@@ -290,6 +286,8 @@ pub(crate) struct CarrierLoss {
     pub value: String,
     pub pos: Option<crate::ast::Pos>,
     pub own: OwnSource,
+    /// The place is that of a link definition, which a snippet copy of the use does not move.
+    pub is_definition: bool,
     pub file: Option<String>,
     /// The node the carrier was on, by slot address, and its tree path (C2-A-173).
     pub site: Option<usize>,
@@ -675,7 +673,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         };
         let Ok(hooked) = hook.render_node(n, &origin, block, depth, captioned)? else {
             self.extension_loss(extension_loss::FAILED, n);
-            self.fallback_attributes(n);
             return Some(false);
         };
         match out {

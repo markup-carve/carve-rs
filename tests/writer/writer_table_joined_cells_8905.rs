@@ -768,7 +768,7 @@ fn a_lost_field_of_a_row_that_keeps_its_content_changes_no_source() -> Result<()
     )
 }
 
-/// The first write of the language reads as one with an attribute, which the cell does not have.
+/// C2-I-030: a name with a space is no language, so the cell takes no list for it (CC-9805).
 #[test]
 fn a_lost_language_loses_no_attributes_of_a_cell_without_any() -> Result<(), Error> {
     let mut named = short("u");
@@ -780,9 +780,5 @@ fn a_lost_language_loses_no_attributes_of_a_cell_without_any() -> Result<(), Err
             {"type": "table_row", "children": [named, short("w")]},
         ]}],
     });
-    check(
-        &[table],
-        "|\\{:d e} u | w |\n",
-        &[(FIELD, "/0/0/0/0"), (FIELD, "/0/0/0/0/lang")],
-    )
+    check(&[table], "| u | w |\n", &[(FIELD, "/0/0/0/0/lang")])
 }

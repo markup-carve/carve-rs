@@ -332,7 +332,11 @@ pub(super) fn link<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
         ));
     }
     if let Some(text) = m.x.comment_link_text(node) {
-        return Ok(escape_text(&text, m.x.link_depth > 0));
+        return Ok(if m.x.link_depth > 0 {
+            escape_text(&text, true)
+        } else {
+            escape_literal(m, node, &strip_bidi(&clean(&text)))
+        });
     }
     if m.x.link_depth > 0 {
         return inlines(m, children(node));
@@ -384,6 +388,9 @@ pub(super) fn autolink<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     let label = clean(sv(node, "text").unwrap_or(href_raw));
     if m.x.link_depth > 0 {
         return escape_text(&label, false);
+    }
+    if let Some(text) = m.x.comment_link_text(node) {
+        return escape_literal(m, node, &strip_bidi(&clean(&text)));
     }
     let href = m.x.allowed_destination(&strip_bidi(&clean(href_raw)), node);
     if let Some(title) = title_attribute(node) {

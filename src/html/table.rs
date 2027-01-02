@@ -68,7 +68,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             (el.id, el.lang, el.dir) = (None, None, None);
             el.skip_keys = BARE_KEYS;
         }
-        let open = format!("<table{}>", el.write(self.filter()));
+        let open = format!("<table{}>", el.write(self.filter_of(n)));
+        self.unwritten_carriers(t);
         self.line(depth, &open);
         self.tables.push(Open {
             table: t,
@@ -171,8 +172,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if !nodes.iter().any(|r| matches!(r, Node::TableRow(_))) {
             return;
         }
+        let f = self.filter_of(g);
         let el = self.el(g.attrs(), None, g);
-        let f = self.filter();
         self.line_with(depth, |_, out| {
             out.push_str(open);
             el.write_into(f, out);
@@ -199,8 +200,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     fn row(&mut self, n: &'r Node<'a>, place: Cells<'r, 'a>) {
         let Node::TableRow(row) = n else { return };
+        let f = self.filter_of(n);
         let el = self.el(row.attrs, row.lang, n);
-        let f = self.filter();
         self.line_with(place.depth, |_, out| {
             out.push_str("<tr");
             el.write_into(f, out);
@@ -279,7 +280,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         let mut out = std::mem::take(&mut self.out);
         out.push_str(if header { "<th" } else { "<td" });
-        el.write_into(self.filter(), &mut out);
+        el.write_into(self.filter_of(c), &mut out);
         out.push('>');
         self.out = out;
         self.cell_content(x, place.depth, header);

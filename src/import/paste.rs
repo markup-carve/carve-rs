@@ -2,6 +2,7 @@
 
 use super::adapter::note_pass;
 use super::css::style_pieces;
+use super::declarations::css_space;
 use super::dom::{Dom, Id, Kind, NodeData};
 use super::page_breaks;
 use super::snippets::accepted_carriers;
@@ -67,7 +68,7 @@ pub(super) fn declarations(style: &str) -> Vec<Entry> {
                 None => return None,
             };
             Some(Entry {
-                name: name.trim().to_ascii_lowercase(),
+                name: name.trim_matches(css_space).to_ascii_lowercase(),
                 text: piece.spaced(),
             })
         })
@@ -79,8 +80,8 @@ pub(super) fn style(dom: &Dom, id: Id, key: &str) -> Option<String> {
         .iter()
         .rev()
         .filter_map(|piece| piece.bare.split_once(':'))
-        .find(|(name, _)| name.trim().eq_ignore_ascii_case(key))
-        .map(|(_, value)| value.trim().to_string())
+        .find(|(name, _)| name.trim_matches(css_space).eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.trim_matches(css_space).to_string())
 }
 
 pub(super) fn css_text(parts: &[Entry]) -> String {

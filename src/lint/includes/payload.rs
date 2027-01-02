@@ -92,11 +92,13 @@ impl Context<'_> {
                         lint_core(slice, &child_options, tree, arena, original)
                     },
                 );
-                findings.extend(
-                    parsed
-                        .into_iter()
-                        .filter(super::super::is_repeated_definition),
-                );
+                // C2-N-086: the expansion compares the ids of the selected blocks alone.
+                let is_kept = |d: &Diagnostic| {
+                    super::super::is_repeated_definition(d)
+                        || matches!(payload, Payload::Section)
+                            && d.code == crate::parse_paths::duplicates::CODE
+                };
+                findings.extend(parsed.into_iter().filter(is_kept));
                 findings
             })
             .clone()

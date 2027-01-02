@@ -3,16 +3,8 @@ use super::{El, Node, Renderer, heading_id};
 
 impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn document(&mut self) {
-        self.document_with(true);
-    }
-
-    /// `key_values` false skips the reserved carrier walk: no node holds a key-value attribute.
-    pub(super) fn document_with(&mut self, key_values: bool) {
         let doc = self.doc;
         self.report_shift();
-        if key_values {
-            self.reserved_attributes(doc.children);
-        }
         self.body(doc.children);
         let depth = self.body_depth.unwrap_or(0);
         if self.placing.is_none() && self.shown.contains(&true) {
