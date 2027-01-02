@@ -208,32 +208,36 @@ fn authored_fingerprint<T: JsonTree>(node: &T, seen: &mut dyn FnMut(&T, u64)) ->
     hasher.finish()
 }
 
-fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher, seen: &mut dyn FnMut(&T, u64)) {
-    if let Some(items) = node.items() {
-        4u8.hash(hasher);
-        if items.iter().any(|item| expands(item, Compared::Authored)) {
-            for block in in_place(items) {
-                8u8.hash(hasher);
-                let fingerprint = authored_fingerprint(block, seen);
-                seen(block, fingerprint);
-                fingerprint.hash(hasher);
-            }
-            9u8.hash(hasher);
-            return;
-        }
-        for run in runs(items) {
+fn hash_list<T: JsonTree>(items: &[T], hasher: &mut impl Hasher, seen: &mut dyn FnMut(&T, u64)) {
+    4u8.hash(hasher);
+    if items.iter().any(|item| expands(item, Compared::Authored)) {
+        for block in in_place(items) {
             8u8.hash(hasher);
-            match run {
-                [one] if !is_text(one) => {
-                    let fingerprint = authored_fingerprint(one, seen);
-                    seen(one, fingerprint);
-                    fingerprint.hash(hasher);
-                }
-                [text] => run_text(std::slice::from_ref(text)).for_each(|value| value.hash(hasher)),
-                texts => run_text(texts).collect::<String>().hash(hasher),
-            }
+            let fingerprint = authored_fingerprint(block, seen);
+            seen(block, fingerprint);
+            fingerprint.hash(hasher);
         }
         9u8.hash(hasher);
+        return;
+    }
+    for run in runs(items) {
+        8u8.hash(hasher);
+        match run {
+            [one] if !is_text(one) => {
+                let fingerprint = authored_fingerprint(one, seen);
+                seen(one, fingerprint);
+                fingerprint.hash(hasher);
+            }
+            [text] => run_text(std::slice::from_ref(text)).for_each(|value| value.hash(hasher)),
+            texts => run_text(texts).collect::<String>().hash(hasher),
+        }
+    }
+    9u8.hash(hasher);
+}
+
+fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher, seen: &mut dyn FnMut(&T, u64)) {
+    if let Some(items) = node.items() {
+        hash_list(items, hasher, seen);
     } else if let Some(entries) = node.entries() {
         5u8.hash(hasher);
         for (key, value) in entries {

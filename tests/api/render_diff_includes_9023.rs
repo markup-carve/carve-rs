@@ -7,8 +7,7 @@ use std::sync::Arc;
 
 const DEL: &str = "<del class=\"carve-diff\">";
 const INS: &str = "<ins class=\"carve-diff\">";
-const CHANGED: &str =
-    "<del class=\"carve-diff\">old</del><ins class=\"carve-diff\">new</ins> text";
+const CHANGED: &str = "<del class=\"carve-diff\">old</del><ins class=\"carve-diff\">new</ins> text";
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
@@ -69,13 +68,19 @@ fn marked_render(next: &Tree, options: &RenderOptions) -> String {
 fn a_change_in_an_included_file_is_marked_in_its_place() {
     let cases = [
         ("top\n\n{{ f }}\n", format!("<p>top</p>\n<p>{CHANGED}</p>")),
-        ("top\n\n{{ outer }}\n", format!("<p>top</p>\n<p>{CHANGED}</p>")),
+        (
+            "top\n\n{{ outer }}\n",
+            format!("<p>top</p>\n<p>{CHANGED}</p>"),
+        ),
         (
             "- a\n\n  {{ f }}\n",
             format!("<ul>\n  <li>a\n    <p>{CHANGED}</p>\n  </li>\n</ul>"),
         ),
         ("- {{ f }}\n", format!("<ul>\n  <li>{CHANGED}</li>\n</ul>")),
-        ("> {{ f }}\n", format!("<blockquote><p>{CHANGED}</p></blockquote>")),
+        (
+            "> {{ f }}\n",
+            format!("<blockquote><p>{CHANGED}</p></blockquote>"),
+        ),
         (
             "> a\n>\n> {{ f }}\n",
             format!("<blockquote>\n  <p>a</p>\n  <p>{CHANGED}</p>\n</blockquote>"),
@@ -88,7 +93,10 @@ fn a_change_in_an_included_file_is_marked_in_its_place() {
     for (source, html) in cases {
         assert_eq!(plain(source), html);
         assert_eq!(diff(source, OLD, NEW, &under(Profile::Article)), html);
-        assert!(diff(source, OLD, NEW, &roundtrip()).contains(CHANGED), "{source}");
+        assert!(
+            diff(source, OLD, NEW, &roundtrip()).contains(CHANGED),
+            "{source}"
+        );
     }
 }
 
@@ -103,7 +111,11 @@ fn a_note_and_a_div_with_the_change_are_replaced() {
     };
     assert_eq!(
         plain("::: x\n{{ f }}\n:::\n"),
-        format!("{}\n{}", div(DEL, "old", "</del>"), div(INS, "new", "</ins>"))
+        format!(
+            "{}\n{}",
+            div(DEL, "old", "</del>"),
+            div(INS, "new", "</ins>")
+        )
     );
 }
 
@@ -111,15 +123,27 @@ fn a_note_and_a_div_with_the_change_are_replaced() {
 fn an_included_block_is_a_sibling_of_the_blocks_around_the_include() {
     let options = RenderOptions::default();
     assert_eq!(
-        between(&read("a\n\n{{ f }}\n", OLD), &read("a\n\nold text\n", OLD), &options),
+        between(
+            &read("a\n\n{{ f }}\n", OLD),
+            &read("a\n\nold text\n", OLD),
+            &options
+        ),
         "<p>a</p>\n<p>old text</p>"
     );
     assert_eq!(
-        between(&read("> {{ f }}\n", OLD), &read("> new text\n", NEW), &options),
+        between(
+            &read("> {{ f }}\n", OLD),
+            &read("> new text\n", NEW),
+            &options
+        ),
         format!("<blockquote><p>{CHANGED}</p></blockquote>")
     );
     assert_eq!(
-        between(&read("top a\n\n{{ f }}\n", OLD), &read("top b\n\n{{ f }}\n", NEW), &options),
+        between(
+            &read("top a\n\n{{ f }}\n", OLD),
+            &read("top b\n\n{{ f }}\n", NEW),
+            &options
+        ),
         format!("<p>top {DEL}a</del>{INS}b</ins></p>\n<p>{CHANGED}</p>")
     );
 }
@@ -156,7 +180,11 @@ fn another_path_to_the_same_blocks_is_no_change() {
 fn an_unexpanded_include_is_compared_as_a_block() {
     let source = "top\n\n{{ f }}\n";
     let options = RenderOptions::default();
-    let (without, within, empty) = (read(source, &[]), read(source, NEW), read(source, &[("f", "")]));
+    let (without, within, empty) = (
+        read(source, &[]),
+        read(source, NEW),
+        read(source, &[("f", "")]),
+    );
     let old = |text: &str| format!("{DEL}\n  <p>{text}</p>\n</del>");
     let new = |text: &str| format!("{INS}\n  <p>{text}</p>\n</ins>");
     assert_eq!(
@@ -167,8 +195,14 @@ fn an_unexpanded_include_is_compared_as_a_block() {
         between(&within, &without, &options),
         format!("<p>top</p>\n{}\n{}", old("new text"), new("{{ f }}"))
     );
-    assert_eq!(between(&empty, &within, &options), format!("<p>top</p>\n{}", new("new text")));
-    assert_eq!(between(&without, &empty, &options), format!("<p>top</p>\n{}", old("{{ f }}")));
+    assert_eq!(
+        between(&empty, &within, &options),
+        format!("<p>top</p>\n{}", new("new text"))
+    );
+    assert_eq!(
+        between(&without, &empty, &options),
+        format!("<p>top</p>\n{}", old("{{ f }}"))
+    );
 }
 
 #[test]
@@ -176,15 +210,31 @@ fn an_unexpanded_include_stays_on_the_opening_line_of_its_item() {
     let options = RenderOptions::default();
     let lead = |text: &str| format!("<ul>\n  <li>{text}\n  </li>\n</ul>");
     assert_eq!(
-        between(&read("- {{ f }}\n\n  old\n", &[]), &read("- {{ f }}\n\n  new\n", &[]), &options),
-        lead(&format!("{{{{ f }}}}\n    <p>{DEL}old</del>{INS}new</ins></p>"))
+        between(
+            &read("- {{ f }}\n\n  old\n", &[]),
+            &read("- {{ f }}\n\n  new\n", &[]),
+            &options
+        ),
+        lead(&format!(
+            "{{{{ f }}}}\n    <p>{DEL}old</del>{INS}new</ins></p>"
+        ))
     );
     assert_eq!(
-        between(&read("- {{ f }}\n", NEW), &read("- {{ f }}\n", &[]), &options),
-        lead(&format!("{INS}{{{{ f }}}}</ins>\n    {DEL}\n      <p>new text</p>\n    </del>"))
+        between(
+            &read("- {{ f }}\n", NEW),
+            &read("- {{ f }}\n", &[]),
+            &options
+        ),
+        lead(&format!(
+            "{INS}{{{{ f }}}}</ins>\n    {DEL}\n      <p>new text</p>\n    </del>"
+        ))
     );
     assert_eq!(
-        between(&read("- a\n", &[]), &read("- a\n- {{ f }}\n", &[]), &options),
+        between(
+            &read("- a\n", &[]),
+            &read("- a\n- {{ f }}\n", &[]),
+            &options
+        ),
         format!("<ul>\n  <li>a</li>\n  <li>{INS}{{{{ f }}}}</ins></li>\n</ul>")
     );
 }
@@ -234,7 +284,10 @@ fn a_definition_is_read_in_its_file() {
 fn roundtrip_writes_each_run_of_definitions_in_one_template() {
     let cases: [(&str, [&str; 2]); 6] = [
         ("new\n\n{{ f }}\n", ["{$a}: x\n\n{$b}: y\n\n*[H]: z\n"; 2]),
-        ("{$a}: x\n\n{{ f }}\n", ["{$b}: y\n\nold\n", "{$b}: y\n\nnew\n"]),
+        (
+            "{$a}: x\n\n{{ f }}\n",
+            ["{$b}: y\n\nold\n", "{$b}: y\n\nnew\n"],
+        ),
         ("- {{ f }}\n", ["{$a}: x\n\nold\n", "{$a}: x\n\nnew\n"]),
         ("> {{ f }}\n", ["{$a}: x\n\nold\n", "{$a}: x\n\nnew\n"]),
         ("*[H]: a\n\n*[C]: b\n\nH new\n", [""; 2]),
@@ -289,7 +342,10 @@ fn deeply_nested_includes_are_written() {
     };
     let (old, next) = (named(&old), named(&next));
     let borrowed = |files: &'_ [(String, String)]| -> Tree {
-        let files: Vec<_> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let files: Vec<_> = files
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
         read("{{ f0 }}\n", &files)
     };
     let html = between(&borrowed(&old), &borrowed(&next), &RenderOptions::default());
@@ -305,7 +361,10 @@ fn a_footnotes_directive_keeps_the_notes_at_its_place() {
         "new[^1]\n\n{{ f }}\n\nb\n\n[^1]: n\n",
     ] {
         let files: Files<'_> = &[("f", "::: footnotes\n:::\n")];
-        let (before, after) = (read(&source.replace("new", "old"), files), read(source, files));
+        let (before, after) = (
+            read(&source.replace("new", "old"), files),
+            read(source, files),
+        );
         assert_eq!(
             between(&before, &after, &options),
             marked_render(&after, &options),

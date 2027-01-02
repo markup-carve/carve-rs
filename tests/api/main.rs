@@ -47,6 +47,7 @@ mod render_diff_7955;
 mod render_diff_7965;
 mod render_diff_7966;
 mod render_diff_emptied_paragraph_8824;
+mod render_diff_includes_9023;
 mod render_diff_link_8697;
 mod render_diff_lone_paragraph_8833;
 mod render_diff_nesting;

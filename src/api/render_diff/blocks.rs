@@ -2,6 +2,7 @@
 
 use super::includes::in_place;
 use super::items::fixed;
+use super::link::Pair;
 use super::{
     Diff, Error, Kind, OPEN_DEL, OPEN_INS, Source, Step, Value, align, block_marker,
     captioned_quote, children, compare, compatible, inert, inside, kind, mark_cell, mark_row,
@@ -41,24 +42,37 @@ fn cell_text(cell: &Value) -> Option<&Value> {
     matches!(kind(only), "paragraph" | "cell_paragraph").then_some(only)
 }
 
+/// The blocks of two containers that are compared with each other.
+pub(super) struct Blocks<'a> {
+    pub(super) old: Vec<&'a Value>,
+    pub(super) next: Vec<&'a Value>,
+}
+
+impl<'a> Blocks<'a> {
+    fn inside(pair: Pair<'a>) -> Self {
+        Self {
+            old: in_place(children(pair.old)).collect(),
+            next: in_place(children(pair.next)).collect(),
+        }
+    }
+}
+
 impl Diff<'_> {
     /// The blocks of a container, aligned and written without section wrappers.
-    fn nested_blocks_html(&self, old: &[&Value], next: &[&Value]) -> Result<String, Error> {
+    fn nested_blocks_html(&self, blocks: &Blocks<'_>) -> Result<String, Error> {
         self.nested.set(self.nested.get() + 1);
-        let html = self.blocks_html(old, next);
+        let html = self.blocks_html(blocks);
         self.nested.set(self.nested.get() - 1);
         html
     }
 
-    pub(super) fn blocks(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
-        let (old, next) = (
-            in_place(old).collect::<Vec<_>>(),
-            in_place(next).collect::<Vec<_>>(),
-        );
-        self.blocks_html(&old, &next)
+    /// The blocks inside two containers, aligned.
+    pub(super) fn blocks(&self, pair: Pair<'_>) -> Result<String, Error> {
+        self.blocks_html(&Blocks::inside(pair))
     }
 
-    pub(super) fn blocks_html(&self, old: &[&Value], next: &[&Value]) -> Result<String, Error> {
+    pub(super) fn blocks_html(&self, blocks: &Blocks<'_>) -> Result<String, Error> {
+        let Blocks { old, next } = blocks;
         let mut out = Vec::new();
         for step in align(old.iter().copied(), next.iter().copied(), Some(compatible)) {
             let html = self.block(step)?;
@@ -82,20 +96,21 @@ impl Diff<'_> {
                 Kind::New,
                 &self.fragment(self.next, next, false)?,
             )),
-            (Kind::Same, Some(old), Some(next)) => self.same_block(old, next),
+            (Kind::Same, Some(old), Some(next)) => self.same_block(Pair { old, next }),
             // C2-H-219: a pair that the profile writes the same is no change.
             (Kind::Pair, Some(old), Some(next)) if self.next_hidden.is_some() => {
-                self.same_block(old, next)
+                self.same_block(Pair { old, next })
             }
             (Kind::Pair, Some(old), Some(next)) => {
                 let after = self.fragment(self.next, next, false)?;
-                self.paired_block(old, next, &after)
+                self.paired_block(Pair { old, next }, &after)
             }
             _ => Ok(String::new()),
         }
     }
 
-    fn same_block(&self, old: &Value, next: &Value) -> Result<String, Error> {
+    fn same_block(&self, pair: Pair<'_>) -> Result<String, Error> {
+        let Pair { old, next } = pair;
         let after = self.fragment(self.next, next, false)?;
         let shifted_admonition = super::kind(next) == "admonition"
             && self
@@ -105,7 +120,7 @@ impl Diff<'_> {
                     .next_admonition_ranks
                     .get(&(std::ptr::from_ref(next) as usize));
         if shifted_admonition {
-            return self.paired_block(old, next, &after);
+            return self.paired_block(pair, &after);
         }
         // Generated ids are outside authored equality, but a neighboring
         // deletion can change the id a surviving block renders.
@@ -122,37 +137,33 @@ impl Diff<'_> {
         {
             Ok(after)
         } else {
-            self.paired_block(old, next, &after)
+            self.paired_block(pair, &after)
         }
     }
 
-    fn paired_block(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
-        self.in_files(a, b, || self.marked_pair(a, b, after))
+    fn paired_block(&self, pair: Pair<'_>, after: &str) -> Result<String, Error> {
+        self.in_files(pair, || self.marked_pair(pair, after))
     }
 
     /// Runs `body` with the parts of two paired blocks read in the files of these.
-    pub(super) fn in_files<T>(&self, a: &Value, b: &Value, body: impl FnOnce() -> T) -> T {
-        self.old_files.within(a, || self.next_files.within(b, body))
+    pub(super) fn in_files<T>(&self, pair: Pair<'_>, body: impl FnOnce() -> T) -> T {
+        self.old_files
+            .within(pair.old, || self.next_files.within(pair.next, body))
     }
 
-    fn marked_pair(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
-        if matches!(kind(b), "paragraph" | "heading" | "cell_paragraph") {
-            return self.paired_text_block(a, b, after);
-        }
-        if kind(b) == "table" {
-            return self.table(a, b);
-        }
-        if kind(b) == "block_quote" {
-            return self.paired_quote(a, b, after);
-        }
-        if kind(b) == "list" {
-            return self.list(a, b);
-        }
-        if kind(b) == "definition_list" {
-            return self.definition_list(a, b);
+    fn marked_pair(&self, pair: Pair<'_>, after: &str) -> Result<String, Error> {
+        match kind(pair.next) {
+            "paragraph" | "heading" | "cell_paragraph" => {
+                return self.paired_text_block(pair, after);
+            }
+            "table" => return self.table(pair),
+            "block_quote" => return self.paired_quote(pair, after),
+            "list" => return self.list(pair),
+            "definition_list" => return self.definition_list(pair),
+            _ => {}
         }
         Ok([
-            block_marker(Kind::Old, &self.fragment(self.old, a, true)?),
+            block_marker(Kind::Old, &self.fragment(self.old, pair.old, true)?),
             block_marker(Kind::New, after),
         ]
         .into_iter()
@@ -161,7 +172,8 @@ impl Diff<'_> {
         .join("\n"))
     }
 
-    fn paired_text_block(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
+    fn paired_text_block(&self, pair: Pair<'_>, after: &str) -> Result<String, Error> {
+        let Pair { old: a, next: b } = pair;
         // C2-H-019: a paragraph that writes nothing has no element for the marks.
         if after.is_empty() {
             return Ok(block_marker(Kind::Old, &self.fragment(self.old, a, true)?));
@@ -174,7 +186,7 @@ impl Diff<'_> {
                     block_marker(Kind::New, after)
                 ));
             }
-            return self.caption_diff(after, a, b);
+            return self.caption_diff(after, pair);
         }
         Ok(replace_text_element(
             after,
@@ -184,8 +196,8 @@ impl Diff<'_> {
 
     /// The marked text of two containers that hold one paragraph each, `None` where those are compared as blocks: a
     /// caption stands outside the text, and so do changed attributes, which no mark in the text would show.
-    pub(super) fn lone_text(&self, a: &[&Value], b: &[&Value]) -> Result<Option<String>, Error> {
-        let ([old], [next]) = (a, b) else {
+    pub(super) fn lone_text(&self, blocks: &Blocks<'_>) -> Result<Option<String>, Error> {
+        let (&[old], &[next]) = (blocks.old.as_slice(), blocks.next.as_slice()) else {
             return Ok(None);
         };
         let has = |key: &str| old.get(key).is_some() || next.get(key).is_some();
@@ -194,22 +206,23 @@ impl Diff<'_> {
         if kind(old) != "paragraph" || kind(next) != "paragraph" || has("caption") || bare {
             return Ok(None);
         }
-        let text = self.in_files(old, next, || self.inlines(children(old), children(next)))?;
+        let text = self.in_files(Pair { old, next }, || {
+            self.inlines(children(old), children(next))
+        })?;
         let same = ["attrs", "lang"]
             .iter()
             .all(|key| old.get(key) == next.get(key));
         Ok(Some(text).filter(|text| same || text.contains(OPEN_INS) || text.contains(OPEN_DEL)))
     }
 
-    fn paired_quote(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
-        let old_children = in_place(children(a)).collect::<Vec<_>>();
-        let next_children = in_place(children(b)).collect::<Vec<_>>();
-        let written = match next_children.as_slice() {
+    fn paired_quote(&self, pair: Pair<'_>, after: &str) -> Result<String, Error> {
+        let blocks = Blocks::inside(pair);
+        let written = match blocks.next.as_slice() {
             [only] => !self.fragment(self.next, only, false)?.is_empty(),
             _ => false,
         };
         let text = if written {
-            self.lone_text(&old_children, &next_children)?
+            self.lone_text(&blocks)?
         } else {
             None
         };
@@ -218,20 +231,18 @@ impl Diff<'_> {
             if after.starts_with("<figure") {
                 html = captioned_quote(&html);
             }
-            return self.caption_diff(&html, a, b);
+            return self.caption_diff(&html, pair);
         }
-        let html = quote_body(
-            after,
-            &self.nested_blocks_html(&old_children, &next_children)?,
-        );
-        self.caption_diff(&html, a, b)
+        let html = quote_body(after, &self.nested_blocks_html(&blocks)?);
+        self.caption_diff(&html, pair)
     }
 
-    fn table(&self, a: &Value, b: &Value) -> Result<String, Error> {
+    fn table(&self, pair: Pair<'_>) -> Result<String, Error> {
+        let Pair { old: a, next: b } = pair;
         let mut html = self.fragment(self.next, b, false)?;
         // A profile that writes no table leaves no row slots to mark.
         if !html.contains("<table") {
-            return self.caption_diff(&html, a, b);
+            return self.caption_diff(&html, pair);
         }
         for (name, tag) in [
             ("table_head", "thead"),
@@ -244,9 +255,11 @@ impl Diff<'_> {
                 continue;
             }
             let empty = json!({"type": name, "children": []});
-            let old_group = old_group.unwrap_or(&empty);
-            let next_group = next_group.unwrap_or(&empty);
-            let rows = self.group_rows(a, b, old_group, next_group)?;
+            let groups = Pair {
+                old: old_group.unwrap_or(&empty),
+                next: next_group.unwrap_or(&empty),
+            };
+            let rows = self.group_rows(pair, groups)?;
             let body = rows
                 .iter()
                 .map(|row| format!("    {}", row.replace('\n', "\n    ")))
@@ -271,7 +284,7 @@ impl Diff<'_> {
                 html.insert_str(at, &format!("{group}\n"));
             }
         }
-        self.caption_diff(&html, a, b)
+        self.caption_diff(&html, pair)
     }
 
     fn row_html(
@@ -306,22 +319,20 @@ impl Diff<'_> {
             .map_or(String::new(), |m| m.as_str().to_string()))
     }
 
-    fn group_rows(
-        &self,
-        old_table: &Value,
-        next_table: &Value,
-        old_group: &Value,
-        next_group: &Value,
-    ) -> Result<Vec<String>, Error> {
+    fn group_rows(&self, tables: Pair<'_>, groups: Pair<'_>) -> Result<Vec<String>, Error> {
         let row_html = |source: Source, row: &Value| {
             if source == Source::Next {
-                self.row_html(next_table, next_group, row, source)
+                self.row_html(tables.next, groups.next, row, source)
             } else {
-                self.row_html(old_table, old_group, row, source)
+                self.row_html(tables.old, groups.old, row, source)
             }
         };
         let mut rows = Vec::new();
-        for step in align(children(old_group), children(next_group), Some(compatible)) {
+        for step in align(
+            children(groups.old),
+            children(groups.next),
+            Some(compatible),
+        ) {
             let step = self.settled(step, row_html)?;
             let rendered = match (step.kind, step.old, step.next) {
                 (Kind::Old, Some(old), _) => mark_row(&row_html(Source::Deleted, old)?, Kind::Old),
@@ -331,7 +342,7 @@ impl Diff<'_> {
                     let before = row_html(Source::Deleted, old)?;
                     let after = row_html(Source::Next, next)?;
                     if children(old).len() == children(next).len() {
-                        self.row(old, next, &before, &after)?
+                        self.row(Pair { old, next }, &before, &after)?
                     } else {
                         format!(
                             "{}\n{}",
@@ -347,9 +358,8 @@ impl Diff<'_> {
         Ok(rows)
     }
 
-    fn row(&self, a: &Value, b: &Value, old_html: &str, html: &str) -> Result<String, Error> {
-        let old_cells = children(a);
-        let next_cells = children(b);
+    fn row(&self, rows: Pair<'_>, old_html: &str, html: &str) -> Result<String, Error> {
+        let (old_cells, next_cells) = (children(rows.old), children(rows.next));
         let re = regex::Regex::new(r"(?s)<t[dh][^>]*>.*?</t[dh]>").expect("fixed regex");
         let old_parts = re
             .find_iter(old_html)
@@ -396,7 +406,9 @@ impl Diff<'_> {
         let marked = if let (Some(old), Some(next)) =
             (step.old.and_then(cell_text), step.next.and_then(cell_text))
         {
-            self.in_files(old, next, || self.inlines(children(old), children(next)))?
+            self.in_files(Pair { old, next }, || {
+                self.inlines(children(old), children(next))
+            })?
         } else {
             // C2-H-220: the cell stays one cell, and its marks stand inside it.
             let old = inert(inside(before));
@@ -405,7 +417,8 @@ impl Diff<'_> {
         Ok(with_inside(after, &marked))
     }
 
-    fn caption_diff(&self, html: &str, a: &Value, b: &Value) -> Result<String, Error> {
+    fn caption_diff(&self, html: &str, pair: Pair<'_>) -> Result<String, Error> {
+        let Pair { old: a, next: b } = pair;
         let (Some(old), Some(next)) = (a.get("caption"), b.get("caption")) else {
             return Ok(html.to_string());
         };

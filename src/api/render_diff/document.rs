@@ -4,6 +4,7 @@ use super::blocks::is_definition;
 use super::fragment_context::document_of;
 use super::includes::in_place;
 use super::layout::indent_html;
+use super::link::Pair;
 use super::old_identity::notes_directive;
 use super::{
     Diff, Error, Kind, Step, Tree, Value, align, block_marker, children, compatible, inert, kind,
@@ -25,7 +26,7 @@ struct Placement<'a> {
     next: Option<&'a Value>,
 }
 
-fn is_node(node: Option<&Value>, other: Option<&Value>) -> bool {
+fn is_node<T>(node: Option<&T>, other: Option<&T>) -> bool {
     node.zip(other).is_some_and(|(a, b)| std::ptr::eq(a, b))
 }
 
@@ -229,11 +230,14 @@ impl Diff<'_> {
 
     fn template(&self, mark: Kind, run: &[&Value]) -> Result<String, Error> {
         // C2-H-215: the template of an included definition carries its scope.
-        let node = |definition: &&Value| match self.next_files.holds(definition) {
-            true => json!({"type": "include", "path": "", "children": [definition]}),
-            false => (*definition).clone(),
-        };
-        let view = document_of(self.next, run.iter().map(node).collect());
+        let nodes = run.iter().map(|definition| {
+            if self.next_files.holds(definition) {
+                json!({"type": "include", "path": "", "children": [definition]})
+            } else {
+                (*definition).clone()
+            }
+        });
+        let view = document_of(self.next, nodes.collect());
         let html = self.rendered(self.next, view, false)?;
         Ok(match mark {
             Kind::Same => html,
@@ -283,9 +287,10 @@ impl Diff<'_> {
             return Ok(stacked([notes, self.block(step)?]));
         };
         let body = match step.old {
-            Some(old) if is_node(Some(old), placement.old) => self.in_files(old, next, || {
-                self.with_inner(|| self.blocks(children(old), children(next)))
-            })?,
+            Some(old) if is_node(Some(old), placement.old) => self
+                .in_files(Pair { old, next }, || {
+                    self.with_inner(|| self.blocks(Pair { old, next }))
+                })?,
             _ => block_marker(Kind::New, &self.directive_body(next, false)?),
         };
         Ok(stacked([body, notes]))

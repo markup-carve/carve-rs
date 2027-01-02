@@ -48,7 +48,7 @@ impl LinkNotes {
     }
 }
 
-/// Two inline nodes of one kind that the diff compares with each other.
+/// Two nodes that the diff compares with each other.
 #[derive(Clone, Copy)]
 pub(super) struct Pair<'a> {
     pub(super) old: &'a Value,
