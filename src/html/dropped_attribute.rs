@@ -198,13 +198,15 @@ impl WrittenBlocks {
             .collect()
     }
 
-    /// The attribute that gives `key` its value.
+    /// The attribute that gives `key` its value in a link definition, where the block behind the destination wins over
+    /// the lines above.
     fn last(&self, key: &str) -> Option<Range<usize>> {
         let values = self.values.get_or_init(|| {
             let mut best: HashMap<String, &WrittenKey> = HashMap::new();
             for written in &self.keys {
                 let known = best.entry(written.part.key.to_ascii_lowercase()).or_insert(written);
-                if written.place >= known.place {
+                let wins = |place| (place == Place::End, place);
+                if wins(written.place) >= wins(known.place) {
                     *known = written;
                 }
             }
@@ -222,7 +224,7 @@ impl WrittenBlocks {
             .keys
             .iter()
             .filter(|written| is_lost(&written.part))
-            .max_by_key(|written| written.place)
+            .max_by_key(|written| (loss.is_definition && written.place == Place::End, written.place))
             .map(|written| &written.part);
         let hidden = || {
             let parts = self.hidden.get_or_init(|| {

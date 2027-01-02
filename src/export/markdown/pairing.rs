@@ -161,7 +161,7 @@ pub(super) fn inlines<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value]) -> R {
             }
         };
         let written = if mark_delimiter(node).is_some() {
-            seam_safe(node, written, &out, &list, at)
+            seam_safe(m.x, node, written, &out, &list, at)
         } else {
             written
         };
@@ -352,7 +352,7 @@ pub(super) fn inline_at<'v>(m: &mut State<'_, 'v>, list: &[&'v Value], at: usize
         return Ok(String::new());
     };
     let kind = ty(node);
-    if kind == "delete" && adjacent_deletion(list, at) {
+    if kind == "delete" && adjacent_deletion(m.x, list, at) {
         return element(m, "del", node, &["critic-delete"]);
     }
     if !matches!(kind, "emphasis" | "strong") || m.open.is_empty() {
@@ -486,14 +486,19 @@ pub(super) fn last_exported(text: &str) -> Option<char> {
     text.chars().rev().find(|&c| exported_char(c))
 }
 
-pub(super) fn writes_nothing(node: &Value) -> bool {
-    ty(node) == "comment" || (ty(node) == "text" && sv(node, "value").unwrap_or("").is_empty())
+/// Whether `node` leaves no character between its neighbors: a comment, or a text or refused link without text.
+fn is_silent(x: &Exporter<'_>, node: &Value) -> bool {
+    match ty(node) {
+        "comment" => true,
+        "text" => sv(node, "value").unwrap_or("").is_empty(),
+        _ => refused_literal(x, node).is_some_and(|text| text.is_empty()),
+    }
 }
 
-pub(super) fn adjacent_deletion(list: &[&Value], at: usize) -> bool {
+pub(super) fn adjacent_deletion(x: &Exporter<'_>, list: &[&Value], at: usize) -> bool {
     let is_delete = |node: Option<&&Value>| node.is_some_and(|n| ty(n) == "delete");
-    is_delete(list.iter().take(at).rev().find(|n| !writes_nothing(n)))
-        || is_delete(list.iter().skip(at + 1).find(|n| !writes_nothing(n)))
+    is_delete(list.iter().take(at).rev().find(|n| !is_silent(x, n)))
+        || is_delete(list.iter().skip(at + 1).find(|n| !is_silent(x, n)))
 }
 
 /// Two emitted tilde runs would join into one GFM delimiter run, even across a node that wrote nothing.
@@ -520,9 +525,7 @@ pub(super) fn first_character(
     from: usize,
     previous: &Value,
 ) -> Option<char> {
-    let node = list.iter().skip(from).find(|n| {
-        !writes_nothing(n) && refused_literal(m.x, **n).is_none_or(|text| !text.is_empty())
-    })?;
+    let node = list.iter().skip(from).find(|n| !is_silent(m.x, n))?;
     // The right of two adjacent marks on one delimiter character takes its HTML element where the run fails (`seam_safe`).
     if mark_delimiter(node).is_some() && shares_run(node, Some(previous)) {
         return Some('<');
@@ -549,6 +552,7 @@ pub(super) fn shares_run(node: &Value, previous: Option<&Value>) -> bool {
 /// carve#2045: touching delimiter runs of one character read as one run. The right of two adjacent marks takes its
 /// HTML element, unless they are an emphasis and a strong whose joined run can both close the left and open the right.
 pub(super) fn seam_safe(
+    x: &Exporter<'_>,
     node: &Value,
     written: String,
     out: &str,
@@ -559,7 +563,7 @@ pub(super) fn seam_safe(
         .iter()
         .take(at)
         .rev()
-        .find(|n| !writes_nothing(n))
+        .find(|n| !is_silent(x, n))
         .copied();
     let (Some(previous), Some(delimiter)) = (previous, mark_delimiter(node)) else {
         return written;

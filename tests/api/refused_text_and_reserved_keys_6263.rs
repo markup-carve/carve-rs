@@ -194,12 +194,31 @@ fn a_refused_autolink_is_its_text_in_every_export() {
     let tree = api::parse("<javascript:1>\n", &ParseOptions::default()).unwrap();
     let mut opts = ExportOptions::default();
     opts.profile = Profile::Comment;
-    for output in [
-        export::to_markdown(&tree, &opts).unwrap().output,
-        export::to_plain_text(&tree, &opts).unwrap().output,
-        export::to_ansi(&tree, &opts).unwrap().output,
+    for written in [
+        export::to_markdown(&tree, &opts).unwrap(),
+        export::to_plain_text(&tree, &opts).unwrap(),
+        export::to_ansi(&tree, &opts).unwrap(),
     ] {
-        assert_eq!(output, "javascript:1\n");
+        assert_eq!(written.output, "javascript:1\n");
+        let codes: Vec<_> = written.diagnostics.iter().map(|entry| entry.code.as_str()).collect();
+        assert_eq!(codes, [DENIED]);
+    }
+    let tree = api::parse("[o <javascript:9>](/u)\n", &ParseOptions::default()).unwrap();
+    assert_eq!(export::to_plain_text(&tree, &opts).unwrap().diagnostics, []);
+}
+
+#[test]
+fn a_refused_link_without_text_does_not_join_two_marks_in_markdown() {
+    let mut opts = ExportOptions::default();
+    opts.profile = Profile::Comment;
+    for (source, markdown) in [
+        ("{*a*}[](javascript:1){*b*}\n", "**a**<strong>b</strong>\n"),
+        ("{/a/}[{# c #}](javascript:1){/b/}\n", "*a*<em>b</em>\n"),
+        ("{*a*}[x](javascript:1){*b*}\n", "**a**x**b**\n"),
+    ] {
+        let tree = api::parse(source, &ParseOptions::default()).unwrap();
+        let written = export::to_markdown(&tree, &opts).unwrap();
+        assert_eq!(written.output, markdown, "{source}");
     }
 }
 
@@ -301,6 +320,28 @@ fn a_denied_value_of_a_definition_is_found_by_its_key() {
             "https://e.test"
         );
         assert!(source[..range.start_offset].ends_with(before), "{source}");
+    }
+}
+
+#[test]
+fn a_loss_of_a_definition_names_the_attribute_that_wins() {
+    let mut options = options(Profile::Full);
+    options.url_policy = UrlPolicy::Deny(vec!["https".into()]);
+    for (lead, end, written) in [
+        ("ping=\"/abc\"", "ping=\"https://a\"", "https://a"),
+        ("ping=\"https://b\"", "ping=\"https://a\"", "https://a"),
+        ("ping=\"https://b\"", "title=t", "https://b"),
+        ("data-marker=x", "data-marker=x", "data-marker=x"),
+    ] {
+        let source = format!("[x][r]\n\n{{{lead}}}\n[r]: /u {{{end}}}\n");
+        let out = api::render_with_diagnostics(&source, &options).unwrap();
+        let [entry] = &out.diagnostics[..] else {
+            panic!("{source}: {:?}", out.diagnostics);
+        };
+        let range = entry.range.as_ref().unwrap();
+        assert_eq!(&source[range.start_offset..range.end_offset], written);
+        let wins_at_end = end.contains(written);
+        assert_eq!(range.start_offset > source.find("[r]:").unwrap(), wins_at_end, "{source}");
     }
 }
 
@@ -558,4 +599,28 @@ fn an_empty_header_column_list_keeps_the_table_keys() {
         .format(source, &FormatOptions::default())
         .unwrap();
     assert_eq!(written, source);
+}
+
+#[test]
+fn each_highlighted_panel_of_a_code_group_reports_its_attribute() {
+    let panel = "{data-marker=x selected}\n```js\na\n```\n^ cap\n\n";
+    let source = format!("::: code-group\n{panel}{panel}:::\n");
+    for mode in [extensions::CodeGroupMode::Css, extensions::CodeGroupMode::Aria] {
+        let mut group = extensions::CodeGroupOptions::default();
+        group.mode = mode;
+        group.highlighter = Some(extensions::Highlighter::new(|request| {
+            Some(format!("<pre>{}</pre>", request.code))
+        }));
+        let mut host = Carve::new();
+        host.register(extensions::code_group(group)).unwrap();
+        let out = host
+            .render_with_diagnostics(&source, &RenderOptions::default())
+            .unwrap();
+        assert!(!out.html.contains("<figure selected"), "{}", out.html);
+        let paths: Vec<_> = out.diagnostics.iter().filter_map(|entry| entry.path.as_deref()).collect();
+        assert_eq!(
+            paths,
+            ["/children/0/slots/panels/0", "/children/0/slots/panels/1"]
+        );
+    }
 }
