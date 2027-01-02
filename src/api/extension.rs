@@ -549,14 +549,16 @@ impl Registry {
             if let Some(hidden) = &hidden {
                 input.document.with_mut(|doc| doc.clone_from(hidden));
                 input.json = std::sync::OnceLock::new();
-                // The definitions that are taken out can hold an id.
-                held = None;
             }
             // An unchanged view has the same duplicate count, so counting
             // every result keeps the outcome without comparing wire forms.
             let failure = match transform.transform(input, opts) {
                 Ok(mut next) => {
-                    let before = *held.get_or_insert_with(|| duplicate_ids(given));
+                    // The definitions that are taken out can hold an id.
+                    let before = match &hidden {
+                        Some(hidden) => duplicate_ids(hidden),
+                        None => *held.get_or_insert_with(|| duplicate_ids(view.document())),
+                    };
                     let after = duplicate_ids(next.document());
                     if after > before {
                         Some("an inserted node takes an id a preceding node holds".to_string())

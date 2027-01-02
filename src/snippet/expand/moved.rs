@@ -4,7 +4,7 @@
 use super::files::data_mut;
 use crate::ast::owned::{Document, Node};
 use crate::ast::preorder::{View, Walk};
-use crate::resolve::files::{INCLUDE, MOVED, RESTORED, copy_number, name_file};
+use crate::resolve::files::{COPY_FILE, INCLUDE, MOVED, RESTORED, copy_number, name_file};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 type Name = (&'static str, String);
@@ -86,24 +86,20 @@ impl Definitions {
     /// The definitions, the node of each, and the numbers of the files.
     fn read(view: &Document, content: impl Fn(&Node) -> u64) -> (Self, Vec<&Node>, HashSet<usize>) {
         let (mut all, mut nodes, mut files) = (Vec::new(), Vec::new(), HashSet::from([0]));
-        let mut walk = Walk::new(&view.children, Some((0, false)));
-        while let Some((n, file)) = walk.next() {
-            if let (Some((file, restored)), Some(name)) = (file, name(n)) {
+        let mut walk = Walk::new(&view.children, (Some(0), false));
+        while let Some((n, (file, restored))) = walk.next() {
+            if let (Some(file), Some(name)) = (file, name(n)) {
                 let span = n.pos().map(|pos| (pos.start_offset, pos.end_offset));
                 let content = Some(content(n));
                 let moved = copy_number(n.data(), MOVED);
                 all.push(Defined { file, print: Print { name, span, content }, restored, moved });
                 nodes.push(n);
             }
-            let inside = match n {
-                Node::Include(include) => {
-                    let number = copy_number(include.data.as_deref(), INCLUDE);
-                    number.map(|number| (number, copy_number(include.data.as_deref(), RESTORED).is_some()))
-                }
-                _ => None,
-            };
-            files.extend(inside.map(|(number, _)| number));
-            walk.enter(n, View::All, &inside);
+            let include = matches!(n, Node::Include(_)).then(|| n.data()).flatten();
+            let inside = copy_number(include, INCLUDE);
+            files.extend(inside);
+            let restored = restored || copy_number(include, RESTORED).is_some();
+            walk.enter(n, View::All, &(inside, restored));
         }
         (Self { all }, nodes, files)
     }
@@ -252,8 +248,15 @@ impl Moved<'_> {
             }
             let now = pair.and_then(|at| Some((at, *self.nodes.get(at)?)));
             let mut node = now.map_or(n, |(_, now)| now).clone();
-            if let (Some((at, _)), Some(data)) = (now, data_mut(&mut node)) {
-                name_file(data, MOVED, at);
+            if let Some(data) = data_mut(&mut node) {
+                match now {
+                    Some((at, _)) => name_file(data, MOVED, at),
+                    // The number counts the definitions of an earlier view.
+                    None => {
+                        let named = data.as_mut().and_then(|data| data.get_mut(COPY_FILE)?.as_object_mut());
+                        named.and_then(|named| named.remove(MOVED));
+                    }
+                }
             }
             kept.push(node);
         }

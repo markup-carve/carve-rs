@@ -291,23 +291,21 @@ impl<'v> Named<'v> {
         for (key, before) in &self.spots {
             lost.gone(key, before);
         }
-        if !lost.left.is_empty() {
+        if lost.any_left() {
             self.add_rekeyed(&mut lost, view);
             lost.find_in_place(&self.state, self.given, view);
         }
         lost.names
     }
 
-    /// Adds the nodes of `view` whose key no node with a name had, other than those that were there before.
+    /// Adds the nodes whose key no node with a name had.
     fn add_rekeyed(&self, lost: &mut Lost, view: &Document) {
-        let now = self.spots_of(view, |key| !self.spots.contains_key(key));
-        if now.is_empty() {
-            return;
+        let [before, now] = [self.given, view].map(|view| self.spots_of(view, |key| !self.spots.contains_key(key)));
+        for (key, after) in &now {
+            lost.add_rekeyed(key, before.get(key).map_or(&[], Vec::as_slice), after);
         }
-        let before = self.spots_of(self.given, |key| now.contains_key(key));
-        for (key, spots) in &now {
-            let old = before.get(key).map_or(&[][..], Vec::as_slice);
-            lost.add_rekeyed(key, old, spots);
+        for (key, before) in &before {
+            lost.gone(key, before);
         }
     }
 

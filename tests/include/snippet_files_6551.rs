@@ -275,3 +275,108 @@ fn an_id_of_a_removed_include_does_not_hide_one_that_a_transform_repeats() {
         assert!(!html.contains("twice"), "{html}");
     }
 }
+
+fn change_all_and_insert(view: &mut Value) {
+    change_alts(view);
+    strip_data_and_positions(view);
+    insert_first(view);
+}
+
+fn rekey_strip_all_and_insert(view: &mut Value) {
+    rekey_and_strip_all(view);
+    insert_first(view);
+}
+
+fn rekey_strip_and_drop(view: &mut Value) {
+    blocks(view).remove(0);
+    blocks(view).retain(|n| !is_include(n));
+    rekey_and_strip(view);
+}
+
+#[test]
+fn an_image_of_the_document_beside_a_copy_does_not_get_its_file() {
+    let source = "[r]: /outer\n\n{{ q }}\n\n![D][r]\n\n{{ $s }}\n";
+    let html = rendered(&edited(host(vec![]), change_all_and_insert), source, &[Q]);
+    assert_eq!(images(&html), ["/outer", "/q"], "{html}");
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n[r]: /host\n\n[t]: /local\n")];
+    for key in ["t", "u"] {
+        let source =
+            format!("{{{{ q }}}}\n\n[t]: /host\n\n[u]: /u\n\n![A][{key}]\n\n{{{{ $s }}}}\n");
+        let html = rendered(
+            &edited(host(vec![]), rekey_strip_all_and_insert),
+            &source,
+            files,
+        );
+        assert_eq!(images(&html), ["/host", "/local"], "{key}{html}");
+    }
+    let source = "![A][t]\n\n[t]: /host\n\n{{ q }}\n\n{{ $s }}\n";
+    let html = rendered(&edited(host(vec![]), rekey_strip_and_drop), source, files);
+    assert_eq!(images(&html), ["/local"], "{html}");
+}
+
+fn drop_first_definition(view: &mut Value) {
+    let first = blocks(view)
+        .iter()
+        .position(|n| n["type"] == "link_reference_definition");
+    blocks(view).remove(first.unwrap());
+}
+
+fn keep_all(_: &mut Value) {}
+
+#[test]
+fn a_copy_keeps_a_definition_that_a_transform_removes_after_it_moved_it() {
+    let files: Files = &[
+        ("a", "{$a}: ![A][r]\n\n[r]: /a\n"),
+        ("b", "{$b}: ![B][r]\n\n[r]: /b\n"),
+    ];
+    let source = "{{ a }}\n\n{{ b }}\n\n{{ $a }}\n\n{{ $b }}\n";
+    let edits = [
+        unwrap_includes as fn(&mut Value),
+        drop_first_definition,
+        keep_all,
+        keep_all,
+    ];
+    let html = rendered(&all_edited(host(vec![]), &edits), source, files);
+    assert_eq!(images(&html), ["/a", "/b"], "{html}");
+}
+
+/// Removes the include in the first one and unwraps the second.
+fn drop_nested_and_unwrap_second(view: &mut Value) {
+    drop_nested(view);
+    let mut first = blocks(view).remove(0);
+    unwrap_includes(view);
+    blocks(view).insert(0, first.take());
+}
+
+#[test]
+fn an_include_in_a_note_of_a_removed_file_does_not_shift_the_moved_definitions() {
+    let files: Files = &[
+        ("o", "{{ q }}\n\nO\n"),
+        ("q", "{$s}: ![Q][k]\n\n[k]: /q\n\n[^n]: note\n\n  {{ p }}\n"),
+        ("p", "[r]: /p1\n\nP\n"),
+        ("w", "{$w}: ![A][r]\n\nlong text\n\n[r]: /w\n"),
+    ];
+    let source = "{{ o }}\n\n{{ w }}\n\n{{ $s }}\n\n{{ $w }}\n";
+    let edits = [
+        drop_nested_and_unwrap_second as fn(&mut Value),
+        edit_definitions,
+    ];
+    let html = rendered(&all_edited(host(vec![]), &edits), source, files);
+    assert_eq!(images(&html), ["/q", "/edited"], "{html}");
+}
+
+#[test]
+fn a_failed_transform_does_not_fail_the_next_one() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n{#own}\n[r]: /q\n")];
+    let mut host = all_edited(host(vec![]), &[unwrap_includes, repeat_id]);
+    host.register(numbers()).unwrap();
+    let mut options = carve::api::RenderOptions::default();
+    options.includes = Some(crate::titles_8925::includes(files));
+    let result = host.render_with_diagnostics("{{ q }}\n\n= Hi {{ $s }}\n", &options);
+    let result = result.unwrap();
+    let failed = result
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == "extension-transform-failed");
+    assert_eq!(failed.count(), 1, "{:?}", result.diagnostics);
+}
