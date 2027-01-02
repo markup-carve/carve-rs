@@ -5,6 +5,10 @@ use serde_json::{Value, json};
 
 /// The checks that fail for `expected` on two entries of an input and of a file `b`.
 fn failed(expected: &Value) -> Vec<String> {
+    failed_with(expected, Some(1))
+}
+
+fn failed_with(expected: &Value, suppressed: Option<u64>) -> Vec<String> {
     let files = json!({"b": {"text": "é\nxy\n"}});
     let sources = Sources {
         input: "é\nab\n",
@@ -18,7 +22,7 @@ fn failed(expected: &Value) -> Vec<String> {
                 "range": {"startOffset": 4, "endOffset": 5},
                 "includedBy": [{"range": {"startOffset": 3, "endOffset": 5}}]}),
         ],
-        suppressed: 1,
+        suppressed,
     };
     let mut out = Vec::new();
     check_record(expected, &record, &sources, &mut |field, ok, _| {
@@ -88,6 +92,13 @@ fn the_order_the_count_and_the_suppressed_entries_are_compared() {
     ] {
         assert_eq!(failed(&expected), [field], "{expected}");
     }
+}
+
+#[test]
+fn a_reply_without_a_suppressed_count_is_no_zero() {
+    let expected = json!({"suppressed": 0});
+    assert_eq!(failed_with(&expected, None), ["suppressed"]);
+    assert_eq!(failed_with(&expected, Some(0)), [""; 0]);
 }
 
 #[test]

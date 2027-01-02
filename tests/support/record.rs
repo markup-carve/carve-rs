@@ -16,7 +16,8 @@ pub struct Sources<'a> {
 /// The record of a call, its entries as the JSON boundary writes them.
 pub struct Record {
     pub entries: Vec<Value>,
-    pub suppressed: u64,
+    /// The suppressed count, `None` where the reply has none.
+    pub suppressed: Option<u64>,
 }
 
 /// The fields of `expected` that [`check_record`] reads.
@@ -137,8 +138,8 @@ pub fn check_record(
     if let Some(want) = expected.get("suppressed") {
         check(
             "suppressed",
-            want.as_u64() == Some(got.suppressed),
-            format!("expected {want} suppressed; got {}", got.suppressed),
+            want.is_u64() && want.as_u64() == got.suppressed,
+            format!("expected {want} suppressed; got {:?}", got.suppressed),
         );
     }
 }

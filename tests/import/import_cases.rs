@@ -166,7 +166,7 @@ fn record_of(imported: &Imported) -> Record {
     let entries = imported.diagnostics.iter().map(serde_json::to_value);
     Record {
         entries: entries.collect::<Result<_, _>>().expect("entries as JSON"),
-        suppressed: imported.suppressed_diagnostics as u64,
+        suppressed: Some(imported.suppressed_diagnostics as u64),
     }
 }
 

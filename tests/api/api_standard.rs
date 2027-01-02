@@ -106,7 +106,7 @@ fn check_reported(case: &Value, out: &Value, failures: &mut Vec<String>) {
     };
     let record = Record {
         entries: entries.clone(),
-        suppressed: out["ok"]["suppressedDiagnostics"].as_u64().unwrap_or(0),
+        suppressed: out["ok"]["suppressedDiagnostics"].as_u64(),
     };
     let sources = Sources {
         input: case["input"].as_str().unwrap_or(""),
