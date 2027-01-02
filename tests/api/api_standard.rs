@@ -2,6 +2,7 @@
 //! (C2-X-039 to C2-X-048, C2-X-056), driven by the clause cases that enable it.
 use crate::common;
 use crate::holds;
+use crate::record::{RECORD_FIELDS, Record, Sources, assert_known_fields, check_record};
 
 use carve::api;
 use common::{parse_json, sorted};
@@ -61,59 +62,90 @@ fn without_pos(v: &mut Value) {
     }
 }
 
+/// The reply to `call` on the source or the tree of `case`.
+fn reply(name: &str, case: &Value, options: &Value) -> Value {
+    let mut request = json!({"call": name, "options": options});
+    if let Some(host) = case.get("host") {
+        request["host"] = host.clone();
+    }
+    // A render case gives either source or a tree.
+    if case["tree"].is_object() {
+        request["tree"] = case["tree"].clone();
+    } else {
+        request["source"] = case["input"].as_str().unwrap_or("").into();
+    }
+    call_case(&request, case)
+}
+
+/// The options of `case` that a parse takes.
+fn parse_options(case: &Value) -> Value {
+    let mut options = case["options"].clone();
+    options.as_object_mut().map(|o| o.remove("renderers"));
+    options
+}
+
+fn check_html(expected: &Value, out: &Value, failures: &mut Vec<String>) {
+    let got = out["ok"]["html"].as_str().unwrap_or("");
+    if let Some(html) = expected["html"].as_str().filter(|html| got != *html) {
+        failures.push(format!(
+            "html\n  want {html}\n  got  {got} {}",
+            out["error"]
+        ));
+    }
+    let piece = expected["htmlIncludes"].as_str();
+    if let Some(piece) = piece.filter(|piece| !got.contains(piece)) {
+        failures.push(format!("html lacks {piece}\n  got  {got} {}", out["error"]));
+    }
+}
+
+/// Checks what `expected` states about the record of the reply `out`.
+fn check_reported(case: &Value, out: &Value, failures: &mut Vec<String>) {
+    let Some(entries) = out["ok"]["diagnostics"].as_array() else {
+        failures.push(format!("no record: {}", out["error"]));
+        return;
+    };
+    let record = Record {
+        entries: entries.clone(),
+        suppressed: out["ok"]["suppressedDiagnostics"].as_u64(),
+    };
+    let sources = Sources {
+        input: case["input"].as_str().unwrap_or(""),
+        files: case.get("files"),
+    };
+    check_record(
+        &case["expected"],
+        &record,
+        &sources,
+        &mut |field, ok, detail| {
+            if !ok {
+                failures.push(format!("{field}: {detail}"));
+            }
+        },
+    );
+}
+
 /// Checks one case and returns a failure line, if any.
 fn check(case: &Value) -> Option<String> {
     let id = case["id"].as_str().unwrap_or("");
-    let input = case["input"].as_str().unwrap_or("");
     let expected = &case["expected"];
+    assert_known_fields(id, expected, &["html", "htmlIncludes", "children"]);
+    let states = |fields: &[&str]| fields.iter().any(|field| expected.get(field).is_some());
+    let (html, record) = (states(&["html", "htmlIncludes"]), states(&RECORD_FIELDS));
+    let parses = case["kind"] == "parse";
     let mut failures = Vec::new();
-    let includes = expected["htmlIncludes"].as_str();
-    if expected["html"].is_string() || includes.is_some() {
-        let mut request = json!({"call": "renderWithDiagnostics", "options": case["options"]});
-        if let Some(host) = case.get("host") {
-            request["host"] = host.clone();
-        }
-        // A render case gives either source or a tree.
-        if case["tree"].is_object() {
-            request["tree"] = case["tree"].clone();
-        } else {
-            request["source"] = input.into();
-        }
-        let out = call_case(&request, case);
-        let got = out["ok"]["html"].as_str().unwrap_or("");
-        if let Some(html) = expected["html"].as_str().filter(|html| got != *html) {
-            failures.push(format!(
-                "html\n  want {html}\n  got  {got} {}",
-                out["error"]
-            ));
-        }
-        if let Some(piece) = includes.filter(|piece| !got.contains(piece)) {
-            failures.push(format!("html lacks {piece}\n  got  {got} {}", out["error"]));
-        }
-        let codes = out["ok"]["diagnostics"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        for code in expected["notReported"].as_array().into_iter().flatten() {
-            if codes.iter().any(|d| d["code"] == *code) {
-                failures.push(format!("reported {code}"));
-            }
-        }
-        for want in expected["diagnostics"].as_array().into_iter().flatten() {
-            let code = want
-                .as_str()
-                .or_else(|| want["code"].as_str())
-                .unwrap_or("");
-            if !codes.iter().any(|d| d["code"] == code) {
-                failures.push(format!("did not report {code}"));
-            }
+    if html || record && !parses {
+        let out = reply("renderWithDiagnostics", case, &case["options"]);
+        check_html(expected, &out, &mut failures);
+        if record && !parses {
+            check_reported(case, &out, &mut failures);
         }
     }
+    if record && parses {
+        let out = reply("parseWithDiagnostics", case, &parse_options(case));
+        check_reported(case, &out, &mut failures);
+    }
     if let Some(children) = expected.get("children") {
-        let mut options = case["options"].clone();
-        options.as_object_mut().map(|o| o.remove("renderers"));
-        let request = json!({"call": "parse", "source": input, "options": options});
-        let out = call_case(&request, case);
+        let out = reply("parse", case, &parse_options(case));
         let mut got = out["ok"]["tree"]["children"].clone();
         without_pos(&mut got);
         let (want, got) = (sorted(children), sorted(&got));
