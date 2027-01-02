@@ -5,15 +5,16 @@ use super::super::raw_text;
 use super::super::state::{PLACE_COLUMNS, Writer};
 use super::across::interrupts_paragraph;
 use super::blank_paragraphs::{lose_blank_paragraph, takes_no_block};
-use super::opened_line::{escape_closers, escape_later_closers, repair_opened_line};
+use super::opened_line::{
+    escape_closers, escape_later_closers, repair_marker_lines, repair_opened_line,
+};
 use super::opener_shape::{has_opener_shape, is_pending, nested_opener};
 use super::placed_lines::{lose_split_nodes, splits};
 use super::resume::{resume_ended_leaf, resume_leaf_line};
 use super::split_text::{lose_behind, lost_or_split};
 use super::{
     Check, Chunk, closing_mark, compare_block, escape_at, escape_line_start, exhausted,
-    missing_block, opener_offsets, opener_shift, reads_into_closer, refs, run_offset, text_at,
-    written_newlines,
+    missing_block, opener_offsets, reads_into_closer, refs, run_offset, text_at, written_newlines,
 };
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -29,6 +30,8 @@ pub(super) struct WrittenText<'t> {
     owner: N<'t>,
     start: usize,
     end: usize,
+    /// Whether the text stands in the label of a link directly behind another text.
+    in_late_label: bool,
 }
 
 /// Where the tree's inline nodes stand in the written content of a paragraph.
@@ -49,11 +52,14 @@ pub(super) const MAP_DEPTH: usize = 64;
 
 mod children;
 mod lines;
+mod opener_place;
 mod spellings;
 use super::super::inline::AT_PAIRED_END;
 use children::content_spelling_flags;
 pub(super) use children::written_children;
-use lines::{content_lines, to_content};
+use lines::content_lines;
+use opener_place::takes_late_label;
+pub(super) use opener_place::unheld_opener;
 #[cfg(test)]
 pub(super) use spellings::map_written;
 use spellings::{end_spellings, find_spelled, record_spellings};
@@ -64,10 +70,11 @@ fn map_level<'t>(
     nodes: &[N<'t>],
     content: &str,
     (from, to): (usize, usize),
-    (flags, depth): (u32, usize),
+    (flags, depth, in_late_label): (u32, usize, bool),
     out: &mut WrittenMap<'t>,
 ) {
     let mut at = from;
+    let mut before = None;
     for &n in nodes {
         // The end of a pair reaches the nodes of its own list alone, so a deeper level is recorded without it.
         let recorded = w.inline_spellings.as_mut().and_then(|s| {
@@ -94,6 +101,7 @@ fn map_level<'t>(
                 owner,
                 start,
                 end,
+                in_late_label,
             }),
             NodeKind::SoftBreak | NodeKind::HardBreak => {}
             t => {
@@ -101,34 +109,18 @@ fn map_level<'t>(
                 if depth < MAP_DEPTH && is_inline_parent(n) {
                     let kids = refs(children(n));
                     let flags = content_spelling_flags(n, flags);
-                    map_level(w, n, &kids, content, (start, end), (flags, depth + 1), out);
+                    let late = if grammar::bracket_barrier(t) {
+                        t == NodeKind::Link && before == Some(NodeKind::Text)
+                    } else {
+                        in_late_label
+                    };
+                    let inside = (flags, depth + 1, late);
+                    map_level(w, n, &kids, content, (start, end), inside, out);
                 }
             }
         }
+        before = Some(kind(n));
     }
-}
-
-/// The byte of the value of text `k` of `map` that its spelling holds at content offset `at`, where it is one; a
-/// backslash the writer added is none.
-fn value_offset(map: &WrittenMap<'_>, content: &str, k: usize, at: usize) -> Option<usize> {
-    let t = map.texts.get(k)?;
-    let value = text(t.node).as_bytes();
-    let spelled = content.as_bytes().get(t.start..t.end)?;
-    let (mut si, mut vi) = match map.walked.get() {
-        Some((walked, si, vi)) if walked == k && t.start + si <= at => (si, vi),
-        _ => (0, 0),
-    };
-    while si < spelled.len() && vi < value.len() {
-        if spelled.get(si) == value.get(vi) {
-            if t.start + si == at {
-                map.walked.set(Some((k, si, vi)));
-                return Some(vi);
-            }
-            vi += 1;
-        }
-        si += 1;
-    }
-    None
 }
 
 /// Reports the openers `unheld` of an earlier comparison of the same round in `c`.
@@ -162,7 +154,7 @@ pub(super) fn report_unheld<'t>(
             kids,
             &content,
             (0, content.len()),
-            (c.flags, 0),
+            (c.flags, 0, false),
             &mut map,
         );
     }
@@ -178,7 +170,8 @@ pub(super) fn report_unheld<'t>(
             && !reads_into_closer(x.owner, x.node, offset)
             && (escape_at(w, c, x.node, offset)
                 || c.bare_rows.contains(&(id(x.node), offset))
-                || c.rowless_trials.remove(&(id(x.node), offset)))
+                || c.rowless_trials.remove(&(id(x.node), offset))
+                || (kind(node) == NodeKind::Link && takes_late_label(c, x, offset)))
         {
             // C2-W-088: another case backslash does not cancel a reported kind.
             c.closers.remove(&(id(x.node), offset));
@@ -186,40 +179,6 @@ pub(super) fn report_unheld<'t>(
             c.unheld.push((x.node, offset));
         }
     }
-}
-
-/// The tree text and value offset of the opener of the parse node `node`, where it opens at or behind `behind` on a
-/// text the round wrote and the tree holds no node of its type there.
-pub(super) fn unheld_opener<'m, 't>(
-    map: &'m WrittenMap<'t>,
-    lines: &[(usize, usize)],
-    content: &str,
-    node: V<'_>,
-    behind: usize,
-) -> Option<(&'m WrittenText<'t>, usize)> {
-    let t = kind(node);
-    if matches!(t, NodeKind::Text | NodeKind::SoftBreak) {
-        return None;
-    }
-    let at = span(node)
-        .and_then(|(s, _)| to_content(lines, content, s))
-        .filter(|&at| at >= behind && !map.held.contains(&(t, at)))?;
-    let owner_of = |at: usize| {
-        let k = map
-            .texts
-            .partition_point(|x| x.start <= at)
-            .checked_sub(1)?;
-        let x = map.texts.get(k).filter(|x| at < x.end)?;
-        Some((x, value_offset(map, content, k, at)?))
-    };
-    let shift = opener_shift(node);
-    owner_of(at + shift).or_else(|| {
-        // C2-W-090: the shifted target may belong to a tree dash.
-        if shift == 0 {
-            return None;
-        }
-        owner_of(at + grammar::prefix_offset(node))
-    })
 }
 
 /// The blocks of a parse by the line they start on, from the first line of the group.
@@ -634,7 +593,7 @@ fn escape_opener_lines<'t>(
     c: &mut Check<'t>,
     e: N<'t>,
     place: usize,
-    (starts, marker_text): (&Starts, &MarkerText<'_>),
+    (starts, marker_text, read_alone): (&Starts, &MarkerText<'_>, &mut AddrSet<usize>),
 ) {
     let top = refs(children(e));
     let line = i64::try_from(place / PLACE_COLUMNS).unwrap_or(0);
@@ -644,6 +603,9 @@ fn escape_opener_lines<'t>(
         && !marker_text.holds(w, e, place)
     {
         escape_line_start(w, c, &top, 0, e);
+    }
+    if marker_text.differs(e, place) {
+        repair_marker_lines(w, c, e, read_alone);
     }
     let mut lines = OpenerLines {
         starts,
@@ -664,11 +626,15 @@ pub fn escape_openers<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, parsed: V<'_>, 
     let mut starts = Starts::default();
     starts.read(parsed, offset);
     let marker_text = MarkerText::read(&starts, &w.starts, parsed, offset);
+    let mut read_alone = AddrSet::default();
     for &(node, place) in &w.starts.clone() {
         if !has(node, "attrs") && !has(node, "lang") {
-            escape_opener_lines(w, c, node, place, (&starts, &marker_text));
+            let found = (&starts, &marker_text, &mut read_alone);
+            escape_opener_lines(w, c, node, place, found);
         }
     }
+    // The comparison took such a node for another one of the paragraph that holds the marker.
+    c.forms.retain(|node| !read_alone.contains(&id(*node)));
 }
 
 /// Compares `es` where they do not read back in their own blocks. False where they do.
