@@ -112,6 +112,16 @@ struct Move {
     unsure: bool,
 }
 
+impl Move {
+    fn placed(mut self, place: impl Fn(usize) -> usize) -> Self {
+        let (start, end) = self.edit.0;
+        self.edit.0 = (place(start), place(end));
+        self.finding = place(self.finding);
+        self.block = place(self.block);
+        self
+    }
+}
+
 /// The edits of the options in one source, by the start of their finding. With all of them made, the document is the
 /// same but for the attributes of these code blocks.
 pub(super) struct FenceEdits {
@@ -137,14 +147,7 @@ impl FenceEdits {
                 candidate(source, fences, &words, start, end)
             })
             .collect();
-        let mut check = Check {
-            source,
-            tree,
-            options,
-            left: MAX_CHECKS,
-            settled: BTreeSet::new(),
-            fixed: None,
-        };
+        let mut check = Check::new(source, tree, options, MAX_CHECKS);
         let sound = check.sound(moves.clone());
         let sound = check.sound_late(sound, moves);
         Self {
@@ -174,6 +177,8 @@ struct Check<'a> {
     tree: &'a Tree,
     options: &'a LintOptions,
     left: usize,
+    /// What is left of the checks after those that change only the first edit that fails in an item.
+    first_until: usize,
     /// The findings whose edit fails whatever stands in front of it.
     settled: BTreeSet<usize>,
     /// The last source that kept the document.
@@ -196,7 +201,19 @@ enum State {
     Gone,
 }
 
-impl Check<'_> {
+impl<'a> Check<'a> {
+    const fn new(source: &'a str, tree: &'a Tree, options: &'a LintOptions, left: usize) -> Self {
+        Self {
+            source,
+            tree,
+            options,
+            left,
+            first_until: left - FIRST_CHECKS,
+            settled: BTreeSet::new(),
+            fixed: None,
+        }
+    }
+
     /// The moves that change nothing but the attributes of their code blocks. One that fails gets its other text first.
     fn sound(&mut self, mut moves: Vec<Move>) -> Vec<Move> {
         while !moves.is_empty() && self.left > 0 {
@@ -211,7 +228,7 @@ impl Check<'_> {
             }
             let alone = moves.len() == 1;
             // One that fails can break the container of those behind it.
-            let only_first = self.left >= MAX_CHECKS - FIRST_CHECKS;
+            let only_first = self.left >= self.first_until;
             let mut states = states.into_iter();
             let mut failed = None;
             let settled = &mut self.settled;
@@ -236,18 +253,81 @@ impl Check<'_> {
         Vec::new()
     }
 
+    /// The sound moves and those of the others that go with them.
+    fn sound_late(&mut self, mut sound: Vec<Move>, mut others: Vec<Move>) -> Vec<Move> {
+        self.keep_open(&mut others, &sound);
+        let apart = self.sound_apart(&others);
+        if !apart.is_empty() {
+            let joined = joined(&sound, &apart);
+            if matches!(self.outcome(&joined), Some(Outcome::Kept)) {
+                sound = joined;
+            }
+        }
+        self.keep_open(&mut others, &sound);
+        let mut last = others.last().cloned();
+        sound = self.sound_forward(sound, others);
+        // The checks can run out before the last one.
+        while let Some(mut own) = last.take_if(|own| !self.is_closed(own, &sound)) {
+            let joined = joined(&sound, std::slice::from_ref(&own));
+            if matches!(self.outcome(&joined), Some(Outcome::Kept)) {
+                return joined;
+            }
+            last = own.other.take().map(|other| {
+                own.edit.1 = other;
+                own
+            });
+        }
+        sound
+    }
+
+    fn is_closed(&self, own: &Move, sound: &[Move]) -> bool {
+        let found = sound.binary_search_by_key(&own.finding, |own| own.finding);
+        found.is_ok() || self.settled.contains(&own.finding)
+    }
+
+    fn keep_open(&self, others: &mut Vec<Move>, sound: &[Move]) {
+        others.retain(|own| !self.is_closed(own, sound));
+    }
+
+    /// The moves that are sound in their own part of the source, which no other part can break. The parts start at the
+    /// outermost blocks behind a blank line.
+    fn sound_apart(&mut self, others: &[Move]) -> Vec<Move> {
+        let blocks = self.tree.document().children.iter();
+        let starts = blocks.filter_map(|block| block.pos().filter(|pos| pos.file.is_none()));
+        let starts: BTreeSet<usize> = starts
+            .map(|pos| line_start(self.source, pos.start_offset as usize))
+            .filter(|start| is_behind_blank_line(self.source, *start))
+            .collect();
+        let part = |own: &Move| starts.range(..=own.edit.0.0).next_back().copied();
+        let mut sound = Vec::new();
+        for moves in others.chunk_by(|a, b| part(a) == part(b)) {
+            let start = moves.first().and_then(part).unwrap_or(0);
+            let end = starts.range(start + 1..).next().copied();
+            let source = self.source.get(start..end.unwrap_or(self.source.len()));
+            let Some(source) = source.filter(|source| source.len() < self.source.len()) else {
+                continue;
+            };
+            let Ok(read) = api::prepare_lint(source.as_bytes(), self.options) else {
+                continue;
+            };
+            let mut check = Check::new(source, read.document(), self.options, LATE_CHECKS);
+            let moves = moves.iter().cloned();
+            let found = check.sound(moves.map(|own| own.placed(|at| at - start)).collect());
+            sound.extend(found.into_iter().map(|own| own.placed(|at| at + start)));
+            self.settled
+                .extend(check.settled.iter().map(|at| at + start));
+        }
+        sound
+    }
+
     /// The sound moves and those of the others that go with them. One that fails whatever stands in front of it is left
     /// out first; the last check takes only what holds.
-    fn sound_late(&mut self, sound: Vec<Move>, mut others: Vec<Move>) -> Vec<Move> {
-        let taken: BTreeSet<usize> = sound.iter().map(|own| own.finding).collect();
-        others.retain(|own| !taken.contains(&own.finding) && !self.settled.contains(&own.finding));
+    fn sound_forward(&mut self, sound: Vec<Move>, mut others: Vec<Move>) -> Vec<Move> {
         for left in (0..LATE_CHECKS).rev() {
             if others.is_empty() {
                 break;
             }
-            let mut joined = sound.clone();
-            joined.extend(others.iter().cloned());
-            joined.sort_unstable_by_key(|own| own.finding);
+            let joined = joined(&sound, &others);
             let states = match self.outcome(&joined) {
                 Some(Outcome::Kept) => return joined,
                 Some(Outcome::Changed(states)) => states,
@@ -333,6 +413,19 @@ impl Check<'_> {
             moves.iter().zip(fence_ends).map(state).collect(),
         ))
     }
+}
+
+/// Both in source order.
+fn joined(sound: &[Move], others: &[Move]) -> Vec<Move> {
+    let mut joined = [sound, others].concat();
+    joined.sort_unstable_by_key(|own| own.finding);
+    joined
+}
+
+fn is_behind_blank_line(source: &str, line_start: usize) -> bool {
+    let above = source.get(..line_start).unwrap_or_default();
+    let line = above.split_inclusive('\n').next_back().unwrap_or_default();
+    line.trim_matches([' ', '\t', '\r', '\n']).is_empty()
 }
 
 /// Whether a code block has its own fence above the last line of this text.

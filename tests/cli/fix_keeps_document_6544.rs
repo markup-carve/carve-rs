@@ -466,6 +466,10 @@ fn a_last_fence_without_a_fix_does_not_hold_back_those_in_front_of_it() {
             let behind = open.repeat(count);
             let (fixed, _) = fix(&format!("{open}{between}{behind}"));
             assert_eq!(fixed, format!("{open}{moved}{behind}"));
+            let (fixed, _) = fix(&format!("{behind}{between}"));
+            assert_eq!(fixed, format!("{behind}{moved}"));
+            let mixed = format!("{open}{between}").repeat(count);
+            assert_eq!(fix(&mixed).0, format!("{open}{moved}").repeat(count));
         }
     }
 }
