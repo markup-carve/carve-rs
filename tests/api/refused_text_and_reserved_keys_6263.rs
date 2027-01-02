@@ -1,10 +1,15 @@
 //! Losses in the order of the render (C2-H-205), and the text of refused inline content (C2-H-163, C2-H-165).
 
 use carve::api::{
-    self, Carve, ParseOptions, Profile, RenderOptions, Tree, TreeReadOptions, extensions,
+    self, Carve, Channel, Element, Error, FormatOptions, IncludeAnswer, Output, ParseOptions,
+    Profile, RenderContext, RenderOptions, Renderer, StandardExtension, Tree, TreeReadOptions,
+    extensions,
 };
 use carve::export::{self, ExportOptions};
+use carve::include::{Includes, Request};
+use carve::options::UrlPolicy;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 fn options(profile: Profile) -> RenderOptions {
     let mut value = RenderOptions::default();
@@ -205,4 +210,103 @@ fn an_empty_header_column_list_is_one_entry() {
         render(source, &RenderOptions::default()).0,
         "<table>\n  <thead>\n    <tr><th rowspan=\"2\" scope=\"col\">A</th></tr>\n    <tr></tr>\n  </thead>\n</table>"
     );
+}
+
+#[test]
+fn a_refused_address_does_not_read_as_a_link_in_markdown() {
+    let mut options = ExportOptions::default();
+    options.profile = Profile::Comment;
+    options.url_policy = UrlPolicy::Deny(vec!["https".into(), "mailto".into()]);
+    for (source, markdown) in [
+        (
+            "<https://example.com> <a@b.example>\n",
+            "https\\://example.com a<!---->@b.example\n",
+        ),
+        ("[www.example.com](https:x)\n", "www\\.example.com\n"),
+        ("a[https](https:x)://b.example\n", "ahttps://b.example\n"),
+        ("[https](https:x)://b.example\n", "https\\://b.example\n"),
+    ] {
+        let tree = api::parse(source, &ParseOptions::default()).unwrap();
+        let written = export::to_markdown(&tree, &options).unwrap();
+        assert_eq!(written.output, markdown, "{source}");
+    }
+}
+
+fn tabs_losses(source: &str) -> Vec<(String, String)> {
+    let mut host = Carve::new();
+    host.enable_standard(StandardExtension::Tabs, true).unwrap();
+    let mut options = RenderOptions::default();
+    options.includes = Some(Includes::new(Arc::new(|request: &Request<'_>| {
+        let text = b"b\n".to_vec();
+        Ok(IncludeAnswer::new(text, request.path.to_string()))
+    })));
+    let out = host.render_with_diagnostics(source, &options).unwrap();
+    let entries = out.diagnostics.into_iter();
+    let losses = entries.map(|entry| (entry.code.to_string(), entry.path.unwrap_or_default()));
+    losses.collect()
+}
+
+/// A tab set that holds an included file is rendered from a copy.
+#[test]
+fn a_tab_reports_its_attribute_beside_an_include() {
+    let expected = entries(&[
+        (CARRIER, "/children/0/slots/tabs/0"),
+        (CARRIER, "/children/0/slots/tabs/1"),
+    ]);
+    for body in ["b", "{{ f.crv }}"] {
+        let tab = format!("{{data-marker=x}}\n::: tab \"A\"\n{body}\n:::\n");
+        let source = format!(":::: tabs\n{tab}{tab}::::\n");
+        assert_eq!(tabs_losses(&source), expected, "{body}");
+    }
+}
+
+#[test]
+fn a_tab_set_reports_its_output_before_its_attribute() {
+    assert_eq!(
+        tabs_losses(
+            "{href=\"javascript:x\" data-marker=x}\n:::: tabs\n{data-marker=y}\n::: tab \"A\"\nb\n:::\n::::\n"
+        ),
+        entries(&[
+            (DENIED, "/children/0"),
+            (CARRIER, "/children/0"),
+            (CARRIER, "/children/0/slots/tabs/0"),
+        ])
+    );
+}
+
+struct ReadsTwice;
+
+impl Renderer for ReadsTwice {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        assert!(cx.attributes(node).is_empty());
+        Ok(Element::new("div")
+            .with_attributes(cx.attributes(node))
+            .into())
+    }
+}
+
+#[test]
+fn a_renderer_that_reads_its_attributes_twice_loses_them_once() {
+    let mut bundle = extensions::details(extensions::DetailsOptions::default()).without_renderers();
+    let extensions = bundle.extensions.into_iter();
+    bundle.extensions = extensions
+        .map(|extension| extension.with_renderer(Channel::Interactive, ReadsTwice))
+        .collect();
+    let mut host = Carve::new();
+    host.register(bundle).unwrap();
+    let source = "{data-marker=x}\n::: details S\nx\n:::\n";
+    let out = host
+        .render_with_diagnostics(source, &RenderOptions::default())
+        .unwrap();
+    let found = out.diagnostics.iter().filter(|entry| entry.code == CARRIER);
+    assert_eq!(found.count(), 1);
+}
+
+#[test]
+fn an_empty_header_column_list_keeps_the_table_keys() {
+    let source = "{body-rows body-header-cols header-rows=1 footer-rows=1}\n|= A |\n|= B |\n";
+    let written = Carve::new()
+        .format(source, &FormatOptions::default())
+        .unwrap();
+    assert_eq!(written, source);
 }

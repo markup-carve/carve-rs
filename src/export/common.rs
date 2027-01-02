@@ -395,13 +395,20 @@ impl<'v> Exporter<'v> {
     /// C2-H-163: reports the refused destination under `comment` and gives the text that stands for the link, or `None`
     /// for any other link.
     pub fn comment_link_text(&mut self, node: &'v Value) -> Option<String> {
+        let text = self.refused_link_text(node)?;
+        self.allowed_destination(sv(node, "href").unwrap_or(""), node);
+        Some(text)
+    }
+
+    /// [`Shared::comment_link_text`] without the report.
+    pub fn refused_link_text<T: crate::view::JsonTree>(&self, node: &T) -> Option<String> {
         if !self.is_comment_text(node) {
             return None;
         }
-        let href = sv(node, "href").unwrap_or("");
-        self.allowed_destination(href, node);
-        if ty(node) == "autolink" {
-            return Some(sv(node, "text").unwrap_or(href).into());
+        let value = |key| node.field(key).and_then(T::string);
+        if value("type") == Some("autolink") {
+            let text = value("text").or_else(|| value("href"));
+            return Some(text.unwrap_or("").into());
         }
         let text = super::profile::Text {
             xrefs: &self.xref_text,
@@ -409,7 +416,8 @@ impl<'v> Exporter<'v> {
             quotes: self.quote_glyphs.as_ref(),
             heading_shift: 0,
         };
-        Some(text.inlines(children(node), false))
+        let children = node.field("children").and_then(T::items);
+        Some(text.inlines(children.unwrap_or(&[]), false))
     }
 
     pub fn raw_dropped(&mut self, node: &'v Value, block: bool) {

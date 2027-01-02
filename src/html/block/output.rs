@@ -73,7 +73,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             self.out = out;
             return;
         }
-        let losses = self.own_losses(n, &hooked);
+        let losses = self.own_losses(n, &hooked, true);
         self.outputs.push(OpenOutput {
             node: n,
             rest: vec![Part::Write(hooked.output)],

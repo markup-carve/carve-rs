@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) type Escapes<'v> = HashMap<NodeId<'v>, HashSet<usize>>;
 
 /// The literal text a node writes without a Markdown or HTML boundary.
-pub(super) type Literal = fn(&Value) -> Option<String>;
+pub(super) type Literal<'f> = &'f dyn Fn(&Value) -> Option<String>;
 /// The inlines a node writes with no markup of its own around them.
 pub(super) type Flattened = fn(&Value) -> Option<&[Value]>;
 
@@ -37,14 +37,14 @@ struct Spot<'v> {
     global: usize,
 }
 
-struct LineView<'v> {
+struct LineView<'v, 'f> {
     view: Vec<char>,
     spots: Vec<Spot<'v>>,
-    literal: Literal,
+    literal: Literal<'f>,
     flattened: Flattened,
 }
 
-fn has_candidate(list: &[Value], literal: Literal, flattened: Flattened) -> bool {
+fn has_candidate(list: &[Value], literal: Literal<'_>, flattened: Flattened) -> bool {
     list.iter().any(|node| {
         // The raw text of the two most common nodes skips the copy `literal` makes.
         if matches!(ty(node), "text" | "literal_inline") {
@@ -61,7 +61,7 @@ fn has_candidate(list: &[Value], literal: Literal, flattened: Flattened) -> bool
     })
 }
 
-fn add_literal<'v>(line: &mut LineView<'v>, node: &'v Value, value: &str) {
+fn add_literal<'v>(line: &mut LineView<'v, '_>, node: &'v Value, value: &str) {
     // A symbol keeps its colons: 0.1 wrote `:name:` as it stands.
     if ty(node) != "symbol" && is_candidate(value) {
         for (local, ch) in value.chars().enumerate() {
@@ -82,7 +82,7 @@ fn is_opaque(node: &Value) -> bool {
     matches!(ty(node), "link" | "image" | "autolink")
 }
 
-fn add_inline<'v>(line: &mut LineView<'v>, node: &'v Value) {
+fn add_inline<'v>(line: &mut LineView<'v, '_>, node: &'v Value) {
     if let Some(value) = (line.literal)(node) {
         add_literal(line, node, &value);
         return;
@@ -119,11 +119,11 @@ fn add_inline<'v>(line: &mut LineView<'v>, node: &'v Value) {
 /// line view keeps the literal text and stands a boundary character in for
 /// every mark or element the writer spells, and for every node whose text GFM
 /// never links (code, links and images).
-pub(super) fn autolink_escapes(
-    list: &[Value],
-    literal: Literal,
+pub(super) fn autolink_escapes<'v>(
+    list: &'v [Value],
+    literal: Literal<'_>,
     flattened: Flattened,
-) -> Option<Escapes<'_>> {
+) -> Option<Escapes<'v>> {
     if !has_candidate(list, literal, flattened) {
         return None;
     }
@@ -136,7 +136,7 @@ pub(super) fn autolink_escapes(
     for node in list {
         add_inline(&mut line, node);
     }
-    let mut escapes: Option<Escapes> = None;
+    let mut escapes: Option<Escapes<'v>> = None;
     for spot in &line.spots {
         if opens_autolink(&line.view, spot.global) {
             escapes

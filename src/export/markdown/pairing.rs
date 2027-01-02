@@ -67,7 +67,13 @@ pub(super) fn enter_autolink_line<'v>(m: &mut State<'_, 'v>, nodes: &'v [Value])
         return false;
     }
     m.autolink_line = true;
-    m.autolinks = autolink_escapes(nodes, inline_literal, flattened_inlines);
+    // C2-H-163: a refused link of `comment` is literal text too.
+    let x = &m.x;
+    m.autolinks = autolink_escapes(
+        nodes,
+        &|node| inline_literal(node).or_else(|| x.refused_link_text(node).map(|t| clean(&t))),
+        flattened_inlines,
+    );
     true
 }
 

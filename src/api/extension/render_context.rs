@@ -218,6 +218,13 @@ impl RenderContext<'_> {
         pairs
     }
 
+    /// Names the nodes read in `node`, a copy, by their numbers in it.
+    pub(super) fn number_carriers(&self, node: &crate::ast::Node<'_>) {
+        let taken = self.call.carriers.take();
+        let taken = crate::html::carriers_by_number(node, taken);
+        self.call.carriers.replace(taken);
+    }
+
     /// Authored attributes without the block's generated source line.
     pub(crate) fn authored_attributes(&self, node: &crate::ast::Node<'_>) -> Vec<Attribute> {
         use crate::ast::Node;

@@ -21,7 +21,7 @@ pub(crate) use ext_output::{ExtensionHook, Hooked};
 mod index;
 mod inline;
 mod reserved;
-pub(crate) use reserved::reserved;
+pub(crate) use reserved::{by_number as carriers_by_number, reserved};
 mod snippets;
 pub(crate) use index::{document_target_texts, xref_targets_with_quotes};
 pub(crate) use dropped_attribute::{DroppedAttributes, OwnSource};
@@ -673,7 +673,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
             self.extension_loss(extension_loss::FAILED, n);
             return Some(false);
         };
-        self.renderer_carriers(n, &hooked);
         match out {
             Some(out) => self.hooked_into(n, &hooked, out),
             None => self.hooked_block(n, hooked, enclosing, depth),

@@ -48,7 +48,7 @@ impl crate::html::ExtensionHook for Host<'_> {
         let cx = self.context(block, depth, captioned);
         let (output, trusted_raw) = match self.selected(name, version)? {
             Selected::Tabs => {
-                let output = owned_output(node, |node, origin, places| {
+                let output = owned_output(node, &cx, |node, origin, places| {
                     self.tabs(node, origin, places, &cx)
                 });
                 (output, false)

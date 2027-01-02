@@ -27,6 +27,8 @@ pub(crate) struct Hooked<'n, 'a> {
 pub(crate) enum Taken {
     /// A node of the tree, by address.
     Node(usize),
+    /// A node that the extension node holds, by its number in there; 0 is the extension node.
+    Number(usize),
     /// The keys and values of an owned copy, in source order.
     Keys(Vec<(String, String)>),
 }
@@ -306,10 +308,21 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// C2-X-085: appends the HTML of a renderer's checked output; a URL value
     /// the policy blanks is a `destination-denied` loss on `n`.
     pub(super) fn hooked_into(&mut self, n: &Node<'a>, hooked: &Hooked<'r, 'a>, out: &mut String) {
+        self.hooked_output(n, hooked, true, out);
+    }
+
+    /// [`Renderer::hooked_into`]; `reports_own` is false where another element took the attributes of `n`.
+    pub(super) fn hooked_output(
+        &mut self,
+        n: &Node<'a>,
+        hooked: &Hooked<'r, 'a>,
+        reports_own: bool,
+        out: &mut String,
+    ) {
         let Some(hook) = self.hook else {
             return;
         };
-        let mut own = self.own_losses(n, hooked);
+        let mut own = self.own_losses(n, hooked, reports_own);
         let arena = crate::Arena::new();
         Sink {
             tags: Tags {
@@ -329,12 +342,20 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// Reports the attributes that the renderer of `n` took, ahead of its output.
-    pub(super) fn own_losses(&mut self, n: &Node<'a>, hooked: &Hooked<'r, 'a>) -> OwnLosses {
+    pub(super) fn own_losses(
+        &mut self,
+        n: &Node<'a>,
+        hooked: &Hooked<'r, 'a>,
+        reports_own: bool,
+    ) -> OwnLosses {
         let own = OwnLosses {
             codes: self.losses.len(),
             destinations: self.destination_losses.len(),
             denied: Vec::new(),
         };
+        if reports_own {
+            self.renderer_carriers(n, hooked);
+        }
         self.held_carriers(n, hooked);
         own
     }

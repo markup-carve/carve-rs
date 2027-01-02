@@ -28,7 +28,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Some(Ok(hooked)) => {
                 // The figure around it reported the attributes of the fence.
                 let mut html = String::new();
-                self.hooked_into(n, &hooked, &mut html);
+                self.hooked_output(n, &hooked, false, &mut html);
                 Some(html)
             }
             Some(Err(())) => {

@@ -26,24 +26,70 @@ fn has_keys(n: &Node<'_>, keys: &[(String, String)]) -> bool {
     own.iter().copied().eq(pairs)
 }
 
-/// The nodes of `taken` in `n` and what it holds, by address.
-fn taken_nodes<'n, 'a>(n: &'n Node<'a>, taken: &[Taken]) -> AddrMap<usize, &'n Node<'a>> {
-    let wanted: AddrSet<usize> = taken
-        .iter()
-        .filter_map(|taken| match taken {
-            Taken::Node(at) => Some(*at).filter(|at| *at != addr(n)),
-            Taken::Keys(_) => None,
-        })
-        .collect();
-    let mut found = AddrMap::default();
+/// Visits `n` and what it holds, each with its number, until `visit` gives false. A copy of `n` has the same numbers.
+fn numbered<'n, 'a>(n: &'n Node<'a>, mut visit: impl FnMut(usize, &'n Node<'a>) -> bool) {
     let mut pending = vec![n];
-    while let Some(node) = pending.pop().filter(|_| found.len() < wanted.len()) {
-        if wanted.contains(&addr(node)) {
-            found.insert(addr(node), node);
+    let mut number = 0;
+    while let Some(node) = pending.pop() {
+        if !visit(number, node) {
+            return;
         }
+        number += 1;
         pending.extend(all_slots(node));
     }
-    found
+}
+
+/// `taken` with the number of each node in `n`, whose addresses are gone once `n` is.
+pub(crate) fn by_number(n: &Node<'_>, taken: Vec<Taken>) -> Vec<Taken> {
+    let address = |taken: &Taken| match taken {
+        Taken::Node(at) => Some(*at),
+        Taken::Number(_) | Taken::Keys(_) => None,
+    };
+    let wanted: AddrSet<usize> = taken.iter().filter_map(address).collect();
+    let mut left = wanted.len();
+    let mut numbers = AddrMap::default();
+    if left > 0 {
+        numbered(n, |number, node| {
+            if wanted.contains(&addr(node)) {
+                numbers.insert(addr(node), number);
+                left -= 1;
+            }
+            left > 0
+        });
+    }
+    let of = |taken| match taken {
+        Taken::Node(at) => numbers.get(&at).copied().map(Taken::Number),
+        other => Some(other),
+    };
+    taken.into_iter().filter_map(of).collect()
+}
+
+/// The nodes `n` holds that stand in `taken`, each once, in its order.
+fn held_nodes<'n, 'a>(n: &'n Node<'a>, taken: &[Taken]) -> Vec<&'n Node<'a>> {
+    let mut addresses = AddrMap::default();
+    let mut numbers = AddrMap::default();
+    for (rank, taken) in taken.iter().enumerate() {
+        match taken {
+            Taken::Node(at) if *at != addr(n) => {
+                addresses.entry(*at).or_insert(rank);
+            }
+            Taken::Number(number) if *number > 0 => {
+                numbers.entry(*number).or_insert(rank);
+            }
+            Taken::Node(_) | Taken::Number(_) | Taken::Keys(_) => {}
+        }
+    }
+    let wanted = addresses.len() + numbers.len();
+    let mut found = Vec::new();
+    if wanted > 0 {
+        numbered(n, |number, node| {
+            let rank = addresses.get(&addr(node)).or_else(|| numbers.get(&number));
+            found.extend(rank.map(|rank| (*rank, node)));
+            found.len() < wanted
+        });
+    }
+    found.sort_unstable_by_key(|(rank, _)| *rank);
+    found.into_iter().map(|(_, node)| node).collect()
 }
 
 /// Where the key of a loss stands in the source.
@@ -120,27 +166,22 @@ impl<'r> Renderer<'r, '_> {
         self.filter()
     }
 
-    /// The reserved keys of `n`, where its renderer took its attributes.
+    /// The reserved keys of `n`, once, where its renderer took its attributes.
     pub(super) fn renderer_carriers(&mut self, n: &Node<'_>, hooked: &Hooked<'_, '_>) {
-        for taken in &hooked.carriers {
-            if match taken {
-                Taken::Node(at) => *at == addr(n),
-                Taken::Keys(keys) => has_keys(n, keys),
-            } {
-                self.carrier_losses_of(n);
-            }
+        let is_own = |taken: &Taken| match taken {
+            Taken::Node(at) => *at == addr(n),
+            Taken::Number(number) => *number == 0,
+            Taken::Keys(keys) => has_keys(n, keys),
+        };
+        if hooked.carriers.iter().any(is_own) {
+            self.carrier_losses_of(n);
         }
     }
 
     /// The reserved keys of the nodes `n` holds whose attributes its renderer took, as the tabs of a tab set.
     pub(super) fn held_carriers(&mut self, n: &Node<'_>, hooked: &Hooked<'_, '_>) {
-        let nodes = taken_nodes(n, &hooked.carriers);
-        for taken in &hooked.carriers {
-            if let Taken::Node(at) = taken
-                && let Some(node) = nodes.get(at)
-            {
-                self.carrier_losses_of(node);
-            }
+        for node in held_nodes(n, &hooked.carriers) {
+            self.carrier_losses_of(node);
         }
     }
 
