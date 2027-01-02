@@ -182,10 +182,10 @@ impl Pairs {
             for (own, at) in before.into_iter().zip(after) {
                 let file = |list: &Definitions, at: usize| list.all.get(at).map(|own| own.file);
                 let stays = file(old, own).filter(|own| files.contains(own));
-                if stays.is_none() || stays == file(now, at) {
-                    if let (Some(pair), Some(taken)) = (self.of.get_mut(own), self.taken.get_mut(at)) {
-                        (*pair, *taken) = (Some(at), true);
-                    }
+                if (stays.is_none() || stays == file(now, at))
+                    && let (Some(pair), Some(taken)) = (self.of.get_mut(own), self.taken.get_mut(at))
+                {
+                    (*pair, *taken) = (Some(at), true);
                 }
             }
         }
