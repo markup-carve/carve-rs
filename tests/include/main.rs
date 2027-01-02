@@ -9,6 +9,7 @@ mod include_absolute_option;
 mod include_chain_8983;
 mod include_chain_readers_6517;
 mod include_clauses;
+mod include_colon_run_9041;
 mod include_findings_rs_pa;
 mod include_footnotes_8826;
 mod include_reference_scope;

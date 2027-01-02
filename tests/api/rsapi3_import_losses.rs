@@ -71,7 +71,7 @@ fn cc_507_an_option_error_names_its_path() {
 
 /// C2-A-167: an error that names the node at `path` or a field below it agrees.
 /// `(case id, cause)`.
-const HELD: Holds = &[];
+const HELD: Holds = &[("CC-9683", "carve#8906: a cell that spans rows and columns")];
 
 #[test]
 fn c2_a_167_refusal_paths_of_the_clause_cases() {

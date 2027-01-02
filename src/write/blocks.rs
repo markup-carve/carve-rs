@@ -78,7 +78,8 @@ fn extension_run(node: V<'_>) -> usize {
 }
 
 /// The longest colon run written below `root`, kept for each node on the way. The open nodes wait in a `Vec`: the
-/// tree of a chain of includes nests past the depth of one file.
+/// flattened tree of a chain of includes nests past the depth of one file. C2-N-080: the writer never writes the
+/// children of an include, so they have no run.
 pub(super) fn runs_below(w: &mut Writer<'_>, root: V<'_>) -> usize {
     if let Some(&known) = w.colon_runs.get(&id(root)) {
         return known;
@@ -89,7 +90,9 @@ pub(super) fn runs_below(w: &mut Writer<'_>, root: V<'_>) -> usize {
     loop {
         let (node, left, longest) = &mut level;
         if let Some(child) = left.next() {
-            let run = if kind(child) == NodeKind::BlockExtension {
+            let run = if kind(child) == NodeKind::Include {
+                0
+            } else if kind(child) == NodeKind::BlockExtension {
                 extension_run(child)
             } else if let Some(&known) = w.colon_runs.get(&id(child)) {
                 known + usize::from(has_colon_run(w, child))

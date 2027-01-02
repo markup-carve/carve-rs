@@ -17,9 +17,56 @@
           "ticket-carve-7681",
           "ticket-carve-7683"
         ],
-        "rs": []
+        "rs": [
+          "test-html-8495b8fdcf",
+          "test-html-a08e375c45",
+          "test-html-daf1ab6a11"
+        ]
       },
       "causes": [
+        {
+          "id": "html-span-rows-and-columns",
+          "summary": "A table cell with both a colspan and a rowspan is written with the marks of both (C2-W-145)",
+          "cases": [
+            "test-html-8495b8fdcf",
+            "test-html-a08e375c45",
+            "test-html-daf1ab6a11"
+          ],
+          "tickets": [
+            "markup-carve/carve#8906"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 3
+          }
+        },
+        {
+          "id": "html-code-line-break",
+          "summary": "A <br> is a line feed in <pre> and a space in a code span (C2-M-030, C2-M-022)",
+          "cases": [
+            "ticket-carve-9018",
+            "ticket-carve-9018-code",
+            "ticket-carve-9018-code-span",
+            "ticket-carve-9018-end",
+            "ticket-carve-9018-line-feed-after",
+            "ticket-carve-9018-line-feed-before",
+            "ticket-carve-9018-nested",
+            "ticket-carve-9018-two",
+            "ticket-carve-9018-two-end",
+            "ticket-carve-9018-last",
+            "test-html-8484e8b355",
+            "test-html-a3482dcc8f"
+          ],
+          "tickets": [
+            "markup-carve/carve#9018"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 0
+          }
+        },
         {
           "id": "html-meta-charset-stop",
           "summary": "Input behind a meta element that names an encoding",
@@ -40,7 +87,6 @@
           "summary": "HTML table cells: a <br> is a hard break and gets a continuation row (C2-M-038, C2-L-035)",
           "cases": [
             "example-17",
-            "test-html-8484e8b355",
             "test-html-a0453a2faf",
             "test-html-e530b3a080",
             "test-html-e84c849526-joined"
@@ -2226,9 +2272,54 @@
           "test-gfm-92d48992b6",
           "test-gfm-cbb0415f00"
         ],
-        "rs": []
+        "rs": [
+          "test-gfm-581639aa77",
+          "test-gfm-87b18e89ef",
+          "test-gfm-b965d7c558",
+          "ticket-carve-8811-own-id",
+          "ticket-carve-9004",
+          "ticket-carve-9004-empty",
+          "ticket-carve-9004-quote",
+          "ticket-carve-9004-rows",
+          "ticket-carve-9004-strict"
+        ]
       },
       "causes": [
+        {
+          "id": "gfm-repeated-heading-fragment",
+          "summary": "A link to a repeated heading goes to the heading with that GitHub anchor, also where the anchor equals the generated Carve id of another heading (carve#8832)",
+          "cases": [
+            "ticket-carve-8811-own-id"
+          ],
+          "tickets": [
+            "markup-carve/carve#8832"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 1
+          }
+        },
+        {
+          "id": "gfm-table-excess-cells",
+          "summary": "Cells of a GFM table row beyond its header",
+          "cases": [
+            "ticket-carve-9004",
+            "ticket-carve-9004-empty",
+            "ticket-carve-9004-quote",
+            "ticket-carve-9004-rows",
+            "ticket-carve-9004-strict",
+            "ticket-carve-9004-escaped"
+          ],
+          "tickets": [
+            "markup-carve/carve#9004"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 5
+          }
+        },
         {
           "id": "gfm-meta-charset-stop",
           "summary": "Input behind a meta element that names an encoding",
@@ -2611,7 +2702,7 @@
           "fails": {
             "js": 0,
             "php": 0,
-            "rs": 0
+            "rs": 1
           }
         },
         {
@@ -3201,7 +3292,7 @@
           "fails": {
             "js": 0,
             "php": 0,
-            "rs": 0
+            "rs": 2
           }
         },
         {

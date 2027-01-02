@@ -2,11 +2,43 @@
 
 use crate::holds::{Gate, Holds};
 use carve::api::{self, RenderOptions};
+use carve::include::{Cause, Includes, Request};
 use carve::options::Profile;
 use serde_json::Value;
 
 /// `(case id, the clause it does not pass yet)`.
-const HELD: Holds = &[];
+const HELD: Holds = &[
+    ("DR-076", "carve#9023: the blocks of an expanded include"),
+    ("DR-077", "carve#9023: the blocks of an expanded include"),
+    ("DR-078", "carve#9023: the blocks of an expanded include"),
+    ("DR-079", "carve#9023: the blocks of an expanded include"),
+    ("DR-080", "carve#9023: the blocks of an expanded include"),
+    ("DR-081", "carve#9023: the blocks of an expanded include"),
+    ("DR-082", "carve#9023: the blocks of an expanded include"),
+    ("DR-083", "carve#9023: the blocks of an expanded include"),
+    ("DR-084", "carve#9023: the blocks of an expanded include"),
+    ("DR-085", "carve#9023: the blocks of an expanded include"),
+    ("DR-089", "carve#9023: the blocks of an expanded include"),
+    ("DR-090", "carve#8736: a generated diff case"),
+    ("DR-091", "carve#8736: a generated diff case"),
+    ("DR-092", "carve#8736: a generated diff case"),
+    ("DR-093", "carve#8736: a generated diff case"),
+    ("DR-094", "carve#8736: a generated diff case"),
+];
+
+/// A resolver that serves exactly `files`, each under its name.
+fn serving(files: &Value) -> Includes {
+    let files = files.clone();
+    Includes::new(std::sync::Arc::new(move |request: &Request<'_>| {
+        let text = files[request.path]["text"]
+            .as_str()
+            .ok_or(Cause::NotFound)?;
+        Ok(api::IncludeAnswer::new(
+            text.as_bytes().to_vec(),
+            request.path,
+        ))
+    }))
+}
 
 fn options(case: &Value) -> RenderOptions {
     let mut opts = RenderOptions::default();
@@ -21,6 +53,12 @@ fn options(case: &Value) -> RenderOptions {
     }
     if let Some(form) = case.pointer("/options/softBreak").and_then(Value::as_str) {
         opts.soft_break = form.parse().ok().unwrap();
+    }
+    if let Some(on) = case
+        .pointer("/options/sourceLines")
+        .and_then(Value::as_bool)
+    {
+        opts.source_lines = on;
     }
     if let Some(on) = case.pointer("/options/roundtrip").and_then(Value::as_bool) {
         opts.roundtrip = on;
@@ -53,7 +91,16 @@ fn every_staged_diff_render_case_passes() {
     for case in corpus["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap();
         let known = [
-            "options", "id", "summary", "clauses", "before", "after", "expected",
+            "options",
+            "id",
+            "summary",
+            "clauses",
+            "before",
+            "after",
+            "expected",
+            "beforeFiles",
+            "afterFiles",
+            "expectedFail",
         ];
         assert!(
             case.as_object()
@@ -78,6 +125,7 @@ fn every_staged_diff_render_case_passes() {
                         | "extensions"
                         | "renderers"
                         | "softBreak"
+                        | "sourceLines"
                 ),
                 "{id}: option {key}"
             );
@@ -85,8 +133,9 @@ fn every_staged_diff_render_case_passes() {
         let opts = options(case);
         let host = host(case);
         let parse = |side: &str| {
-            host.parse(case[side].as_str().unwrap(), &opts.parse_options())
-                .unwrap()
+            let mut opts = opts.parse_options();
+            opts.includes = case.get(format!("{side}Files")).map(serving);
+            host.parse(case[side].as_str().unwrap(), &opts).unwrap()
         };
         let actual = host
             .render_diff(&parse("before"), &parse("after"), &opts)
