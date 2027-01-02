@@ -64,7 +64,7 @@ pub(crate) const COPY_FILE: &str = "carve.copyFile";
 pub(crate) const INCLUDE: &str = "include";
 /// Marks an include that a transform removed and that only resolves the copies of its file. It is not written.
 pub(crate) const RESTORED: &str = "restored";
-/// On a definition in such an include, the file that a transform moved it into.
+/// On a definition in such an include, the number of the definition of the view that a transform made of it.
 pub(crate) const MOVED: &str = "moved";
 /// The file of the node and of what it holds.
 pub(crate) const OWN: &str = "own";

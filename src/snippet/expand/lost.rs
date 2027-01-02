@@ -182,6 +182,31 @@ impl Lost {
         self.open.extend(open.into_iter().map(|own| (kind, own)));
     }
 
+    /// Adds the nodes `after` a transform of a key that no node with a name had, other than those of `before`.
+    pub(super) fn add_rekeyed(&mut self, key: &Key, before: &[Spot], after: &[Spot]) {
+        let kind = discriminant(key);
+        let (kept, mut open): (Vec<Spot>, Vec<Spot>) = after.iter().partition(|own| own.name.is_some());
+        let mut old: HashMap<Print, usize> = HashMap::new();
+        for own in before {
+            *old.entry(own.print()).or_default() += 1;
+        }
+        open.retain(|own| match old.get_mut(&own.print()) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        });
+        // The transform can have taken positions away. Where one more is equal than before, the places tell which is new.
+        let mut counts: HashMap<u64, usize> = HashMap::new();
+        for own in &open {
+            *counts.entry(own.content).or_default() += 1;
+        }
+        open.retain(|own| counts.get(&own.content) > old.get(&(own.content, true)));
+        self.kept.extend(kept.into_iter().map(|own| (kind, own)));
+        self.open.extend(open.into_iter().map(|own| (kind, own)));
+    }
+
     /// Gives a node that a transform edited the name of the one that stood in its place. A node elsewhere is a new one.
     pub(super) fn find_in_place(&mut self, state: &RandomState, before: &Document, after: &Document) {
         if self.open.is_empty() {
@@ -190,29 +215,37 @@ impl Lost {
         let (before, after) = (places(state, before), places(state, after));
         // A node that kept its name is not lost, whatever key it has now.
         for kept in [true, false] {
-            for side in 0..2 {
-                let at = |places: &[Place], own: &Spot| {
-                    places.get(own.number).and_then(|place| place.get(side)).copied()
-                };
-                let old: HashMap<_, Spot> =
-                    self.left.iter().map(|(kind, own)| ((*kind, at(&before, own)), *own)).collect();
-                let mut found = HashSet::new();
-                let nodes = if kept { &mut self.kept } else { &mut self.open };
-                nodes.retain(|(kind, own)| {
-                    let old = old.get(&(*kind, at(&after, own)));
-                    let Some(old) = old.filter(|old| old.can_become(own) && (!kept || old.name == own.name)) else {
-                        return true;
-                    };
-                    found.insert(old.number);
-                    self.names.extend(old.name.filter(|_| !kept).map(|name| (own.number, name)));
-                    false
-                });
-                self.left.retain(|(_, own)| !found.contains(&own.number));
+            let pairs = [0, 1].map(|side| self.pairs(&before, &after, side, kept));
+            let [start, end] = pairs.each_ref().map(Vec::len);
+            // Blocks that came or went before the nodes put one in the place of the next, which fits fewer of them.
+            let sides = if end > start { [1, 0] } else { [0, 1] };
+            let (mut gone, mut found) = (HashSet::new(), HashSet::new());
+            for (old, own) in sides.iter().filter_map(|side| pairs.get(*side)).flatten() {
+                if gone.contains(&old.number) || found.contains(&own.number) {
+                    continue;
+                }
+                gone.insert(old.number);
+                found.insert(own.number);
+                if !kept {
+                    self.give(own, old.name);
+                }
             }
+            self.left.retain(|(_, own)| !gone.contains(&own.number));
+            self.kept.retain(|(_, own)| !found.contains(&own.number));
             if kept {
                 self.drop_kept();
             }
         }
+    }
+
+    /// The nodes that are left, each with the one of after in its place, counted from one side.
+    fn pairs(&self, before: &[Place], after: &[Place], side: usize, kept: bool) -> Vec<(Spot, Spot)> {
+        let at = |places: &[Place], own: &Spot| places.get(own.number).and_then(|place| place.get(side)).copied();
+        let old = self.left.iter().map(|(kind, own)| ((*kind, at(before, own)), *own));
+        let old: HashMap<_, Spot> = old.collect();
+        let nodes = if kept { &self.kept } else { &self.open };
+        let pairs = nodes.iter().filter_map(|(kind, own)| Some((*old.get(&(*kind, at(after, own)))?, *own)));
+        pairs.filter(|(old, own)| old.can_become(own) && (!kept || old.name == own.name)).collect()
     }
 
     /// Takes out the nodes that as many others with their name can be.

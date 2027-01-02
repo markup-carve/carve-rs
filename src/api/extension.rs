@@ -549,6 +549,8 @@ impl Registry {
             if let Some(hidden) = &hidden {
                 input.document.with_mut(|doc| doc.clone_from(hidden));
                 input.json = std::sync::OnceLock::new();
+                // The definitions that are taken out can hold an id.
+                held = None;
             }
             // An unchanged view has the same duplicate count, so counting
             // every result keeps the outcome without comparing wire forms.

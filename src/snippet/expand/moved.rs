@@ -26,7 +26,7 @@ struct Defined {
     print: Print,
     /// The include of the file is one that the transform does not get.
     restored: bool,
-    /// For a definition of such a file, the file that an earlier transform moved it into.
+    /// For a definition of such a file, the definition that it became in an earlier transform, by its number among the others.
     moved: Option<usize>,
 }
 
@@ -211,17 +211,11 @@ impl Pairs {
 impl Pairs {
     /// A definition of a file that an earlier transform took apart is now what the one that it became then is.
     fn follow(&mut self, old: &Definitions) {
-        let moved = old.all.iter().enumerate().filter_map(|(at, own)| Some((at, (own.moved?, &own.print))));
-        let moved: Vec<_> = moved.collect();
-        if moved.is_empty() {
-            return;
-        }
-        let mut pairs: HashMap<_, Option<usize>> = HashMap::new();
-        for (own, pair) in old.all.iter().zip(&self.of).filter(|(own, _)| !own.restored) {
-            pairs.entry((own.file, &own.print)).or_insert(*pair);
-        }
-        for (at, became) in moved {
-            if let (Some(slot), Some(pair)) = (self.of.get_mut(at), pairs.get(&became)) {
+        let others: Vec<_> = old.all.iter().zip(self.of.clone()).filter(|(own, _)| !own.restored).collect();
+        for (own, slot) in old.all.iter().zip(&mut self.of) {
+            if let Some((became, pair)) = own.moved.and_then(|at| others.get(at))
+                && became.print.name == own.print.name
+            {
                 *slot = *pair;
             }
         }
@@ -256,10 +250,10 @@ impl Moved<'_> {
             {
                 continue;
             }
-            let now = pair.and_then(|at| self.nodes.get(at).copied().zip(self.now.all.get(at)));
-            let mut node = now.map_or(n, |(now, _)| now).clone();
-            if let (Some((_, now)), Some(data)) = (now, data_mut(&mut node)) {
-                name_file(data, MOVED, now.file);
+            let now = pair.and_then(|at| Some((at, *self.nodes.get(at)?)));
+            let mut node = now.map_or(n, |(_, now)| now).clone();
+            if let (Some((at, _)), Some(data)) = (now, data_mut(&mut node)) {
+                name_file(data, MOVED, at);
             }
             kept.push(node);
         }

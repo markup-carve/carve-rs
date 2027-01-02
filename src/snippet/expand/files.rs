@@ -11,7 +11,6 @@ use serde_json::Value;
 use std::collections::hash_map::{Entry, HashMap};
 use std::collections::{BTreeSet, HashSet};
 use std::hash::{BuildHasher, RandomState};
-use std::mem::discriminant;
 
 /// An included file that a node names, or that holds the include of one.
 #[derive(Debug, Clone)]
@@ -307,15 +306,8 @@ impl<'v> Named<'v> {
         }
         let before = self.spots_of(self.given, |key| now.contains_key(key));
         for (key, spots) in &now {
-            let old: HashSet<_> = before.get(key).into_iter().flatten().map(|own| own.content).collect();
-            let kind = discriminant(key);
-            for own in spots {
-                if own.name.is_some() {
-                    lost.kept.push((kind, *own));
-                } else if !old.contains(&own.content) {
-                    lost.open.push((kind, *own));
-                }
-            }
+            let old = before.get(key).map_or(&[][..], Vec::as_slice);
+            lost.add_rekeyed(key, old, spots);
         }
     }
 

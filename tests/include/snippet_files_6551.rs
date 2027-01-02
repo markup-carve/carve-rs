@@ -197,3 +197,81 @@ fn a_new_image_is_not_taken_for_a_copy_that_kept_its_file_under_another_key() {
         }
     }
 }
+
+#[test]
+fn copies_side_by_side_keep_their_files_when_a_block_comes_before_them() {
+    let files: Files = &[
+        ("a", "{$a}: ![A][r]\n\n[r]: /a\n"),
+        ("b", "{$b}: ![B][r]\n\n[r]: /b\n"),
+    ];
+    let source = "[r]: /outer\n\n{{ a }}\n\n{{ b }}\n\n{{ $a }}\n\n{{ $b }}\n";
+    for edit in [change_alts as fn(&mut Value), change_alts_and_insert] {
+        let html = rendered(&edited(host(vec![]), edit), source, files);
+        assert_eq!(images(&html), ["/a", "/b"], "{html}");
+    }
+}
+
+#[test]
+fn a_copy_with_the_key_and_text_of_an_image_of_the_document_keeps_its_file() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n[r]: /host\n\n[t]: /local\n")];
+    let source = "![A][t]\n\n[t]: /host\n\n{{ q }}\n\n{{ $s }}\n";
+    for edit in [rekey_and_strip, rekey_and_strip_all, rekey_strip_and_insert] {
+        let html = rendered(&edited(host(vec![]), edit), source, files);
+        assert_eq!(images(&html), ["/host", "/local"], "{html}");
+    }
+}
+
+/// Gives each link definition another destination.
+fn number_definitions(view: &mut Value) {
+    let mut count = 0;
+    each(view, &mut |fields| {
+        if fields
+            .get("type")
+            .is_some_and(|ty| ty == "link_reference_definition")
+        {
+            count += 1;
+            fields.insert("href".into(), json!(format!("/edited{count}")));
+        }
+    });
+}
+
+#[test]
+fn equal_definitions_of_two_moved_files_are_edited_apart() {
+    let files: Files = &[
+        ("a", "{$a}: ![A][r]\n\n[r]: /u\n"),
+        ("b", "{$b}: ![B][r]\n\n[r]: /u\n"),
+    ];
+    let source = "{{ a }}\n\n{{ b }}\n\n{{ $a }}\n\n{{ $b }}\n";
+    let edits = [unwrap_includes as fn(&mut Value), number_definitions];
+    for bundles in [vec![], vec![numbers()]] {
+        let html = rendered(&all_edited(host(bundles), &edits), source, files);
+        assert_eq!(images(&html), ["/edited1", "/edited2"], "{html}");
+    }
+}
+
+fn repeat_id(view: &mut Value) {
+    for _ in 0..2 {
+        blocks(view).push(json!({
+            "type": "paragraph",
+            "attrs": {"id": "twice"},
+            "children": [{"type": "text", "value": "more"}],
+        }));
+    }
+}
+
+#[test]
+fn an_id_of_a_removed_include_does_not_hide_one_that_a_transform_repeats() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n{#own}\n[r]: /q\n")];
+    for bundles in [vec![], vec![numbers()]] {
+        let mut host = edited(host(vec![]), unwrap_includes);
+        for bundle in bundles {
+            host.register(bundle).unwrap();
+        }
+        let host = all_edited(host, &[repeat_id]);
+        let mut options = carve::api::RenderOptions::default();
+        options.includes = Some(crate::titles_8925::includes(files));
+        let result = host.render_with_diagnostics("{{ q }}\n\n= Hi {{ $s }}\n", &options);
+        let html = result.unwrap().html;
+        assert!(!html.contains("twice"), "{html}");
+    }
+}
