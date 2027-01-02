@@ -4,7 +4,7 @@
 use crate::ast::owned::{Document, Node};
 use crate::ast::preorder::{Lists, View, reverse_from};
 use crate::resolve::files::{CONTENT, OWN};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::mem::{Discriminant, discriminant};
 
@@ -189,14 +189,22 @@ impl Lost {
     pub(super) fn add_rekeyed(&mut self, key: &Key, before: &[Spot], after: &[Spot]) {
         self.met.insert(key.clone());
         let kind = discriminant(key);
-        let (kept, open): (Vec<Spot>, Vec<Spot>) = after.iter().partition(|own| own.name.is_some());
+        let (kept, now): (Vec<Spot>, Vec<Spot>) = after.iter().partition(|own| own.name.is_some());
         let mut old: HashMap<Print, Vec<Spot>> = HashMap::new();
         for own in before {
             old.entry(own.print()).or_default().push(*own);
         }
-        for own in open {
+        let mut open: HashMap<u64, Vec<Spot>> = HashMap::new();
+        for own in now {
             if old.get_mut(&own.print()).and_then(Vec::pop).is_none() {
-                self.open.push((kind, own));
+                open.entry(own.content).or_default().push(own);
+            }
+        }
+        for (content, nodes) in open {
+            // The transform took the positions of these. Only where one more is equal now, a place tells which is new.
+            match old.get_mut(&(content, true)) {
+                Some(old) if old.len() >= nodes.len() => old.truncate(old.len() - nodes.len()),
+                _ => self.open.extend(nodes.into_iter().map(|own| (kind, own))),
             }
         }
         self.kept.extend(kept.into_iter().map(|own| (kind, own)));
@@ -212,15 +220,12 @@ impl Lost {
         // A node that kept its name is not lost, whatever key it has now.
         for kept in [true, false] {
             let pairs = [0, 1].map(|side| self.pairs(&before, &after, side, kept));
-            let fits = |pairs: &Vec<(Spot, Spot)>| {
-                let equal = pairs.iter().filter(|(old, own)| old.content == own.content);
-                pairs.len() + equal.count()
-            };
-            let [start, end] = pairs.each_ref().map(fits);
-            // Blocks that came or went before the nodes put one in the place of the next, which fits fewer of them.
-            let sides = if end > start { [1, 0] } else { [0, 1] };
+            let split = split(&pairs);
+            let [start, end] = &pairs;
+            let start = start.iter().filter(|(_, own)| own.number < split);
+            let end = end.iter().filter(|(_, own)| own.number >= split);
             let (mut gone, mut found) = (HashSet::new(), HashSet::new());
-            for (old, own) in sides.iter().filter_map(|side| pairs.get(*side)).flatten() {
+            for (old, own) in start.chain(end) {
                 if gone.contains(&old.number) || found.contains(&own.number) {
                     continue;
                 }
@@ -263,6 +268,27 @@ impl Lost {
             counts.get(&name) < left.get(&name)
         });
     }
+}
+
+/// The number of the node from which on the places count from the end. A transform that adds or removes blocks leaves the
+/// places before them from the start, and those behind them from the end.
+fn split([start, end]: &[Vec<(Spot, Spot)>; 2]) -> usize {
+    let fit = |(old, own): &(Spot, Spot)| if old.content == own.content { 2_i64 } else { 1 };
+    let mut change: BTreeMap<usize, i64> = BTreeMap::new();
+    for pair in start {
+        *change.entry(pair.1.number).or_default() += fit(pair);
+    }
+    for pair in end {
+        *change.entry(pair.1.number).or_default() -= fit(pair);
+    }
+    let (mut fits, mut best, mut split) = (0, 0, 0);
+    for (number, change) in change {
+        fits += change;
+        if fits >= best {
+            (best, split) = (fits, number + 1);
+        }
+    }
+    split
 }
 
 /// The names of `count` equal nodes, which had the names `old`. Where that is open, a node that may have had no name stays

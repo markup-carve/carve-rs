@@ -33,6 +33,8 @@ struct Defined {
 /// How closely two definitions have to agree, the closest first.
 #[derive(Clone, Copy)]
 enum Level {
+    /// Edited or not, where only the order tells equal ones apart.
+    Alike,
     Same,
     Edited,
     Shifted,
@@ -41,18 +43,26 @@ enum Level {
 }
 
 impl Level {
-    const ALL: [Self; 4] = [Self::Same, Self::Edited, Self::Shifted, Self::Bare];
+    const ALL: [Self; 5] = [Self::Alike, Self::Same, Self::Edited, Self::Shifted, Self::Bare];
 
     /// Whether equal text was compared. Else only the order and the number of the nodes tell.
     const fn tells_nodes_apart(self) -> bool {
         matches!(self, Self::Same | Self::Shifted)
     }
 
+    /// Whether as many edited definitions can be paired in order. `same` tells that all said the same before.
+    const fn pairs_up(self, before: usize, after: usize, same: bool) -> bool {
+        match self {
+            Self::Alike => before == after && before > 1 && same,
+            _ => before == after || (before > after && same),
+        }
+    }
+
     /// What two definitions share at this level. `None` where it tells nothing.
     fn of(self, print: &Print, now: bool) -> Option<Print> {
         let (span, content) = match self {
             Self::Same => (print.span, print.content),
-            Self::Edited => (Some(print.span?), None),
+            Self::Alike | Self::Edited => (Some(print.span?), None),
             Self::Shifted => (None, print.content),
             Self::Bare if now && print.span.is_some() => return None,
             Self::Bare => (None, None),
@@ -188,7 +198,7 @@ impl Pairs {
         let content = |at: &usize| old.all.get(*at).map(|own| own.print.content);
         for (before, after) in open.into_values() {
             let same = before.iter().all(|at| content(at) == before.first().and_then(content));
-            if before.len() < after.len() || (before.len() > after.len() && !same) {
+            if !level.pairs_up(before.len(), after.len(), same) {
                 continue;
             }
             for (own, at) in before.into_iter().zip(after) {

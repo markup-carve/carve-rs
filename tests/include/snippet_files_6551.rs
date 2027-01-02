@@ -287,12 +287,6 @@ fn rekey_strip_all_and_insert(view: &mut Value) {
     insert_first(view);
 }
 
-fn rekey_strip_and_drop(view: &mut Value) {
-    blocks(view).remove(0);
-    blocks(view).retain(|n| !is_include(n));
-    rekey_and_strip(view);
-}
-
 #[test]
 fn an_image_of_the_document_beside_a_copy_does_not_get_its_file() {
     let source = "[r]: /outer\n\n{{ q }}\n\n![D][r]\n\n{{ $s }}\n";
@@ -309,9 +303,6 @@ fn an_image_of_the_document_beside_a_copy_does_not_get_its_file() {
         );
         assert_eq!(images(&html), ["/host", "/local"], "{key}{html}");
     }
-    let source = "![A][t]\n\n[t]: /host\n\n{{ q }}\n\n{{ $s }}\n";
-    let html = rendered(&edited(host(vec![]), rekey_strip_and_drop), source, files);
-    assert_eq!(images(&html), ["/local"], "{html}");
 }
 
 fn drop_first_definition(view: &mut Value) {
@@ -379,4 +370,65 @@ fn a_failed_transform_does_not_fail_the_next_one() {
         .iter()
         .filter(|entry| entry.code == "extension-transform-failed");
     assert_eq!(failed.count(), 1, "{:?}", result.diagnostics);
+}
+
+fn change_alts_and_insert_after(view: &mut Value) {
+    change_alts(view);
+    let more = json!({"type": "paragraph", "children": [{"type": "text", "value": "more"}]});
+    let images = blocks(view).len() - 2;
+    blocks(view).insert(images, more);
+}
+
+#[test]
+fn copies_before_an_inserted_block_keep_their_files_whatever_follows_it() {
+    let files: Files = &[
+        ("a", "{$a}: ![A][r]\n\n[r]: /a\n"),
+        ("b", "{$b}: ![B][r]\n\n[r]: /b\n"),
+    ];
+    let source = "[r]: /outer\n\n{{ a }}\n\n{{ b }}\n\n{{ $a }}\n\n{{ $b }}\n\n\
+                  ![C][r] ![D][r]\n\n![E][r] ![F][r] ![G][r]\n";
+    let html = rendered(
+        &edited(host(vec![]), change_alts_and_insert_after),
+        source,
+        files,
+    );
+    let expected = ["/a", "/b", "/outer", "/outer", "/outer", "/outer", "/outer"];
+    assert_eq!(images(&html), expected, "{html}");
+}
+
+fn edit_first_definition(view: &mut Value) {
+    let definition = blocks(view)
+        .iter_mut()
+        .find(|n| n["type"] == "link_reference_definition");
+    definition.unwrap()["href"] = json!("/edited");
+}
+
+#[test]
+fn an_edit_of_one_of_two_equal_moved_definitions_stays_with_it() {
+    let files: Files = &[
+        ("a", "{$a}: ![A][r]\n\n[r]: /u\n"),
+        ("b", "{$b}: ![B][r]\n\n[r]: /u\n"),
+    ];
+    let source = "{{ a }}\n\n{{ b }}\n\n{{ $a }}\n\n{{ $b }}\n";
+    let edits = [unwrap_includes as fn(&mut Value), edit_first_definition];
+    let html = rendered(&all_edited(host(vec![]), &edits), source, files);
+    assert_eq!(images(&html), ["/edited", "/u"], "{html}");
+}
+
+/// Leaves the image of the document where the copy was.
+fn drop_copy_strip_and_append(view: &mut Value) {
+    let copy = blocks(view).iter().position(|n| n["type"] == "paragraph");
+    blocks(view).remove(copy.unwrap());
+    strip_data_and_positions(view);
+    let more = json!({"type": "paragraph", "children": [{"type": "text", "value": "more"}]});
+    blocks(view).push(more);
+}
+
+#[test]
+fn an_image_of_the_document_that_takes_the_place_of_a_copy_does_not_get_its_file() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n[r]: /q\n\n[t]: /local\n")];
+    let source = "[t]: /host\n\n{{ q }}\n\n{{ $s }}\n\n![B][t]\n";
+    let edits = [drop_includes as fn(&mut Value), drop_copy_strip_and_append];
+    let html = rendered(&all_edited(host(vec![]), &edits), source, files);
+    assert_eq!(images(&html), ["/host"], "{html}");
 }
