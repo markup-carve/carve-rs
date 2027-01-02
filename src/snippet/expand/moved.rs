@@ -161,8 +161,8 @@ impl Pairs {
         }
     }
 
-    /// Pairs edited definitions in document order, where none is gone or new or all said the same before. Else a file could
-    /// get what another says.
+    /// Pairs edited definitions in document order, where none is new, and none is gone unless all said the same before. Else a
+    /// file could get what another says.
     fn find_edited(&mut self, old: &Definitions, now: &Definitions, level: Level, files: &HashSet<usize>) {
         let mut open: HashMap<Print, (Vec<usize>, Vec<usize>)> = HashMap::new();
         for (at, own) in old.all.iter().enumerate() {
@@ -182,7 +182,7 @@ impl Pairs {
         let content = |at: &usize| old.all.get(*at).map(|own| own.print.content);
         for (before, after) in open.into_values() {
             let same = before.iter().all(|at| content(at) == before.first().and_then(content));
-            if before.len() != after.len() && !same {
+            if before.len() < after.len() || (before.len() > after.len() && !same) {
                 continue;
             }
             for (own, at) in before.into_iter().zip(after) {

@@ -746,3 +746,17 @@ fn an_edit_stays_when_a_transform_keeps_one_of_two_includes_of_a_file() {
         assert!(!html.contains("Original"), "{html}");
     }
 }
+
+fn unwrap_edit_strip_and_define(view: &mut Value) {
+    unwrap_edit_and_strip_positions(view);
+    let new = json!({"type": "link_reference_definition", "namespace": "link", "key": "r", "href": "/new"});
+    view["children"].as_array_mut().unwrap().insert(0, new);
+}
+
+#[test]
+fn a_definition_that_a_transform_adds_is_not_taken_for_an_edited_one() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n[r]: /old\n")];
+    let host = edited(host(vec![]), unwrap_edit_strip_and_define);
+    let html = rendered(&host, "{{ q }}\n\n{{ $s }}\n", files);
+    assert_eq!(images(&html), ["/old"], "{html}");
+}
