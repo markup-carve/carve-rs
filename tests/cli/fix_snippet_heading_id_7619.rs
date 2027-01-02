@@ -93,6 +93,50 @@ fn only_an_id_that_the_render_gives_blocks_a_fix() {
 }
 
 #[test]
+fn an_authored_id_like_one_of_a_note_blocks_no_fix() {
+    let title = "::: note \"T\"\nb\n:::";
+    for (heading, old, id, body) in [
+        (
+            "fn{{ $v }}",
+            "fn1",
+            "fn",
+            format!("[x]{{#fn1-2}}\n\n{title}"),
+        ),
+        (
+            "fn{{ $v }}",
+            "fn1",
+            "fn",
+            format!("`<a id=\"fn1-2\"></a>`{{=html}}\n\n{title}"),
+        ),
+        (
+            "adm {{ $v }}",
+            "adm-1",
+            "adm",
+            "[x]{#adm-1-2}\n\na^[k]".to_string(),
+        ),
+        (
+            "fnref{{ $v }}",
+            "fnref1",
+            "fnref",
+            format!("[x]{{#fnref1-2}}\n\n{title}"),
+        ),
+    ] {
+        let source = format!("{{$v}}: 1\n\n= {heading}\n\n{body}\n\n[h](#{old})\n");
+        let output = format!("{{$v}}: 1\n\n{{#{id}}}\n= {heading}\n\n{body}\n\n[h](#{id})\n");
+        assert_eq!(fixed(&source, &[]), output);
+    }
+    // The note takes `fn1-3` here, and a fix would move it to `fn1`. An id of its mark is authored.
+    for body in [
+        "[x]{#fn1-2}\n\na^[k] [n](#fn1-3)",
+        "a^[k]{#fn1-2} [n](#fn1-3)",
+        "`<a id=\"fn1-2\"></a>`{=html}\n\na^[k]",
+    ] {
+        let source = format!("{{$v}}: 1\n\n= fn{{{{ $v }}}}\n\n{body}\n");
+        assert_eq!(fixed(&source, &[]), source);
+    }
+}
+
+#[test]
 fn snippet_heading_five_cli_regressions() {
     let cases = [
         (

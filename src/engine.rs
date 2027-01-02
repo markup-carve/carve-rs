@@ -123,7 +123,7 @@ pub fn parse_resolved(input: &str, opts: &RenderOptions) -> Result<ast::owned::D
 }
 
 mod snippets;
-pub(crate) use snippets::expand_tree;
+pub(crate) use snippets::{allocated_ids, expand_tree};
 
 /// The diagnostics of `found`, each with the path of the node in place of its use.
 pub(crate) fn snippet_diagnostics(

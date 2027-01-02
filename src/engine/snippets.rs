@@ -13,6 +13,15 @@ pub(crate) fn expand_tree<'a>(
     expand_for(doc, opts, arena, diags, TreeKind::Supplied)
 }
 
+/// The ids that a render of `tree` gives its notes, their marks and its titled blocks.
+pub(crate) fn allocated_ids(tree: &ast::owned::Document, opts: &RenderOptions) -> Vec<String> {
+    let arena = Arena::new();
+    let mut doc = tree.in_arena_deep(&arena);
+    let _snippets = expand_tree(&mut doc, opts, &arena, &mut Vec::new());
+    let _ = super::resolve_tree(&mut doc, opts, &arena);
+    crate::html::allocated_ids(&doc, opts)
+}
+
 pub(super) fn expand_for<'a>(
     doc: &mut ast::Document<'a>,
     opts: &RenderOptions,

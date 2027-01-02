@@ -173,6 +173,19 @@ impl Renderer<'_, '_> {
     }
 }
 
+/// The ids that a render of a resolved document gives its notes, their marks and its titled blocks (C2-H-156,
+/// C2-H-202), without the ids that the author wrote.
+pub(crate) fn allocated_ids(doc: &Document<'_>, opts: &RenderOptions) -> Vec<String> {
+    let mut renderer = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
+    for visit in &renderer.order.visits {
+        if visit.node.attrs().is_some_and(|a| a.id.is_some()) {
+            renderer.mark_ids.remove(&addr(visit.node));
+        }
+    }
+    let marks = renderer.mark_ids.into_values();
+    marks.chain(renderer.adm_ids.into_values()).chain(renderer.note_ids).collect()
+}
+
 /// The text of each cross-reference target of a resolved document, by id,
 /// unescaped (C2-H-095, C2-H-096); the first of an id wins.
 pub(crate) fn xref_targets_with_quotes(

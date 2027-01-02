@@ -22,7 +22,7 @@ mod index;
 mod inline;
 mod reserved;
 mod snippets;
-pub(crate) use index::{document_target_texts, xref_targets_with_quotes};
+pub(crate) use index::{allocated_ids, document_target_texts, xref_targets_with_quotes};
 pub(crate) use dropped_attribute::{DroppedAttributes, OwnSource};
 mod notes;
 pub(crate) mod profile;

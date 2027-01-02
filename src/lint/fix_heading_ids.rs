@@ -1,6 +1,6 @@
 use super::LintOptions;
 use crate::api;
-use crate::options::{HeadingIds, RenderOptions};
+use crate::options::HeadingIds;
 use crate::view::V;
 use crate::write::node::for_each_slot;
 use serde_json::Value;
@@ -249,27 +249,6 @@ struct Ids {
     stems: HashSet<String>,
 }
 
-/// The ids that the render gives notes, their marks and titled blocks (C2-H-156, C2-H-202).
-fn allocated_ids(source: &str, resolved: &[&Value], options: &RenderOptions) -> Vec<String> {
-    let allocates = |node: &&Value| {
-        matches!(
-            kind(node),
-            Some("footnote_ref" | "inline_footnote" | "admonition" | "directive")
-        )
-    };
-    if !resolved.iter().any(allocates) {
-        return Vec::new();
-    }
-    let html = api::render(source, options).unwrap_or_default();
-    // Text writes its `<` escaped, so each one opens a tag.
-    html.split('<')
-        .filter_map(|tag| tag.split('>').next()?.split_once(" id=\""))
-        .filter_map(|(_, rest)| rest.split('"').next())
-        .filter(|id| id.starts_with("fn") || id.starts_with("adm-"))
-        .map(str::to_string)
-        .collect()
-}
-
 fn kind(node: &Value) -> Option<&str> {
     node.get("type").and_then(Value::as_str)
 }
@@ -462,7 +441,7 @@ pub fn apply(
         ids: resolved_ids(
             &resolved_nodes,
             &all,
-            allocated_ids(source, &resolved_nodes, &render_options),
+            crate::allocated_ids(tree.document(), &render_options),
         ),
         references: references_by_id(&all),
         raw,
