@@ -1,5 +1,6 @@
 use super::LintOptions;
 use crate::api;
+use crate::html::Allocated;
 use crate::options::HeadingIds;
 use crate::view::V;
 use crate::write::node::for_each_slot;
@@ -245,7 +246,8 @@ struct Ids {
     /// The generated id of each heading, by the offset where it starts.
     generated: HashMap<usize, String>,
     taken: HashSet<String>,
-    /// Generated ids without their last number: such an id may be the `-2` of a repeated one and shift with it.
+    /// The ids that another one may move to when they are free: generated ids without their last number, as such an id
+    /// may be the `-2` of a repeated one, and the ids that a note or a title would have.
     stems: HashSet<String>,
 }
 
@@ -253,7 +255,7 @@ fn kind(node: &Value) -> Option<&str> {
     node.get("type").and_then(Value::as_str)
 }
 
-fn resolved_ids(resolved: &[&Value], authored: &[&Value], allocated: Vec<String>) -> Ids {
+fn resolved_ids(resolved: &[&Value], authored: &[&Value], allocated: Allocated) -> Ids {
     let mut ids = Ids {
         generated: HashMap::new(),
         taken: HashSet::new(),
@@ -286,12 +288,8 @@ fn resolved_ids(resolved: &[&Value], authored: &[&Value], allocated: Vec<String>
             ids.stems.extend(stem(id).map(str::to_string));
         }
     }
-    for id in allocated {
-        // `adm-1` has no counter behind its number, as `adm-1-2` has.
-        let counted = stem(&id).filter(|stem| stem.ends_with(|c: char| c.is_ascii_digit()));
-        ids.stems.extend(counted.map(str::to_string));
-        ids.taken.insert(id);
-    }
+    ids.taken.extend(allocated.ids);
+    ids.stems.extend(allocated.displaced);
     for node in authored.iter().filter(|n| is_raw(n)) {
         if let Some(raw) = node.get("value").and_then(Value::as_str) {
             ids.taken.extend(raw_ids(raw).map(str::to_string));

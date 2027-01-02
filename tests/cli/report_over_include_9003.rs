@@ -203,6 +203,33 @@ fn a_target_that_is_no_text_takes_the_report() {
     }
 }
 
+/// C2-N-065: the read stops behind the limit, inside a character or not.
+#[test]
+fn a_text_over_the_size_limit_keeps_its_file() {
+    const LIMIT: usize = 8_388_608;
+    let dir = folder("size");
+    std::fs::write(dir.join("top.crv"), "{{ big.crv }}\n").unwrap();
+    for (before, tail) in [
+        (LIMIT - 1, "éé"),
+        (LIMIT, "é"),
+        (LIMIT + 1, "€€"),
+        (LIMIT + 2, "€€"),
+        (LIMIT + 1, "😀😀"),
+        (LIMIT + 3, "😀"),
+        (LIMIT, "ab"),
+    ] {
+        let text = format!("{}{tail}\n", "a".repeat(before));
+        std::fs::write(dir.join("big.crv"), text).unwrap();
+        refused(&dir, &["render", "--report-includes", "big.crv", "top.crv"]);
+        let output = run(&dir, &["render", "--report-includes", "-", "top.crv"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(r#""read":true"#),
+            "{before} {tail}: {stderr}"
+        );
+    }
+}
+
 // Other systems refuse such a name.
 #[cfg(target_os = "linux")]
 #[test]

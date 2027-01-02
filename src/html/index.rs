@@ -115,14 +115,13 @@ impl Renderer<'_, '_> {
         {
             return;
         }
-        let mut taken = slug::Taken::default();
-        reserve_ids(self.doc.children, &mut taken);
-        let collisions = !taken.is_empty();
-        self.admonition_ids(&mut taken, collisions);
-        self.note_ids(&mut taken, collisions);
+        let mut ids = Allocator::new(self.doc.children);
+        self.admonition_ids(&mut ids);
+        self.note_ids(&mut ids);
+        self.displaced_ids = ids.displaced;
     }
 
-    fn admonition_ids(&mut self, taken: &mut slug::Taken, collisions: bool) {
+    fn admonition_ids(&mut self, ids: &mut Allocator) {
         let placing = self.placing;
         let titled = |v: &crate::resolve::order::Visit<'_, '_>| match v.node {
             Node::Admonition(a) => a.title.is_some() && !authored_name(a.attrs),
@@ -136,13 +135,13 @@ impl Renderer<'_, '_> {
         for v in &self.order.visits {
             if titled(v) {
                 n += 1;
-                let id = allocated_id(taken, format!("adm-{n}"), collisions);
+                let id = ids.allocate(format!("adm-{n}"));
                 self.adm_ids.insert(addr(v.node), id);
             }
         }
     }
 
-    fn note_ids(&mut self, taken: &mut slug::Taken, collisions: bool) {
+    fn note_ids(&mut self, ids: &mut Allocator) {
         self.note_ids = vec![String::new(); self.order.notes.len()];
         let mut counts = vec![0usize; self.order.notes.len()];
         for visit in &self.order.visits {
@@ -155,7 +154,7 @@ impl Renderer<'_, '_> {
             if *count == 0
                 && let Some(slot) = self.note_ids.get_mut(num - 1)
             {
-                *slot = allocated_id(taken, format!("fn{num}"), collisions);
+                *slot = ids.allocate(format!("fn{num}"));
             }
             *count += 1;
             let base = if *count == 1 {
@@ -167,15 +166,21 @@ impl Renderer<'_, '_> {
                 .node
                 .attrs()
                 .and_then(|a| a.id)
-                .map_or_else(|| allocated_id(taken, base, collisions), str::to_string);
+                .map_or_else(|| ids.allocate(base), str::to_string);
             self.mark_ids.insert(addr(visit.node), id);
         }
     }
 }
 
-/// The ids that a render of a resolved document gives its notes, their marks and its titled blocks (C2-H-156,
-/// C2-H-202), without the ids that the author wrote.
-pub(crate) fn allocated_ids(doc: &Document<'_>, opts: &RenderOptions) -> Vec<String> {
+/// The ids that a render gives notes, their marks and titled blocks (C2-H-156, C2-H-202), without authored ones.
+pub(crate) struct Allocated {
+    pub ids: Vec<String>,
+    /// The ids that some of them would have, had nothing else taken them.
+    pub displaced: Vec<String>,
+}
+
+/// The ids that a render of the resolved `doc` allocates.
+pub(crate) fn allocated_ids(doc: &Document<'_>, opts: &RenderOptions) -> Allocated {
     let mut renderer = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
     for visit in &renderer.order.visits {
         if visit.node.attrs().is_some_and(|a| a.id.is_some()) {
@@ -183,7 +188,13 @@ pub(crate) fn allocated_ids(doc: &Document<'_>, opts: &RenderOptions) -> Vec<Str
         }
     }
     let marks = renderer.mark_ids.into_values();
-    marks.chain(renderer.adm_ids.into_values()).chain(renderer.note_ids).collect()
+    Allocated {
+        ids: marks
+            .chain(renderer.adm_ids.into_values())
+            .chain(renderer.note_ids)
+            .collect(),
+        displaced: renderer.displaced_ids,
+    }
 }
 
 /// The text of each cross-reference target of a resolved document, by id,
@@ -410,10 +421,33 @@ fn reserve_ids(nodes: &[Node], taken: &mut slug::Taken) {
     }
 }
 
-fn allocated_id(taken: &mut slug::Taken, base: String, collisions: bool) -> String {
-    if collisions {
-        taken.unique(&base)
-    } else {
-        base
+/// Gives the ids of C2-H-156 and C2-H-202 behind those that the document holds.
+struct Allocator {
+    taken: slug::Taken,
+    /// Nothing can collide where the document holds no id of this kind.
+    collisions: bool,
+    displaced: Vec<String>,
+}
+
+impl Allocator {
+    fn new(nodes: &[Node]) -> Self {
+        let mut taken = slug::Taken::default();
+        reserve_ids(nodes, &mut taken);
+        Self {
+            collisions: !taken.is_empty(),
+            taken,
+            displaced: Vec::new(),
+        }
+    }
+
+    fn allocate(&mut self, base: String) -> String {
+        if !self.collisions {
+            return base;
+        }
+        let id = self.taken.unique(&base);
+        if id != base {
+            self.displaced.push(base);
+        }
+        id
     }
 }

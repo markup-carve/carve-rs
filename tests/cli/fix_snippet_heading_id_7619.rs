@@ -120,6 +120,13 @@ fn an_authored_id_like_one_of_a_note_blocks_no_fix() {
             "fnref",
             format!("[x]{{#fnref1-2}}\n\n{title}"),
         ),
+        // The second mark of a note has this id with or without the heading.
+        (
+            "fnref{{ $v }}",
+            "fnref1",
+            "fnref",
+            "a[^k]{#first} b[^k]\n\n[^k]: n".to_string(),
+        ),
     ] {
         let source = format!("{{$v}}: 1\n\n= {heading}\n\n{body}\n\n[h](#{old})\n");
         let output = format!("{{$v}}: 1\n\n{{#{id}}}\n= {heading}\n\n{body}\n\n[h](#{id})\n");
@@ -129,6 +136,7 @@ fn an_authored_id_like_one_of_a_note_blocks_no_fix() {
     for body in [
         "[x]{#fn1-2}\n\na^[k] [n](#fn1-3)",
         "a^[k]{#fn1-2} [n](#fn1-3)",
+        "[x]{#fn1-2}\n\na[^k] b[^k]\n\n[^k]: n",
         "`<a id=\"fn1-2\"></a>`{=html}\n\na^[k]",
     ] {
         let source = format!("{{$v}}: 1\n\n= fn{{{{ $v }}}}\n\n{body}\n");

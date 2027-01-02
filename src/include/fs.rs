@@ -205,11 +205,18 @@ fn read_file(
         return Err(Cause::Unreadable);
     }
     let mut bytes = Vec::new();
-    let cap = u64::try_from(crate::tables::INCLUDE_BYTES).unwrap_or(u64::MAX) + 1;
-    // C2-N-065: past the cap the expansion refuses the text, so reading more is no use.
-    file.take(cap)
+    // C2-N-065: past the limit the expansion refuses the text, so reading more is no use. The rest of a character of up
+    // to four bytes is cut off, and what stays is still over the limit.
+    let cap = crate::tables::INCLUDE_BYTES + 4;
+    file.take(u64::try_from(cap).unwrap_or(u64::MAX))
         .read_to_end(&mut bytes)
         .map_err(|_| Cause::Unreadable)?;
+    if bytes.len() == cap
+        && let Err(error) = std::str::from_utf8(&bytes)
+        && error.error_len().is_none()
+    {
+        bytes.truncate(error.valid_up_to());
+    }
     let id = target
         .strip_prefix(root)
         .map_err(|_| Cause::OutsideRoot)?

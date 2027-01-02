@@ -22,7 +22,7 @@ mod index;
 mod inline;
 mod reserved;
 mod snippets;
-pub(crate) use index::{allocated_ids, document_target_texts, xref_targets_with_quotes};
+pub(crate) use index::{Allocated, allocated_ids, document_target_texts, xref_targets_with_quotes};
 pub(crate) use dropped_attribute::{DroppedAttributes, OwnSource};
 mod notes;
 pub(crate) mod profile;
@@ -391,6 +391,8 @@ pub(crate) struct Renderer<'r, 'a> {
     /// Set once `derived-text-budget` is in `losses`.
     derived_loss: Option<DerivedLoss>,
     adm_ids: AddrMap<usize, String>,
+    /// The ids that a note, a mark or a titled block would have, had nothing else taken them.
+    displaced_ids: Vec<String>,
     /// The top-level `footnotes` directive that places the section (C2-H-093).
     placing: Option<usize>,
     /// Note marks met inside link text, written after the outermost link.
@@ -598,6 +600,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             derived_budget,
             derived_loss: None,
             adm_ids: AddrMap::default(),
+            displaced_ids: Vec::new(),
             placing: None,
             pending: String::new(),
             in_link: 0,
