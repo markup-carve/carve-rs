@@ -385,6 +385,9 @@ pub(super) fn autolink<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     if m.x.link_depth > 0 {
         return escape_text(&label, false);
     }
+    if let Some(text) = m.x.comment_link_text(node) {
+        return escape_text(&clean(&text), false);
+    }
     let href = m.x.allowed_destination(&strip_bidi(&clean(href_raw)), node);
     if let Some(title) = title_attribute(node) {
         return format!(

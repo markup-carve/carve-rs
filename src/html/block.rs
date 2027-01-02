@@ -262,12 +262,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     fn paragraph_inner(&mut self, n: &'r Node<'a>, bare: bool, out: &mut String) -> bool {
         let Node::Paragraph(p) = n else { return false };
-        if self.only_comments(p.children) {
+        if self.writes_nothing(p.children) {
             self.report_empty_paragraph(n);
-            return false;
-        }
-        if self.empty_after_degrade(p.children) {
-            self.profile_loss(n, true);
             return false;
         }
         if p.role == Some(ParagraphRole::Image) && self.image_block_bare(p.children) {

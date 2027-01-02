@@ -153,12 +153,12 @@ impl Filter<'_> {
 
     /// C2-H-163: the text of a refused destination.
     fn refused<T: JsonTree>(&self, node: &T, view: View<'_>) -> Option<String> {
-        let policy = self.denied?;
+        if !self.is_text_link(node) {
+            return None;
+        }
         match ty(node) {
-            "autolink" if !crate::html::url::allowed(sv(node, "href").unwrap_or(""), policy) => {
-                Some(sv(node, "text").or_else(|| sv(node, "href"))?.into())
-            }
-            "link" if self.is_text_link(node) => {
+            "autolink" => Some(sv(node, "text").or_else(|| sv(node, "href"))?.into()),
+            _ => {
                 let text = Text {
                     smart: true,
                     ..self.text
@@ -169,7 +169,6 @@ impl Filter<'_> {
                     Some(view.label),
                 ))
             }
-            _ => None,
         }
     }
 

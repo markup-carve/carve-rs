@@ -386,15 +386,23 @@ impl<'v> Exporter<'v> {
         String::new()
     }
 
-    /// carve-js `commentDeniedLink`: reports the destination and gives the
-    /// degraded text of the link's children, or `None` for any other link.
+    /// C2-H-163: whether `comment` writes the link or autolink `node` as its text.
+    pub fn is_comment_text(&self, node: &Value) -> bool {
+        self.profile == crate::options::Profile::Comment
+            && super::profile::comment_denied_link(node, &self.url_policy)
+    }
+
+    /// C2-H-163: reports the refused destination under `comment` and gives the text that stands for the link, or `None`
+    /// for any other link.
     pub fn comment_link_text(&mut self, node: &'v Value) -> Option<String> {
-        if self.profile != crate::options::Profile::Comment
-            || !super::profile::comment_denied_link(node, &self.url_policy)
-        {
+        if !self.is_comment_text(node) {
             return None;
         }
-        self.allowed_destination(sv(node, "href").unwrap_or(""), node);
+        let href = sv(node, "href").unwrap_or("");
+        self.allowed_destination(href, node);
+        if ty(node) == "autolink" {
+            return Some(sv(node, "text").unwrap_or(href).into());
+        }
         let text = super::profile::Text {
             xrefs: &self.xref_text,
             smart: self.smart_typography,

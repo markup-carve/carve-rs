@@ -71,7 +71,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let Some(href) = href else {
             return self.anchor(n, l, "", out, work);
         };
-        if self.opts.profile == Profile::Comment && !url::allowed(href, &self.opts.url_policy) {
+        if let Some(href) = self.refused_destination(n) {
             self.record_denied(href, n);
             esc::text(
                 &crate::resolve::plain::text_of_degraded_link(
@@ -184,10 +184,24 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
+    /// The destination for which the `comment` profile writes a link as its text (C2-H-163). Inside link text none is
+    /// written that could fail (C2-H-081).
+    pub(in crate::html) fn refused_destination(&self, n: &Node<'a>) -> Option<&'a str> {
+        if self.opts.profile != Profile::Comment || self.in_link > 0 {
+            return None;
+        }
+        let href = match n {
+            Node::Link(link) => link.href?,
+            Node::Autolink(link) => link.href,
+            _ => return None,
+        };
+        (!url::allowed(href, &self.opts.url_policy)).then_some(href)
+    }
+
     fn autolink_html(&mut self, n: &'r Node<'a>, a: &ast::Autolink, out: &mut String) {
         let text = a.text.unwrap_or(a.href);
-        if self.opts.profile == Profile::Comment && !url::allowed(a.href, &self.opts.url_policy) {
-            self.record_denied(a.href, n);
+        if let Some(href) = self.refused_destination(n) {
+            self.record_denied(href, n);
             esc::text(text, out);
             return;
         }

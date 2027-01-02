@@ -174,7 +174,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn note_body(&mut self, children: &'r [Node<'a>], back: &str, depth: usize) {
         // C2-H-165: a block outside the profile leaves paragraphs or nothing.
         // C2-H-054: a raw block in another format renders nothing.
-        let renders = |c: &Node| match self.paragraphs(c) {
+        let renders = |c: &Node<'a>| match self.paragraphs(c) {
             Some(count) => count > 0,
             None => !matches!(c, Node::RawBlock(r) if r.format != "html"),
         };

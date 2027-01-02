@@ -984,7 +984,7 @@ fn inline_image<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
 fn inline_autolink<'v>(s: &mut State<'_, 'v>, node: &'v Value) -> R {
     Ok({
         let text = s.clean(sv(node, "text").or_else(|| sv(node, "href")).unwrap_or(""));
-        if s.x.link_depth > 0 {
+        if s.x.link_depth > 0 || s.x.is_comment_text(node) {
             text
         } else {
             s.style(&text, &format!("{UNDERLINE}{FG_BLUE}"))
