@@ -52,21 +52,19 @@ impl Carriers {
             let mut entries = Vec::new();
             let mut open = vec![(V::Nodes(nodes), view.get_mut("children")?)];
             while let Some((from, to)) = open.pop() {
-                match (from, to) {
-                    (V::Nodes(nodes), Value::Array(items)) => {
+                if to.is_array() {
+                    if let (V::Nodes(nodes), Some(items)) = (from, to.as_array_mut()) {
                         open.extend(nodes.iter().map(V::Node).zip(items));
                     }
-                    (from, Value::Object(fields)) => {
-                        if let V::Node(node) = from
-                            && let Some(entry) = Entry::of(side, node)
-                        {
-                            fields.insert(FIELD.into(), entries.len().into());
-                            entries.push(entry);
-                        }
-                        let below = fields.iter_mut();
-                        open.extend(below.filter_map(|(key, value)| Some((from.get(key)?, value))));
+                } else if let Some(fields) = to.as_object_mut() {
+                    if let V::Node(node) = from
+                        && let Some(entry) = Entry::of(side, node)
+                    {
+                        fields.insert(FIELD.into(), entries.len().into());
+                        entries.push(entry);
                     }
-                    _ => {}
+                    let below = fields.iter_mut();
+                    open.extend(below.filter_map(|(key, value)| Some((from.get(key)?, value))));
                 }
             }
             Some(Rc::new(Self {
@@ -85,20 +83,18 @@ impl Carriers {
         let mut open: Vec<_> = top.map(|top| (V::Nodes(nodes), top)).into_iter().collect();
         let mut entries = HashMap::new();
         while let Some((from, to)) = open.pop() {
-            match (from, to) {
-                (V::Nodes(nodes), Value::Array(items)) => {
+            if let Some(items) = to.as_array() {
+                if let V::Nodes(nodes) = from {
                     open.extend(nodes.iter().map(V::Node).zip(items));
                 }
-                (from, Value::Object(fields)) => {
-                    let entry = fields.get(FIELD).and_then(Value::as_u64);
-                    let entry = entry.and_then(|entry| usize::try_from(entry).ok());
-                    if let (V::Node(node), Some(entry)) = (from, entry) {
-                        entries.insert(node.payload_addr(), entry);
-                    }
-                    let below = fields.iter();
-                    open.extend(below.filter_map(|(key, value)| Some((from.get(key)?, value))));
+            } else if let Some(fields) = to.as_object() {
+                let entry = fields.get(FIELD).and_then(|entry| entry.as_u64());
+                let entry = entry.and_then(|entry| usize::try_from(entry).ok());
+                if let (V::Node(node), Some(entry)) = (from, entry) {
+                    entries.insert(node.payload_addr(), entry);
                 }
-                _ => {}
+                let below = fields.iter();
+                open.extend(below.filter_map(|(key, value)| Some((from.get(key)?, value))));
             }
         }
         let mut found = HashMap::new();

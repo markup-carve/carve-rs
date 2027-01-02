@@ -99,7 +99,7 @@ impl Diff<'_> {
         } else {
             json!({"type":"paragraph", "children": [node]})
         };
-        let html = self.source_fragment(source, &para)?;
+        let html = self.fragment(source, &para)?;
         let html = inside(own_paragraph(&html));
         Ok(if in_link {
             split(html)

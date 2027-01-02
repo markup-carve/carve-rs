@@ -442,15 +442,6 @@ fn same_rendered(before: &str, after: &str) -> bool {
 }
 
 impl Diff<'_> {
-    pub(super) fn source_fragment(&self, source: Source, node: &Value) -> Result<String, Error> {
-        let doc = if source == Source::Next {
-            self.next
-        } else {
-            self.old
-        };
-        self.fragment(doc, node, source == Source::Deleted)
-    }
-
     /// `step` as a pair when it is anchored but `render` writes its two sides differently. Under a profile a pair that
     /// `render` writes the same is no change (C2-H-219).
     pub(super) fn settled<'s>(
@@ -463,6 +454,12 @@ impl Diff<'_> {
         };
         if step.kind == Kind::Pair && self.next_hidden.is_none() {
             return Ok(step);
+        }
+        if self.is_deep(next) {
+            return Ok(Step {
+                kind: Kind::Pair,
+                ..step
+            });
         }
         let same = step.kind == Kind::Same;
         let unchanged = same && !(results_differ(old, next) || self.changed.used_by(old, next))

@@ -60,10 +60,7 @@ impl<'a> Blocks<'a> {
 impl Diff<'_> {
     /// The blocks of a container, aligned and written without section wrappers.
     fn nested_blocks_html(&self, blocks: &Blocks<'_>) -> Result<String, Error> {
-        self.nested.set(self.nested.get() + 1);
-        let html = self.blocks_html(blocks);
-        self.nested.set(self.nested.get() - 1);
-        html
+        self.with_inner(1, || self.blocks_html(blocks))
     }
 
     /// The blocks inside two containers, aligned.
@@ -90,19 +87,18 @@ impl Diff<'_> {
         match (step.kind, step.old, step.next) {
             (Kind::Old, Some(old), _) => Ok(block_marker(
                 Kind::Old,
-                &self.fragment(self.old, old, true)?,
+                &self.fragment(Source::Deleted, old)?,
             )),
-            (Kind::New, _, Some(next)) => Ok(block_marker(
-                Kind::New,
-                &self.fragment(self.next, next, false)?,
-            )),
+            (Kind::New, _, Some(next)) => {
+                Ok(block_marker(Kind::New, &self.fragment(Source::Next, next)?))
+            }
             (Kind::Same, Some(old), Some(next)) => self.same_block(Pair { old, next }),
             // C2-H-219: a pair that the profile writes the same is no change.
             (Kind::Pair, Some(old), Some(next)) if self.next_hidden.is_some() => {
                 self.same_block(Pair { old, next })
             }
             (Kind::Pair, Some(old), Some(next)) => {
-                let after = self.fragment(self.next, next, false)?;
+                let after = self.outlined(next)?;
                 self.paired_block(Pair { old, next }, &after)
             }
             _ => Ok(String::new()),
@@ -111,7 +107,10 @@ impl Diff<'_> {
 
     fn same_block(&self, pair: Pair<'_>) -> Result<String, Error> {
         let Pair { old, next } = pair;
-        let after = self.fragment(self.next, next, false)?;
+        if self.is_deep(next) {
+            return self.paired_block(pair, &self.outlined(next)?);
+        }
+        let after = self.fragment(Source::Next, next)?;
         let shifted_admonition = super::kind(next) == "admonition"
             && self
                 .old_admonition_ranks
@@ -131,7 +130,7 @@ impl Diff<'_> {
         {
             return Ok(after);
         }
-        let before = self.fragment(self.old, old, false)?;
+        let before = self.fragment(Source::LiveOld, old)?;
         if inert(&compare::number_notes(old, before))
             == inert(&compare::number_notes(next, after.clone()))
         {
@@ -152,6 +151,9 @@ impl Diff<'_> {
     }
 
     fn marked_pair(&self, pair: Pair<'_>, after: &str) -> Result<String, Error> {
+        if self.is_deepest(pair.next) {
+            return self.replaced(pair.old, &self.fragment(Source::Next, pair.next)?);
+        }
         match kind(pair.next) {
             "paragraph" | "heading" | "cell_paragraph" => {
                 return self.paired_text_block(pair, after);
@@ -162,8 +164,12 @@ impl Diff<'_> {
             "definition_list" => return self.definition_list(pair),
             _ => {}
         }
+        self.replaced(pair.old, after)
+    }
+
+    fn replaced(&self, old: &Value, after: &str) -> Result<String, Error> {
         Ok([
-            block_marker(Kind::Old, &self.fragment(self.old, pair.old, true)?),
+            block_marker(Kind::Old, &self.fragment(Source::Deleted, old)?),
             block_marker(Kind::New, after),
         ]
         .into_iter()
@@ -176,13 +182,13 @@ impl Diff<'_> {
         let Pair { old: a, next: b } = pair;
         // C2-H-019: a paragraph that writes nothing has no element for the marks.
         if after.is_empty() {
-            return Ok(block_marker(Kind::Old, &self.fragment(self.old, a, true)?));
+            return Ok(block_marker(Kind::Old, &self.fragment(Source::Deleted, a)?));
         }
         if after.starts_with("<figure") || after.starts_with("<img") {
             if results_differ(&a["children"], &b["children"]) {
                 return Ok(format!(
                     "{}\n{}",
-                    block_marker(Kind::Old, &self.fragment(self.old, a, true)?),
+                    block_marker(Kind::Old, &self.fragment(Source::Deleted, a)?),
                     block_marker(Kind::New, after)
                 ));
             }
@@ -218,7 +224,7 @@ impl Diff<'_> {
     fn paired_quote(&self, pair: Pair<'_>, after: &str) -> Result<String, Error> {
         let blocks = Blocks::inside(pair);
         let written = match blocks.next.as_slice() {
-            [only] => !self.fragment(self.next, only, false)?.is_empty(),
+            [only] if kind(only) == "paragraph" => !self.fragment(Source::Next, only)?.is_empty(),
             _ => false,
         };
         let text = if written {
@@ -239,7 +245,7 @@ impl Diff<'_> {
 
     fn table(&self, pair: Pair<'_>) -> Result<String, Error> {
         let Pair { old: a, next: b } = pair;
-        let mut html = self.fragment(self.next, b, false)?;
+        let mut html = self.fragment(Source::Next, b)?;
         // A profile that writes no table leaves no row slots to mark.
         if !html.contains("<table") {
             return self.caption_diff(&html, pair);
@@ -304,7 +310,7 @@ impl Diff<'_> {
                 parts.push(one_group);
             }
         }
-        let html = self.source_fragment(source, &one_table)?;
+        let html = self.fragment(source, &one_table)?;
         let tag = match kind(group) {
             "table_head" => "thead",
             "table_body" => "tbody",

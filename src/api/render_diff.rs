@@ -15,6 +15,7 @@ mod layout;
 mod lcs;
 mod link;
 mod old_identity;
+mod outline;
 mod profile;
 mod resolution;
 
@@ -578,17 +579,13 @@ impl Diff<'_> {
         host
     }
 
-    fn fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
-        debug_assert!(std::ptr::eq(doc, self.old) || std::ptr::eq(doc, self.next));
-        let (base, files, facts, internal_positions, hidden) = if std::ptr::eq(doc, self.old) {
-            (
-                &self.old_base,
-                &self.old_files,
-                self.old_facts.as_ref(),
-                self.old_internal_positions,
-                self.old_hidden.as_ref(),
-            )
-        } else {
+    fn fragment(&self, source: Source, node: &Value) -> Result<String, Error> {
+        self.fragment_of(source, node, node.clone())
+    }
+
+    /// The HTML of `part`, which stands for `node` of the tree of `source`.
+    fn fragment_of(&self, source: Source, node: &Value, part: Value) -> Result<String, Error> {
+        let (base, files, facts, internal_positions, hidden) = if source == Source::Next {
             (
                 &self.next_base,
                 &self.next_files,
@@ -596,24 +593,31 @@ impl Diff<'_> {
                 self.next_internal_positions,
                 self.next_hidden.as_ref(),
             )
+        } else {
+            (
+                &self.old_base,
+                &self.old_files,
+                self.old_facts.as_ref(),
+                self.old_internal_positions,
+                self.old_hidden.as_ref(),
+            )
         };
-        let view = base.around(files.around(node));
+        let view = base.around(files.around(node, part));
         let html = crate::resolve::fragment::Facts::scope(facts, internal_positions, || {
-            crate::resolve::fragment::profiled_scope(hidden, || self.rendered(doc, view, deleted))
+            crate::resolve::fragment::profiled_scope(hidden, || self.rendered(source, view))
         })?;
-        Ok(if deleted {
+        Ok(if source == Source::Deleted {
             compare::number_notes(node, self.old_tasks.restore(node, inert(&html)))
         } else {
             html
         })
     }
 
-    /// The HTML of `view`, which holds blocks of `doc`.
-    fn rendered(&self, doc: &Value, view: Value, deleted: bool) -> Result<String, Error> {
-        let carriers = self
-            .next_carriers
-            .as_ref()
-            .filter(|_| std::ptr::eq(doc, self.next));
+    /// The HTML of `view`, which holds blocks of the tree of `source`.
+    fn rendered(&self, source: Source, view: Value) -> Result<String, Error> {
+        let deleted = source == Source::Deleted;
+        let carriers = self.next_carriers.as_ref();
+        let carriers = carriers.filter(|_| source == Source::Next);
         let (tree, carried) = match carriers {
             Some(carriers) => {
                 let tree = Tree::trusted_view(fragment::plain(&view), None)?;

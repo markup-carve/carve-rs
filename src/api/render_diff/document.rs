@@ -1,13 +1,14 @@
 //! The blocks of the document in their sections, and the footnote section at its place.
 
 use super::blocks::is_definition;
-use super::fragment_context::document_of;
+use super::fragment_context::holding;
 use super::includes::in_place;
 use super::layout::indent_html;
 use super::link::Pair;
 use super::old_identity::notes_directive;
 use super::{
-    Diff, Error, Kind, Step, Tree, Value, align, block_marker, children, compatible, inert, kind,
+    Diff, Error, Kind, Source, Step, Tree, Value, align, block_marker, children, compatible, inert,
+    kind,
 };
 use serde_json::json;
 
@@ -237,8 +238,8 @@ impl Diff<'_> {
                 (*definition).clone()
             }
         });
-        let view = document_of(self.next, nodes.collect());
-        let html = self.rendered(self.next, view, false)?;
+        let view = holding(self.next, nodes.collect());
+        let html = self.rendered(Source::Next, view)?;
         Ok(match mark {
             Kind::Same => html,
             _ => block_marker(Kind::New, &html),
@@ -252,7 +253,7 @@ impl Diff<'_> {
             return Ok(false);
         };
         let html = if step.kind == Kind::New {
-            self.fragment(self.next, heading, false)?
+            self.fragment(Source::Next, heading)?
         } else {
             self.block(step)?
         };
@@ -273,9 +274,9 @@ impl Diff<'_> {
             return self.placed_notes(step, placement);
         }
         match step.old {
-            Some(old) if step.next.is_none() && is_node(Some(old), placement.old) => {
-                Ok(block_marker(Kind::Old, &self.directive_body(old, true)?))
-            }
+            Some(old) if step.next.is_none() && is_node(Some(old), placement.old) => Ok(
+                block_marker(Kind::Old, &self.directive_body(Source::Deleted, old)?),
+            ),
             _ => self.block(step),
         }
     }
@@ -289,18 +290,17 @@ impl Diff<'_> {
         let body = match step.old {
             Some(old) if is_node(Some(old), placement.old) => self
                 .in_files(Pair { old, next }, || {
-                    self.with_inner(|| self.blocks(Pair { old, next }))
+                    self.with_inner(1, || self.blocks(Pair { old, next }))
                 })?,
-            _ => block_marker(Kind::New, &self.directive_body(next, false)?),
+            _ => block_marker(Kind::New, &self.directive_body(Source::Next, next)?),
         };
         Ok(stacked([body, notes]))
     }
 
-    fn directive_body(&self, directive: &Value, deleted: bool) -> Result<String, Error> {
-        let doc = if deleted { self.old } else { self.next };
+    fn directive_body(&self, source: Source, directive: &Value) -> Result<String, Error> {
         let blocks = in_place(children(directive)).filter(|block| !is_definition(block));
-        let html = self.with_inner(|| {
-            let html = blocks.map(|block| self.fragment(doc, block, deleted));
+        let html = self.with_inner(1, || {
+            let html = blocks.map(|block| self.fragment(source, block));
             html.collect::<Result<Vec<_>, _>>()
         })?;
         Ok(stacked(html))

@@ -62,14 +62,14 @@ impl FragmentContext {
     }
 }
 
-/// The fields of `doc` with `nodes` as its only blocks.
-pub(super) fn document_of(doc: &Value, nodes: Vec<Value>) -> Value {
-    let fields = doc.as_object().into_iter().flatten();
+/// The fields of `node` with other blocks. Cloning the whole node per block would be quadratic.
+pub(super) fn holding(node: &Value, blocks: Vec<Value>) -> Value {
+    let fields = node.as_object().into_iter().flatten();
     let mut one: serde_json::Map<_, _> = fields
         .filter(|(key, _)| *key != "children")
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
-    one.insert("children".into(), nodes.into());
+    one.insert("children".into(), blocks.into());
     one.into()
 }
 
@@ -127,5 +127,5 @@ pub(super) fn fragment_base(doc: &Value) -> Value {
         })
         .cloned()
         .collect();
-    document_of(doc, definitions)
+    holding(doc, definitions)
 }

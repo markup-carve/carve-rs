@@ -75,15 +75,13 @@ impl Files {
                     around,
                 });
             }
-            match node {
-                Value::Array(items) => pending.extend(items.iter().map(|item| (item, inside))),
-                Value::Object(fields) => pending.extend(
-                    fields
-                        .values()
-                        .filter(|value| value.is_array() || value.is_object())
-                        .map(|value| (value, inside)),
-                ),
-                _ => {}
+            if let Some(items) = node.as_array() {
+                pending.extend(items.iter().map(|item| (item, inside)));
+            } else if let Some(fields) = node.as_object() {
+                let lists = fields
+                    .values()
+                    .filter(|value| value.is_array() || value.is_object());
+                pending.extend(lists.map(|value| (value, inside)));
             }
         }
         files
@@ -99,10 +97,10 @@ impl Files {
         own.or_else(|| self.current.get())
     }
 
-    /// `node` inside the includes it came from, so that it resolves in the scope of its file (C2-N-054).
-    pub(super) fn around(&self, node: &Value) -> Value {
+    /// `part`, which stands for `node`, inside the includes that `node` came from, so that it resolves in the scope of its file (C2-N-054).
+    pub(super) fn around(&self, node: &Value, part: Value) -> Value {
         let mut file = self.file(node).and_then(|at| self.list.get(at));
-        let mut wrapped = node.clone();
+        let mut wrapped = part;
         while let Some(File { context, around }) = file {
             wrapped = context.around(wrapped);
             file = around.and_then(|at| self.list.get(at));

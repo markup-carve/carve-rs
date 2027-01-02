@@ -1,15 +1,17 @@
 //! List items and descriptions in render's layout (C2-H-219, C2-H-220).
 
 use super::blocks::Blocks;
+use super::fragment_context::holding;
 use super::includes::in_place;
 use super::layout::indent_html;
 use super::link::Pair;
+use super::outline::outline;
 use super::{
     Diff, Kind, Source, Step, align, block_marker, children, compatible, inside, kind, marker,
     replace_text_element, with_inside,
 };
 use crate::api::Error;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::LazyLock;
 
 #[allow(clippy::expect_used)]
@@ -122,25 +124,6 @@ struct LeadLine {
     kept: String,
 }
 
-/// `list` holding `item` alone; cloning the whole list per item would make a long list quadratic.
-fn only_child(list: &Value, item: &Value) -> Value {
-    let Some(fields) = list.as_object() else {
-        return json!({ "children": [item] });
-    };
-    let one = fields
-        .iter()
-        .map(|(key, value)| {
-            let value = if key == "children" {
-                json!([item])
-            } else {
-                value.clone()
-            };
-            (key.clone(), value)
-        })
-        .collect();
-    Value::Object(one)
-}
-
 fn is_task(item: &Value) -> bool {
     item.get("task").is_some_and(|task| !task.is_null())
 }
@@ -167,17 +150,17 @@ fn marked_whole(html: &str, kind: Kind) -> String {
 }
 
 impl Diff<'_> {
-    /// Runs `body` with headings rendered without a section wrapper, as below the document level.
-    pub(super) fn with_inner<T>(&self, body: impl FnOnce() -> T) -> T {
-        self.nested.set(self.nested.get() + 1);
+    /// Runs `body` `levels` containers down, where a heading has no section wrapper.
+    pub(super) fn with_inner<T>(&self, levels: usize, body: impl FnOnce() -> T) -> T {
+        self.nested.set(self.nested.get() + levels);
         let out = body();
-        self.nested.set(self.nested.get() - 1);
+        self.nested.set(self.nested.get() - levels);
         out
     }
 
     fn list_item(&self, list: &Value, item: &Value, source: Source) -> Result<String, Error> {
-        let one = only_child(list, item);
-        let mut html = self.source_fragment(source, &one)?;
+        let one = holding(list, vec![item.clone()]);
+        let mut html = self.fragment(source, &one)?;
         if source == Source::Deleted {
             html = self.old_tasks.restore(item, html);
         }
@@ -190,9 +173,9 @@ impl Diff<'_> {
 
     pub(super) fn list(&self, lists: Pair<'_>) -> Result<String, Error> {
         let Pair { old: a, next: b } = lists;
-        let html = self.fragment(self.next, b, false)?;
+        let html = self.outlined(b)?;
         let (Some(first), Some(last)) = (html.find("<li"), html.rfind("</li>")) else {
-            return Ok(html);
+            return self.fragment(Source::Next, b);
         };
         let ordered = b.pointer("/marker/kind").and_then(Value::as_str) == Some("ordered");
         let start = b
@@ -241,7 +224,7 @@ impl Diff<'_> {
             }
             (Kind::Same, _, Some(next)) => self.list_item(b, next, Source::Next),
             (Kind::Pair, Some(old), Some(next)) => {
-                let html = self.list_item(b, next, Source::Next)?;
+                let html = self.list_item(b, &outline(next), Source::Next)?;
                 let blocks = Blocks::written(Pair { old, next });
                 match self.lone_text(&blocks)? {
                     Some(text) => Ok(replace_item_text(&html, &text, is_task(next))),
@@ -263,7 +246,7 @@ impl Diff<'_> {
         let Some(opening) = Opening::read(next_html, task) else {
             return Ok(next_html.to_string());
         };
-        let (mut first, mut rest) = self.with_inner(|| {
+        let (mut first, mut rest) = self.with_inner(2, || {
             if opening.lead_on_line(blocks.next.first()) {
                 self.lifted_lead(blocks, PARAGRAPH_OPEN.is_match(opening.lead))
             } else {
@@ -319,7 +302,7 @@ impl Diff<'_> {
         let html = if paired {
             self.block(lead)?
         } else {
-            self.fragment(self.next, next, false)?
+            self.fragment(Source::Next, next)?
         };
         let Some(found) = LEAD_PARAGRAPH.captures(&html) else {
             return Ok(None);
@@ -328,7 +311,7 @@ impl Diff<'_> {
             _ if paired => (found[2].to_string(), String::new()),
             Some(old) => (
                 marker(Kind::New, &found[2]),
-                block_marker(Kind::Old, &self.fragment(self.old, old, true)?),
+                block_marker(Kind::Old, &self.fragment(Source::Deleted, old)?),
             ),
             None => (marker(Kind::New, &found[2]), String::new()),
         };
@@ -365,12 +348,14 @@ impl Diff<'_> {
         let Some(opening) = Opening::read(html, task) else {
             return Ok(marked_whole(html, side));
         };
-        let deleted = side == Kind::Old;
-        let doc = if deleted { self.old } else { self.next };
+        let source = match side {
+            Kind::Old => Source::Deleted,
+            _ => Source::Next,
+        };
         let checkbox = opening.control.map_or(String::new(), |c| format!("{c} "));
-        self.with_inner(|| {
+        self.with_inner(2, || {
             let lead = if opening.lead_on_line(blocks.first()) {
-                let html = self.fragment(doc, blocks[0], deleted)?;
+                let html = self.fragment(source, blocks[0])?;
                 LEAD_PARAGRAPH
                     .captures(&html)
                     .map(|found| (found[1].to_string(), found[2].to_string()))
@@ -388,7 +373,7 @@ impl Diff<'_> {
             };
             let mut rest = Vec::new();
             for block in &blocks[usize::from(lead.is_some())..] {
-                let marked = block_marker(side, &self.fragment(doc, block, deleted)?);
+                let marked = block_marker(side, &self.fragment(source, block)?);
                 if !marked.is_empty() {
                     rest.push(marked);
                 }
@@ -403,8 +388,8 @@ impl Diff<'_> {
         item: &Value,
         source: Source,
     ) -> Result<String, Error> {
-        let one = only_child(list, item);
-        let mut html = self.source_fragment(source, &one)?;
+        let one = holding(list, vec![item.clone()]);
+        let mut html = self.fragment(source, &one)?;
         if source == Source::Deleted {
             html = self.old_tasks.restore(item, html);
         }
@@ -422,7 +407,7 @@ impl Diff<'_> {
 
     pub(super) fn definition_list(&self, lists: Pair<'_>) -> Result<String, Error> {
         let Pair { old: a, next: b } = lists;
-        let html = self.fragment(self.next, b, false)?;
+        let html = self.outlined(b)?;
         let mut parts = Vec::new();
         for step in align(children(a), children(b), Some(compatible)) {
             let step = self.settled(step, |source, element| {
@@ -460,7 +445,7 @@ impl Diff<'_> {
 
     fn paired_definition(&self, lists: Pair<'_>, elements: Pair<'_>) -> Result<Vec<String>, Error> {
         let Pair { old, next } = elements;
-        let next_html = self.definition_element(lists.next, next, Source::Next)?;
+        let next_html = self.definition_element(lists.next, &outline(next), Source::Next)?;
         let (terms, descriptions) = (
             kind(old) == "definition_term" && kind(next) == "definition_term",
             kind(old) == "definition_description" && kind(next) == "definition_description",
