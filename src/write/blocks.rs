@@ -472,12 +472,7 @@ fn include_spelled(
     node: V<'_>,
     spelling: Option<&std::collections::BTreeMap<String, String>>,
 ) -> String {
-    let path = s(node, "path").unwrap_or("");
-    let mut parts = vec![if is_bare_path(path) {
-        path.to_string()
-    } else {
-        path_quoted(path)
-    }];
+    let mut parts = Vec::new();
     if let Some(section) = s(node, "section") {
         parts.push(format!("#{section}"));
     }
@@ -494,6 +489,17 @@ fn include_spelled(
     for entry in list(node, "invalid").unwrap_or_else(Arr::empty) {
         parts.push(entry.as_str().unwrap_or("").to_string());
     }
+    let path = s(node, "path").unwrap_or("");
+    // Alone and bare, `$name` is a snippet use.
+    let snippet = parts.is_empty() && path.strip_prefix('$').is_some_and(crate::snippet::is_name);
+    parts.insert(
+        0,
+        if is_bare_path(path) && !snippet {
+            path.to_string()
+        } else {
+            path_quoted(path)
+        },
+    );
     format!("{{{{ {} }}}}", parts.join(" "))
 }
 

@@ -1,79 +1,274 @@
 //! The bounded C2-T-049 fixer for foreign code fence line options.
+use crate::api::{self, LintOptions, Tree};
 use crate::ast::owned::{Attrs, Document, Node};
 use crate::fence_line_options::LineOptions;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(super) struct Fences(BTreeMap<usize, (usize, Attrs)>);
+struct Fences(BTreeMap<usize, Fence>);
+
+struct Fence {
+    end: usize,
+    attrs: Attrs,
+    /// The end of the block in front, comments aside.
+    behind: usize,
+}
 
 impl Fences {
-    pub(super) fn collect(document: &Document) -> Self {
+    fn collect(document: &Document) -> Self {
         let mut fences = Self::default();
+        let mut behind = 0;
         for node in &document.children {
-            fences.visit(node);
+            fences.visit(node, &mut behind);
         }
         fences
     }
 
-    fn visit(&mut self, node: &Node) {
+    fn visit(&mut self, node: &Node, behind: &mut usize) {
+        let pos = node.pos().filter(|pos| pos.file.is_none());
         if let Node::CodeBlock(code) = node
-            && let Some(pos) = &code.pos
-            && pos.file.is_none()
+            && let Some(pos) = pos
         {
             let mut attrs = code.attrs.as_deref().cloned().unwrap_or_default();
             for (key, _) in &mut attrs.key_values {
                 key.make_ascii_lowercase();
             }
-            self.0
-                .insert(pos.start_offset as usize, (pos.end_offset as usize, attrs));
+            let fence = Fence {
+                end: pos.end_offset as usize,
+                attrs,
+                behind: *behind,
+            };
+            self.0.insert(pos.start_offset as usize, fence);
         }
-        node.for_each_child(&mut |child| self.visit(child));
+        let mut within = 0;
+        node.for_each_child(&mut |child| self.visit(child, &mut within));
+        if let Some(pos) = pos.filter(|_| !matches!(node, Node::Comment(_))) {
+            *behind = pos.end_offset as usize;
+        }
     }
 
-    fn containing(&self, offset: usize) -> Option<(usize, &Attrs)> {
-        let (start, (end, attrs)) = self.0.range(..=offset).next_back()?;
-        (*end > offset).then_some((*start, attrs))
+    fn containing(&self, offset: usize) -> Option<(usize, &Fence)> {
+        let (start, fence) = self.0.range(..=offset).next_back()?;
+        (fence.end > offset).then_some((*start, fence))
     }
 }
 
-pub(super) fn candidate(
+/// The parses that may look for edits that change the document, in one source. What they do not settle is left out.
+const MAX_CHECKS: usize = 24;
+
+/// The edit of a finding: the range it replaces and the new text.
+pub(super) type Edit = ((usize, usize), String);
+
+#[derive(Clone)]
+struct Move {
+    /// The start of the finding.
+    finding: usize,
+    /// The start of the code block.
+    block: usize,
+    edit: Edit,
+    added: Attrs,
+}
+
+/// The edits of the options in one source, by the start of their finding. With all of them made, the document is the
+/// same but for the attributes of these code blocks.
+pub(super) struct FenceEdits(BTreeMap<usize, Edit>);
+
+impl FenceEdits {
+    pub(super) fn read(
+        source: &str,
+        tree: &Tree,
+        findings: impl Iterator<Item = (usize, usize)>,
+        options: &LintOptions,
+    ) -> Self {
+        let mut fences = None;
+        let moves: Vec<Move> = findings
+            .filter_map(|(start, end)| {
+                let words = LineOptions::parse(source.get(start..end)?)?;
+                let fences = fences.get_or_insert_with(|| Fences::collect(tree.document()));
+                candidate(source, fences, &words, start, end)
+            })
+            .collect();
+        let mut check = Check {
+            source,
+            tree,
+            options,
+            left: MAX_CHECKS,
+        };
+        let sound = check.sound(&moves);
+        Self(
+            sound
+                .into_iter()
+                .map(|own| (own.finding, own.edit))
+                .collect(),
+        )
+    }
+
+    pub(super) fn get(&self, finding: usize) -> Option<Edit> {
+        self.0.get(&finding).cloned()
+    }
+}
+
+struct Check<'a> {
+    source: &'a str,
+    tree: &'a Tree,
+    options: &'a LintOptions,
+    left: usize,
+}
+
+impl Check<'_> {
+    /// The moves that change nothing but the attributes of their code blocks.
+    fn sound(&mut self, moves: &[Move]) -> Vec<Move> {
+        if moves.is_empty() || self.left == 0 {
+            return Vec::new();
+        }
+        self.left -= 1;
+        if self.keeps_document(moves) {
+            return moves.to_vec();
+        }
+        if moves.len() == 1 {
+            return Vec::new();
+        }
+        let (first, second) = moves.split_at(moves.len() / 2);
+        let mut sound = self.sound(first);
+        let other = self.sound(second);
+        // Each half holds on its own, but both go into one source.
+        let joined = !sound.is_empty() && !other.is_empty();
+        sound.extend(other);
+        if !joined || self.keeps_document(&sound) {
+            sound
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn keeps_document(&self, moves: &[Move]) -> bool {
+        let mut fixed = String::with_capacity(self.source.len());
+        let mut at = 0;
+        for own in moves {
+            let ((start, end), text) = &own.edit;
+            let Some(before) = self.source.get(at..*start) else {
+                return false;
+            };
+            fixed.push_str(before);
+            fixed.push_str(text);
+            at = *end;
+        }
+        fixed.push_str(self.source.get(at..).unwrap_or_default());
+        let Ok(read) = api::prepare_lint(fixed.as_bytes(), self.options) else {
+            return false;
+        };
+        let added = moves
+            .iter()
+            .map(|own| (own.block, own.added.clone()))
+            .collect();
+        api::adds_only_code_attrs(self.tree, &added, read.document())
+    }
+}
+
+fn candidate(
     source: &str,
     fences: &Fences,
+    words: &LineOptions,
     start: usize,
     end: usize,
-) -> Option<((usize, usize), String)> {
-    let options = LineOptions::parse(source.get(start..end)?)?;
-    let line_start = source.get(..start)?.rfind('\n').map_or(0, |at| at + 1);
-    let before = source.get(line_start..start)?;
-    let prefix = opener_prefix(before)?;
-    let suffix_start = suffix_start(source, line_start, start);
-    let opener = source.get(line_start..suffix_start)?;
-    let prior_end = line_start.saturating_sub(1);
-    let prior_start = source.get(..prior_end)?.rfind('\n').map_or(0, |at| at + 1);
-    let prior = source.get(prior_start..prior_end)?.trim_end_matches('\r');
-    let prior_end = prior_start + prior.len();
+) -> Option<Move> {
     // A delimited table also has a fence, but is not a code block.
-    let (block_start, attrs) = fences.containing(start)?;
-    let parts = options.attributes(attrs);
-    if parts.is_empty() {
-        return Some(((suffix_start, end), String::new()));
+    let (block, own) = fences.containing(start)?;
+    let line_start = line_start(source, start);
+    let attributes_above = block < line_start;
+    let fence_start = if attributes_above {
+        line_start + source.get(line_start..start)?.find(['`', '~'])?
+    } else {
+        block
+    };
+    if !valid_info(source.get(fence_start..start)?) {
+        return None;
     }
-    if block_start < line_start {
-        let close = attribute_close(source, block_start, line_start)?;
+    let added = words.attributes(&own.attrs);
+    let suffix_start = source.get(..start)?.trim_end_matches([' ', '\t']).len();
+    let edit = if added.is_empty() {
+        ((suffix_start, end), String::new())
+    } else if attributes_above {
+        let close = attribute_close(source, block, line_start)?;
         let tail = source.get(close..suffix_start)?;
-        return Some(((close, end), format!(" {}{tail}", parts.join(" "))));
+        ((close, end), format!(" {}{tail}", spelled(&added)))
+    } else {
+        let prefix = source.get(line_start..fence_start)?;
+        let opener = source.get(fence_start..suffix_start)?;
+        let text = below_attributes(source, line_start, own.behind, prefix, opener, &added);
+        ((line_start, end), text)
+    };
+    Some(Move {
+        finding: start,
+        block,
+        edit,
+        added,
+    })
+}
+
+/// The fence line with a new attribute line above it. The fence keeps its column.
+fn below_attributes(
+    source: &str,
+    line_start: usize,
+    behind: usize,
+    prefix: &str,
+    opener: &str,
+    added: &Attrs,
+) -> String {
+    let continuation = continuation(prefix);
+    let separator = if continuation == prefix {
+        separator(source, line_start, prefix, behind)
+    } else {
+        String::new()
+    };
+    let attributes = spelled(added);
+    let br = line_break(source.get(line_start..).unwrap_or_default());
+    format!("{separator}{prefix}{{{attributes}}}{br}{continuation}{opener}")
+}
+
+fn line_start(source: &str, at: usize) -> usize {
+    source
+        .get(..at)
+        .and_then(|before| before.rfind('\n'))
+        .map_or(0, |at| at + 1)
+}
+
+fn spelled(attrs: &Attrs) -> String {
+    let classes = attrs.classes.iter().map(|name| format!(".{name}"));
+    let keys = attrs
+        .key_values
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"));
+    classes.chain(keys).collect::<Vec<_>>().join(" ")
+}
+
+/// Another block directly above would take the attribute line, or hold it as text, so a blank line comes between. Below
+/// a plus that attaches the code block it would end the attachment.
+fn separator(source: &str, line_start: usize, prefix: &str, behind: usize) -> String {
+    let above = source.get(..line_start).unwrap_or_default();
+    let mut lines = above.split_inclusive('\n').rev();
+    let content = |line: &str| line.trim_matches([' ', '\t', '>', '\r', '\n']).to_string();
+    let Some(last) = lines.next().filter(|line| !content(line).is_empty()) else {
+        return String::new();
+    };
+    let mut at = line_start;
+    for line in std::iter::once(last).chain(lines) {
+        at -= line.len();
+        let text = content(line);
+        if text == "+" && at >= behind {
+            return String::new();
+        }
+        if !text.starts_with("%%") {
+            break;
+        }
     }
-    AttributeInsertion {
-        source,
-        line_start,
-        prior_end,
-        prior,
-        prefix,
-        opener,
-        end,
-        parts,
-    }
-    .build()
+    format!("{}{}", prefix.trim_end(), line_break(last))
+}
+
+/// The ending of the first line.
+fn line_break(text: &str) -> &'static str {
+    let line = text.split_inclusive('\n').next().unwrap_or_default();
+    if line.ends_with("\r\n") { "\r\n" } else { "\n" }
 }
 
 // Comment-only lines can intervene, and the comment itself may contain braces.
@@ -90,64 +285,21 @@ fn attribute_close(source: &str, start: usize, end: usize) -> Option<usize> {
     None
 }
 
-struct AttributeInsertion<'a> {
-    source: &'a str,
-    line_start: usize,
-    prior_end: usize,
-    prior: &'a str,
-    prefix: &'a str,
-    opener: &'a str,
-    end: usize,
-    parts: Vec<String>,
-}
-
-impl AttributeInsertion<'_> {
-    fn build(self) -> Option<((usize, usize), String)> {
-        let br = line_break(self.source, self.end);
-        let separator = if self.prefix.is_empty() && !self.prior.is_empty() {
-            self.source.get(self.prior_end..self.line_start)?
-        } else {
-            ""
-        };
-        let continuation =
-            list_continuation(self.prefix).unwrap_or_else(|| self.prefix.to_string());
-        let opener = format!("{continuation}{}", self.opener.get(self.prefix.len()..)?);
-        Some((
-            (self.line_start, self.end),
-            format!(
-                "{separator}{}{{{}}}{br}{opener}",
-                self.prefix,
-                self.parts.join(" ")
-            ),
-        ))
-    }
-}
-
-fn opener_prefix(before: &str) -> Option<&str> {
-    let fence = before.find("```").or_else(|| before.find("~~~"))?;
-    let prefix = before.get(..fence)?;
-    let rest = before.get(fence..)?.trim_end();
-    let run = rest
-        .bytes()
-        .take_while(|b| *b == rest.as_bytes()[0])
-        .count();
-    let info = rest.get(run..)?.trim_start();
+/// Whether what stands before the options is a fence, a language and at most a title and a label.
+fn valid_info(opener: &str) -> bool {
+    let info = opener.trim_start_matches(['`', '~']).trim();
     let language_end = info.find(char::is_whitespace).unwrap_or(info.len());
-    let language = info.get(..language_end)?;
-    if language.is_empty()
-        || !language
+    let (language, rest) = info.split_at(language_end);
+    !language.is_empty()
+        && language
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_+.-".contains(&b))
-        || !valid_title_and_label(info.get(language_end..)?.trim())
-    {
-        return None;
-    }
-    Some(prefix)
+        && valid_title_and_label(rest.trim())
 }
 
 fn valid_title_and_label(mut tail: &str) -> bool {
     if let Some(title) = tail.strip_prefix('"') {
-        let Some(close) = title.find('"') else {
+        let Some(close) = title_end(title) else {
             return false;
         };
         tail = title.get(close + 1..).unwrap_or_default().trim();
@@ -161,73 +313,57 @@ fn valid_title_and_label(mut tail: &str) -> bool {
     tail.is_empty()
 }
 
-fn suffix_start(source: &str, line_start: usize, mut start: usize) -> usize {
-    while start > line_start
-        && source
-            .as_bytes()
-            .get(start - 1)
-            .is_some_and(|b| b" \t".contains(b))
-    {
-        start -= 1;
-    }
-    start
+/// The closing quote of a title, past escaped ones.
+fn title_end(title: &str) -> Option<usize> {
+    let mut escaped = false;
+    title.bytes().position(|byte| {
+        let closes = byte == b'"' && !escaped;
+        escaped = byte == b'\\' && !escaped;
+        closes
+    })
 }
 
-fn line_break(source: &str, end: usize) -> &'static str {
-    let tail = source.get(end..).unwrap_or_default();
-    if tail
-        .find('\n')
-        .is_some_and(|at| at > 0 && tail.as_bytes()[at - 1] == b'\r')
-    {
-        "\r\n"
-    } else {
-        "\n"
+/// The start of the next line of the same containers: a quote mark stays, and each column of another marker, with its
+/// attributes or its task box, is a space.
+fn continuation(prefix: &str) -> String {
+    let mut out = String::with_capacity(prefix.len());
+    let mut rest = prefix;
+    while let Some(first) = rest.chars().next() {
+        let length = match first {
+            ' ' | '\t' | '>' => {
+                out.push(first);
+                1
+            }
+            _ => {
+                let length = marker_length(rest);
+                let columns = rest.get(..length).unwrap_or(rest).chars().count();
+                out.extend(std::iter::repeat_n(' ', columns));
+                length
+            }
+        };
+        rest = rest.get(length..).unwrap_or_default();
     }
+    out
 }
 
-fn list_continuation(prefix: &str) -> Option<String> {
-    let bytes = prefix.as_bytes();
-    let mut out = String::new();
-    let mut at = 0;
-    let mut changed = false;
-    while at < bytes.len() {
-        if bytes[at] == b'>' && bytes.get(at + 1) == Some(&b' ') {
-            out.push_str("> ");
-            at += 2;
-        } else if b"-+*.".contains(&bytes[at]) && bytes.get(at + 1) == Some(&b' ') {
-            out.push_str("  ");
-            changed = true;
-            at += 2;
-        } else if let Some(end) = ordered_marker_end(bytes, at) {
-            out.push_str(&" ".repeat(end - at));
-            changed = true;
-            at = end;
-        } else if bytes[at] == b' ' {
-            out.push(' ');
-            at += 1;
-        } else {
-            return None;
+/// The bytes up to the first space outside brackets, braces and quotes.
+fn marker_length(text: &str) -> usize {
+    let mut close = None;
+    let mut quoted = false;
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match (c, close) {
+            ('\\', _) => {
+                chars.next();
+            }
+            ('"', Some('}')) => quoted = !quoted,
+            _ if quoted => {}
+            ('{', None) => close = Some('}'),
+            ('[', None) => close = Some(']'),
+            (c, Some(end)) if c == end => close = None,
+            (' ' | '\t', None) => return at,
+            _ => {}
         }
     }
-    changed.then_some(out)
-}
-
-fn ordered_marker_end(bytes: &[u8], at: usize) -> Option<usize> {
-    let first = *bytes.get(at)?;
-    if !first.is_ascii_digit() && !first.is_ascii_alphabetic() {
-        return None;
-    }
-    let run = bytes[at..]
-        .iter()
-        .take_while(|b| {
-            if first.is_ascii_digit() {
-                b.is_ascii_digit()
-            } else {
-                b.is_ascii_alphabetic()
-            }
-        })
-        .count();
-    let end = at + run;
-    (bytes.get(end).is_some_and(|b| b".)".contains(b)) && bytes.get(end + 1) == Some(&b' '))
-        .then_some(end + 2)
+    text.len()
 }

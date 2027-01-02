@@ -198,18 +198,23 @@ fn first_change(path: &str, before: &str, after: &str) -> String {
     )
 }
 fn unified(path: &str, before: &str, after: &str) -> String {
-    let old: Vec<&str> = before.trim_end_matches('\n').split('\n').collect();
-    let new: Vec<&str> = after.trim_end_matches('\n').split('\n').collect();
+    let old: Vec<&str> = before.split_inclusive('\n').collect();
+    let new: Vec<&str> = after.split_inclusive('\n').collect();
+    // An empty side starts at line 0.
+    let range = |lines: &[&str]| format!("{},{}", lines.len().min(1), lines.len());
     let mut result = format!(
-        "--- a/{path}\n+++ b/{path}\n@@ -1,{} +1,{} @@\n",
-        old.len(),
-        new.len()
+        "--- a/{path}\n+++ b/{path}\n@@ -{} +{} @@\n",
+        range(&old),
+        range(&new)
     );
-    for line in old {
-        let _ = writeln!(result, "-{line}");
-    }
-    for line in new {
-        let _ = writeln!(result, "+{line}");
+    for (sign, lines) in [('-', old), ('+', new)] {
+        for line in lines {
+            result.push(sign);
+            result.push_str(line);
+            if !line.ends_with('\n') {
+                result.push_str("\n\\ No newline at end of file\n");
+            }
+        }
     }
     result
 }

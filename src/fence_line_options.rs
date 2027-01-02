@@ -58,29 +58,27 @@ impl LineOptions {
         Self::parse(&words).map(|options| (lang, options))
     }
 
+    /// The attributes of the options that `existing` does not set.
     #[cfg(feature = "fs")]
-    pub(crate) fn attributes(&self, existing: &crate::ast::owned::Attrs) -> Vec<String> {
-        let mut parts = Vec::new();
+    pub(crate) fn attributes(
+        &self,
+        existing: &crate::ast::owned::Attrs,
+    ) -> crate::ast::owned::Attrs {
+        let mut added = crate::ast::owned::Attrs::default();
         if self.line_numbers && !existing.classes.iter().any(|name| name == "line-numbers") {
-            parts.push(".line-numbers".into());
+            added.classes.push("line-numbers".into());
         }
-        if let Some(highlight) = &self.highlight
-            && !existing
-                .key_values
-                .iter()
-                .any(|(name, _)| name == "data-highlight")
-        {
-            parts.push(format!("data-highlight={highlight}"));
+        for (key, value) in [
+            ("data-highlight", &self.highlight),
+            ("data-line-start", &self.start),
+        ] {
+            if let Some(value) = value
+                && !existing.key_values.iter().any(|(name, _)| name == key)
+            {
+                added.key_values.push((key.into(), value.clone()));
+            }
         }
-        if let Some(start) = &self.start
-            && !existing
-                .key_values
-                .iter()
-                .any(|(name, _)| name == "data-line-start")
-        {
-            parts.push(format!("data-line-start={start}"));
-        }
-        parts
+        added
     }
 }
 

@@ -1,0 +1,350 @@
+//! carve-rs#6544: `lint --fix` changes nothing of a document but the findings it fixes (C2-T-049).
+use crate::cli_stdin::WriteStdin;
+use carve::api::{self, EncodeOptions, LintOptions, ParseOptions};
+use serde_json::{Value, json};
+use std::ops::Range;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+const OPTIONS: &str = " {1} showLineNumbers";
+
+fn fix(input: &str) -> (String, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args(["lint", "--fix", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all_or_broken_pipe(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    (
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+/// The fixed text of each source, from one run per batch.
+fn fix_all(name: &str, sources: &[String]) -> Vec<String> {
+    let root =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let names: Vec<String> = (0..sources.len()).map(|at| format!("{at}.crv")).collect();
+    for (name, source) in names.iter().zip(sources) {
+        std::fs::write(root.join(name), source).unwrap();
+    }
+    std::thread::scope(|scope| {
+        for batch in names.chunks(names.len().div_ceil(4).max(1)) {
+            let root = &root;
+            scope.spawn(move || {
+                let output = Command::new(env!("CARGO_BIN_EXE_carve"))
+                    .args(["lint", "--fix", "--write"])
+                    .args(batch)
+                    .current_dir(root)
+                    .output()
+                    .unwrap();
+                assert_ne!(output.status.code(), Some(2), "{output:?}");
+            });
+        }
+    });
+    let read = |name: &String| std::fs::read_to_string(root.join(name)).unwrap();
+    names.iter().map(read).collect()
+}
+
+fn corpus() -> Vec<String> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("spec-conformance");
+    let cases = std::fs::read_dir(root.join("clause-cases")).unwrap();
+    let mut files: Vec<PathBuf> = cases.map(|entry| entry.unwrap().path()).collect();
+    files.push(root.join("examples.json"));
+    let mut sources = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(file).unwrap();
+        let data: Value = serde_json::from_str(&text).unwrap();
+        let list = data["cases"].as_array().or(data["examples"].as_array());
+        for case in list.into_iter().flatten() {
+            let texts = [&case["input"], &case["stdin"], &case["expected"]["carve"]];
+            sources.extend(
+                texts
+                    .iter()
+                    .filter_map(|text| text.as_str().map(String::from)),
+            );
+        }
+    }
+    sources.sort();
+    sources.dedup();
+    assert!(sources.len() > 3000, "{}", sources.len());
+    sources
+}
+
+fn tree(source: &str, positions: bool) -> Option<Value> {
+    let tree = api::parse(source, &ParseOptions::default()).ok()?;
+    let mut options = EncodeOptions::default();
+    options.positions = positions;
+    let mut tree: Value = serde_json::from_str(&api::encode_tree_with(&tree, options)).ok()?;
+    tree.as_object_mut()?.remove("srcByteLength");
+    Some(tree)
+}
+
+fn code_blocks(node: &mut Value, visit: &mut impl FnMut(&mut Value)) {
+    if node["type"] == "code_block" {
+        visit(node);
+    }
+    match node {
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|value| code_blocks(value, visit)),
+        Value::Array(items) => items.iter_mut().for_each(|item| code_blocks(item, visit)),
+        _ => {}
+    }
+}
+
+/// The source with line options behind each code fence that names a language, or `None` where they change the tree.
+fn with_options(source: &str) -> Option<String> {
+    let mut ends = Vec::new();
+    code_blocks(&mut tree(source, true)?, &mut |code| {
+        let Some(start) = code["pos"]["startOffset"].as_u64() else {
+            return;
+        };
+        let mut at = usize::try_from(start).unwrap();
+        for line in source[at..].split_inclusive('\n') {
+            let own = line.trim_start_matches([' ', '\t', '>']);
+            if own.starts_with("```") {
+                if code.get("syntax").is_some() && code["pos"].get("file").is_none() {
+                    ends.push(at + line.trim_end().len());
+                }
+                break;
+            }
+            at += line.len();
+        }
+    });
+    ends.sort_unstable();
+    let mut written = source.to_string();
+    for end in ends.iter().rev() {
+        written.insert_str(*end, OPTIONS);
+    }
+    (!ends.is_empty() && tree(&written, false)? == tree(source, false)?).then_some(written)
+}
+
+/// The tree of the source with the attributes of `OPTIONS` on each code block that names a language.
+fn highlighted(source: &str) -> Value {
+    let mut tree = tree(source, false).unwrap();
+    code_blocks(&mut tree, &mut |code| {
+        if code.get("syntax").is_none() {
+            return;
+        }
+        let attrs = code
+            .as_object_mut()
+            .unwrap()
+            .entry("attrs")
+            .or_insert(json!({}));
+        let attrs = attrs.as_object_mut().unwrap();
+        let classes = attrs.entry("classes").or_insert(json!([]));
+        let classes = classes.as_array_mut().unwrap();
+        if !classes.contains(&json!("line-numbers")) {
+            classes.push(json!("line-numbers"));
+        }
+        let keys = attrs.entry("keyValues").or_insert(json!([]));
+        let keys = keys.as_array_mut().unwrap();
+        let named = |pair: &Value| {
+            pair[0]
+                .as_str()
+                .unwrap()
+                .eq_ignore_ascii_case("data-highlight")
+        };
+        if !keys.iter().any(named) {
+            keys.push(json!(["data-highlight", "1"]));
+        }
+    });
+    tree
+}
+
+/// The findings that `lint --fix` may fix, and whether one of them rewrites references in other blocks.
+fn fixable(source: &str) -> (Vec<Range<usize>>, bool) {
+    let found = api::lint(source, &LintOptions::default())
+        .unwrap()
+        .diagnostics;
+    let rules = include_str!("../../spec-data/lint-rules.json");
+    let rules: Value = serde_json::from_str(rules).unwrap();
+    let fixes = |code: &str| {
+        let mut rows = rules["rules"].as_array().unwrap().iter();
+        rows.any(|row| row["id"] == code && row.get("fix").is_some())
+    };
+    let elsewhere = found
+        .iter()
+        .any(|entry| entry.code.as_str() == "snippet-in-heading-id");
+    let ranges = found
+        .iter()
+        .filter(|entry| fixes(entry.code.as_str()))
+        .filter_map(|entry| entry.range)
+        .map(|range| range.start_offset..range.end_offset);
+    (ranges.collect(), elsewhere)
+}
+
+#[test]
+fn a_fixed_corpus_document_keeps_every_block_without_a_finding() {
+    let sources = corpus();
+    let fixed = fix_all("fix-corpus-6544", &sources);
+    let mut changed = 0;
+    for (source, fixed) in sources.iter().zip(&fixed) {
+        if source == fixed {
+            continue;
+        }
+        changed += 1;
+        let placed = tree(source, true).unwrap();
+        let (before, after) = (tree(source, false).unwrap(), tree(fixed, false).unwrap());
+        let [placed, before, after] =
+            [&placed, &before, &after].map(|tree| tree["children"].as_array().unwrap());
+        assert_eq!(before.len(), after.len(), "{source:?}\n{fixed:?}");
+        let (findings, elsewhere) = fixable(source);
+        for ((place, before), after) in placed.iter().zip(before).zip(after) {
+            let offset = |name: &str| place["pos"][name].as_u64().unwrap_or(0) as usize;
+            let own = offset("startOffset")..offset("endOffset");
+            let meets = |found: &Range<usize>| found.start < own.end && own.start < found.end;
+            if elsewhere || findings.iter().any(meets) {
+                assert_eq!(before["type"], after["type"], "{source:?}\n{fixed:?}");
+            } else {
+                assert_eq!(before, after, "{source:?}\n{fixed:?}");
+            }
+        }
+    }
+    assert!(changed > 40, "{changed}");
+}
+
+fn options_move_to_their_code_block(name: &str, sources: impl Iterator<Item = String>) -> usize {
+    let (plain, written): (Vec<String>, Vec<String>) = sources
+        .filter_map(|source| with_options(&source).map(|written| (source, written)))
+        // A fix of another finding is the subject of the test above.
+        .filter(|(source, _)| fixable(source).0.is_empty())
+        .unzip();
+    let fixed = fix_all(name, &written);
+    let mut moved = 0;
+    for ((source, written), fixed) in plain.iter().zip(&written).zip(&fixed) {
+        // A fence line with more words than the options has no fix.
+        if written == fixed {
+            let found = api::lint(written.as_str(), &LintOptions::default()).unwrap();
+            let fixable = |entry: &api::Entry| entry.message.contains("Run lint --fix");
+            assert!(!found.diagnostics.iter().any(fixable), "{written:?}");
+            continue;
+        }
+        moved += 1;
+        assert_eq!(
+            tree(fixed, false).unwrap(),
+            highlighted(source),
+            "{written:?}\n{fixed:?}"
+        );
+    }
+    moved
+}
+
+#[test]
+fn line_options_in_the_corpus_move_to_their_code_block() {
+    let moved = options_move_to_their_code_block("fence-corpus-6544", corpus().into_iter());
+    assert!(moved > 90, "{moved}");
+}
+
+#[test]
+fn line_options_move_to_their_code_block_in_every_container() {
+    // The start of the first line, and that of the lines below it.
+    let containers = [
+        ("", ""),
+        ("  ", "  "),
+        ("> ", "> "),
+        ("> > ", "> > "),
+        ("- ", "  "),
+        ("-   ", "    "),
+        ("-\t", "\t"),
+        ("-{.code} ", "         "),
+        ("-{title=\"a > b\"} ", "                 "),
+        ("- [ ] ", "      "),
+        ("- [x] ", "      "),
+        ("- [!] ", "      "),
+        ("-{.c} [-] ", "          "),
+        ("1. ", "   "),
+        ("(iv) ", "     "),
+        (". ", "  "),
+        (".{.c} [ ] ", "          "),
+        ("> - [x] ", ">       "),
+        ("- [ ] > ", "      > "),
+        ("> -{.a} > ", ">       > "),
+        ("- [ ] - [!] ", "            "),
+        ("[^n]: ", "      "),
+        (":: t\n:{.d} ", "      "),
+        ("> ::: note\n> ", "> "),
+        ("- a\n-{.c} ", "      "),
+        ("- a\n+\n", ""),
+    ];
+    let above = [
+        "",
+        "text\n",
+        "== Guide\n",
+        "[x]: /u\n",
+        "*[AB]: abc\n",
+        "[^m]: note\n",
+        "![a](b)\n",
+        "![a](b)\n^ cap\n",
+        "%% c\n",
+        "> q\n",
+        "- i\n",
+        ":: t\n",
+        "| a |\n",
+        "***\n",
+        "```\nx\n```\n",
+        "::: note\nx\n:::\n",
+        "text\n{.x}\n",
+        "{.x}\n",
+        "{#i}\n%% {c}\n",
+        "{data-highlight=3}\n",
+    ];
+    let fences = ["```js", "```js \"a \\\" b\" [l]"];
+    let mut sources = Vec::new();
+    for (first, below) in containers {
+        for above in above {
+            for fence in fences {
+                let body = format!("{above}{fence}\nrun()\n```\n");
+                let lines = body.strip_suffix('\n').unwrap();
+                let lines = lines.replace('\n', &format!("\n{below}"));
+                let source = format!("AB [x][] [^n] [^m]\n\n{first}{lines}\n\nend\n");
+                sources.push(source.replace('\n', "\r\n"));
+                sources.push(source);
+            }
+        }
+    }
+    let count = sources.len();
+    let moved = options_move_to_their_code_block("fence-containers-6544", sources.into_iter());
+    assert!(count > 2000 && moved * 10 > count * 9, "{moved} of {count}");
+}
+
+#[test]
+fn the_reported_documents() {
+    for (input, expected) in [
+        (
+            "== Guide\n  ```js {1}\n  run()\n  ```\n",
+            "== Guide\n\n  {data-highlight=1}\n  ```js\n  run()\n  ```\n",
+        ),
+        (
+            "> [x]: /u\n> ```js {1}\n> run()\n> ```\n",
+            "> [x]: /u\n>\n> {data-highlight=1}\n> ```js\n> run()\n> ```\n",
+        ),
+        (
+            "-{.code} ```js {1}\n         run()\n         ```\n",
+            "-{.code} {data-highlight=1}\n         ```js\n         run()\n         ```\n",
+        ),
+        (
+            "- [!] ```js {1}\n      run()\n      ```\n",
+            "- [!] {data-highlight=1}\n      ```js\n      run()\n      ```\n",
+        ),
+        (
+            "- a\n+\n```js {1}\nrun()\n```\n",
+            "- a\n+\n{data-highlight=1}\n```js\nrun()\n```\n",
+        ),
+    ] {
+        let (fixed, report) = fix(input);
+        assert_eq!(fixed, expected);
+        assert_eq!(report, "<stdin>: fixed fence-title-syntax 1\n");
+    }
+}
