@@ -110,7 +110,8 @@ fn replacements(
             around.push(ty.unwrap_or_default());
             let inner = map.iter().filter(|(key, _)| !is_inert(key));
             open.extend(inner.map(|(key, child)| {
-                let place = if key == "fallback" {
+                // A slot may have the name `fallback` too, in a map without a type.
+                let place = if ty.is_some() && key == "fallback" {
                     Place::Fallback
                 } else {
                     place
@@ -152,7 +153,7 @@ fn replace_in<'v>(
 
 #[cfg(test)]
 mod tests {
-    use super::{rewrite, visit, visit_read};
+    use super::{Place, rewrite, rewrite_placed, visit, visit_read};
     use serde_json::{Value, json};
 
     fn tree() -> Value {
@@ -189,6 +190,32 @@ mod tests {
                 ]},
                 {"type": "c", "attrs": [{"type": "x", "n": 5}], "children": []}
             ]})
+        );
+    }
+
+    #[test]
+    fn only_the_fallback_of_a_node_is_a_fallback() {
+        let mut doc = json!({"type": "document", "children": [{
+            "type": "b",
+            "fallback": [{"type": "x", "children": [{"type": "x"}]}],
+            "slots": {"fallback": [{"type": "y"}], "type": [{"type": "y"}]}
+        }]});
+        let mut seen = Vec::new();
+        rewrite_placed(&mut doc, &mut |node, place| {
+            let name = node.get("type").and_then(Value::as_str)?.to_string();
+            seen.push((name, place == Place::Fallback));
+            None
+        });
+        let seen: Vec<_> = seen.iter().map(|(name, at)| (name.as_str(), *at)).collect();
+        assert_eq!(
+            seen,
+            [
+                ("b", false),
+                ("x", true),
+                ("x", true),
+                ("y", false),
+                ("y", false)
+            ]
         );
     }
 
