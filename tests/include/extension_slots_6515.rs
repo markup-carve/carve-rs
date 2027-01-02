@@ -224,3 +224,33 @@ fn a_heading_reference_of_an_included_file_in_a_slot_reads_the_heading() {
     let link = r##"See <a href="#deep">Target</a>."##;
     assert!(included.contains(link), "{included}");
 }
+
+#[test]
+fn a_snippet_of_an_included_file_in_a_slot_resolves_in_its_file() {
+    // C2-N-092: the copy reads the definitions of its own file, as without the extension around it.
+    let cases = [
+        (
+            "ABC",
+            "*[ABC]: inside",
+            r#"<abbr title="inside">ABC</abbr>"#,
+        ),
+        ("[g][r]", "[r]: /in", r#"<a href="/in">g</a>"#),
+        ("![g][r]", "[r]: /in", r#"<img src="/in" alt="g">"#),
+        ("n[^r]", "[^r]: inside", r#"role="doc-noteref""#),
+    ];
+    let around = [
+        ("carve.details", "::: details\n", "\n:::"),
+        ("carve.spoilerBlock", "::: spoiler\n", "\n:::"),
+        ("carve.tabs", ":::: tabs\n::: tab \"T\"\n", "\n:::\n::::"),
+        ("carve.listTable", "::: list-table\n- - h\n  - ", "\n:::"),
+    ];
+    for (value, definition, expected) in cases {
+        let text = format!("Use {{{{ $s }}}}.\n\n{{$s}}: {value}\n\n{definition}");
+        for (extension, open, close) in around {
+            let source = format!("{open}{{{{ f }}}}{close}\n\n[r]: /out");
+            let files = HashMap::from([("f".to_string(), text.clone())]);
+            let html = render(&[extension], &source, files);
+            assert!(html.contains(expected), "{extension} {value}: {html}");
+        }
+    }
+}
