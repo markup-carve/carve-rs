@@ -174,6 +174,8 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         reset_lines(self.w);
         blocks::write_blocks(self.w, self.group, "", 0, false);
         self.write_work = self.w.work_chars.saturating_sub(before);
+        let most = &mut self.w.pair_forms.write_work;
+        *most = self.write_work.max(*most);
     }
 
     fn may_parse(&mut self) -> bool {
@@ -480,6 +482,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         };
         if self.round.equal {
             self.prune_verified_carets(&verified.escapes);
+            self.prune_rowless_trials(verified);
             return;
         }
         if self.escape_lone_carets_early(original, losses) {

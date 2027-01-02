@@ -587,6 +587,7 @@ pub(super) fn write_tree_once<'t>(
         .or(settings.source.as_ref())
         .cloned();
     w.report_behind = report;
+    w.pair_forms.is_fallback = report || !tree_refs;
     let written = write_document(&mut w, doc);
     let source = controls::keep_above(&w, written, settings.source.as_deref());
     let outer_keys = settings.scope.as_ref().map(|scope| &*scope.link_keys);

@@ -595,7 +595,8 @@ fn written_row<'t>(
     }
 }
 
-fn align_columns(rows: &mut [WrittenRow]) {
+fn align_columns(w: &Writer<'_>, rows: &mut [WrittenRow]) {
+    let display_width = |part: &str| display_width(&w.pair_forms.unsigned(part));
     let mut widths: Vec<usize> = Vec::new();
     for row in rows.iter() {
         for line in &row.lines {
@@ -704,7 +705,7 @@ fn pipe_table<'t>(w: &mut Writer<'t>, table: N<'t>, prefix: &str, flags: u32) {
         trim_last_row(&mut entries);
     }
     if w.align_tables {
-        align_entries(&mut entries);
+        align_entries(w, &mut entries);
     }
     for e in &entries {
         match e {
@@ -739,7 +740,7 @@ fn trim_last_row(entries: &mut [Entry<'_>]) {
     }
 }
 
-fn align_entries(entries: &mut Vec<Entry<'_>>) {
+fn align_entries(w: &Writer<'_>, entries: &mut Vec<Entry<'_>>) {
     let mut rows: Vec<WrittenRow> = Vec::new();
     let mut kinds = Vec::new();
     for e in entries.drain(..) {
@@ -751,7 +752,7 @@ fn align_entries(entries: &mut Vec<Entry<'_>>) {
             Entry::Comment(c) => kinds.push(Some(c)),
         }
     }
-    align_columns(&mut rows);
+    align_columns(w, &mut rows);
     let mut rows = rows.into_iter();
     for k in kinds {
         match k {
