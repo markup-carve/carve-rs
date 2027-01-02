@@ -1,3 +1,8 @@
+/// Whether the node has an identity, which no serialized tree holds (`src/ast/identity.rs`).
+fn has_identity(n: &NodeDef) -> bool {
+    matches!(n.ty.as_str(), "BlockExtension" | "InlineExtension")
+}
+
 fn write_struct(out: &mut String, n: &NodeDef, fam: Fam) {
     let (name, ty) = (&n.name, &n.ty);
     let (derive, generics) = match fam {
@@ -13,6 +18,12 @@ fn write_struct(out: &mut String, n: &NodeDef, fam: Fam) {
             write_serde_attrs(out, &serde_attrs(f, fam));
         }
         let _ = writeln!(out, "    pub {}: {},", f.rust, field_type(f, fam));
+    }
+    if has_identity(n) {
+        out.push_str(match fam {
+            Fam::Arena => "    #[serde(skip)]\n    pub(crate) identity: crate::ast::identity::LazyIdentity,\n",
+            Fam::Owned => "    pub(crate) identity: crate::ast::identity::Identity,\n",
+        });
     }
     let _ = writeln!(out, "}}\n");
     if fam == Fam::Owned {
@@ -58,6 +69,9 @@ fn write_wire_mirror(out: &mut String, n: &NodeDef) {
         }
         write_serde_attrs(out, &attrs);
         let _ = writeln!(out, "    {}: {},", f.rust, field_type(f, Fam::Owned));
+    }
+    if has_identity(n) {
+        out.push_str("    #[serde(skip)]\n    identity: crate::ast::identity::Identity,\n");
     }
     let _ = writeln!(out, "}}\n\nsuper::wire::remote!({ty} => {ty}Wire);\n");
 }
@@ -321,6 +335,9 @@ fn write_conv(out: &mut String, n: &NodeDef) {
     for f in &n.fields {
         let _ = writeln!(body, "            {}: {},", f.rust, to_arena_expr(f));
     }
+    if has_identity(n) {
+        body.push_str("            identity: self.identity.into(),\n");
+    }
     write_in_arena(
         out,
         &format!("owned::{ty}"),
@@ -342,6 +359,9 @@ fn write_conv(out: &mut String, n: &NodeDef) {
     );
     for f in &n.fields {
         let _ = writeln!(out, "            {}: {},", f.rust, to_owned_expr(f));
+    }
+    if has_identity(n) {
+        out.push_str("            identity: self.identity.get(),\n");
     }
     let _ = writeln!(out, "        }}\n    }}\n}}\n");
 }

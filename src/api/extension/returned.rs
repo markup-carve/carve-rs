@@ -243,6 +243,8 @@ impl<'t> Returned<'t> {
                     found.push(part / 3, key(node), path.to_string(), node);
                 }
             });
+            // The renderer can return the extension node itself. Any node below it goes first.
+            found.push(1, key(V::Node(node)), String::new(), V::Node(node));
         }
         found
     }

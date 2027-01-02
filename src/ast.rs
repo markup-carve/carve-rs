@@ -8,6 +8,7 @@ use serde::Serialize;
 
 pub(crate) mod deep;
 pub(crate) mod extension;
+pub(crate) mod identity;
 pub(crate) mod preorder;
 pub use extension::{ExtensionForm, ExtensionPayload, ExtensionSlot, ExtensionSource};
 
