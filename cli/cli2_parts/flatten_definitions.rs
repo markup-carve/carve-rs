@@ -1,6 +1,6 @@
 //! Where `carve flatten` writes the definitions of a file that is included in a container (C2-T-047).
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Moves each definition and metadata block that stands in a container to the top level, directly after the outermost
 /// block around it and in document order. Takes the tree with its includes expanded.
@@ -21,6 +21,34 @@ pub(super) fn move_to_top_level(tree: &mut Value) {
         pending.extend(definitions.into_iter().rev());
     }
     *blocks = moved_tree;
+}
+
+/// Gives each item, description and footnote without a block the empty comment that an import gives it (C2-T-047). A
+/// parsed body holds a block, so an include emptied these.
+pub(super) fn fill_empty_bodies(tree: &mut Value) {
+    let mut open = vec![tree];
+    while let Some(node) = open.pop() {
+        let is_empty = children(node).is_some_and(|blocks| blocks.is_empty());
+        let comment = is_empty.then(|| empty_body_comment(node)).flatten();
+        if let Some(blocks) = children(node) {
+            blocks.extend(comment);
+            open.extend(blocks);
+        }
+    }
+}
+
+/// The body of `- %%` and `: %%` (C2-M-116), or that of `[^a]: {%%}` (C2-M-063).
+fn empty_body_comment(node: &Value) -> Option<Value> {
+    match node.get("type").and_then(Value::as_str)? {
+        "list_item" | "definition_description" => {
+            Some(json!({ "type": "comment", "form": "line", "value": "" }))
+        }
+        "footnote" => Some(json!({
+            "type": "paragraph",
+            "children": [{ "type": "comment", "form": "braced", "value": "" }],
+        })),
+        _ => None,
+    }
 }
 
 /// The definitions below `block` in document order, without those that stand in another definition.
@@ -72,9 +100,8 @@ fn stands_at_top_level(node: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Value, move_to_top_level};
+    use super::{Value, fill_empty_bodies, json, move_to_top_level};
     use crate::api::json_payload::drop_value_iteratively;
-    use serde_json::json;
 
     #[test]
     fn a_deep_tree_takes_no_stack_per_level() {
@@ -89,6 +116,7 @@ mod tests {
             let mut tree = json!({ "type": "document" });
             tree["children"] = Value::Array(vec![node]);
             move_to_top_level(&mut tree);
+            fill_empty_bodies(&mut tree);
             let blocks = tree["children"].as_array().map(Vec::len);
             drop_value_iteratively(tree);
             assert_eq!(blocks, Some(16_001));

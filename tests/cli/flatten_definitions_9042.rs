@@ -178,6 +178,72 @@ fn blocks_around_a_moved_definition_stay_apart() {
     );
 }
 
+/// CC-9828 to CC-9830.
+#[test]
+fn a_body_that_an_include_empties_holds_a_comment() {
+    let note = ("note.crv", "[^n]: note\n");
+    let metadata = ("meta.crv", "---yaml\nk: v\n---\n\n---yaml\nl: w\n---\n");
+    let defs = "{$v}: one\n\n[@k]: Knuth\n\n*[HT]: hyper\n\n[l]: /u\n";
+    let cases = [
+        ("item", "- {{ note.crv }}\n", "- %%\n\n[^n]: note\n"),
+        (
+            "middle-item",
+            "- a\n- {{ note.crv }}\n- c\n\nend\n",
+            "- a\n- %%\n- c\n\n[^n]: note\n\nend\n",
+        ),
+        (
+            "ordered-item",
+            ". {{ note.crv }}\n. b\n",
+            ". %%\n. b\n\n[^n]: note\n",
+        ),
+        (
+            "task-item",
+            "- [x] {{ note.crv }}\n- [ ] b\n",
+            "- [x] %%\n- [ ] b\n\n[^n]: note\n",
+        ),
+        (
+            "task-item-of-every-definition",
+            "- [x] {{ defs.crv }}\n",
+            "- [x] %%\n\n{$v}: one\n\n[@k]: Knuth\n\n*[HT]: hyper\n\n[l]: /u\n",
+        ),
+        (
+            "item-in-quote",
+            "> - {{ note.crv }}\n",
+            "> - %%\n\n[^n]: note\n",
+        ),
+        (
+            "description",
+            ":: t\n: {{ note.crv }}\n: e\n",
+            ":: t\n: %%\n: e\n\n[^n]: note\n",
+        ),
+        (
+            "item-in-note",
+            "r[^o]\n\n[^o]: - {{ note.crv }}\n",
+            "r[^o]\n\n[^o]: - %%\n\n[^n]: note\n",
+        ),
+        (
+            "note",
+            "r[^o]\n\n[^o]: {{ note.crv }}\n\nend\n",
+            "r[^o]\n\n[^o]: {%%}\n\n[^n]: note\n\nend\n",
+        ),
+        (
+            "note-of-an-empty-file",
+            "r[^o]\n\n[^o]: {{ empty.crv }}\n",
+            "r[^o]\n\n[^o]: {%%}\n",
+        ),
+        (
+            "metadata",
+            "- {{ meta.crv }}\n",
+            "- %%\n\n---yaml\nl: w\n---\n",
+        ),
+        ("empty-file", "- {{ empty.crv }}\n- b\n", "- %%\n- b\n"),
+    ];
+    for (name, main, want) in cases {
+        let files = [note, metadata, ("defs.crv", defs), ("empty.crv", "")];
+        flattens(&format!("emptied-{name}"), main, &files, want);
+    }
+}
+
 #[test]
 fn one_key_in_two_containers_is_refused() {
     // CC-9823.
