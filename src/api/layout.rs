@@ -1194,45 +1194,11 @@ fn table_comment(source: &str, start: usize) -> bool {
     source[line_start(source, start)..start].trim().is_empty()
 }
 fn column_of(source: &str, offset: usize, quotes: usize) -> usize {
-    let line = &source[line_start(source, offset)..offset];
-    let mut chars = line.char_indices().peekable();
-    let mut column: usize = 0;
-    let mut origin = 0;
-    for _ in 0..quotes {
-        while let Some((_, ch)) = chars.peek().copied() {
-            if ch == ' ' || ch == '\t' {
-                column = advance(column, ch);
-                chars.next();
-            } else {
-                break;
-            }
-        }
-        if chars.peek().is_none_or(|(_, ch)| *ch != '>') {
-            break;
-        }
-        chars.next();
-        column += 1;
-        if chars.peek().is_some_and(|(_, ch)| *ch == ' ') {
-            chars.next();
-            column += 1;
-        }
-        origin = column;
-    }
-    for (_, ch) in chars {
-        column = advance(column, ch);
-    }
-    column.saturating_sub(origin)
+    let start = line_start(source, offset);
+    let line = &source[start..line_end(source, offset)];
+    crate::block::columns::column_in_quotes(line, offset - start, quotes)
 }
 
-fn advance(column: usize, ch: char) -> usize {
-    if ch == '\t' {
-        column + 4 - column % 4
-    } else if ch == '\u{feff}' && column == 0 {
-        column
-    } else {
-        column + 1
-    }
-}
 fn list_marker_len(line: &str) -> usize {
     if line.starts_with(['-', '*']) {
         return 1;

@@ -7,6 +7,7 @@ use crate::api::json_payload::{block_extension, copy_nodes, copy_tree};
 use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
 use crate::ast::{self, Attrs, Node};
 use crate::html::NodeOrigin;
+use crate::resolve::view::Reading;
 use serde_json::{Value, json};
 
 const MAX_ROWS: usize = 10_000;
@@ -566,6 +567,10 @@ impl ListTable {
 }
 
 impl PlaceRenderer for ListTable {
+    fn reading(&self) -> Reading {
+        Reading::Rows
+    }
+
     fn render<'n, 'a>(
         &self,
         node: &'n ast::Node<'a>,

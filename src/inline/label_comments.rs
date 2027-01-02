@@ -1,7 +1,8 @@
 //! C2-I-077 for lint: whether a line comment starts inside a label that its text would close. The
 //! reader answers it: the content is read again with the comment as text (the ruling on carve#8399).
 
-use super::scan::{Bufs, CutLabel, OpenStack, ScanLog, is_plain};
+use super::atom_ends::AtomEnds;
+use super::scan::{Bufs, ContentLog, CutLabel, OpenStack, is_plain};
 use super::token::{K, Kind, Sort, Tok};
 use super::atoms::{Label, comment_start, label};
 use super::content::Content;
@@ -11,12 +12,23 @@ use crate::chars::{is_blank_line, is_flank_space};
 use crate::pair_marks::escaped;
 use crate::source::Source;
 use crate::tables::{BRACED_MARKS, INLINE_DEPTH};
+use std::cell::OnceCell;
 use std::ops::Range;
 
 /// The second reads of one content cover at most this many times its length, so the cost stays linear.
 const READS: usize = 16;
 /// Past that limit a comment is read with its line and this much of the content on either side.
 const NEAR: usize = 256;
+
+/// What the first read tells about a comment.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FirstRead {
+    /// Its text closes a label.
+    Closes,
+    /// The same for the label that opens here, unless an opener in its text takes that one.
+    MayClose,
+    Unknown,
+}
 
 /// One inline content whose line comments are asked for in source order.
 pub(crate) struct LabelContent {
@@ -31,9 +43,21 @@ pub(crate) struct LabelContent {
     /// The last `]` with a link tail behind it, which may form an image.
     last_tail: Option<usize>,
     first_note: Option<usize>,
+    /// The openers of atoms that a comment-only line ends.
+    barred: Vec<usize>,
     /// The last `]` outside the line comments.
     last_closer: Option<usize>,
     budget: usize,
+    /// For the comments that `MayClose`, so they take no read from the others.
+    opener_budget: usize,
+    /// For the reads past the other two that follow an atom further below.
+    atom_budget: usize,
+    /// For the reads past the first two that look for the end of a note or an image around the label.
+    closer_budget: usize,
+    /// For the same where no label holds the comment so far, so they take no read from the others.
+    later_budget: usize,
+    /// Asked for only once one of the first two is used up.
+    atom_ends: OnceCell<AtomEnds>,
 }
 
 impl LabelContent {
@@ -44,8 +68,26 @@ impl LabelContent {
             .iter()
             .map(|line| source.get(line.clone()).unwrap_or(""))
             .collect();
-        scan(&raw.join("\n"), kind, Bufs::with_log(), |tokens, content, log| Self {
+        scan(&raw.join("\n"), kind, Bufs::with_log(), |tokens, content, bufs| {
+            let log = bufs.log.take().unwrap_or_default();
+            Self::of(lines, kind, tokens, content, log)
+        })
+    }
+
+    fn of(
+        lines: &[Range<usize>],
+        kind: ContentKind,
+        tokens: &[Tok<'_>],
+        content: &Content<'_, '_>,
+        log: ContentLog,
+    ) -> Self {
+        Self {
             budget: READS * content.text.len(),
+            opener_budget: READS * content.text.len(),
+            atom_budget: READS * content.text.len(),
+            closer_budget: READS * content.text.len(),
+            later_budget: READS * content.text.len(),
+            atom_ends: OnceCell::new(),
             text: content.text.clone(),
             kind,
             starts: starts(lines, content),
@@ -54,7 +96,8 @@ impl LabelContent {
             first_note: content.text.find("^["),
             last_closer: last_closer(tokens, &content.text),
             last_tail: content.text.rfind("](").max(content.text.rfind("][")),
-        })
+            barred: log.barred,
+        }
     }
 
     /// Whether the line comment at `comment` (source offsets) starts inside a label.
@@ -68,7 +111,8 @@ impl LabelContent {
         let end = line_end.min(line + (comment.end - source));
         // C2-B-138: no atom runs past a line that holds only a comment; as text it bars none.
         let is_line = self.text.get(line..start).is_some_and(is_blank_line);
-        if !is_line && self.closes_apart(&(start..end)) {
+        let first = if is_line { FirstRead::Unknown } else { self.first_read(&(start..end)) };
+        if first == FirstRead::Closes {
             return true;
         }
         let mut window = if is_line {
@@ -76,63 +120,215 @@ impl LabelContent {
         } else {
             self.openers.window(start, end, self.text.len())
         };
-        let capped = self.openers.may_reach_cap(&window);
-        let mut open = self.openers.reopen(&mut window, capped);
-        if let Some(rest) = self.budget.checked_sub(window.len()) {
-            self.budget = rest;
-        } else {
-            let from = line.min(start.saturating_sub(NEAR));
-            window = self.openers.near(from, end, &window);
-            open = self.openers.reopen(&mut window, capped);
+        let budget = match first {
+            FirstRead::MayClose => &mut self.opener_budget,
+            _ => &mut self.budget,
+        };
+        if !take(budget, window.len()) {
+            return self.near_label_holds_comment(line, &(start..end), &window);
         }
-        self.label_holds_comment(open, &window, &(start..end))
+        let capped = self.openers.may_reach_cap(&window);
+        let open = self.openers.reopen(&mut window, capped);
+        let excerpt = Excerpt::new(&self.text, open, window);
+        self.read(&excerpt, &(start..end), Bufs::default()).holds
     }
 
-    /// Whether the first read shows that the text of `comment` closes a label. It met the label, and
+    /// The first label that the comment cut.
+    fn cut(&self, comment: &Range<usize>) -> Option<&CutLabel> {
+        let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
+        self.cuts.get(first).filter(|cut| comment.contains(&cut.comment))
+    }
+
+    /// Whether the text of `comment` closes a label as far as the first read shows. It met the label, and
     /// nothing else in the label or behind it opens or closes anything. So only a `]` below may decide
     /// otherwise: it closes a note, in which the label is a bracket or one in front of it pairs
     /// otherwise (C2-I-089), or an image that takes the label as alt text (C2-I-074).
-    fn closes_apart(&self, comment: &Range<usize>) -> bool {
-        let first = self.cuts.partition_point(|cut| cut.comment < comment.start);
-        let Some(cut) = self.cuts.get(first).filter(|cut| !cut.of_image && comment.contains(&cut.comment)) else {
-            return false;
+    fn first_read(&self, comment: &Range<usize>) -> FirstRead {
+        let Some(cut) = self.cut(comment).filter(|cut| !cut.of_image) else {
+            return FirstRead::Unknown;
         };
-        let Label::Ok(_, behind) = label(&self.text, cut.inner, false) else {
-            return false;
+        let Label::Ok(close, behind) = label(&self.text, cut.inner, false) else {
+            return FirstRead::Unknown;
         };
         let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
         // At the depth cap a bracket in a note finds no entry, so the `]` of the label may close it. The
         // passes differ in what stands open, but no more than the marks in front.
         let may_be_full = self.openers.marks_until(comment.end) >= INLINE_DEPTH;
-        let may_close_note = self.first_note.is_some_and(|note| note < cut.inner)
+        let may_be_in_note = self.first_note.is_some_and(|note| note < cut.inner);
+        let may_close_note = may_be_in_note
             && (may_be_full || self.last_closer >= Some(comment.end));
         let may_be_alt = self.last_tail >= Some(comment.end) && self.openers.in_image(cut.inner);
-        is_plain(part(cut.inner..cut.comment))
+        let closes = is_plain(part(cut.inner..cut.comment))
             && behind <= comment.end
             && is_plain(part(behind..comment.end))
             && !may_close_note
-            && !may_be_alt
+            && !may_be_alt;
+        // In a note the label may be a bracket. Then what opens in the comment may take a `%%` below as
+        // text and show a `]` behind it. Only an image and the atoms that run over lines do.
+        let text = part(cut.comment..close);
+        let may_open = may_be_in_note && (text.contains(['`', '{']) || text.contains("!["));
+        match (closes, may_open) {
+            (false, _) => FirstRead::Unknown,
+            (true, true) => FirstRead::MayClose,
+            (true, false) => FirstRead::Closes,
+        }
     }
 
-    /// Reads `window` behind `open`, with the comment as text.
-    fn label_holds_comment(&self, open: &str, window: &Range<usize>, comment: &Range<usize>) -> bool {
-        let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
-        let text = [
-            open,
-            part(window.start..comment.start),
-            &as_text(part(comment.clone())),
-            part(comment.end..window.end),
-        ]
-        .concat();
-        let at = open.len() + comment.start - window.start;
-        scan(&text, self.kind, Bufs::default(), |tokens, _, _| {
-            tokens
+    /// The read past the budgets: from a little in front of the label to a little behind the next `]`.
+    /// The entries that the first read had open in front are open here too. It reads on while an atom
+    /// or a note or an image in front of the comment ends further below. Each comment asked for holds a `]`, so
+    /// the first stretches do not overlap, and budgets bound the others: the cost stays linear.
+    fn near_label_holds_comment(&mut self, line: usize, comment: &Range<usize>, window: &Range<usize>) -> bool {
+        let label = self.cut(comment).map_or(line, |cut| cut.inner - 1);
+        // No other comment asks for the text in front of such an atom: each line ends those above it.
+        let atom = self.atom_ends().first_over(&self.text, &self.barred, comment.start).unwrap_or(line);
+        // An image may take a comment above as text, and with it the `[` of a label in it.
+        let first = self.atom_ends().open_brackets(comment.start).first().copied().unwrap_or(line);
+        let from = line.min(comment.start.saturating_sub(NEAR)).min(label).min(atom).min(first);
+        let mut window = self.openers.last_space(from).max(window.start)..window.end;
+        let runs_on = window.end > comment.end;
+        let open = self.openers.reopen(&mut window, true);
+        // The bracket that may decide.
+        let mut decider = comment.end;
+        if runs_on {
+            decider = self.next_closer(comment.end);
+            window.end = self.line_end(decider + NEAR);
+        }
+        let mut excerpt = Excerpt::new(&self.text, open, window);
+        loop {
+            let read = self.read(&excerpt, comment, Bufs::with_atom_log());
+            let below = self.atoms_below(&excerpt, &read.unclosed, comment);
+            if let Some(end) = below.iter().map(|atom| atom.end).min() {
+                let is_open = below.iter().any(|atom| atom.start < decider);
+                decider = decider.max(self.next_closer(end));
+                excerpt.window.end = self.line_end(end + NEAR);
+                if !take(&mut self.atom_budget, excerpt.window.len()) {
+                    // Rather a report too many than a comment that cuts a label without one.
+                    return read.holds || is_open && self.may_hold(comment);
+                }
+                continue;
+            }
+            let may_close = read.has_open_image || self.last_closer >= Some(excerpt.window.end);
+            if !(runs_on && read.is_enclosed && may_close) {
+                return read.holds;
+            }
+            let Some(closer) = self.atom_ends().bracket(excerpt.window.end) else {
+                return read.holds;
+            };
+            // At least twice the text, so that a note without an end takes few reads.
+            let end = closer.max(excerpt.window.end + excerpt.window.len());
+            excerpt.window.end = self.line_end(end + NEAR);
+            let budget = if read.holds { &mut self.closer_budget } else { &mut self.later_budget };
+            if !take(budget, excerpt.window.len()) {
+                return read.holds;
+            }
+        }
+    }
+
+    /// Whether a label may open in front of the comment: at a `[^`, or at a `[` behind a `]`.
+    fn may_hold(&self, comment: &Range<usize>) -> bool {
+        let text = self.text.as_bytes();
+        let mut openers = self.atom_ends().open_brackets(comment.start).iter();
+        openers.any(|&at| {
+            text.get(at + 1) == Some(&b'^') || at.checked_sub(1).and_then(|last| text.get(last)) == Some(&b']')
+        })
+    }
+
+    /// The next `]` from `at` on, or `at` where none follows.
+    fn next_closer(&self, at: usize) -> usize {
+        self.atom_ends().bracket(at).unwrap_or(at)
+    }
+
+    /// The atoms that the `unclosed` openers start and that end below the excerpt. They hide what stands
+    /// in them.
+    fn atoms_below(&self, excerpt: &Excerpt, unclosed: &[usize], comment: &Range<usize>) -> Vec<Range<usize>> {
+        let openers = unclosed.iter().filter_map(|opener| opener.checked_sub(excerpt.front.len()));
+        let atoms = openers.filter_map(|opener| {
+            let start = excerpt.window.start + opener;
+            let closer = self.atom_ends().closer(&self.text, start, comment.start)?;
+            Some(start..closer.end)
+        });
+        atoms.filter(|atom| atom.end > excerpt.window.end).collect()
+    }
+
+    fn atom_ends(&self) -> &AtomEnds {
+        self.atom_ends.get_or_init(|| AtomEnds::of(&self.text))
+    }
+
+    /// The end of the line that holds `at`. Only an atom that the scan logs as unclosed and a label run
+    /// over it.
+    fn line_end(&self, at: usize) -> usize {
+        let next = self.starts.partition_point(|&(line, _)| line <= at);
+        self.starts.get(next).map_or(self.text.len(), |line| line.0 - 1)
+    }
+
+    /// Reads the excerpt with the comment as text.
+    fn read(&self, excerpt: &Excerpt, comment: &Range<usize>, bufs: Bufs) -> ExcerptRead {
+        let text = excerpt.text(&self.text, comment);
+        let at = excerpt.front.len() + comment.start - excerpt.window.start;
+        scan(&text, self.kind, bufs, |tokens, _, bufs| {
+            let log = bufs.atoms.take().unwrap_or_default();
+            let holds = tokens
                 .iter()
                 .filter_map(|token| labeled(token, tokens))
                 .filter(|label| label.start < at && at < label.end)
                 // A label holds no `]`, so one behind the comment ends the alt text of an image.
-                .any(|label| closers(text.get(at..label.end - 1).unwrap_or("")).next().is_none())
+                .any(|label| closers(text.get(at..label.end - 1).unwrap_or("")).next().is_none());
+            ExcerptRead {
+                holds,
+                is_enclosed: log.open.is_some_and(|open| open < at),
+                has_open_image: log.has_open_image,
+                unclosed: log.unclosed,
+            }
         })
+    }
+}
+
+/// Takes a read of `len` bytes from `budget`; false where it does not last.
+fn take(budget: &mut usize, len: usize) -> bool {
+    let rest = budget.checked_sub(len);
+    *budget = rest.unwrap_or(*budget);
+    rest.is_some()
+}
+
+/// What the read of an excerpt shows.
+struct ExcerptRead {
+    /// Whether a label holds the comment.
+    holds: bool,
+    /// Whether a note or an image in front of the comment is still open at the end.
+    is_enclosed: bool,
+    has_open_image: bool,
+    /// The openers that found no closer, where the scan logs them.
+    unclosed: Vec<usize>,
+}
+
+/// A part of a content that is read on its own.
+struct Excerpt {
+    /// Opens what stands open in front.
+    front: String,
+    window: Range<usize>,
+}
+
+impl Excerpt {
+    fn new(content: &str, front: &str, mut window: Range<usize>) -> Self {
+        // A scan drops the spaces at the start of its text.
+        let text = content.get(window.clone()).unwrap_or("");
+        if front.is_empty() {
+            window.start += text.len() - text.trim_start_matches([' ', '\t']).len();
+        }
+        Self { front: front.to_owned(), window }
+    }
+
+    /// The text to read, with the comment as text.
+    fn text(&self, content: &str, comment: &Range<usize>) -> String {
+        let part = |range: Range<usize>| content.get(range).unwrap_or("");
+        [
+            &self.front,
+            part(self.window.start..comment.start),
+            &as_text(part(comment.clone())),
+            part(comment.end..self.window.end),
+        ]
+        .concat()
     }
 }
 
@@ -168,7 +364,7 @@ fn scan<R>(
     text: &str,
     kind: ContentKind,
     bufs: Bufs,
-    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, ScanLog) -> R,
+    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, &mut Bufs) -> R,
 ) -> R {
     let mut at = 0;
     let pieces: Vec<_> = text
@@ -185,7 +381,7 @@ fn scan<R>(
         .collect();
     let source = Source::original_text(text);
     with_scanned_tokens(&source, &pieces, kind, bufs, |scanned, content, _, scratch| {
-        inspect(&scanned.toks, content, scratch.scan.log.take().unwrap_or_default())
+        inspect(&scanned.toks, content, &mut scratch.scan)
     })
 }
 
@@ -425,11 +621,9 @@ impl Openers {
         from..if runs_on { content_end } else { end }
     }
 
-    /// The part of `window` from `start` to a little behind `end`, cut at whitespace.
-    fn near(&self, start: usize, end: usize, window: &Range<usize>) -> Range<usize> {
-        let from = last_until(&self.spaces, start).max(window.start);
-        let to = last_until(&self.spaces, end + NEAR).max(end).min(window.end);
-        from..if end + NEAR < window.end { to } else { window.end }
+    /// The last place behind whitespace up to `at`.
+    fn last_space(&self, at: usize) -> usize {
+        last_until(&self.spaces, at)
     }
 }
 

@@ -4,6 +4,7 @@
 
 mod code;
 mod expand;
+mod flatten;
 #[cfg(feature = "fs")]
 pub mod fs;
 pub(crate) mod lines;
@@ -12,8 +13,10 @@ pub(crate) use projection::Projection;
 mod section;
 mod shift;
 
+pub(crate) use flatten::{expanded_children, flatten};
 pub(crate) use expand::{expand, holds_blocks, no_resolver};
 pub(crate) use lines::is_carve_region_marker;
+pub(crate) use section::is_definition;
 
 /// A region of an included file as `@region:name` selects it (C2-N-037 to
 /// C2-N-043): its text and its one-based first and last line. An empty region
@@ -380,7 +383,6 @@ fn holds_lists(n: &Node<'_>) -> bool {
 use crate::Arena;
 use crate::ast::preorder::{self, View, Walk};
 use crate::ast::{Document, Node};
-use crate::snippet::origin::{self, Kept, Origin};
 
 pub(crate) fn take<'a>(n: &mut Node<'a>, arena: &'a Arena) -> Node<'a> {
     std::mem::replace(
@@ -400,118 +402,9 @@ pub(crate) fn content_files<'a>(
     }
     let mut files = crate::resolve::files::Files::build(doc, std::collections::HashMap::new());
     if matches!(opts.profile, crate::options::Profile::Full | crate::options::Profile::Article) {
-        files.flat = flatten(doc, arena);
+        flatten(doc, arena, &mut files);
     }
     Some(files)
-}
-
-/// C2-N-075: an expanded include renders its children in its place, so the
-/// rules that read the blocks of a container read them there. Returns where
-/// the items of each list it built stand in the tree (C2-A-173).
-pub(crate) fn flatten<'a>(doc: &mut Document<'a>, arena: &'a Arena) -> Kept {
-    let mut kept = Kept::default();
-    if let Some(new) = flatten_list(doc.children, arena, &mut kept) {
-        doc.children = new;
-    }
-    let mut open = vec![&mut *doc.children];
-    while let Some(nodes) = open.pop() {
-        for n in nodes.iter_mut() {
-            flatten_node(n, arena, &mut kept, &mut open);
-        }
-    }
-    kept
-}
-
-/// The list with the children of its expanded includes in their place, `None` where it holds none. Only includes
-/// that stand directly in an include recurse, one level for each file of the chain.
-fn flatten_list<'a>(
-    nodes: &mut [Node<'a>],
-    arena: &'a Arena,
-    kept: &mut Kept,
-) -> Option<&'a mut [Node<'a>]> {
-    let mut any = false;
-    for n in nodes.iter_mut() {
-        if let Node::Include(i) = n
-            && let Some(children) = i.children.as_deref_mut()
-        {
-            any = true;
-            if let Some(new) = flatten_list(children, arena, kept) {
-                i.children = Some(new);
-            }
-        }
-    }
-    if !any {
-        return None;
-    }
-    // A list the snippet expansion built keeps its own origins.
-    let before = crate::snippet::expand::with_side(|side| {
-        side.and_then(|side| side.kept.get(nodes)).map(|origins| {
-            (0..origins.len()).filter_map(|index| origins.get(index)).collect::<Vec<Origin>>()
-        })
-    });
-    let from = origin::key(nodes);
-    let mut out = Vec::with_capacity(nodes.len());
-    let mut origins = Vec::with_capacity(nodes.len());
-    for (index, n) in nodes.iter_mut().enumerate() {
-        let own = before
-            .as_ref()
-            .and_then(|b| b.get(index).copied())
-            .unwrap_or(Origin::Authored(index));
-        match n {
-            Node::Include(i) if i.children.is_some() => {
-                let kids = i.children.take().unwrap_or_default();
-                let list = origin::key(kids);
-                origins.extend((0..kids.len()).map(|k| Origin::Included {
-                    from,
-                    at: index,
-                    list,
-                    k,
-                }));
-                out.extend(kids.iter_mut().map(|k| take(k, arena)));
-            }
-            _ => {
-                out.push(take(n, arena));
-                origins.push(own);
-            }
-        }
-    }
-    let new = arena.nodes(&mut out);
-    kept.set(new, origins);
-    Some(new)
-}
-
-/// Flattens the lists of a node and leaves the blocks they hold in `open`: a chain of includes nests past the depth
-/// of one file, and the host sizes the stack on WASM.
-fn flatten_node<'r, 'a>(
-    n: &'r mut Node<'a>,
-    arena: &'a Arena,
-    kept: &mut Kept,
-    open: &mut Vec<&'r mut [Node<'a>]>,
-) {
-    if matches!(n, Node::List(_) | Node::DefinitionList(_)) {
-        open.extend(n.children_mut());
-        return;
-    }
-    if !expand::holds_blocks(n) {
-        return;
-    }
-    // C2-N-075 applies to the fallback, including after a renderer fails.
-    // Keep slot boundaries until the callback has indexed their files.
-    if let Node::BlockExtension(ext) = n
-        && let Some(new) = flatten_list(ext.fallback, arena, kept)
-    {
-        ext.fallback = new;
-    }
-    let new = n.children_mut().and_then(|c| flatten_list(c, arena, kept));
-    if let Some(new) = new {
-        n.set_children(new);
-    }
-    if let Node::BlockExtension(ext) = n {
-        open.push(ext.children);
-        open.push(ext.fallback);
-    } else {
-        open.extend(n.children_mut());
-    }
 }
 
 /// The include a loss names.
@@ -523,7 +416,7 @@ pub(crate) struct Place {
     pub pos: Option<crate::ast::Pos>,
 }
 
-/// Whether an include of the tree was expanded.
+/// Whether an include of the tree was expanded. A claimed body can hold one in a slot alone.
 pub(crate) fn has_expanded(nodes: &[Node<'_>]) -> bool {
     let mut open: Vec<&Node<'_>> = nodes.iter().collect();
     while let Some(n) = open.pop() {
@@ -533,6 +426,10 @@ pub(crate) fn has_expanded(nodes: &[Node<'_>]) -> bool {
                 || matches!(n, Node::List(_) | Node::DefinitionList(_)) =>
             {
                 n.for_each_child(&mut |c| open.push(c));
+                if let Node::BlockExtension(e) = n {
+                    let slots = e.slots.as_deref().unwrap_or_default();
+                    open.extend(slots.iter().flat_map(|slot| &*slot.nodes));
+                }
             }
             _ => {}
         }
@@ -574,6 +471,36 @@ pub(crate) fn in_slots(nodes: &[Node<'_>], out: &mut crate::hash::AddrSet<usize>
     found
 }
 
+fn is_restored(n: &Node<'_>) -> bool {
+    use crate::resolve::files::{RESTORED, copy_number};
+    matches!(n, Node::Include(_)) && copy_number(n.data(), RESTORED).is_some()
+}
+
+/// Takes the includes out that were only there to resolve snippet copies (C2-N-092).
+pub(crate) fn drop_restored(doc: &mut Document<'_>) {
+    fn others<'a>(list: &'a mut [Node<'a>]) -> &'a mut [Node<'a>] {
+        let mut kept = list.len();
+        for at in (0..list.len()).rev() {
+            if list.get(at).is_some_and(is_restored)
+                && let Some(rest) = list.get_mut(at..kept)
+            {
+                rest.rotate_left(1);
+                kept -= 1;
+            }
+        }
+        list.split_at_mut(kept).0
+    }
+    doc.children = others(std::mem::take(&mut doc.children));
+    preorder::visit_mut(doc.children, View::All, |n| {
+        if let Node::Include(include) = n
+            && let Some(children) = include.children.take()
+        {
+            include.children = Some(others(children));
+        }
+        true
+    });
+}
+
 /// C2-N-079: the place of each expanded include that no expanded include
 /// holds, for the `include-expanded-roundtrip` the render reports.
 pub(crate) fn expanded(nodes: &[Node<'_>]) -> Vec<Place> {
@@ -582,7 +509,7 @@ pub(crate) fn expanded(nodes: &[Node<'_>]) -> Vec<Place> {
         let Node::Include(i) = n else {
             return holds_lists(n);
         };
-        if i.children.is_some() {
+        if i.children.is_some() && !is_restored(n) {
             out.push(Place {
                 file: None,
                 path: i.path.to_string(),
@@ -705,7 +632,7 @@ mod tests {
             shift::apply(doc.children, &mut Vec::new());
             assert!(!crate::snippet::expand::holds_use(doc.children));
             assert!(super::has_expanded(doc.children));
-            flatten(&mut doc, &arena);
+            flatten(&mut doc, &arena, &mut crate::resolve::files::Files::default());
             assert!(!super::has_expanded(doc.children));
             crate::heading_shift::apply(doc.children, 1);
             let (mut quotes, mut level) = (0, 0);

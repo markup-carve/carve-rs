@@ -33,16 +33,48 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-9087", "html"),
     ("CC-9088", "html"),
     ("CC-9089", "html"),
+    // carve#9024: a heading id that holds a snippet use.
+    ("CC-9650", "html"),
+    ("CC-9651", "html"),
+    // carve#8989: a quoted value that starts with punctuation.
+    ("CC-9655", "html"),
+    ("CC-9655", "children"),
+    // carve#8906: a cell that spans rows and columns.
+    ("CC-9660", "html"),
+    ("CC-9660", "children"),
+    ("CC-9669", "html"),
+    ("CC-9669", "children"),
+    ("CC-9670", "html"),
+    ("CC-9670", "children"),
+    ("CC-9671", "html"),
+    ("CC-9671", "children"),
+    ("CC-9672", "html"),
+    ("CC-9672", "children"),
+    ("CC-9673", "html"),
+    ("CC-9673", "children"),
+    ("CC-9677", "html"),
+    ("CC-9677", "children"),
+    // carve#9010: an include section outside ASCII.
+    ("CC-9684", "html"),
+    ("CC-9685", "html"),
+    ("CC-9686", "html"),
+    ("CC-9687", "children"),
 ];
 
 /// `(entry id, checked field)` of `c2_t_005_parse_and_render_clause_diagnostics` held.
-const DIAGNOSTICS_HELD: &[(&str, &str)] = &[];
+const DIAGNOSTICS_HELD: &[(&str, &str)] = &[
+    // carve#9010: an include section outside ASCII.
+    ("CC-9690", "diagnostic:include-section"),
+];
 
 /// `(entry id, checked field)` of `c2_conformance_examples` held.
 const EXAMPLES_HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of `c2_t_005_tree_clause_cases` held.
-const TREE_CASES_HELD: &[(&str, &str)] = &[];
+const TREE_CASES_HELD: &[(&str, &str)] = &[
+    // carve#8906: a cell that spans rows and columns.
+    ("CC-9683", "refusal"),
+];
 
 /// `(entry id, checked field)` of `c2_t_005_core_render_refusals` held.
 const REFUSALS_HELD: &[(&str, &str)] = &[];

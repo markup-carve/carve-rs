@@ -498,7 +498,7 @@ impl<'a> V<'a> {
 
     /// The JSON value the view reads, built.
     pub(crate) fn to_value(self) -> Value {
-        self.scalar_value().unwrap_or_else(|| build::value_of(self))
+        build::nested(self, build::LEVELS_ON_STACK)
     }
 
     /// [`Self::to_value`] of a view without entries of its own, or of one that is JSON already.

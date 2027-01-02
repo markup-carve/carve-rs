@@ -5,7 +5,8 @@ use super::{Value, tree};
 use crate::ast::LinkRefForm;
 use crate::ast::owned::{self, Node};
 use crate::ast::preorder::{View, WalkMut};
-use crate::snippet::expand::{copy_files, has_copies};
+use crate::resolve::files::{CONTENT, INCLUDE, OWN, copy_number};
+use crate::snippet::expand::copy_places;
 use std::collections::{HashMap, HashSet};
 
 /// A reference link in the tree or in an extension slot.
@@ -18,41 +19,43 @@ pub(super) enum Reference<'x> {
 struct Files {
     /// The including file of each file.
     outer: Vec<Option<usize>>,
-    /// The nodes walked so far.
-    place: usize,
-    /// The file of each snippet copy, by its place (C2-N-092).
-    copies: HashMap<usize, usize>,
+    /// The file of each include by the number that a copy names it with (C2-N-092).
+    numbers: HashMap<usize, usize>,
 }
 
 impl Files {
-    fn new(copies: HashMap<usize, usize>) -> Self {
+    fn new(numbers: HashMap<usize, usize>) -> Self {
         Self {
             outer: vec![None],
-            place: 0,
-            copies,
+            numbers,
         }
     }
 
-    /// Visits each node with its file. A slot node and what it holds stand in the file of its
-    /// extension and take no place of their own.
+    /// The file that `node` names in a field of its `data`.
+    fn named(&self, node: &Node, field: &str) -> Option<usize> {
+        match copy_number(node.data(), field)? {
+            0 => Some(0),
+            number => self.numbers.get(&number).copied(),
+        }
+    }
+
     fn walk(&mut self, nodes: &mut [Node], f: &mut dyn FnMut(&mut Node, usize)) {
-        let mut walk = WalkMut::new(nodes, (0, false));
-        while let Some((node, (file, slot))) = walk.next() {
-            if slot {
-                f(node, file);
-                walk.enter(node, View::Shown, &(file, true));
-                continue;
-            }
-            let file = self.copies.get(&self.place).copied().unwrap_or(file);
-            self.place += 1;
+        let mut walk = WalkMut::new(nodes, 0);
+        while let Some((node, file)) = walk.next() {
+            let file = self.named(node, OWN).unwrap_or(file);
+            let content = self.named(node, CONTENT);
             f(node, file);
             let inside = if matches!(node, Node::Include(_)) {
                 self.outer.push(Some(file));
-                self.outer.len() - 1
+                let inside = self.outer.len() - 1;
+                if let Some(number) = copy_number(node.data(), INCLUDE) {
+                    self.numbers.entry(number).or_insert(inside);
+                }
+                inside
             } else {
-                file
+                content.unwrap_or(file)
             };
-            walk.enter_apart(node, View::Shown, &(inside, false), &(file, true));
+            walk.enter(node, View::Shown, &inside);
         }
     }
 }
@@ -63,6 +66,7 @@ struct Targets {
     ids: HashSet<String>,
     definitions: HashMap<String, Vec<usize>>,
     outer: Vec<Option<usize>>,
+    numbers: HashMap<usize, usize>,
 }
 
 impl Targets {
@@ -75,6 +79,7 @@ impl Targets {
             _ => {}
         });
         targets.outer = files.outer;
+        targets.numbers = files.numbers;
         for files in targets.definitions.values_mut() {
             files.sort_unstable();
         }
@@ -102,26 +107,6 @@ impl Targets {
         false
     }
 
-    /// Whether a snippet copy, whose nodes have no position, holds a link to a heading with a key that some file defines.
-    fn copied(&self, doc: &mut owned::Document) -> bool {
-        let open = |key: Option<&str>, href: Option<&str>| {
-            key.is_some_and(|key| self.definitions.contains_key(key))
-                && href
-                    .and_then(|href| href.strip_prefix('#'))
-                    .is_some_and(|id| self.ids.contains(id))
-        };
-        let mut found = false;
-        let mut files = Files::new(HashMap::new());
-        files.walk(&mut doc.children, &mut |node, _| {
-            if let Node::Link(link) = node
-                && link.pos.is_none()
-            {
-                found |= open(link.key.as_deref(), link.href.as_deref());
-            }
-        });
-        found
-    }
-
     /// `frozen` is the data of a link that an extension froze before.
     fn heads(
         &self,
@@ -143,19 +128,16 @@ impl Targets {
 
 /// Leaves a position only on the footnote marks outside every snippet copy, whatever a transform did to them.
 pub(in crate::api::extensions) fn unplace_copied_marks(doc: &mut owned::Document) {
-    let copies = copy_files(doc);
+    let copies = copy_places(doc);
     let mut place = 0;
-    // Slot nodes take no place of their own.
-    let mut walk = WalkMut::new(&mut doc.children, (false, false));
-    while let Some((node, (mut copied, slot))) = walk.next() {
-        if !slot {
-            copied |= copies.contains_key(&place);
-            place += 1;
-        }
+    let mut walk = WalkMut::new(&mut doc.children, false);
+    while let Some((node, copied)) = walk.next() {
+        let copied = copied || copies.contains(&place);
+        place += 1;
         if let Node::FootnoteRef(mark) = node {
             mark.pos = (!copied).then(owned::Pos::default);
         }
-        walk.enter_apart(node, View::Shown, &(copied, slot), &(copied, true));
+        walk.enter(node, View::Shown, &copied);
     }
 }
 
@@ -165,12 +147,7 @@ pub(super) fn heading_references(doc: &mut owned::Document, f: &mut dyn FnMut(Re
     if targets.ids.is_empty() {
         return;
     }
-    let copies = if targets.outer.len() > 1 && has_copies() && targets.copied(doc) {
-        copy_files(doc)
-    } else {
-        HashMap::new()
-    };
-    let mut files = Files::new(copies);
+    let mut files = Files::new(targets.numbers.clone());
     files.walk(&mut doc.children, &mut |node, file| {
         let Node::Link(link) = node else {
             return;

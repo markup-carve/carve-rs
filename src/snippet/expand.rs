@@ -8,16 +8,23 @@ mod caption;
 mod copying;
 pub(crate) mod core_form;
 mod extension;
+mod files;
 mod fingerprint;
 mod matching;
+mod moved;
+mod naming;
 mod scopes;
 mod transform;
+mod twins;
 mod walk;
 mod work;
 pub(crate) use copying::copy_cost;
 use copying::{Copy, is_node};
 use extension::Copied;
+pub(crate) use files::Named;
+pub(crate) use naming::name_copies;
 pub(crate) use transform::*;
+pub(crate) use twins::first_twin;
 use work::json_holds_note;
 
 use super::origin::{Origin, UseSite};
@@ -52,6 +59,12 @@ pub(crate) struct Side {
     pub marks: AddrMap<usize, usize>,
     /// The root nodes of each copy: the include whose file holds the definition, 0 for the top.
     pub scope: AddrMap<usize, usize>,
+    /// The root nodes of the copies in a view that left its arena, where the nodes name their files themselves.
+    pub copies: crate::hash::AddrSet<usize>,
+    /// The first include for each further one that a claim made of it.
+    pub twins: AddrMap<usize, usize>,
+    /// Whether the view holds an extension node, whose renderer gets its nodes as JSON.
+    pub extensions: bool,
     /// The definitions of included files, which a roundtrip template marks.
     pub included_defs: crate::hash::AddrSet<usize>,
     pub budget: Option<Budget>,
@@ -99,13 +112,27 @@ pub(crate) fn with_side<R>(f: impl FnOnce(Option<&Side>) -> R) -> R {
     SIDE.with(|s| f(s.borrow().as_ref()))
 }
 
-/// The include whose file holds the definition `n` is a copy of, 0 for the top level.
+/// The [`first_twin`] of the include whose file holds the definition `n` is a copy of, 0 for the top level.
 pub(crate) fn copy_scope(n: &Node<'_>) -> Option<usize> {
     SIDE.with(|s| {
         s.borrow()
             .as_ref()
-            .and_then(|side| side.scope.get(&n.payload_addr()).copied())
+            .and_then(|side| {
+                let include = side.scope.get(&n.payload_addr())?;
+                Some(side.twins.get(include).unwrap_or(include))
+            })
+            .copied()
     })
+}
+
+/// Whether the view whose snippets were expanded holds an extension node.
+pub(crate) fn holds_extension() -> bool {
+    with_side(|side| side.is_some_and(|side| side.extensions))
+}
+
+/// Whether `n` is the root of a snippet copy in a view that left its arena.
+pub(crate) fn is_copy(n: &Node<'_>) -> bool {
+    with_side(|side| side.is_some_and(|side| side.copies.contains(&n.payload_addr())))
 }
 
 /// Holds the side tables for one render; they go when it drops.
@@ -249,6 +276,8 @@ struct Pass<'a, 'p> {
     planning: Option<Vec<(ast::SnippetUse<'a>, bool)>>,
     /// Whether the walk is in the fallback of an extension.
     core: bool,
+    /// Whether an extension of the view has a fallback.
+    fallbacks: bool,
     declared: crate::ast::extension::DeclaredSlots,
     scopes: scopes::Scopes,
     ready: std::collections::VecDeque<work::Placement<'a>>,
@@ -560,18 +589,13 @@ pub(crate) fn budget_of(source_len: usize) -> usize {
 struct Registry {
     entries: Vec<Entry>,
     names: std::collections::HashMap<String, usize>,
-    included_defs: crate::hash::AddrSet<usize>,
 }
 
 impl Registry {
     fn collect(nodes: &[Node<'_>]) -> Self {
         let mut entries = Vec::new();
         let mut names = std::collections::HashMap::new();
-        let mut included_defs = crate::hash::AddrSet::default();
         registry_walk(nodes, 0, None, &mut |d, include, file| {
-            if include != 0 {
-                included_defs.insert(std::ptr::from_ref(d).addr());
-            }
             if names.contains_key(d.name) {
                 return;
             }
@@ -590,11 +614,7 @@ impl Registry {
                 core_copy: None,
             });
         });
-        Self {
-            entries,
-            names,
-            included_defs,
-        }
+        Self { entries, names }
     }
 }
 
@@ -619,11 +639,8 @@ pub(crate) fn expand<'a>(
             .then(|| install(included_side(doc.children)))
             .flatten();
     }
-    let Registry {
-        entries,
-        names,
-        included_defs,
-    } = Registry::collect(doc.children);
+    let Registry { entries, names } = Registry::collect(doc.children);
+    let included_defs = included_definitions(doc.children, settings.roundtrip);
     let budget = budget_of(settings.source_len);
     let limits = LIMITS.with(Cell::get);
     let mut pass = Pass {
@@ -644,6 +661,7 @@ pub(crate) fn expand<'a>(
         mirrors: caption::Mirrors::default(),
         planning: None,
         core: false,
+        fallbacks: false,
         declared: crate::ast::extension::DeclaredSlots::of(doc.extensions),
         scopes: scopes::Scopes::collect(doc.children),
         ready: std::collections::VecDeque::new(),
@@ -658,17 +676,40 @@ pub(crate) fn expand<'a>(
     let mut side = pass.side;
     side.budget = Some(pass.budget);
     side.included_defs = included_defs;
+    if pass.fallbacks && !side.scope.is_empty() {
+        side.twins = twins::twins(doc.children);
+    }
     install(Some(side))
+}
+
+/// The definitions of included files, those in the slots of an extension too. Only a template reads them.
+fn included_definitions(nodes: &[Node<'_>], roundtrip: bool) -> crate::hash::AddrSet<usize> {
+    let mut found = crate::hash::AddrSet::default();
+    if !roundtrip {
+        return found;
+    }
+    let mut walk = crate::ast::preorder::Walk::new(nodes, false);
+    while let Some((n, included)) = walk.next() {
+        match n {
+            Node::SnippetDefinition(_) if included => {
+                found.insert(n.payload_addr());
+            }
+            Node::Include(i) => walk.list(i.children.as_deref().unwrap_or_default(), true),
+            _ if crate::include::holds_blocks(n) => {
+                walk.enter(n, crate::ast::preorder::View::All, &included);
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// The side tables of a render that expanded no use: the definitions of included files.
 fn included_side(nodes: &[Node<'_>]) -> Option<Side> {
-    let mut side = Side::default();
-    registry_walk(nodes, 0, None, &mut |d, include, _| {
-        if include != 0 {
-            side.included_defs.insert(std::ptr::from_ref(d).addr());
-        }
-    });
+    let side = Side {
+        included_defs: included_definitions(nodes, true),
+        ..Side::default()
+    };
     (!side.included_defs.is_empty()).then_some(side)
 }
 

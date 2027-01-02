@@ -156,6 +156,18 @@ impl Notes {
         self.texts.covers(at) || self.added.covers(at)
     }
 
+    /// The start and the end of the last `most` notes in front of `at` that are text though they
+    /// closed once, in source order.
+    pub(super) fn closed_texts(&self, at: usize, most: usize) -> Vec<(usize, usize)> {
+        let near = [&self.texts, &self.added].into_iter().flat_map(|notes| {
+            let behind = notes.0.partition_point(|note| note.start < at);
+            notes.0.iter().take(behind).rev().take(most)
+        });
+        let mut closed: Vec<_> = near.filter_map(|note| Some((note.start, note.end?))).collect();
+        closed.sort_unstable();
+        closed.split_off(closed.len().saturating_sub(most))
+    }
+
     /// Whether no pass read the note at `start` so far: an atom hid it from the first one, in which
     /// every caret pair opens.
     pub(super) fn is_hidden(&self, start: usize) -> bool {

@@ -3,12 +3,13 @@
 //! visit, extension slots included.
 
 use super::references::{frozen_xref, marked_data};
+use super::titles::{self, Heading, Title, Titles, each_top};
 use super::{CrossrefStyle, HeadingNumbersOptions, count_heading, nest};
 use crate::api::extensions::core_fallback;
-use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Attrs, Node};
 use crate::ast::preorder::{View, Walk, WalkMut, visit_mut};
 use crate::ast::{DirectiveKind, XrefDisplay, XrefNamespace};
+use crate::resolve::files::COPY_FILE;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
@@ -63,7 +64,7 @@ fn clean(nodes: &mut [Node]) {
     });
 }
 
-fn text(value: String, data: Option<Value>) -> Node {
+pub(super) fn text(value: String, data: Option<Value>) -> Node {
     Node::Text(Box::new(owned::Text {
         value: value.into(),
         data: data.map(Box::new),
@@ -74,31 +75,32 @@ fn text(value: String, data: Option<Value>) -> Node {
 pub(super) fn number_headings(
     doc: &mut owned::Document,
     min_level: u8,
-) -> BTreeMap<String, (String, Vec<Node>)> {
+    headings: &[Heading],
+) -> BTreeMap<String, (String, Title)> {
     let mut levels: Vec<usize> = Vec::new();
     let mut counts: Vec<usize> = Vec::new();
     let mut labels = BTreeMap::new();
+    let mut titles = headings.iter().filter(|heading| heading.top);
     // carve#6531: only top-level headings, the ones a section wraps (C2-H-026), and a number counts depth, not level.
-    for node in &mut doc.children {
-        let Node::Heading(h) = node else {
-            continue;
-        };
+    each_top(&mut doc.children, &mut |h| {
+        let title = titles.next();
         let level = usize::try_from(h.level).unwrap_or(0);
         if level < usize::from(min_level.max(1)) || level > 6 {
-            continue;
+            return;
         }
         if h.attrs
             .as_ref()
             .is_some_and(|a| a.classes.iter().any(|c| c == "unnumbered"))
         {
-            continue;
+            return;
         }
         let number = count_heading(&mut levels, &mut counts, level);
         if let Some(id) = heading_id(h) {
             // C2-H-024: a duplicate id names its first heading.
-            labels
-                .entry(id.clone())
-                .or_insert_with(|| (number.clone(), derived(&h.children)));
+            labels.entry(id.clone()).or_insert_with(|| {
+                let title = title.map(|heading| heading.title.clone());
+                (number.clone(), title.unwrap_or_default())
+            });
             if h.attrs.as_ref().and_then(|a| a.id.as_ref()).is_none() {
                 h.attrs.get_or_insert_with(Box::default).id = Some(id);
             }
@@ -117,17 +119,17 @@ pub(super) fn number_headings(
                 ..Default::default()
             })),
         );
-    }
+    });
     labels
 }
 
-fn is_title_xref(x: &owned::Xref) -> bool {
+pub(super) fn is_title_xref(x: &owned::Xref) -> bool {
     x.namespace == XrefNamespace::Heading && x.display.is_none_or(|d| d == XrefDisplay::Title)
 }
 
 pub(super) fn number_xrefs(
     doc: &mut owned::Document,
-    labels: &BTreeMap<String, (String, Vec<Node>)>,
+    labels: &BTreeMap<String, (String, Title)>,
     titles: &mut Titles,
     options: &HeadingNumbersOptions,
 ) {
@@ -147,7 +149,7 @@ pub(super) fn number_xrefs(
 /// link a reference becomes, and the title it copies holds no reference
 /// (carve#6540), so the output stays linear in the input.
 struct Numbering<'x> {
-    labels: &'x BTreeMap<String, (String, Vec<Node>)>,
+    labels: &'x BTreeMap<String, (String, Title)>,
     copies: HashMap<String, Vec<Node>>,
     titles: &'x mut Titles,
     options: &'x HeadingNumbersOptions,
@@ -160,17 +162,22 @@ impl Numbering<'_> {
             && is_title_xref(x)
             && let Some((number, title)) = self.labels.get(x.key.as_str())
         {
-            let title = match self.options.crossref {
+            let copy = match self.options.crossref {
                 CrossrefStyle::NumberTitle => {
                     let titles = &mut *self.titles;
                     self.copies
                         .entry(x.key.to_string())
-                        .or_insert_with(|| titles.copy(title, "carve.headingNumbers"))
+                        .or_insert_with(|| titles.copy(&title.nodes, "carve.headingNumbers"))
                         .as_slice()
                 }
                 _ => &[],
             };
-            if let Some(link) = numbered(x, number, title, self.options) {
+            if let Some(mut link) = numbered(x, number, copy, self.options) {
+                if let Node::Link(link) = &mut link
+                    && !copy.is_empty()
+                {
+                    title.mark(&mut link.data);
+                }
                 *node = link;
             }
             return false;
@@ -213,106 +220,6 @@ pub(super) fn numbered(
     })))
 }
 
-/// The derived title of the first heading with each id, read before any
-/// transform edits a title (C2-I-096), slots included.
-pub(super) fn heading_texts(doc: &mut owned::Document) -> Titles {
-    let mut by_id: BTreeMap<String, Vec<Node>> = BTreeMap::new();
-    visit_mut(&mut doc.children, View::Shown, |node| {
-        if let Node::Heading(h) = node
-            && let Some(id) = heading_id(h)
-        {
-            by_id.entry(id).or_insert_with(|| derived(&h.children));
-        }
-        true
-    });
-    Titles::new(by_id)
-}
-
-/// Heading titles by id and the copies a cross-reference writes of them.
-pub(super) struct Titles {
-    texts: BTreeMap<String, Vec<Node>>,
-    plain: HashMap<String, String>,
-    frozen: HashMap<String, Vec<Node>>,
-    frozen_json: HashMap<String, Vec<Value>>,
-}
-
-impl Titles {
-    pub(super) fn new(texts: BTreeMap<String, Vec<Node>>) -> Self {
-        Self {
-            texts,
-            plain: HashMap::new(),
-            frozen: HashMap::new(),
-            frozen_json: HashMap::new(),
-        }
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.texts.is_empty()
-    }
-
-    fn plain(&mut self, key: &str) -> Option<String> {
-        if let Some(text) = self.plain.get(key) {
-            return Some(text.clone());
-        }
-        let mut text = String::new();
-        plain_text(self.texts.get(key)?, &mut text, 0);
-        self.plain.insert(key.to_string(), text.clone());
-        Some(text)
-    }
-
-    /// carve#6540: a copy of `title` in which a cross-reference to a heading
-    /// is a link holding that heading's plain title, so nothing is copied again.
-    pub(super) fn copy(&mut self, title: &[Node], owner: &str) -> Vec<Node> {
-        let mut nodes = title.to_vec();
-        visit_mut(&mut nodes, View::All, |node| {
-            let Node::Xref(x) = &*node else {
-                return true;
-            };
-            if !is_title_xref(x) {
-                return true;
-            }
-            let Some(plain) = self.plain(x.key.as_str()) else {
-                return true;
-            };
-            *node = Node::Link(Box::new(owned::Link {
-                href: Some(format!("#{}", x.key.as_str()).into()),
-                attrs: x.attrs.clone(),
-                data: Some(Box::new(marked_data(
-                    x.data.clone(),
-                    owner,
-                    frozen_xref(x.key.as_str()),
-                ))),
-                children: std::iter::once(text(plain, None)).collect(),
-                ..Default::default()
-            }));
-            false
-        });
-        nodes
-    }
-
-    /// The children of the link a title cross-reference to `key` becomes.
-    pub(super) fn frozen(&mut self, key: &str, owner: &str) -> Option<&[Node]> {
-        if !self.frozen.contains_key(key) {
-            let title = self.texts.get(key)?.clone();
-            let copy = self.copy(&title, owner);
-            self.frozen.insert(key.to_string(), copy);
-        }
-        self.frozen.get(key).map(Vec::as_slice)
-    }
-
-    pub(super) fn frozen_json(&mut self, key: &str, owner: &str) -> Option<&[Value]> {
-        if !self.frozen_json.contains_key(key) {
-            let json = self
-                .frozen(key, owner)?
-                .iter()
-                .filter_map(|n| crate::ast::owned::to_value(n).ok())
-                .collect();
-            self.frozen_json.insert(key.to_string(), json);
-        }
-        self.frozen_json.get(key).map(Vec::as_slice)
-    }
-}
-
 pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner: &str) {
     if titles.is_empty() {
         return;
@@ -328,22 +235,47 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner
         let Some(children) = titles.frozen(&key, owner) else {
             return true;
         };
+        let children = children.iter().cloned().collect();
+        let mut data = Some(Box::new(marked_data(
+            x.data.clone(),
+            owner,
+            frozen_xref(&key),
+        )));
+        if let Some(title) = titles.title(&key) {
+            title.mark(&mut data);
+        }
         *node = Node::Link(Box::new(owned::Link {
             href: Some(format!("#{key}").into()),
             attrs: x.attrs.clone(),
-            data: Some(Box::new(marked_data(
-                x.data.clone(),
-                owner,
-                frozen_xref(&key),
-            ))),
-            children: children.iter().cloned().collect(),
+            data,
+            children,
             ..Default::default()
         }));
         false
     });
 }
 
-type Entry = (u8, String, Vec<Node>);
+/// A heading that a table of contents lists.
+pub(super) struct Entry {
+    pub(super) level: u8,
+    id: String,
+    title: Title,
+}
+
+/// The top-level headings with an id, those of an expanded include in its place (C2-X-077).
+pub(super) fn entries(doc: &mut owned::Document) -> Vec<Entry> {
+    let headings = titles::headings(doc, true);
+    headings
+        .into_iter()
+        .filter_map(|heading| {
+            Some(Entry {
+                level: heading.level,
+                id: heading.id?,
+                title: heading.title,
+            })
+        })
+        .collect()
+}
 
 pub(super) const PLACEMENT: &str = "carve.tocPlacement";
 /// C2-X-053: a placed table also has the title and the body of the directive.
@@ -371,21 +303,11 @@ struct Placer<'e> {
 }
 
 pub(super) fn place_tocs(doc: &mut owned::Document) {
-    let entries: Vec<Entry> = doc
-        .children
-        .iter()
-        .filter_map(|node| {
-            let Node::Heading(h) = node else {
-                return None;
-            };
-            let level = u8::try_from(h.level).unwrap_or(0);
-            Some((level, heading_id(h)?, derived(&h.children)))
-        })
-        .collect();
     let directives = count_tocs(&doc.children);
     if directives == 0 {
         return;
     }
+    let entries = entries(doc);
     let mut placer = Placer {
         entries: &entries,
         repeated: directives > 1,
@@ -393,15 +315,15 @@ pub(super) fn place_tocs(doc: &mut owned::Document) {
         left: placement_budget(doc, directives),
         open_levels: Vec::new(),
     };
-    placer.place(&mut doc.children, 1);
-    declare_placement(doc);
+    placer.place(&mut doc.children, 1, true);
+    declare(doc, PLACEMENT, PLACEMENT_SLOTS);
 }
 
-/// C2-A-017: a later transform reads the slot order of the placed tables from the root.
-fn declare_placement(doc: &mut owned::Document) {
+/// C2-X-054: declares an extension whose nodes a transform inserted. C2-A-017: a later one reads its slot order there.
+pub(super) fn declare(doc: &mut owned::Document, name: &str, slots: &[&str]) {
     let list = doc.extensions.get_or_insert_default();
-    if !list.iter().any(|e| e.name == PLACEMENT) {
-        list.push(super::super::declaration(PLACEMENT, PLACEMENT_SLOTS));
+    if !list.iter().any(|e| e.name == name) {
+        list.push(super::super::declaration(name, slots));
         list.sort_by(|a, b| a.name.cmp(&b.name));
     }
 }
@@ -450,14 +372,12 @@ fn count_tocs(nodes: &[Node]) -> usize {
 }
 
 impl Placer<'_> {
-    /// Places the toc directives in `nodes` and below; `ancestors` counts the
-    /// nodes above them, the document included.
-    fn place(&mut self, nodes: &mut [Node], ancestors: usize) {
-        let mut walk = WalkMut::new(nodes, ancestors);
-        while let Some((node, ancestors)) = walk.next() {
-            if ancestors == 1
-                && let Node::Heading(h) = &*node
-            {
+    /// Places the toc directives in `nodes` and below; `ancestors` counts the nodes above them, the document included,
+    /// and `top` says whether all of those are expanded includes.
+    fn place(&mut self, nodes: &mut [Node], ancestors: usize, top: bool) {
+        let mut walk = WalkMut::new(nodes, (ancestors, top));
+        while let Some((node, (ancestors, top))) = walk.next() {
+            if top && let Node::Heading(h) = &*node {
                 let level = u8::try_from(h.level).unwrap_or(0);
                 while self.open_levels.last().is_some_and(|open| *open >= level) {
                     self.open_levels.pop();
@@ -469,12 +389,13 @@ impl Placer<'_> {
             {
                 // The authored body renders before this nav: nested placements first, then this one.
                 let fallback_body = d.children.clone();
-                self.place(&mut d.children, ancestors + 1);
+                self.place(&mut d.children, ancestors + 1, false);
                 let depth = self.open_levels.len() + ancestors - 1;
                 *node = self.placed(d, depth, fallback_body);
                 continue;
             }
-            walk.enter(node, View::Shown, &(ancestors + 1));
+            let top = top && matches!(node, Node::Include(include) if include.children.is_some());
+            walk.enter(node, View::Shown, &(ancestors + 1, top));
         }
     }
 
@@ -483,16 +404,16 @@ impl Placer<'_> {
         self.plans.entry((low, high)).or_insert_with(|| {
             let selected: Vec<_> = entries
                 .iter()
-                .filter(|(level, _, _)| *level >= low && *level <= high)
+                .filter(|entry| entry.level >= low && entry.level <= high)
                 .collect();
-            let list = list(&selected);
+            let list = list(selected.iter().copied(), false);
             let list_json = list
                 .as_ref()
                 .filter(|_| repeated)
                 .and_then(|l| crate::ast::owned::to_value(l).ok());
             let cost = match (&list_json, repeated) {
                 (Some(json), true) => simple_list_cost(&selected, low).unwrap_or_else(|| {
-                    json_length(&strip_positions(json.clone())).saturating_mul(6) + 512
+                    json_length(&strip_unwritten(json.clone())).saturating_mul(6) + 512
                 }),
                 _ => 0,
             };
@@ -602,7 +523,7 @@ fn window(attrs: &Attrs) -> (u8, u8) {
 fn simple_list_cost(selected: &[&Entry], low: u8) -> Option<usize> {
     let mut cost = 64;
     let mut previous = 0;
-    for (level, id, title) in selected {
+    for Entry { level, id, title } in selected {
         if !id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -610,7 +531,7 @@ fn simple_list_cost(selected: &[&Entry], low: u8) -> Option<usize> {
             return None;
         }
         let mut text = 0;
-        for inline in title {
+        for inline in &title.nodes {
             text += safe_text_len(inline)?;
         }
         cost += id.len() + text + 42 + 2 * usize::from(level.saturating_sub(low));
@@ -639,14 +560,20 @@ fn safe_text_len(inline: &Node) -> Option<usize> {
     (plain && safe).then(|| t.value.len())
 }
 
-/// The JSON without positions: they do not render in the list.
-fn strip_positions(mut value: Value) -> Value {
+/// The JSON without what the list does not write: positions and the files of the titles.
+fn strip_unwritten(mut value: Value) -> Value {
     fn strip(value: &mut Value) {
         match value {
             Value::Array(items) => items.iter_mut().for_each(strip),
             Value::Object(map) => {
                 map.remove("pos");
                 map.remove("segments");
+                if let Some(Value::Object(data)) = map.get_mut("data")
+                    && data.remove(COPY_FILE).is_some()
+                    && data.is_empty()
+                {
+                    map.remove("data");
+                }
                 map.values_mut().for_each(strip);
             }
             _ => {}
@@ -660,17 +587,18 @@ fn json_length(value: &Value) -> usize {
     serde_json::to_vec(value).map_or(usize::MAX, |json| json.len())
 }
 
-/// [`super::list_node`] of owned entries, unordered.
-fn list(entries: &[&(u8, String, Vec<Node>)]) -> Option<Node> {
+/// The list of links to the headings, nested by depth.
+pub(super) fn list<'e>(entries: impl Iterator<Item = &'e Entry>, ordered: bool) -> Option<Node> {
     nest(
-        entries.iter().map(|(level, id, title)| {
-            let link = Node::Link(Box::new(owned::Link {
+        entries.map(|Entry { level, id, title }| {
+            let mut link = owned::Link {
                 href: Some(format!("#{id}").into()),
-                children: title.clone().into(),
+                children: title.nodes.clone().into(),
                 ..Default::default()
-            }));
+            };
+            title.mark(&mut link.data);
             let paragraph = Node::Paragraph(Box::new(owned::Paragraph {
-                children: std::iter::once(link).collect(),
+                children: std::iter::once(Node::Link(Box::new(link))).collect(),
                 ..Default::default()
             }));
             let item = Node::ListItem(Box::new(owned::ListItem {
@@ -681,11 +609,7 @@ fn list(entries: &[&(u8, String, Vec<Node>)]) -> Option<Node> {
         }),
         &|items| {
             Node::List(Box::new(owned::List {
-                marker: owned::Marker {
-                    kind: "bullet".into(),
-                    bullet: Some("-".into()),
-                    ..Default::default()
-                },
+                marker: marker(ordered),
                 spacing: crate::ast::ListSpacing::Tight,
                 children: items.into(),
                 ..Default::default()
@@ -697,4 +621,21 @@ fn list(entries: &[&(u8, String, Vec<Node>)]) -> Option<Node> {
             }
         },
     )
+}
+
+fn marker(ordered: bool) -> owned::Marker {
+    if ordered {
+        owned::Marker {
+            kind: "ordered".into(),
+            style: Some("1".into()),
+            delimiter: Some(".".into()),
+            ..Default::default()
+        }
+    } else {
+        owned::Marker {
+            kind: "bullet".into(),
+            bullet: Some("-".into()),
+            ..Default::default()
+        }
+    }
 }
