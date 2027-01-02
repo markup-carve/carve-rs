@@ -79,7 +79,11 @@ pub fn scan<'a>(
         passes.images.is_guess |= modes::mode() == modes::Mode::Second && passes.images.has_comments();
         passes.images.is_guess &= modes::mode() != modes::Mode::First;
     }
-    if passes.images.is_guess && env.kind != ContentKind::Cell {
+    // Without a note that a part may end in, the second reading hardly ever tells more than this one.
+    let has_notes = passes.images.is_guess && memchr::memmem::find(c.text.as_bytes(), b"^[").is_some();
+    #[cfg(test)]
+    let has_notes = has_notes || (passes.images.is_guess && modes::mode() == modes::Mode::Second);
+    if has_notes && env.kind != ContentKind::Cell {
         read = passes.read_second(read);
     }
     passes.finish(read.out)
