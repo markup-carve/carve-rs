@@ -5,6 +5,7 @@ use super::compare::address;
 use super::fragment_context::{FragmentContext, fragment_base};
 use crate::snippet::expand::fragment::entry_of;
 use crate::view::JsonTree;
+use serde_json::json;
 use std::cell::Cell;
 use std::collections::HashMap;
 
@@ -85,6 +86,8 @@ pub(super) struct Files {
     list: Vec<File>,
     /// The file of each block that stands directly in an expanded include, by address.
     of: HashMap<usize, usize>,
+    /// The file of each include that snippet copies name, by its entry.
+    scopes: HashMap<usize, usize>,
     /// The file of the paired block whose parts are compared now.
     current: Cell<Option<usize>>,
 }
@@ -107,6 +110,9 @@ impl Files {
                     entry: entry_of(node),
                     around,
                 });
+                files
+                    .scopes
+                    .extend(entry_of(node).map(|entry| (entry, file)));
             }
             pending.extend(parts(node).into_iter().map(|part| (part, inside)));
         }
@@ -131,29 +137,33 @@ impl Files {
 
     /// The document of `base` with `part`, which stands for `node`, inside the includes that `node` came from, so that
     /// it resolves in the scope of its file (C2-N-054). Behind it stand the other includes of `scopes`, with the
-    /// definitions that the snippet copies in `part` read there (C2-N-092).
+    /// definitions that the snippet copies in `part` read there (C2-N-092). `authored` holds them where the profile
+    /// wrote the includes as text.
     pub(super) fn view<T: JsonTree>(
         &self,
         base: &FragmentContext,
+        authored: &Self,
         node: &T,
         part: Value,
         scopes: &[usize],
     ) -> Value {
         let own = self.file(node);
-        let is_own = |scope: usize| self.outward(own).any(|file| file.entry == Some(scope));
-        let scopes = scopes.iter().filter(|scope| !is_own(**scope));
-        let places = scopes.filter_map(|scope| {
-            let mut files = self.list.iter();
-            files.position(|file| file.entry == Some(*scope))
-        });
-        let others: Vec<_> = places
-            .filter_map(|at| {
-                let files = self.outward(Some(at));
+        let entries: Vec<_> = self.outward(own).filter_map(|file| file.entry).collect();
+        let others = scopes.iter().filter(|scope| !entries.contains(scope));
+        let others: Vec<_> = others
+            .filter_map(|scope| {
+                let files = authored.outward(authored.scopes.get(scope).copied());
                 files.fold(None, |inside, file| {
                     Some(file.context.holding(Some(&part), inside))
                 })
             })
             .collect();
+        // A profile without includes would write these as text, so they stand in a note that nothing refers to.
+        let others = if self.list.is_empty() && !others.is_empty() {
+            vec![json!({"type": "footnote", "key": "\0", "children": others})]
+        } else {
+            others
+        };
         let wrapped = self
             .outward(own)
             .fold(part, |inside, file| file.context.around(inside));

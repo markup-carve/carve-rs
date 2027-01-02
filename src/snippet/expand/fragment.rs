@@ -26,6 +26,8 @@ struct Entry {
     carrier: Option<Carrier>,
     mark: Option<usize>,
     scope: Option<Scope>,
+    /// The place of an include among the includes of its tree.
+    place: usize,
 }
 
 /// What the nodes of one view carry, and the budget that the expansion left.
@@ -39,6 +41,7 @@ pub(crate) struct Carriers {
 pub(crate) struct Fragment {
     carriers: Rc<Carriers>,
     nodes: HashMap<usize, usize>,
+    scopes_only: bool,
 }
 
 thread_local! {
@@ -67,11 +70,18 @@ impl Entering<'_> {
     /// Gives each include that a copy reads an entry, before the copies name it.
     fn includes(&mut self, nodes: &[Node<'_>]) {
         let named: HashSet<usize> = self.side.scope.values().copied().collect();
+        let mut place = 0;
         preorder::visit(nodes, View::All, |node| {
             let at = node.payload_addr();
-            if matches!(node, Node::Include(_)) && named.contains(&at) {
-                self.includes.insert(at, self.entries.len());
-                self.entries.push(Entry::default());
+            if matches!(node, Node::Include(_)) {
+                place += 1;
+                if named.contains(&at) {
+                    self.includes.insert(at, self.entries.len());
+                    self.entries.push(Entry {
+                        place,
+                        ..Entry::default()
+                    });
+                }
             }
             true
         });
@@ -102,6 +112,7 @@ impl Entering<'_> {
             carrier: carrier.cloned(),
             mark: mark.copied(),
             scope,
+            ..Entry::default()
         });
         Some(next)
     }
@@ -163,11 +174,12 @@ impl Carriers {
     /// The entries of the includes whose definitions the copies in `part` read.
     pub(crate) fn scopes<T: JsonTree>(&self, part: &T) -> Vec<usize> {
         let mut found = Vec::new();
+        let mut seen = HashSet::new();
         let mut open = vec![part];
         while let Some(value) = open.pop() {
             let entry = entry_of(value).and_then(|entry| self.entries.get(entry));
             if let Some(Scope::Include(include)) = entry.and_then(|entry| entry.scope)
-                && !found.contains(&include)
+                && seen.insert(include)
             {
                 found.push(include);
             }
@@ -177,8 +189,14 @@ impl Carriers {
         found
     }
 
-    /// The nodes of `tree`, the tree of `view`, that have an entry here.
-    pub(crate) fn fragment(self: &Rc<Self>, view: &Value, tree: &Document) -> Fragment {
+    /// The places of the includes of [`Self::scopes`], which the two sides of a diff can compare.
+    pub(crate) fn places<T: JsonTree>(&self, part: &T) -> Vec<usize> {
+        let scopes = self.scopes(part).into_iter();
+        scopes.filter_map(|scope| Some(self.entries.get(scope)?.place)).collect()
+    }
+
+    /// The nodes of `tree`, the tree of `view`, that have an entry here: under `scopes_only` for the file they read only.
+    pub(crate) fn fragment(self: &Rc<Self>, view: &Value, tree: &Document, scopes_only: bool) -> Fragment {
         let arena = crate::Arena::new();
         let doc = tree.in_arena_deep(&arena);
         let nodes: &[Node<'_>] = doc.children;
@@ -205,6 +223,7 @@ impl Carriers {
         Fragment {
             carriers: self.clone(),
             nodes: found,
+            scopes_only,
         }
     }
 }
@@ -259,16 +278,18 @@ pub(crate) fn find(nodes: &[Node<'_>]) -> Option<Vec<(usize, usize)>> {
 /// Adds the carriers of `found` to the side tables of the running render, whose guard the caller holds.
 pub(crate) fn give(found: &[(usize, usize)]) {
     FRAGMENT.with_borrow(|fragment| {
-        let Some(Fragment { carriers, .. }) = fragment else { return };
+        let Some(Fragment { carriers, scopes_only, .. }) = fragment else { return };
         SIDE.with_borrow_mut(|side| {
             let side = side.get_or_insert_default();
             side.budget = side.budget.or(carriers.budget);
             let at: HashMap<_, _> = found.iter().map(|(at, entry)| (*entry, *at)).collect();
             for (node, entry) in found {
                 let Some(entry) = carriers.entries.get(*entry) else { continue };
-                let carrier = entry.carrier.clone();
-                side.carriers.extend(carrier.map(|carrier| (*node, carrier)));
-                side.marks.extend(entry.mark.map(|mark| (*node, mark)));
+                if !scopes_only {
+                    let carrier = entry.carrier.clone();
+                    side.carriers.extend(carrier.map(|carrier| (*node, carrier)));
+                    side.marks.extend(entry.mark.map(|mark| (*node, mark)));
+                }
                 let file = entry.scope.and_then(|scope| match scope {
                     Scope::Document => Some(0),
                     Scope::Include(include) => at.get(&include).copied(),

@@ -157,9 +157,10 @@ impl Carve {
         let old_base = fragment_base(&old);
         let next_base = fragment_base(&next);
         let changed = compare::ChangedDefinitions::between([&old, &next], has_files);
-        // Deleted regions have no roundtrip attributes, so the old side needs the scopes only.
-        let old_carriers = snippet_carriers(&before_tree, old_kept, &mut old, true);
+        let old_carriers = snippet_carriers(&before_tree, old_kept, &mut old, !opts.roundtrip);
         let next_carriers = snippet_carriers(&after_tree, next_kept, &mut next, !opts.roundtrip);
+        let old_authored = old_carriers.as_ref().map(|_| Files::of(&old, has_files));
+        let next_authored = next_carriers.as_ref().map(|_| Files::of(&next, has_files));
         // C2-H-219: the trees are compared in the form the profile writes them (C2-H-165).
         let next_view = self.profile_view(
             &mut next,
@@ -186,6 +187,7 @@ impl Carve {
             old_side: Side {
                 base: FragmentContext::new(old_base),
                 files: Files::of(&old, has_files),
+                authored: old_authored,
                 facts: old_facts,
                 internal_positions: old_internal_positions,
                 hidden: old_view.hidden,
@@ -194,6 +196,7 @@ impl Carve {
             next_side: Side {
                 base: FragmentContext::new(next_base),
                 files: Files::of(&next, has_files),
+                authored: next_authored,
                 facts: next_facts,
                 internal_positions: next_internal_positions,
                 hidden: next_view.hidden,
@@ -612,7 +615,7 @@ impl Diff<'_> {
     /// The HTML of `view`, which holds blocks of the tree of `source`.
     fn rendered(&self, source: Source, view: Value) -> Result<String, Error> {
         let deleted = source == Source::Deleted;
-        let (tree, carried) = self.side(source).tree(view)?;
+        let (tree, carried) = self.side(source).tree(view, deleted)?;
         let mut options = if deleted {
             self.old_options()
         } else {

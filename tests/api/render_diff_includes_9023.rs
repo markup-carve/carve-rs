@@ -509,3 +509,46 @@ fn a_changed_numbered_caption_keeps_its_number() {
         assert!(html.contains(&caption), "{html}");
     }
 }
+
+#[test]
+fn a_snippet_copy_with_no_change_stays_unmarked_beside_a_new_definition() {
+    let source = "{$a}: [x][k]\n\np {{ $a }}\n\n{{ g }}\n";
+    for options in [RenderOptions::default(), roundtrip()] {
+        let next: Files<'_> = &[("g", "t\n\n[k]: /g\n")];
+        let html = diff(source, &[("g", "t\n")], next, &options);
+        assert_eq!(
+            html,
+            api::render_tree(&read(source, next), &options).unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_snippet_copy_reads_its_file_where_the_profile_writes_no_include() {
+    let files: Files<'_> = &[("f", "{$a}: [x][k]\n\n[k]: /a\n")];
+    let options = under(Profile::Comment);
+    let source = "{{ $a }}\n\nnew\n\n{{ f }}\n";
+    let after = read(source, files);
+    assert_eq!(
+        between(
+            &read(&source.replace("new", "old"), files),
+            &after,
+            &options
+        ),
+        marked_render(&after, &options)
+    );
+}
+
+#[test]
+fn a_snippet_that_moves_to_another_file_marks_its_copies() {
+    let snippet = |key: &str| format!("{{$a}}: [x][k]\n\n[k]: /{key}\n");
+    let html = diff(
+        "{{ $a }}\n\n{{ f }}\n\n{{ g }}\n",
+        &[("f", &snippet("a")), ("g", "[k]: /b\n")],
+        &[("f", "[k]: /a\n"), ("g", &snippet("b"))],
+        &RenderOptions::default(),
+    );
+    let link = |key: &str| format!("<a href=\"/{key}\">x</a>");
+    let (old, next) = (link("a"), link("b"));
+    assert_eq!(html, format!("<p>{DEL}{old}</del>{INS}{next}</ins></p>"));
+}

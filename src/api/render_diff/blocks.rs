@@ -125,7 +125,7 @@ impl Diff<'_> {
         // Generated ids are outside authored equality, but a neighboring
         // deletion can change the id a surviving block renders.
         if !results_differ(old, next)
-            && !self.changed.used_by(old, next)
+            && !self.reads_change(old, next)
             && !after.contains("aria-labelledby=")
             && !after.contains(" id=")
         {

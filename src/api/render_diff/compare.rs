@@ -105,9 +105,11 @@ fn lists_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Compa
         .iter()
         .zip(right)
         .take_while(|(x, y)| {
-            // Equal nodes have one type, so the second look is at includes only.
-            compared_equal(*x, *y, compared)
-                && !(is_include(*x) && (expands(*x, compared) || expands(*y, compared)))
+            // An expanded include is compared below only: twice at each level would double the work per level.
+            let include = is_include(*x);
+            !(include && expands(*x, compared))
+                && compared_equal(*x, *y, compared)
+                && !(include && expands(*y, compared))
         })
         .count();
     if same == left.len() && same == right.len() {
@@ -458,6 +460,12 @@ fn same_rendered(before: &str, after: &str) -> bool {
 }
 
 impl Diff<'_> {
+    /// Whether an anchored pair may render differently: through a changed definition, or as a snippet copy whose
+    /// definition moved to another file.
+    pub(super) fn reads_change<T: JsonTree>(&self, old: &T, next: &T) -> bool {
+        self.changed.used_by(old, next) || self.old_side.places(old) != self.next_side.places(next)
+    }
+
     /// `step` as a pair when it is anchored but `render` writes its two sides differently. Under a profile a pair that
     /// `render` writes the same is no change (C2-H-219).
     pub(super) fn settled<'s>(
@@ -478,7 +486,7 @@ impl Diff<'_> {
             });
         }
         let same = step.kind == Kind::Same;
-        let unchanged = same && !(results_differ(old, next) || self.changed.used_by(old, next))
+        let unchanged = same && !(results_differ(old, next) || self.reads_change(old, next))
             || same_rendered(
                 &number_notes(old, render(Source::LiveOld, old)?),
                 &number_notes(next, render(Source::Next, next)?),
@@ -493,7 +501,7 @@ impl Diff<'_> {
             return Ok(String::new());
         };
         let after = self.inline_html(Source::Next, next)?;
-        if !results_differ(old, next) && !self.changed.used_by(old, next) {
+        if !results_differ(old, next) && !self.reads_change(old, next) {
             self.add_notes(Kind::Same, &after.notes);
             return Ok(after.html);
         }
