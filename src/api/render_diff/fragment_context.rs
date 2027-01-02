@@ -29,22 +29,20 @@ impl FragmentContext {
         Self { base, notes }
     }
 
-    pub(super) fn for_node(&self, node: &Value) -> Value {
+    /// The document or include of this context with `node` and the definitions that it may read.
+    pub(super) fn around(&self, node: Value) -> Value {
         let mut one = self.base.clone();
         if let Some(kept) = one
             .get_mut("children")
             .and_then(|value| value.as_array_mut())
         {
-            kept.insert(0, node.clone());
             if !self.notes.is_empty() {
                 let mut names = NoteNames::default();
-                names.collect(node);
-                for name in names.names {
-                    if let Some(note) = self.notes.get(name) {
-                        kept.push(note.clone());
-                    }
-                }
+                names.collect(&node);
+                let notes = names.names.iter().filter_map(|name| self.notes.get(*name));
+                kept.extend(notes.cloned());
             }
+            kept.insert(0, node);
         }
         one
     }
@@ -76,7 +74,7 @@ impl<'a> NoteNames<'a> {
     }
 }
 
-/// The document fields and definitions a single-block fragment keeps.
+/// The fields and definitions that a single-block fragment keeps of a document or an include.
 pub(super) fn fragment_base(doc: &Value) -> Value {
     let mut base = serde_json::Map::new();
     if let Some(map) = doc.as_object() {

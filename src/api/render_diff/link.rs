@@ -117,7 +117,7 @@ impl Diff<'_> {
             return Ok(());
         }
         let node = json!({ "type": "paragraph", "children": lost });
-        let tree = Tree::trusted_view(self.old_base.for_node(&node), None)?;
+        let tree = Tree::trusted_view(self.old_base.around(node), None)?;
         Facts::scope(self.old_facts.as_ref(), self.old_internal_positions, || {
             self.old_host().render_tree(&tree, &self.old_options())
         })

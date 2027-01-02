@@ -1,6 +1,7 @@
 //! What two nodes compare as (C2-A-161, C2-H-220), and anchored steps whose renders still differ:
 //! a reference link whose definition changed stays the same only while its renders agree.
 
+use super::includes::{in_place, included_blocks};
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
 use crate::view::JsonTree;
 use std::cell::{Cell, OnceCell};
@@ -12,8 +13,29 @@ use std::sync::LazyLock;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Compared {
     Authored,
+    /// The authored fields, with the blocks of an expanded include apart from those around it.
+    Apart,
+    /// The authored fields, with an include as its directive.
+    Directives,
     Shape,
     Resolved,
+}
+
+/// Whether `node` is an expanded include whose blocks stand in its place.
+fn expands<T: JsonTree>(node: &T, compared: Compared) -> bool {
+    !matches!(compared, Compared::Apart | Compared::Directives) && included_blocks(node).is_some()
+}
+
+/// Two block lists of which one holds an expanded include at its start.
+fn blocks_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Compared) -> bool {
+    let (mut left, mut right) = (in_place(left), in_place(right));
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return true,
+            (Some(a), Some(b)) if compared_equal(a, b, compared) => {}
+            _ => return false,
+        }
+    }
 }
 
 fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
@@ -77,10 +99,16 @@ fn lists_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Compa
     let same = left
         .iter()
         .zip(right)
-        .take_while(|(x, y)| compared_equal(*x, *y, compared))
+        .take_while(|(x, y)| {
+            !expands(*x, compared) && !expands(*y, compared) && compared_equal(*x, *y, compared)
+        })
         .count();
     if same == left.len() && same == right.len() {
         return true;
+    }
+    let includes = |nodes: &[T]| nodes.get(same).is_some_and(|node| expands(node, compared));
+    if includes(left) || includes(right) {
+        return blocks_equal(&left[same..], &right[same..], compared);
     }
     // Up to here the runs of both lists end at the same places, so only the run at the difference can still be equal.
     if !joined_at(left, same) && !joined_at(right, same) {
@@ -102,6 +130,13 @@ fn lists_equal<T: JsonTree + PartialEq>(left: &[T], right: &[T], compared: Compa
 fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> bool {
     if let (Some(left), Some(right)) = (a.items(), b.items()) {
         return lists_equal(left, right, compared);
+    }
+    if compared == Compared::Apart {
+        match (included_blocks(a), included_blocks(b)) {
+            (None, None) => {}
+            (Some(left), Some(right)) => return lists_equal(left, right, compared),
+            _ => return false,
+        }
     }
     if let (Some(left), Some(right)) = (a.entries(), b.entries()) {
         let mut left = left.filter(|(key, _)| included(a, key, compared));
@@ -172,6 +207,16 @@ fn authored_fingerprint<T: JsonTree>(node: &T, seen: &mut dyn FnMut(&T, u64)) ->
 fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher, seen: &mut dyn FnMut(&T, u64)) {
     if let Some(items) = node.items() {
         4u8.hash(hasher);
+        if items.iter().any(|item| expands(item, Compared::Authored)) {
+            for block in in_place(items) {
+                8u8.hash(hasher);
+                let fingerprint = authored_fingerprint(block, seen);
+                seen(block, fingerprint);
+                fingerprint.hash(hasher);
+            }
+            9u8.hash(hasher);
+            return;
+        }
         for run in runs(items) {
             8u8.hash(hasher);
             match run {
@@ -231,8 +276,10 @@ impl<T: JsonTree + PartialEq> PartialEq for Authored<'_, T> {
     }
 }
 
-pub(super) fn equal<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
-    compared_equal(a, b, Compared::Authored)
+/// Whether nothing differs that the render shows. `includes` tells whether the profile writes the blocks of an include.
+pub(super) fn equal<T: JsonTree + PartialEq>(a: &T, b: &T, includes: bool) -> bool {
+    let compared = if includes { Compared::Apart } else { Compared::Directives };
+    compared_equal(a, b, compared)
 }
 
 pub(super) fn compatible<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {

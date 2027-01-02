@@ -1,5 +1,6 @@
 //! List items and descriptions in render's layout (C2-H-219, C2-H-220).
 
+use super::includes::in_place;
 use super::layout::indent_html;
 use super::{
     Diff, Kind, Source, Step, align, block_marker, children, compatible, inside, kind, marker,
@@ -54,8 +55,8 @@ impl<'h> Opening<'h> {
     }
 
     /// Whether render writes the first paragraph on the opening line.
-    fn lead_on_line(&self, first: Option<&Value>) -> bool {
-        first.is_some_and(|node| kind(node) == "paragraph")
+    fn lead_on_line(&self, first: Option<&&Value>) -> bool {
+        first.is_some_and(|node| leads(node))
             && !self.lead.is_empty()
             && !self.lead.starts_with('\n')
     }
@@ -68,6 +69,40 @@ impl<'h> Opening<'h> {
         };
         format!("{}{first}{body}</{}>", self.open, self.tag)
     }
+}
+
+/// A block that render can write on the opening line: it lays an unexpanded include out as a paragraph (C2-H-133).
+fn leads(node: &Value) -> bool {
+    kind(node) == "paragraph" || kind(node) == "include" && node.get("caption").is_none()
+}
+
+/// Whether render writes nothing at the place of a block in an item or description (C2-H-019).
+fn is_silent(block: &Value) -> bool {
+    match kind(block) {
+        "comment"
+        | "frontmatter"
+        | "link_reference_definition"
+        | "footnote"
+        | "citation_definition"
+        | "abbreviation_def"
+        | "snippet_definition" => true,
+        "paragraph" => block.get("caption").is_none() && only_comments(children(block)),
+        _ => false,
+    }
+}
+
+fn only_comments(inlines: &[Value]) -> bool {
+    inlines.iter().any(|node| kind(node) == "comment")
+        && inlines
+            .iter()
+            .all(|node| matches!(kind(node), "comment" | "soft_break" | "hard_break"))
+}
+
+/// The blocks of an item or description that render can write: its layout starts at the first of them.
+fn written_blocks(node: &Value) -> Vec<&Value> {
+    in_place(children(node))
+        .filter(|block| !is_silent(block))
+        .collect()
 }
 
 struct LeadLine {
@@ -185,18 +220,19 @@ impl Diff<'_> {
         match (step.kind, step.old, step.next) {
             (Kind::Old, Some(old), _) => {
                 let html = self.list_item(a, old, Source::Deleted)?;
-                self.marked_blocks(Kind::Old, children(old), is_task(old), &html)
+                self.marked_blocks(Kind::Old, &written_blocks(old), is_task(old), &html)
             }
             (Kind::New, _, Some(next)) => {
                 let html = self.list_item(b, next, Source::Next)?;
-                self.marked_blocks(Kind::New, children(next), is_task(next), &html)
+                self.marked_blocks(Kind::New, &written_blocks(next), is_task(next), &html)
             }
             (Kind::Same, _, Some(next)) => self.list_item(b, next, Source::Next),
             (Kind::Pair, Some(old), Some(next)) => {
                 let html = self.list_item(b, next, Source::Next)?;
-                match self.lone_text(children(old), children(next))? {
+                let (old_blocks, blocks) = (written_blocks(old), written_blocks(next));
+                match self.lone_text(&old_blocks, &blocks)? {
                     Some(text) => Ok(replace_item_text(&html, &text, is_task(next))),
-                    None => self.nested_blocks(children(old), children(next), is_task(next), &html),
+                    None => self.nested_blocks(&old_blocks, &blocks, is_task(next), &html),
                 }
             }
             _ => Ok(String::new()),
@@ -207,8 +243,8 @@ impl Diff<'_> {
     /// opening line when render puts it there, the other blocks one step in, the closing tag on its own line.
     fn nested_blocks(
         &self,
-        a: &[Value],
-        b: &[Value],
+        a: &[&Value],
+        b: &[&Value],
         task: bool,
         next_html: &str,
     ) -> Result<String, Error> {
@@ -219,7 +255,7 @@ impl Diff<'_> {
             if opening.lead_on_line(b.first()) {
                 self.lifted_lead(a, b, PARAGRAPH_OPEN.is_match(opening.lead))
             } else {
-                Ok((String::new(), self.blocks(a, b)?))
+                Ok((String::new(), self.blocks_html(a, b)?))
             }
         })?;
         if let Some(control) = opening.control {
@@ -240,15 +276,15 @@ impl Diff<'_> {
     /// A lead with no old paragraph is marked inline; that old block stays a deleted block (carve#7965).
     fn lifted_lead(
         &self,
-        a: &[Value],
-        b: &[Value],
+        a: &[&Value],
+        b: &[&Value],
         element: bool,
     ) -> Result<(String, String), Error> {
-        let steps = align(a, b, Some(compatible));
+        let steps = align(a.iter().copied(), b.iter().copied(), Some(compatible));
         let lead_at = b.first().and_then(|first| {
             steps
                 .iter()
-                .position(|step| step.next.is_some_and(|n| std::ptr::eq(n, first)))
+                .position(|step| step.next.is_some_and(|n| std::ptr::eq(n, *first)))
         });
         let Some(at) = lead_at else {
             return Ok((String::new(), self.steps_html(&steps, None)?));
@@ -271,7 +307,7 @@ impl Diff<'_> {
         let Some(next) = lead.next else {
             return Ok(None);
         };
-        let paired = lead.old.is_some_and(|old| kind(old) == "paragraph");
+        let paired = lead.old.is_some_and(|old| kind(old) == kind(next));
         let html = if paired {
             self.block(lead)?
         } else {
@@ -314,7 +350,7 @@ impl Diff<'_> {
     fn marked_blocks(
         &self,
         side: Kind,
-        blocks: &[Value],
+        blocks: &[&Value],
         task: bool,
         html: &str,
     ) -> Result<String, Error> {
@@ -326,7 +362,7 @@ impl Diff<'_> {
         let checkbox = opening.control.map_or(String::new(), |c| format!("{c} "));
         self.with_inner(|| {
             let lead = if opening.lead_on_line(blocks.first()) {
-                let html = self.fragment(doc, &blocks[0], deleted)?;
+                let html = self.fragment(doc, blocks[0], deleted)?;
                 LEAD_PARAGRAPH
                     .captures(&html)
                     .map(|found| (found[1].to_string(), found[2].to_string()))
@@ -405,7 +441,7 @@ impl Diff<'_> {
 
     fn whole_definition(&self, side: Kind, node: &Value, html: &str) -> Result<String, Error> {
         if kind(node) == "definition_description" {
-            self.marked_blocks(side, children(node), false, html)
+            self.marked_blocks(side, &written_blocks(node), false, html)
         } else {
             Ok(marked_whole(html, side))
         }
@@ -428,7 +464,7 @@ impl Diff<'_> {
         } else if terms {
             Some(self.inlines(children(old), children(next))?)
         } else if descriptions {
-            self.lone_text(children(old), children(next))?
+            self.lone_text(&written_blocks(old), &written_blocks(next))?
         } else {
             None
         };
@@ -437,8 +473,8 @@ impl Diff<'_> {
         }
         if descriptions {
             return Ok(vec![self.nested_blocks(
-                children(old),
-                children(next),
+                &written_blocks(old),
+                &written_blocks(next),
                 false,
                 &next_html,
             )?]);

@@ -1,9 +1,10 @@
 //! Diffed blocks, tables, and captions in render layout.
 
+use super::includes::in_place;
 use super::items::fixed;
 use super::{
     Diff, Error, Kind, OPEN_DEL, OPEN_INS, Source, Step, Value, align, block_marker,
-    captioned_quote, children, compare, compatible, inert, kind, mark_cell, mark_row, quote_body,
+    captioned_quote, children, compare, compatible, inert, inside, kind, mark_cell, mark_row, marker, quote_body,
     replace_text_element, results_differ, with_inside,
 };
 use serde_json::json;
@@ -25,18 +26,30 @@ fn own_caption(html: &str, table: bool) -> Option<Range<usize>> {
     (start < end).then_some(start..end)
 }
 
+/// The one paragraph that a cell holds.
+fn cell_text(cell: &Value) -> Option<&Value> {
+    let mut blocks = in_place(children(cell));
+    let only = blocks.next().filter(|_| blocks.next().is_none())?;
+    matches!(kind(only), "paragraph" | "cell_paragraph").then_some(only)
+}
+
 impl Diff<'_> {
     /// The blocks of a container, aligned and written without section wrappers.
-    fn nested_blocks_html(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
+    fn nested_blocks_html(&self, old: &[&Value], next: &[&Value]) -> Result<String, Error> {
         self.nested.set(self.nested.get() + 1);
-        let html = self.blocks(old, next);
+        let html = self.blocks_html(old, next);
         self.nested.set(self.nested.get() - 1);
         html
     }
 
     pub(super) fn blocks(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
+        let (old, next) = (in_place(old).collect::<Vec<_>>(), in_place(next).collect::<Vec<_>>());
+        self.blocks_html(&old, &next)
+    }
+
+    pub(super) fn blocks_html(&self, old: &[&Value], next: &[&Value]) -> Result<String, Error> {
         let mut out = Vec::new();
-        for step in align(old, next, Some(compatible)) {
+        for step in align(old.iter().copied(), next.iter().copied(), Some(compatible)) {
             let html = self.block(step)?;
             if !html.is_empty() {
                 out.push(html);
@@ -100,6 +113,16 @@ impl Diff<'_> {
     }
 
     fn paired_block(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
+        self.in_files(a, b, || self.marked_pair(a, b, after))
+    }
+
+    /// Runs `body` with the parts of two paired blocks read in the files of these.
+    fn in_files<T>(&self, a: &Value, b: &Value, body: impl FnOnce() -> T) -> T {
+        self.old_files
+            .within(a, || self.next_files.within(b, body))
+    }
+
+    fn marked_pair(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
         if matches!(kind(b), "paragraph" | "heading" | "cell_paragraph") {
             return self.paired_text_block(a, b, after);
         }
@@ -148,7 +171,7 @@ impl Diff<'_> {
 
     /// The marked text of two containers that hold one paragraph each, `None` where those are compared as blocks: a
     /// caption stands outside the text, and so do changed attributes, which no mark in the text would show.
-    pub(super) fn lone_text(&self, a: &[Value], b: &[Value]) -> Result<Option<String>, Error> {
+    pub(super) fn lone_text(&self, a: &[&Value], b: &[&Value]) -> Result<Option<String>, Error> {
         let ([old], [next]) = (a, b) else {
             return Ok(None);
         };
@@ -158,7 +181,7 @@ impl Diff<'_> {
         if kind(old) != "paragraph" || kind(next) != "paragraph" || has("caption") || bare {
             return Ok(None);
         }
-        let text = self.inlines(children(old), children(next))?;
+        let text = self.in_files(old, next, || self.inlines(children(old), children(next)))?;
         let same = ["attrs", "lang"]
             .iter()
             .all(|key| old.get(key) == next.get(key));
@@ -166,14 +189,14 @@ impl Diff<'_> {
     }
 
     fn paired_quote(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
-        let old_children = children(a);
-        let next_children = children(b);
-        let written = match next_children {
+        let old_children = in_place(children(a)).collect::<Vec<_>>();
+        let next_children = in_place(children(b)).collect::<Vec<_>>();
+        let written = match next_children.as_slice() {
             [only] => !self.fragment(self.next, only, false)?.is_empty(),
             _ => false,
         };
         let text = if written {
-            self.lone_text(old_children, next_children)?
+            self.lone_text(&old_children, &next_children)?
         } else {
             None
         };
@@ -186,7 +209,7 @@ impl Diff<'_> {
         }
         let html = quote_body(
             after,
-            &self.nested_blocks_html(old_children, next_children)?,
+            &self.nested_blocks_html(&old_children, &next_children)?,
         );
         self.caption_diff(&html, a, b)
     }
@@ -342,15 +365,7 @@ impl Diff<'_> {
                 Kind::Old => cells.push(mark_cell(before, Kind::Old)),
                 Kind::New => cells.push(mark_cell(after, Kind::New)),
                 Kind::Same => cells.push(after.to_string()),
-                Kind::Pair => {
-                    let left = children(step.old.expect("pair"))
-                        .first()
-                        .map_or(&[] as &[Value], children);
-                    let right = children(step.next.expect("pair"))
-                        .first()
-                        .map_or(&[] as &[Value], children);
-                    cells.push(with_inside(after, &self.inlines(left, right)?));
-                }
+                Kind::Pair => cells.push(self.paired_cell(step, before, after)?),
             }
         }
         let (Some(first), Some(last)) = (re.find(html), re.find_iter(html).last()) else {
@@ -362,6 +377,19 @@ impl Diff<'_> {
             cells.join("").as_str(),
             &html[last.end()..]
         ))
+    }
+
+    fn paired_cell(&self, step: Step<'_>, before: &str, after: &str) -> Result<String, Error> {
+        let marked = if let (Some(old), Some(next)) =
+            (step.old.and_then(cell_text), step.next.and_then(cell_text))
+        {
+            self.in_files(old, next, || self.inlines(children(old), children(next)))?
+        } else {
+            // C2-H-220: the cell stays one cell, and its marks stand inside it.
+            let old = inert(inside(before));
+            marker(Kind::Old, &old) + &marker(Kind::New, inside(after))
+        };
+        Ok(with_inside(after, &marked))
     }
 
     fn caption_diff(&self, html: &str, a: &Value, b: &Value) -> Result<String, Error> {

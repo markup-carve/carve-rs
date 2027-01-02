@@ -7,6 +7,7 @@ mod blocks;
 mod compare;
 mod fragment_context;
 mod identity;
+mod includes;
 mod inlines;
 mod items;
 mod layout;
@@ -20,6 +21,7 @@ use compare::Authored;
 use compare::{Source, compatible, equal, results_differ};
 use fragment_context::{FragmentContext, fragment_base};
 use identity::stable_fragment_positions;
+use includes::{Files, in_place};
 use layout::indent_html;
 use old_identity::map_live_tags;
 
@@ -54,6 +56,8 @@ struct Diff<'a> {
     /// Definitions each fragment may read, with notes selected by its references.
     old_base: FragmentContext,
     next_base: FragmentContext,
+    old_files: Files,
+    next_files: Files,
     opts: &'a RenderOptions,
     live_opts: &'a RenderOptions,
     old_tasks: profile::OldTasks,
@@ -124,7 +128,8 @@ impl Carve {
             super::deep_json(&before_json).map_err(|e| Error::option("before", e.to_string()))?;
         let mut next =
             super::deep_json(&after_json).map_err(|e| Error::option("after", e.to_string()))?;
-        if equal(&old, &next) {
+        let includes = crate::export::profile::admits_block(opts.profile, "include");
+        if equal(&old, &next, includes) {
             return self.render_tree(after, opts);
         }
         let with_notes = link::has_notes(&before_json) || link::has_notes(&after_json);
@@ -174,6 +179,8 @@ impl Carve {
             changed: compare::ChangedDefinitions::between(&old_base, &next_base),
             old_admonition_ranks: old_identity::admonition_ranks(&old),
             next_admonition_ranks: old_identity::admonition_ranks(&next),
+            old_files: Files::of(&old),
+            next_files: Files::of(&next),
             old_base: FragmentContext::new(old_base),
             next_base: FragmentContext::new(next_base),
             opts: &compared_opts,
@@ -642,7 +649,7 @@ impl Diff<'_> {
         }
         let mut out = Vec::new();
         let mut levels: Vec<i64> = Vec::new();
-        for step in align(old, next, Some(compatible)) {
+        for step in align(in_place(old), in_place(next), Some(compatible)) {
             if let Some(heading) = step.next.filter(|n| kind(n) == "heading") {
                 let html = if step.kind == Kind::New {
                     self.fragment(self.next, heading, false)?
@@ -683,9 +690,10 @@ impl Diff<'_> {
     }
     fn fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
         debug_assert!(std::ptr::eq(doc, self.old) || std::ptr::eq(doc, self.next));
-        let (base, facts, internal_positions, hidden) = if std::ptr::eq(doc, self.old) {
+        let (base, files, facts, internal_positions, hidden) = if std::ptr::eq(doc, self.old) {
             (
                 &self.old_base,
+                &self.old_files,
                 self.old_facts.as_ref(),
                 self.old_internal_positions,
                 self.old_hidden.as_ref(),
@@ -693,12 +701,13 @@ impl Diff<'_> {
         } else {
             (
                 &self.next_base,
+                &self.next_files,
                 self.next_facts.as_ref(),
                 self.next_internal_positions,
                 self.next_hidden.as_ref(),
             )
         };
-        let tree = Tree::trusted_view(base.for_node(node), None)?;
+        let tree = Tree::trusted_view(base.around(files.around(node)), None)?;
         let mut options = if deleted {
             self.old_options()
         } else {
