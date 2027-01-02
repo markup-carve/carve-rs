@@ -5,6 +5,8 @@ use super::located::loss_entry;
 use super::node::{s, ty};
 use super::unhosted_fields::{Step, is_extension, walk};
 use crate::api::{Entry, ExtensionDeclaration};
+use crate::ast::owned::{ExtensionSource, Node};
+use crate::ast::preorder::{View, Walk};
 use crate::view::V;
 use std::collections::HashSet;
 
@@ -20,6 +22,84 @@ pub(crate) fn reportable(list: Option<&[ExtensionDeclaration]>) -> Vec<&Extensio
         .flatten()
         .filter(|entry| !is_ignored(entry))
         .collect()
+}
+
+/// [`written_names`] for the `declared` extensions, read from the nodes alone. `None` where a declared extension has
+/// only nodes that this cannot decide: below a fallback, without a record, or in a write with losses.
+pub(crate) fn plainly_written<'d>(
+    nodes: &[Node],
+    declared: &[&'d ExtensionDeclaration],
+    entries: &[Entry],
+    gives: impl Fn(&str, &str) -> bool,
+) -> Option<HashSet<&'d str>> {
+    let has_losses = entries.iter().any(|entry| {
+        matches!(
+            entry.code.as_str(),
+            "structure-unspellable" | "field-unspellable"
+        )
+    });
+    let mut open: HashSet<&str> = declared.iter().map(|entry| entry.name.as_str()).collect();
+    let mut names = HashSet::new();
+    let mut undecided = HashSet::new();
+    // The state tells whether the node stands below a fallback.
+    let mut walk = Walk::new(nodes, false);
+    while !open.is_empty()
+        && let Some((node, below)) = walk.next()
+    {
+        if let Some(extension) = Extension::of(node) {
+            if let Some(name) = open.get(extension.name).copied() {
+                let is_written = !(has_losses || below)
+                    && extension.is_qualified
+                    && extension
+                        .source
+                        .is_some_and(|source| gives(name, source.name.as_str()));
+                if is_written {
+                    open.remove(name);
+                    names.insert(name);
+                } else {
+                    undecided.insert(name);
+                }
+            }
+            walk.list(extension.fallback, true);
+        }
+        // The walk leaves out this slot of a citation.
+        if let Node::Citation(citation) = node
+            && let Some(locator) = &citation.locator
+        {
+            walk.list(&locator.children, below);
+        }
+        walk.enter(node, View::Shown, &below);
+    }
+    undecided.is_subset(&names).then_some(names)
+}
+
+/// What an extension node tells about its source form.
+struct Extension<'t> {
+    name: &'t str,
+    source: Option<&'t ExtensionSource>,
+    fallback: &'t [Node],
+    /// As [`is_extension`].
+    is_qualified: bool,
+}
+
+impl<'t> Extension<'t> {
+    fn of(node: &'t Node) -> Option<Self> {
+        match node {
+            Node::BlockExtension(node) => Some(Self {
+                name: node.name.as_str(),
+                source: node.source.as_ref(),
+                fallback: &node.fallback,
+                is_qualified: true,
+            }),
+            Node::InlineExtension(node) => Some(Self {
+                name: node.name.as_str(),
+                source: node.source.as_ref(),
+                fallback: node.fallback.as_deref().unwrap_or_default(),
+                is_qualified: node.name.as_str().contains('.'),
+            }),
+            _ => None,
+        }
+    }
 }
 
 /// The names of the extensions whose nodes `doc` was written with in their source form (C2-X-023), by the `entries` of
