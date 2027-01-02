@@ -756,11 +756,7 @@ pub(super) fn body_plan(attrs: Option<&Attrs>, available: usize) -> Option<BodyP
         vec![0; data_rows.len()]
     };
     let head_cols = if let Some(value) = attrs.get("body-header-cols") {
-        if data_rows.is_empty() && value.is_empty() {
-            Vec::new()
-        } else {
-            body_head_cols(value)?
-        }
+        body_head_cols(value)?
     } else {
         vec![None; data_rows.len()]
     };
