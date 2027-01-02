@@ -11,6 +11,7 @@ mod extension;
 mod files;
 mod fingerprint;
 mod matching;
+mod moved;
 mod naming;
 mod scopes;
 mod transform;

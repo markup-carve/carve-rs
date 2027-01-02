@@ -615,3 +615,75 @@ fn a_copy_that_changes_places_with_an_equal_node_of_the_document_keeps_its_file(
         assert_eq!(classes, [!copy_first, copy_first], "{html}");
     }
 }
+
+#[test]
+fn definitions_at_the_same_place_of_two_files_stay_apart_when_a_transform_unwraps_both() {
+    let files: Files = &[
+        ("a", "{$a}: ![A][r]\n\n[r]: /a\n"),
+        ("b", "{$b}: ![A][r]\n\n[r]: /b\n"),
+        ("c", "{$a}: ![A][r]\n\n[r]: /old/a\n"),
+        ("d", "{$b}: ![A][r]\n\n[r]: /old/b\n"),
+    ];
+    for (source, expected) in [
+        ("{{ a }}\n\n{{ b }}", ["/a", "/b"]),
+        ("{{ c }}\n\n{{ d }}", ["/edited/a", "/edited/b"]),
+    ] {
+        let source = format!("{source}\n\n{{{{ $a }}}}\n\n{{{{ $b }}}}\n");
+        let html = rendered(&edited(host(vec![]), unwrap_and_edit), &source, files);
+        assert_eq!(images(&html), expected, "{html}");
+    }
+}
+
+#[test]
+fn a_definition_of_a_dropped_include_hides_an_equal_one_further_out() {
+    let files: Files = &[
+        ("p", "{{ q }}\n\n[r]: /p\n\n[^n]: p\n"),
+        ("q", "{$s}: ![A][r] x[^n]\n\n[r]: /q\n\n[^n]: same\n"),
+    ];
+    let source = "[r]: /q\n\n[^n]: same\n\n{{ p }}\n\n{{ $s }}\n";
+    let html = rendered(&edited(host(vec![]), drop_includes), source, files);
+    assert_eq!(images(&html), ["/q"], "{html}");
+    assert!(html.contains("same") && !html.contains("<p>p"), "{html}");
+}
+
+#[test]
+fn the_first_of_two_definitions_still_wins_when_a_transform_unwraps_the_include() {
+    let files: Files = &[(
+        "q",
+        "{$s}: ![A][r] x[^n]\n\n[r]: /first\n[r]: /second\n\n[^n]: First\n\n[^n]: Second\n",
+    )];
+    let source = "{{ q }}\n\n{{ $s }}\n";
+    for edit in [unwrap_includes, unwrap_includes_without_positions] {
+        let html = rendered(&edited(host(vec![]), edit), source, files);
+        assert_eq!(images(&html), ["/first"], "{html}");
+        assert!(html.contains("First") && !html.contains("Second"), "{html}");
+    }
+}
+
+fn strip_data_and_first_image_position(view: &mut Value) {
+    strip_data(view);
+    let mut first = true;
+    each(view, &mut |fields| {
+        if first && fields.get("type").is_some_and(|ty| ty == "image") {
+            fields.remove("pos");
+            first = false;
+        }
+    });
+}
+
+#[test]
+fn an_image_of_the_document_that_loses_its_position_stays_one_of_the_document() {
+    let files: Files = &[("q", "{$s}: ![A][r]\n\n{.q}\n[r]: /u\n")];
+    let source = "![A][r]\n\n{{ $s }}\n\n![A][r]\n\n[r]: /u\n\n{{ q }}\n";
+    let html = rendered(
+        &edited(host(vec![]), strip_data_and_first_image_position),
+        source,
+        files,
+    );
+    let classes: Vec<_> = html
+        .split("<img")
+        .skip(1)
+        .map(|image| image.contains("class=\"q\""))
+        .collect();
+    assert_eq!(classes, [false, true, false], "{html}");
+}

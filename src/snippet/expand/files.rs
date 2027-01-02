@@ -1,6 +1,7 @@
 //! What the file names in the nodes of a view mean, to give a view that a document transform returns what it lost of them
 //! (C2-N-092). A transform can remove an include, its number or the name in a node.
 
+use super::moved::Definitions;
 use crate::api::extension::ExtensionDeclaration;
 use crate::ast::owned::{Document, Include, Node, node_to_value};
 use crate::ast::preorder::{View, Walk, visit, visit_mut};
@@ -112,8 +113,7 @@ pub(crate) struct Named {
     includes: Vec<Numbered>,
     /// The nodes of each key that some node with a name has, in the order of the walk.
     spots: HashMap<Key, Vec<Spot>>,
-    /// Where the definition of each key in each file stands.
-    defined: HashMap<(usize, DefinitionKey), Option<Span>>,
+    defined: Definitions,
     state: RandomState,
 }
 
@@ -127,7 +127,7 @@ impl Named {
             files: HashMap::new(),
             includes: Vec::new(),
             spots: HashMap::new(),
-            defined: HashMap::new(),
+            defined: Definitions::default(),
             state: RandomState::new(),
         };
         let (mut keys, mut files) = (HashSet::new(), BTreeSet::new());
@@ -144,8 +144,7 @@ impl Named {
         }
         named.spots = named.spots_of(view, |key| keys.contains(key));
         named.keep(view, files);
-        let defined = definitions(view).into_iter();
-        named.defined = defined.map(|(key, n)| (key, span(n))).collect();
+        named.defined = Definitions::of(view, |n| named.content(n));
         Some(named)
     }
 
@@ -305,7 +304,8 @@ impl Named {
 
     /// Adds each of the `missing` files where its include stood, with only its definitions. It is not written.
     fn add_files(&self, view: &mut Document, missing: &[usize]) {
-        let defined = definitions(view);
+        let moved = self.defined.moved(view, |n| self.content(n));
+        let gone: HashSet<_> = missing.iter().copied().collect();
         let mut inside: HashMap<usize, Vec<Node>> = HashMap::new();
         // A file goes into the one around it, so that one comes later.
         for number in missing.iter().rev() {
@@ -314,8 +314,8 @@ impl Named {
             };
             let mut include = file.include.clone();
             name_file(&mut include.data, RESTORED, 1);
-            let mut children: Vec<_> = include.children.take().into_iter().flatten().collect();
-            children.retain(|n| !self.moved_out(n, file, &defined));
+            let own = include.children.take().unwrap_or_default();
+            let mut children = moved.restored(*number, &own, &self.around(file, &gone));
             children.extend(inside.remove(number).unwrap_or_default());
             include.children = Some(children.into());
             inside.entry(file.parent).or_default().push(Node::Include(Box::new(include)));
@@ -328,66 +328,18 @@ impl Named {
         view.children.extend(top.into_iter().flatten());
     }
 
-    /// Whether a lookup from the file around `file` finds the definition, as where a transform put the blocks of an include
-    /// in its place. The transform may have edited it there.
-    fn moved_out(&self, definition: &Node, file: &NamedFile, defined: &Definitions) -> bool {
-        let Some(key) = definition_key(definition) else {
-            return false;
-        };
+    /// The files around `file`, the closest first, with the definitions of those that are `gone`.
+    fn around(&self, file: &NamedFile, gone: &HashSet<usize>) -> Vec<(usize, Option<&[Node]>)> {
+        let mut around = Vec::new();
         let mut parent = Some(file.parent);
         while let Some(number) = parent {
-            let place = (number, key.clone());
-            if let Some(first) = defined.get(&place) {
-                let at = span(first);
-                return match self.defined.get(&place) {
-                    None => at.is_none() || at == span(definition),
-                    Some(own) => at.is_some() && at == span(definition) && at != *own,
-                } || self.content(first) == self.content(definition);
-            }
-            parent = self.files.get(&number).map(|file| file.parent);
+            let outer = self.files.get(&number);
+            let own = outer.filter(|_| gone.contains(&number));
+            around.push((number, own.and_then(|own| own.include.children.as_deref())));
+            parent = outer.map(|own| own.parent);
         }
-        false
+        around
     }
-}
-
-/// The type and the key of a definition.
-type DefinitionKey = (&'static str, String);
-
-/// The first definition of each key that stands directly in a file, by the number of the file.
-type Definitions<'n> = HashMap<(usize, DefinitionKey), &'n Node>;
-
-/// Start and end of a node in its file.
-type Span = (u32, u32);
-
-fn definition_key(n: &Node) -> Option<DefinitionKey> {
-    let key = match n {
-        Node::Footnote(x) => &x.key,
-        Node::LinkReferenceDefinition(x) => &x.key,
-        Node::AbbreviationDef(x) => &x.key,
-        _ => return None,
-    };
-    Some((n.type_name(), key.to_string()))
-}
-
-fn span(n: &Node) -> Option<Span> {
-    n.pos().map(|pos| (pos.start_offset, pos.end_offset))
-}
-
-fn definitions(view: &Document) -> Definitions<'_> {
-    let mut defined = Definitions::new();
-    let mut walk = Walk::new(&view.children, Some(0));
-    while let Some((n, file)) = walk.next() {
-        if let (Some(file), Some(key)) = (file, definition_key(n)) {
-            defined.entry((file, key)).or_insert(n);
-        }
-        // Only what stands directly in a file is in the scope of it.
-        let inside = match n {
-            Node::Include(include) => copy_number(include.data.as_deref(), INCLUDE),
-            _ => None,
-        };
-        walk.enter(n, View::All, &inside);
-    }
-    defined
 }
 
 /// The names for the nodes `after` a transform that have none, by those `before` it. Each is that of an equal node where
@@ -397,12 +349,11 @@ fn restored(before: &[Spot], after: &[Spot]) -> Vec<Option<usize>> {
     if after.iter().all(|own| own.name.is_some()) {
         return names;
     }
-    // Where the transform removed the positions, only the content tells.
-    let positions = after.iter().any(|own| own.placed);
     let mut pairs = before.iter().zip(after);
     let in_place = pairs.all(|(old, own)| {
+        // A transform can take a position away, so a node that has one now is not the one without.
         old.content == own.content
-            && (!positions || old.placed == own.placed)
+            && (old.placed || !own.placed)
             && (own.name.is_none() || own.name == old.name)
     });
     if before.len() == after.len() && in_place {

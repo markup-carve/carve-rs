@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 const HELD: &[&str] = &[
 ];
 
-/// Cases of the standard extension corpus held: the headings of an included file (carve#8925).
-const CORPUS_HELD: &[&str] = &["EXT-207", "EXT-208", "EXT-209", "EXT-210"];
+/// Cases of the standard extension corpus held.
+const CORPUS_HELD: &[&str] = &[];
 
 fn call(request: &Value) -> Value {
     parse_json(&api::json::call(&request.to_string()))

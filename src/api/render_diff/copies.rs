@@ -31,9 +31,10 @@ pub(super) fn drop_restored(doc: &mut Value, tree: &Tree) {
     }
     let mut open = vec![doc];
     while let Some(value) = open.pop() {
-        if let Value::Object(fields) = value {
-            open.extend(fields.values_mut());
-        } else if let Value::Array(list) = value {
+        if !value.is_array() {
+            let fields = value.as_object_mut().into_iter();
+            open.extend(fields.flat_map(|fields| fields.values_mut()));
+        } else if let Some(list) = value.as_array_mut() {
             list.retain(|node| {
                 super::kind(node) != "include" || copy_number(node.get("data"), RESTORED).is_none()
             });
