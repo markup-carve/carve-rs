@@ -200,7 +200,11 @@ fn a_refused_autolink_is_its_text_in_every_export() {
         export::to_ansi(&tree, &opts).unwrap(),
     ] {
         assert_eq!(written.output, "javascript:1\n");
-        let codes: Vec<_> = written.diagnostics.iter().map(|entry| entry.code.as_str()).collect();
+        let codes: Vec<_> = written
+            .diagnostics
+            .iter()
+            .map(|entry| entry.code.as_str())
+            .collect();
         assert_eq!(codes, [DENIED]);
     }
     let tree = api::parse("[o <javascript:9>](/u)\n", &ParseOptions::default()).unwrap();
@@ -354,7 +358,11 @@ fn a_loss_of_a_definition_names_the_attribute_that_wins() {
         };
         let found = entry.range.as_ref().unwrap().start_offset;
         // The range of a denied value starts behind its key.
-        let key = if entry.code.as_str() == DENIED { "ping=\"".len() } else { 0 };
+        let key = if entry.code.as_str() == DENIED {
+            "ping=\"".len()
+        } else {
+            0
+        };
         assert_eq!(found, expected + key, "{source}");
     }
 }
@@ -619,7 +627,10 @@ fn an_empty_header_column_list_keeps_the_table_keys() {
 fn each_highlighted_panel_of_a_code_group_reports_its_attribute() {
     let panel = "{data-marker=x selected}\n```js\na\n```\n^ cap\n\n";
     let source = format!("::: code-group\n{panel}{panel}:::\n");
-    for mode in [extensions::CodeGroupMode::Css, extensions::CodeGroupMode::Aria] {
+    for mode in [
+        extensions::CodeGroupMode::Css,
+        extensions::CodeGroupMode::Aria,
+    ] {
         let mut group = extensions::CodeGroupOptions::default();
         group.mode = mode;
         group.highlighter = Some(extensions::Highlighter::new(|request| {
@@ -631,7 +642,11 @@ fn each_highlighted_panel_of_a_code_group_reports_its_attribute() {
             .render_with_diagnostics(&source, &RenderOptions::default())
             .unwrap();
         assert!(!out.html.contains("<figure selected"), "{}", out.html);
-        let paths: Vec<_> = out.diagnostics.iter().filter_map(|entry| entry.path.as_deref()).collect();
+        let paths: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter_map(|entry| entry.path.as_deref())
+            .collect();
         assert_eq!(
             paths,
             ["/children/0/slots/panels/0", "/children/0/slots/panels/1"]
