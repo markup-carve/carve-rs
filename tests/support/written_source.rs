@@ -108,6 +108,11 @@ pub fn reports_exactly<T, W>(
     stated: &[W],
     matches: impl Fn(&W, &T) -> bool,
 ) -> bool {
+    reported.len() == stated.len() && reports_each(reported, stated, matches)
+}
+
+/// Whether `reported` holds an entry of its own for each of `stated`, beside any others.
+pub fn reports_each<T, W>(reported: &[T], stated: &[W], matches: impl Fn(&W, &T) -> bool) -> bool {
     let fits: Vec<Vec<bool>> = stated
         .iter()
         .map(|wanted| {
@@ -118,11 +123,10 @@ pub fn reports_exactly<T, W>(
         })
         .collect();
     let mut owner = vec![None; reported.len()];
-    reported.len() == stated.len()
-        && (0..stated.len()).all(|wanted| {
-            let mut tried = vec![false; reported.len()];
-            assign(wanted, &fits, &mut owner, &mut tried)
-        })
+    (0..stated.len()).all(|wanted| {
+        let mut tried = vec![false; reported.len()];
+        assign(wanted, &fits, &mut owner, &mut tried)
+    })
 }
 
 /// Gives the stated entry `wanted` a report it fits. An earlier entry moves to

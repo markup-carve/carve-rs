@@ -7,10 +7,7 @@ use carve::options::Profile;
 use serde_json::Value;
 
 /// `(case id, the clause it does not pass yet)`.
-const HELD: Holds = &[(
-    "DR-044",
-    "carve-rs#6533: the id of a glossary term without positions",
-)];
+const HELD: Holds = &[];
 
 /// A resolver that serves exactly `files`, each under its name.
 fn serving(files: &Value) -> Includes {

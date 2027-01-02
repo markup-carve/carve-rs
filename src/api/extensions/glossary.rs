@@ -45,88 +45,114 @@ fn claim_term(claim: &Claim<'_>) -> Option<Value> {
 }
 
 struct Transform;
-fn collect_targets(doc: &mut Value) -> (HashMap<String, String>, HashMap<u64, String>) {
-    let mut taken = app::view_ids(doc);
-    let mut slugs = HashSet::new();
-    let mut targets = HashMap::new();
-    let mut ids = HashMap::new();
-    app::walk(doc, &mut |node| {
-        if app::ty(node) == "directive"
-            && node.get("kind").and_then(Value::as_str) == Some("glossary")
-        {
-            for list in app::children(node)
-                .iter()
-                .filter(|part| app::ty(part) == "definition_list")
-            {
-                for term in app::children(list)
-                    .iter()
-                    .filter(|part| app::ty(part) == "definition_term")
-                {
-                    let text = app::plain(app::children(term));
-                    let slug = term_slug(&text);
-                    let authored = term.pointer("/attrs/id").and_then(Value::as_str);
-                    let id = if slugs.insert(slug.clone()) && authored.is_none() {
-                        let id = app::fresh_id(&format!("gloss-{slug}"), &mut taken);
-                        if let Some(at) = term.pointer("/pos/startOffset").and_then(Value::as_u64) {
-                            ids.insert(at, id.clone());
-                        }
-                        Some(id)
-                    } else {
-                        authored.map(str::to_string)
-                    };
-                    if let Some(id) = id {
-                        targets.entry(term_key(&text)).or_insert(id);
-                    }
-                }
-            }
-        }
-        true
-    });
-    (targets, ids)
+
+/// The entries of every glossary in document order.
+struct Entries {
+    /// The id each term key links to.
+    targets: HashMap<String, String>,
+    /// For each glossary, the generated id of each term of its lists. A term is known by its
+    /// place in the walk: a tree can lack positions, and two files can share an offset.
+    ids: Vec<Vec<Option<String>>>,
+    taken: HashSet<String>,
+    slugs: HashSet<String>,
 }
 
-fn place_glossary(node: &mut Value, ids: &HashMap<u64, String>) -> bool {
-    if app::ty(node) != "directive" || node.get("kind").and_then(Value::as_str) != Some("glossary")
-    {
-        return false;
-    }
-    let mut body = copy_tree(node);
-    if let Some(parts) = body.get_mut("children").and_then(Value::as_array_mut) {
-        for list in parts
-            .iter_mut()
-            .filter(|part| app::ty(part) == "definition_list")
-        {
-            let attrs = list
-                .as_object_mut()
-                .map(|map| map.entry("attrs").or_insert_with(|| json!({})));
-            if let Some(attrs) = attrs {
-                let mut classes = attrs
-                    .get("classes")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                classes.insert(0, Value::from("glossary"));
-                attrs["classes"] = Value::Array(classes);
+impl Entries {
+    fn collect(doc: &mut Value) -> Self {
+        let mut entries = Self {
+            targets: HashMap::new(),
+            ids: Vec::new(),
+            taken: app::view_ids(doc),
+            slugs: HashSet::new(),
+        };
+        app::walk(doc, &mut |node| {
+            if is_glossary(node) {
+                let terms = app::children(node)
+                    .iter()
+                    .filter(|part| app::ty(part) == "definition_list")
+                    .flat_map(app::children)
+                    .filter(|part| app::ty(part) == "definition_term");
+                let ids = terms.map(|term| entries.add(term)).collect();
+                entries.ids.push(ids);
             }
-            if let Some(terms) = list.get_mut("children").and_then(Value::as_array_mut) {
-                for term in terms {
-                    if let Some(at) = term.pointer("/pos/startOffset").and_then(Value::as_u64)
-                        && let Some(id) = ids.get(&at)
-                    {
-                        term["attrs"]["id"] = Value::from(id.clone());
-                    }
-                }
+            true
+        });
+        entries
+    }
+
+    /// The first term of a slug takes the id, and the first of a key is the target.
+    fn add(&mut self, term: &Value) -> Option<String> {
+        let text = app::plain(app::children(term));
+        let slug = term_slug(&text);
+        let authored = term.pointer("/attrs/id").and_then(Value::as_str);
+        let first = self.slugs.insert(slug.clone());
+        let generated = (first && authored.is_none())
+            .then(|| app::fresh_id(&format!("gloss-{slug}"), &mut self.taken));
+        if let Some(id) = authored.or(generated.as_deref()) {
+            self.targets
+                .entry(term_key(&text))
+                .or_insert_with(|| id.to_string());
+        }
+        generated
+    }
+}
+
+fn is_glossary(node: &Value) -> bool {
+    app::ty(node) == "directive" && node.get("kind").and_then(Value::as_str) == Some("glossary")
+}
+
+/// The glossaries that the collecting walk meets in `node`, itself included. A claim of it leaves
+/// the inner ones in place. The holder makes the walk enter every field of `node`.
+fn glossaries_in(node: &mut Value) -> usize {
+    let mut holder = json!({});
+    holder["children"] = node.take();
+    let mut count = 0;
+    app::walk(&mut holder, &mut |inner| {
+        count += usize::from(is_glossary(inner));
+        true
+    });
+    *node = holder["children"].take();
+    count
+}
+
+fn place_glossary(node: &mut Value, ids: &[Option<String>]) {
+    let mut body = copy_tree(node);
+    let mut ids = ids.iter();
+    let lists = body.get_mut("children").and_then(Value::as_array_mut);
+    for list in lists
+        .into_iter()
+        .flatten()
+        .filter(|part| app::ty(part) == "definition_list")
+    {
+        add_glossary_class(list);
+        let terms = list.get_mut("children").and_then(Value::as_array_mut);
+        for term in terms
+            .into_iter()
+            .flatten()
+            .filter(|part| app::ty(part) == "definition_term")
+        {
+            if let Some(Some(id)) = ids.next() {
+                term["attrs"]["id"] = Value::from(id.as_str());
             }
         }
     }
     *node = app::claim_directive(GLOSSARY, node, body);
-    true
+}
+
+fn add_glossary_class(list: &mut Value) {
+    let mut classes = list
+        .pointer("/attrs/classes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    classes.insert(0, "glossary".into());
+    list["attrs"]["classes"] = classes.into();
 }
 
 impl DocumentTransform for Transform {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         let mut doc = app::view(&view)?;
-        let (targets, ids) = collect_targets(&mut doc);
+        let Entries { targets, ids, .. } = Entries::collect(&mut doc);
         app::walk(&mut doc, &mut |node| {
             if app::ty(node) == "inline_extension"
                 && node.get("name").and_then(Value::as_str) == Some(TERM)
@@ -142,13 +168,17 @@ impl DocumentTransform for Transform {
             }
             true
         });
-        let mut claimed = false;
+        let mut next = 0;
         app::walk(&mut doc, &mut |node| {
-            let found = place_glossary(node, &ids);
-            claimed |= found;
-            !found
+            if !is_glossary(node) {
+                return true;
+            }
+            let met = glossaries_in(node);
+            place_glossary(node, ids.get(next).map_or(&[], Vec::as_slice));
+            next += met;
+            false
         });
-        if claimed {
+        if next > 0 {
             super::super::standard::declare_names(&mut doc, &[(GLOSSARY, json!(["body"]))]);
         }
         app::finish(&view, doc)
