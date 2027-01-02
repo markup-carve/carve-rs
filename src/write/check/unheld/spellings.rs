@@ -64,6 +64,14 @@ pub(in crate::write::check) fn map_written<'t>(
     out: &mut super::WrittenMap<'t>,
 ) {
     let saved = record_spellings(w, nodes, at_level.1);
-    super::map_level(w, owner, nodes, content, range, at_level, out);
+    super::map_level(
+        w,
+        owner,
+        nodes,
+        content,
+        range,
+        (at_level.0, at_level.1, false),
+        out,
+    );
     end_spellings(w, saved);
 }

@@ -50,45 +50,6 @@ fn write_reports(args: &Args, reports: &RunReports, goes_here: fn(&str) -> bool)
     Ok(())
 }
 
-pub fn region_command(args: &[String]) -> i32 {
-    let mut code = false;
-    let mut operands = Vec::new();
-    for arg in args {
-        match arg.as_str() {
-            "--code" => code = true,
-            "--help" | "-h" => {
-                println!(
-                    "Usage: carve region [--code] NAME [file]\nPrint the region's 1-based inclusive content lines as JSON."
-                );
-                return 0;
-            }
-            flag if flag.starts_with('-') && flag != "-" => {
-                return usage(format!("unknown flag {flag} for region"));
-            }
-            _ => operands.push(arg.as_str()),
-        }
-    }
-    if operands.is_empty() || operands.len() > 2 {
-        return usage("region expects NAME [file]");
-    }
-    let name = operands[0];
-    let file = operands.get(1).copied().unwrap_or("-");
-    let bytes = match read(file) {
-        Ok(bytes) => bytes,
-        Err(code) => return code,
-    };
-    let source = String::from_utf8_lossy(&bytes);
-    match crate::include::include_region(&source, name, &{
-        let mut options = crate::include::RegionOptions::default();
-        options.code = code;
-        options
-    }) {
-        Ok(region) => output(&format!("{}\n", json!({"start":region.start,"end":region.end})))
-            .map_or_else(|code| code, |()| 0),
-        Err(reason) => fail("include-unresolved", format!("{file}: region {name} {reason}")),
-    }
-}
-
 fn catalog_row<'a>(rows: &'a [Value], name: &str) -> Option<&'a Value> {
     rows.iter().find(|r| r["name"] == name)
 }

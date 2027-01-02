@@ -219,6 +219,7 @@ mod writer_source_place_6173;
 mod writer_source_places_8609;
 mod writer_span_closer_4741;
 mod writer_span_marks;
+mod writer_stage_b_escapes_6289;
 mod writer_stage_b_forest;
 mod writer_stage_b_opened_lines_7973;
 mod writer_stray_code_8862;
