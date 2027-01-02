@@ -430,6 +430,23 @@ struct ReadsSecond;
 #[derive(Clone)]
 struct ReadsAndReturns;
 
+/// Reads the first span of its body, then returns the second one.
+#[derive(Clone)]
+struct ReadsOther;
+
+impl Renderer for ReadsOther {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let api::ast::Node::Paragraph(paragraph) = &body(node)[0] else {
+            return Err(Error::option("renderer", "paragraph"));
+        };
+        let is_span = |node: &&api::ast::Node| matches!(node, api::ast::Node::Span(_));
+        let spans: Vec<_> = paragraph.children.iter().filter(is_span).collect();
+        assert!(cx.attributes(spans[0]).is_empty());
+        let second = std::slice::from_ref(spans[1]);
+        Ok(Element::new("div").with_child(cx.inlines(second)).into())
+    }
+}
+
 /// Reads the attributes of the last inline of its body, then returns the body.
 #[derive(Clone)]
 struct ReadsSpan;
@@ -485,6 +502,10 @@ fn a_read_attribute_is_lost_at_its_own_node_and_once() {
     let source = "{$v}: a *b*\n\n::: details \"S\"\n{{ $v }} [z]{data-marker=x}\n:::\n";
     let losses = details_losses(source, &ReadsSpan);
     assert_eq!(losses.len(), 1, "{losses:?}");
+    // The copies of a snippet are equal and have no position.
+    let source = "{$v}: [z]{data-marker=x}\n\n::: details \"S\"\na {{ $v }} b {{ $v }}\n:::\n";
+    let losses = details_losses(source, &ReadsOther);
+    assert_eq!(losses.len(), 2, "{losses:?}");
 }
 
 fn details_losses(

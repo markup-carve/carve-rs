@@ -119,6 +119,8 @@ struct WrittenBlocks {
     keys: Vec<WrittenKey>,
     /// The key parts of [`hidden_blocks`], read once a key is not in `keys`.
     hidden: OnceCell<Vec<KeyPart>>,
+    /// Where each key gets its value, by its name in lowercase.
+    values: OnceCell<HashMap<String, Range<usize>>>,
 }
 
 struct WrittenKey {
@@ -152,6 +154,7 @@ impl WrittenBlocks {
         Self {
             keys: Self::placed(text, start, attribute_blocks(text, own, view), own.literal),
             hidden: OnceCell::new(),
+            values: OnceCell::new(),
         }
     }
 
@@ -197,9 +200,18 @@ impl WrittenBlocks {
 
     /// The attribute that gives `key` its value.
     fn last(&self, key: &str) -> Option<Range<usize>> {
-        let same = self.keys.iter();
-        let same = same.filter(|written| written.part.key.eq_ignore_ascii_case(key));
-        Some(same.max_by_key(|written| written.place)?.part.at.clone())
+        let values = self.values.get_or_init(|| {
+            let mut best: HashMap<String, &WrittenKey> = HashMap::new();
+            for written in &self.keys {
+                let known = best.entry(written.part.key.to_ascii_lowercase()).or_insert(written);
+                if written.place >= known.place {
+                    *known = written;
+                }
+            }
+            let ranges = best.into_iter();
+            ranges.map(|(key, written)| (key, written.part.at.clone())).collect()
+        });
+        values.get(&key.to_ascii_lowercase()).cloned()
     }
 
     /// The last of the best places, since a later value of a key wins (C2-A-035).

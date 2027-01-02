@@ -213,6 +213,8 @@ impl<'o> Sink<'_, 'o, '_, '_> {
         let node = self.tags.node;
         if !self.tags.own.carriers.is_empty() {
             let carriers = parts.carriers.iter().filter_map(|loss| {
+                // Equal nodes without a position can stand for each other, and a second report is better than none.
+                loss.pos?;
                 let path = paths.get(&loss.site?)?;
                 Some((returned.address(path)?, loss.key.clone()))
             });
