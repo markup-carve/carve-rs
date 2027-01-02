@@ -53,14 +53,14 @@ impl Renderer<'_, '_> {
             .smart_typography
             .then(|| self.hook.and_then(|h| h.quotes()))
             .flatten();
+        // The first target of an id in the whole tree can stand before this fragment.
+        if let Some(facts) = crate::resolve::fragment::current() {
+            self.fragment_targets(&facts);
+        }
         for (id, text, title) in
             target_texts(self.doc, &self.order, self.opts, quotes, self.opts.smart_typography)
         {
             self.add_target(id, &text, title);
-        }
-        // A diff fragment's own targets come first, as a transform may have changed them.
-        if let Some(facts) = crate::resolve::fragment::current() {
-            self.fragment_targets(&facts);
         }
     }
 

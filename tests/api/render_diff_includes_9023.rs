@@ -780,3 +780,77 @@ fn a_footnotes_directive_that_loses_its_notes_shows_its_title_once() {
     );
     assert!(html.ends_with(&added), "{html}");
 }
+
+#[test]
+fn a_caption_of_two_paragraphs_keeps_both() {
+    let options = RenderOptions::default();
+    let tree = |title: &str| {
+        let parsed = read(
+            &format!("{{#x}}\n= {title}\n\n![a](/x)\n^ c\n\n</#x>\n"),
+            &[],
+        );
+        let mut doc: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+        let blocks = doc["children"].as_array_mut().unwrap();
+        let reference = blocks.pop().unwrap();
+        let caption = blocks[1]["caption"]["children"].as_array_mut().unwrap();
+        caption.push(reference);
+        api::decode_tree(&doc.to_string(), &api::TreeReadOptions::default()).unwrap()
+    };
+    let html = between(&tree("Old"), &tree("New"), &options);
+    for (tag, title) in [(DEL, "Old"), (INS, "New")] {
+        let text = html.split(tag).nth(2).unwrap();
+        assert!(
+            text.contains('c') && text.contains(&format!(">{title}</a>")),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn raw_html_in_the_caption_of_a_quote_ends_no_quote() {
+    let mut options = RenderOptions::default();
+    options.raw_html = true;
+    let text = |word: &str| format!("> {word}\n^ c `<blockquote>hey</blockquote>`{{=html}} d\n");
+    let html = between(&read(&text("old"), &[]), &read(&text("new"), &[]), &options);
+    let caption = "<figcaption>c <blockquote>hey</blockquote> d</figcaption>";
+    assert!(html.contains(caption), "{html}");
+    assert!(
+        html.contains(&format!("<p>{DEL}old</del>{INS}new</ins></p>")),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_cross_reference_without_its_resolution_is_marked() {
+    let tree = |title: &str| {
+        let parsed = read(&format!("{{#x}}\n= {title}\n\n</#x>\n"), &[]);
+        let json = api::encode_tree(&parsed).replace("\"href\":\"#x\",", "");
+        api::decode_tree(&json, &api::TreeReadOptions::default()).unwrap()
+    };
+    let html = between(&tree("Old"), &tree("New"), &RenderOptions::default());
+    assert!(
+        html.contains(">Old</a></del>") && html.contains(">New</a></ins>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_footnotes_directive_behind_a_new_one_shows_its_title_once() {
+    let text = |title: &str| format!("a\n\n::: footnotes \"{title}\"\nb[^1]\n:::\n\n[^1]: n\n");
+    let html = whole(
+        &text("Old"),
+        &format!("::: footnotes \"One\"\n:::\n\n{}", text("New")),
+    );
+    assert_eq!(html.matches(">Old<").count(), 1, "{html}");
+    assert_eq!(html.matches(">New<").count(), 1, "{html}");
+}
+
+#[test]
+fn a_cross_reference_reads_the_first_target_of_its_id() {
+    let text = |title: &str| format!("{{#x}}\n= {title}\n\n> {{#x}}\n> = Two\n>\n> </#x>\n");
+    let html = whole(&text("Old"), &text("New"));
+    assert!(
+        html.contains(">Old</a></del>") && html.contains(">New</a></ins>"),
+        "{html}"
+    );
+}

@@ -341,13 +341,12 @@ impl Facts {
         self.texts.get(id)
     }
 
-    /// The ids of the targets that have another text or title in `other`.
+    /// The ids of the targets that have another text or title in `other`, or that one of the two lacks.
     pub(crate) fn other_texts(&self, other: &Self) -> HashSet<String> {
-        let changed = self.texts.iter().filter(|(id, text)| {
-            let now = other.target_text(id);
-            now.is_some_and(|now| now != *text)
-        });
-        changed.map(|(id, _)| id.clone()).collect()
+        let ids = self.texts.keys().chain(other.texts.keys());
+        ids.filter(|id| self.target_text(id) != other.target_text(id))
+            .cloned()
+            .collect()
     }
 }
 

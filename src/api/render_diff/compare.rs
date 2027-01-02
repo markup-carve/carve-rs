@@ -394,9 +394,14 @@ impl ChangedDefinitions {
 
     fn named_in<T: JsonTree>(&self, node: &T, keys: &HashSet<String>) -> bool {
         let text = |field| node.field(field).and_then(T::string);
-        let target = || text("href")?.strip_prefix('#');
+        let target = || text("href").and_then(|href| href.strip_prefix('#'));
+        // A supplied tree can lack the result of the resolution.
+        let other_text = || match target() {
+            Some(id) => self.targets.contains(id),
+            None => !self.targets.is_empty(),
+        };
         if text("key").is_some_and(|key| keys.contains(key))
-            || text("type") == Some("xref") && target().is_some_and(|id| self.targets.contains(id))
+            || text("type") == Some("xref") && other_text()
         {
             return true;
         }

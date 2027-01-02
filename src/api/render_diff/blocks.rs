@@ -248,7 +248,7 @@ impl Diff<'_> {
         let blocks = Blocks::inside(pair);
         // A paragraph that writes an image alone, or nothing, has no element for the marks.
         let written = match blocks.next.as_slice() {
-            [only] if after.starts_with("<blockquote") => {
+            [only] if kind(only) == "paragraph" && after.starts_with("<blockquote") => {
                 self.fragment(Source::Next, only)?.starts_with("<p")
             }
             _ => false,
@@ -261,7 +261,10 @@ impl Diff<'_> {
         if let Some(text) = text {
             return Ok(replace_text_element(after, &text));
         }
-        let html = quote_body(after, &self.nested_blocks_html(&blocks)?);
+        // Raw HTML in the caption can hold a quote of its own.
+        let caption = own_caption(after, false).filter(|_| after.starts_with("<figure"));
+        let (quote, rest) = after.split_at(caption.map_or(after.len(), |caption| caption.start));
+        let html = quote_body(quote, &self.nested_blocks_html(&blocks)?) + rest;
         self.caption_diff(&html, pair)
     }
 
@@ -453,17 +456,18 @@ impl Diff<'_> {
         if !self.may_differ(old, next) {
             return Ok(html.to_string());
         }
-        let (Some(old_para), Some(next_para)) = (children(old).first(), children(next).first())
-        else {
+        let table = kind(b) == "table";
+        let Some(found) = own_caption(html, table) else {
             return Ok(html.to_string());
         };
-        let Some(found) = own_caption(html, kind(b) == "table") else {
-            return Ok(html.to_string());
+        let text = if let ([old], [next]) = (children(old), children(next)) {
+            self.inlines(children(old), children(next))?
+        } else {
+            let before = self.fragment(Source::Deleted, a)?;
+            let old = own_caption(&before, table).map_or("", |at| inside(&before[at]));
+            marker(Kind::Old, old) + &marker(Kind::New, inside(&html[found.clone()]))
         };
-        let marked = with_inside(
-            &html[found.clone()],
-            &self.inlines(children(old_para), children(next_para))?,
-        );
+        let marked = with_inside(&html[found.clone()], &text);
         Ok(format!(
             "{}{}{}",
             &html[..found.start],

@@ -270,22 +270,37 @@ impl Diff<'_> {
     }
 
     fn document_block(&self, step: Step<'_>, placement: &Placement<'_>) -> Result<String, Error> {
-        if is_node(step.next, placement.next) {
+        let here = is_node(step.next, placement.next);
+        if here && placement.notes.next {
             return self.placed_notes(step, placement);
         }
-        match step.old {
-            Some(old) if step.next.is_none() && is_node(Some(old), placement.old) => Ok(
-                block_marker(Kind::Old, &self.directive_body(Source::Deleted, old)?),
-            ),
-            _ => self.block(step),
-        }
+        let notes = if here {
+            placement.notes.html.as_str()
+        } else {
+            ""
+        };
+        let Some(old) = step.old.filter(|old| is_node(Some(*old), placement.old)) else {
+            return Ok(stacked([notes.to_string(), self.block(step)?]));
+        };
+        // It wrote no element of its own, and the deleted section has its title.
+        let body = self.directive_body(Source::Deleted, old)?;
+        let added = Step {
+            kind: Kind::New,
+            old: None,
+            ..step
+        };
+        Ok(stacked([
+            block_marker(Kind::Old, &body),
+            notes.to_string(),
+            self.block(added)?,
+        ]))
     }
 
     /// C2-H-158: a directive that places the notes writes its blocks and the section, and no element of its own.
     fn placed_notes(&self, step: Step<'_>, placement: &Placement<'_>) -> Result<String, Error> {
         let notes = placement.notes.html.clone();
-        let Some(next) = step.next.filter(|_| placement.notes.next) else {
-            return self.unplaced_notes(step, placement);
+        let Some(next) = step.next else {
+            return Ok(notes);
         };
         if let Some(old) = step.old.filter(|old| is_node(Some(*old), placement.old)) {
             let pair = Pair { old, next };
@@ -297,27 +312,6 @@ impl Diff<'_> {
             block_marker(Kind::Old, &self.lost_directive(step)?),
             block_marker(Kind::New, &self.directive_body(Source::Next, next)?),
             notes,
-        ]))
-    }
-
-    /// The notes that only the old document has, and the directive, which writes its own element without them.
-    fn unplaced_notes(&self, step: Step<'_>, placement: &Placement<'_>) -> Result<String, Error> {
-        let notes = placement.notes.html.clone();
-        let placed = step.old.filter(|old| is_node(Some(*old), placement.old));
-        let Some(old) = placed else {
-            return Ok(stacked([notes, self.block(step)?]));
-        };
-        // The deleted section has the title of the old directive.
-        let body = self.directive_body(Source::Deleted, old)?;
-        let added = Step {
-            kind: Kind::New,
-            old: None,
-            ..step
-        };
-        Ok(stacked([
-            block_marker(Kind::Old, &body),
-            notes,
-            self.block(added)?,
         ]))
     }
 
