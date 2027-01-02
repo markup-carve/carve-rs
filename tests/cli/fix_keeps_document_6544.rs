@@ -414,3 +414,26 @@ fn fences_without_a_fix_do_not_hold_back_the_others() {
         assert_eq!(fix(&mixed.repeat(many)).0, expected.repeat(many));
     }
 }
+
+#[test]
+fn a_fence_without_a_fix_does_not_hold_back_those_behind_it() {
+    let held = "- +\n```js {1}\nx\n```\n";
+    let behind = "\n  ```js {1}\n  x\n  ```\n";
+    let moved = "\n  {data-highlight=1}\n  ```js\n  x\n  ```\n";
+    for count in [1, 2, 40] {
+        let (fixed, _) = fix(&format!("{held}{}", behind.repeat(count)));
+        assert_eq!(fixed, format!("{held}{}", moved.repeat(count)));
+    }
+    let item = format!("{held}{behind}\n***\n\n");
+    let expected = format!("{held}{moved}\n***\n\n");
+    assert_eq!(fix(&item.repeat(30)).0, expected.repeat(30));
+
+    // The attribute line would open a fence here that runs on into the blocks below.
+    let open = format!("{held}  text\n- ```js\n  x\n  ```\n\n***\n\n");
+    let free = "```js {1}\nx\n```\n\n";
+    let free_moved = "{data-highlight=1}\n```js\nx\n```\n\n";
+    for count in [1, 5] {
+        let (fixed, _) = fix(&format!("{open}{}", free.repeat(count)));
+        assert_eq!(fixed, format!("{open}{}", free_moved.repeat(count)));
+    }
+}

@@ -4,19 +4,22 @@ use crate::ast::owned::{Attrs, Document, Node};
 use crate::fence_line_options::LineOptions;
 use crate::tables::TAB_STOP;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 struct Fences {
     by_start: BTreeMap<usize, Fence>,
     /// The containers around the node that is read.
     depth: usize,
+    /// The start of the outermost block, or of the item in it, that is read.
+    group: usize,
 }
 
 struct Fence {
     end: usize,
     attrs: Attrs,
     depth: usize,
+    group: usize,
     front: Front,
 }
 
@@ -40,6 +43,9 @@ impl Fences {
 
     fn visit(&mut self, node: &Node, front: &mut Front) {
         let pos = node.pos().filter(|pos| pos.file.is_none());
+        if let Some(pos) = pos.filter(|_| self.depth < 2) {
+            self.group = pos.start_offset as usize;
+        }
         if let Node::CodeBlock(code) = node
             && let Some(pos) = pos
         {
@@ -51,6 +57,7 @@ impl Fences {
                 end: pos.end_offset as usize,
                 attrs,
                 depth: self.depth,
+                group: self.group,
                 front: Front {
                     heading: front.heading.filter(|column| *column < pos.start_column),
                     ..*front
@@ -79,6 +86,9 @@ impl Fences {
 /// The parses that may look for edits that change the document, in one source. What they do not settle is left out.
 const MAX_CHECKS: usize = 24;
 
+/// The parses that may look for edits that failed only because of one in front of them.
+const LATE_CHECKS: usize = 8;
+
 /// The edit of a finding: the range it replaces and the new text.
 pub(super) type Edit = ((usize, usize), String);
 
@@ -90,6 +100,7 @@ struct Move {
     block: usize,
     /// The containers around it.
     depth: usize,
+    group: usize,
     edit: Edit,
     /// The new text with a blank line where `edit` has none, or the other way round.
     other: Option<String>,
@@ -128,7 +139,8 @@ impl FenceEdits {
             left: MAX_CHECKS,
             fixed: None,
         };
-        let sound = check.sound(moves);
+        let sound = check.sound(moves.clone());
+        let sound = check.sound_late(sound, moves);
         Self {
             edits: sound
                 .into_iter()
@@ -181,11 +193,16 @@ impl Check<'_> {
                 return self.sound_halves(moves);
             }
             let alone = moves.len() == 1;
+            // One that fails can break the container of those behind it.
+            let only_first = self.left > MAX_CHECKS / 2;
             let mut lacking = lacking.into_iter();
+            let mut failed = None;
             moves.retain_mut(|own| {
-                if !alone && lacking.next() != Some(true) {
+                let fails = alone || lacking.next() == Some(true);
+                if !fails || (only_first && failed == Some(own.group)) {
                     return true;
                 }
+                failed = Some(own.group);
                 let other = own.other.take();
                 let spelled = other.is_some();
                 own.edit.1 = other.unwrap_or_default();
@@ -193,6 +210,31 @@ impl Check<'_> {
             });
         }
         Vec::new()
+    }
+
+    /// The sound moves and the last ones of the others that go with them.
+    fn sound_late(&mut self, mut sound: Vec<Move>, mut others: Vec<Move>) -> Vec<Move> {
+        let taken: BTreeSet<usize> = sound.iter().map(|own| own.finding).collect();
+        others.retain(|own| !taken.contains(&own.finding));
+        let mut count = 1;
+        for _ in 0..LATE_CHECKS {
+            if others.len() < 2 || count == 0 {
+                break;
+            }
+            let start = others.len().saturating_sub(count);
+            let late = others.get(start..).unwrap_or_default();
+            let mut joined = sound.clone();
+            joined.extend(late.iter().cloned());
+            joined.sort_unstable_by_key(|own| own.finding);
+            if matches!(self.outcome(&joined), Some(Outcome::Kept)) {
+                sound = joined;
+                others.truncate(start);
+                count *= 2;
+            } else {
+                count = late.len() / 2;
+            }
+        }
+        sound
     }
 
     fn sound_halves(&mut self, mut moves: Vec<Move>) -> Vec<Move> {
@@ -290,6 +332,7 @@ fn candidate(
         finding: start,
         block,
         depth: own.depth,
+        group: own.group,
         edit,
         other,
         added,
