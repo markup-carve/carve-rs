@@ -209,7 +209,7 @@ fn row_admits(row: &ProfileRow, kind: &str, block: bool) -> bool {
 
 pub fn comment_denied_link<T: JsonTree>(node: &T, policy: &UrlPolicy) -> bool {
     let text = |key| node.field(key).and_then(T::string);
-    text("type") == Some("link")
+    matches!(text("type"), Some("link" | "autolink"))
         && !(node.field("key").is_some() && node.field("href").is_none())
         && !crate::html::url::allowed(text("href").unwrap_or(""), policy)
 }

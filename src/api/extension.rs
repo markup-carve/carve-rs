@@ -133,8 +133,19 @@ impl HostRenderer {
         // Kept here, as it can be too deep to drop there.
         let node = Arc::new(node);
         let lent = Arc::clone(&node);
-        let (output, ids) = on_caller(move || sent.with(|cx| renderer.render(&lent, cx)));
-        cx.call.ids.replace(ids);
+        let (output, call) = on_caller(move || sent.with(|cx| renderer.render(&lent, cx)));
+        cx.call.receive(call);
+        cx.number_copies(&node);
+        output
+    }
+
+    fn render_here(
+        &self,
+        node: &crate::ast::owned::Node,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        let output = self.0.render(node, cx);
+        cx.number_copies(node);
         output
     }
 }
@@ -150,7 +161,7 @@ impl ArenaRenderer for HostRenderer {
         if is_away() {
             return self.render_on_caller(origin.node(node), cx);
         }
-        self.0.render(&origin.node(node), cx)
+        self.render_here(&origin.node(node), cx)
     }
 
     fn render_owned(
@@ -161,7 +172,7 @@ impl ArenaRenderer for HostRenderer {
         if is_away() {
             return self.render_on_caller(node.clone(), cx);
         }
-        self.0.render(node, cx)
+        self.render_here(node, cx)
     }
 
     fn forwards(&self) -> bool {
@@ -738,11 +749,17 @@ impl Host<'_> {
     }
 
     /// C2-H-222: in an old-only diff region a raw node is written as text.
-    const fn hooked<'n, 'a>(&self, output: Output, places: Vec<Place<'n, 'a>>) -> Hooked<'n, 'a> {
+    const fn hooked<'n, 'a>(
+        &self,
+        output: Output,
+        places: Vec<Place<'n, 'a>>,
+        carriers: Vec<crate::html::ext_output::Taken>,
+    ) -> Hooked<'n, 'a> {
         Hooked {
             output,
             places,
             raw_as_text: self.escape_opaque,
+            carriers,
         }
     }
 

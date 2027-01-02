@@ -1,8 +1,9 @@
 //! C2-W-138: the range of a dropped reserved attribute is its key and value as written.
 
-use super::{CarrierLoss, Node};
+use super::{CarrierLoss, DestinationLoss, Node};
 use crate::ast::Pos;
 use crate::attr::{BlockMemo, KeyPart, cell_marks, key_parts, key_parts_from};
+use crate::block::shapes::link_def;
 use crate::source::{Source, SourceView};
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -17,6 +18,14 @@ pub(crate) struct OwnSource {
 }
 
 impl OwnSource {
+    /// The source of a node without children, as a link definition.
+    pub(crate) fn leaf(pos: Option<&Pos>) -> Self {
+        Self {
+            gaps: pos.map(|pos| (pos.start_offset, pos.end_offset)).into_iter().collect(),
+            literal: false,
+        }
+    }
+
     pub(crate) fn of(node: &Node<'_>) -> Self {
         let Some(span) = node.pos() else {
             return Self::default();
@@ -69,17 +78,40 @@ impl DroppedAttributes {
     pub(crate) fn position(&mut self, loss: &CarrierLoss, source: &Source<'_>) -> Option<Pos> {
         let node = loss.pos?;
         let view = source.render_view();
-        let id = (
-            loss.file.clone(),
-            (node.start(), node.end()),
-            loss.own.clone(),
-        );
-        let blocks = self
-            .nodes
-            .entry(id)
-            .or_insert_with(|| WrittenBlocks::read(view, node, &loss.own));
+        let blocks = self.blocks(loss.file.as_ref(), node, (&loss.own, loss.is_definition), view);
         let at = blocks.find(view, node, loss)?;
         Some(source.pos(at.start, at.end))
+    }
+
+    /// The place in `source` of the value that the definition of `loss` gives `key`.
+    pub(crate) fn definition_value(
+        &mut self,
+        loss: &DestinationLoss,
+        key: &str,
+        source: &Source<'_>,
+    ) -> Option<Pos> {
+        let node = loss.pos?;
+        let view = source.render_view();
+        let own = OwnSource::leaf(Some(&node));
+        let at = self.blocks(loss.file.as_ref(), node, (&own, true), view).last(key)?;
+        let written = view.text().get(at.clone())?;
+        let (_, value) = written.split_once('=')?;
+        let quoted = ['"', '\''].into_iter().find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote));
+        let start = at.end - value.len() + usize::from(quoted.is_some());
+        let bare = quoted.unwrap_or(value);
+        Some(source.pos(start, start + bare.len()))
+    }
+
+    fn blocks(
+        &mut self,
+        file: Option<&String>,
+        node: Pos,
+        (own, is_definition): (&OwnSource, bool),
+        view: SourceView<'_>,
+    ) -> &WrittenBlocks {
+        let id = (file.cloned(), (node.start(), node.end()), own.clone());
+        let blocks = self.nodes.entry(id);
+        blocks.or_insert_with(|| WrittenBlocks::read(view, node, own, is_definition))
     }
 }
 
@@ -88,6 +120,8 @@ struct WrittenBlocks {
     keys: Vec<WrittenKey>,
     /// The key parts of [`hidden_blocks`], read once a key is not in `keys`.
     hidden: OnceCell<Vec<KeyPart>>,
+    /// Where each key gets its value, by its name in lowercase.
+    values: OnceCell<HashMap<String, Range<usize>>>,
 }
 
 struct WrittenKey {
@@ -105,6 +139,8 @@ enum Place {
     End,
     /// The attribute lines above a block.
     Lead,
+    /// Behind the destination or title of a link definition.
+    Tail,
 }
 
 /// An attribute block and its key parts.
@@ -114,14 +150,62 @@ struct Block {
 }
 
 impl WrittenBlocks {
-    fn read(view: SourceView<'_>, node: Pos, own: &OwnSource) -> Self {
+    fn read(view: SourceView<'_>, node: Pos, own: &OwnSource, is_definition: bool) -> Self {
         let start = view.decoded_offset(node.start());
         let end = view.decoded_offset(node.end());
         let text = view.text().get(..end).unwrap_or_default();
+        let blocks = attribute_blocks(text, own, view);
         Self {
-            keys: Self::placed(text, start, attribute_blocks(text, own, view), own.literal),
+            keys: if is_definition {
+                Self::of_definition(text, start, blocks)
+            } else {
+                Self::placed(text, start, blocks, own.literal)
+            },
             hidden: OnceCell::new(),
+            values: OnceCell::new(),
         }
+    }
+
+    /// The keys of `blocks` in the link definition that is `text` from `start` on. A block can also be a part of its
+    /// label, destination or title (C2-B-083).
+    fn of_definition(text: &str, start: usize, blocks: Vec<Block>) -> Vec<WrittenKey> {
+        // Only attribute and comment lines stand above the line with the label, and only a title or a block below it.
+        let (mut line, mut at) = (start, start);
+        let mut comments = Vec::new();
+        for part in text.get(start..).unwrap_or_default().split_inclusive('\n') {
+            let end = at + part.len();
+            match part.trim_start() {
+                label if label.starts_with('[') => line = at,
+                comment if comment.starts_with("%%") => comments.push(at..end),
+                _ => {}
+            }
+            at = end;
+        }
+        let in_comment = |at: usize| {
+            let next = comments.partition_point(|comment| comment.end <= at);
+            comments.get(next).is_some_and(|comment| comment.contains(&at))
+        };
+        let is_tail = |span: &Range<usize>| {
+            let before = text.get(line..span.start).unwrap_or_default();
+            let head = before.trim();
+            is_blank(text, span.end..text.len())
+                && before.ends_with([' ', '\t', '\n'])
+                && (head.contains('\n') || before.ends_with('\n') || link_def(head).is_some())
+        };
+        let placed = blocks.into_iter().flat_map(|block| {
+            let place = if in_comment(block.span.start) {
+                Place::Elsewhere
+            } else if block.span.start < line {
+                Place::Lead
+            } else if is_tail(&block.span) {
+                Place::Tail
+            } else {
+                Place::Elsewhere
+            };
+            let keys = block.keys.into_iter();
+            keys.map(move |part| WrittenKey { part, place })
+        });
+        placed.collect()
     }
 
     /// The keys of `blocks` in the node that is `text` from `start` on.
@@ -162,6 +246,22 @@ impl WrittenBlocks {
                     .map(move |part| WrittenKey { part, place })
             })
             .collect()
+    }
+
+    /// The attribute that gives `key` its value in a link definition.
+    fn last(&self, key: &str) -> Option<Range<usize>> {
+        let values = self.values.get_or_init(|| {
+            let mut best: HashMap<String, &WrittenKey> = HashMap::new();
+            for written in &self.keys {
+                let known = best.entry(written.part.key.to_ascii_lowercase()).or_insert(written);
+                if written.place >= known.place {
+                    *known = written;
+                }
+            }
+            let ranges = best.into_iter();
+            ranges.map(|(key, written)| (key, written.part.at.clone())).collect()
+        });
+        values.get(&key.to_ascii_lowercase()).cloned()
     }
 
     /// The last of the best places, since a later value of a key wins (C2-A-035).

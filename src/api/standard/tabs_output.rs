@@ -51,8 +51,8 @@ fn has(attrs: &[Attribute], name: &str) -> bool {
 
 /// The authored attributes of a tab on its panel, with the generated class first and without
 /// `selected`, which only chooses the tab (C2-X-056).
-fn panel(tab: &Node<'_>, name: &str) -> Vec<Attribute> {
-    let mut attrs = RenderContext::authored_attributes(tab);
+fn panel(tab: &Node<'_>, name: &str, cx: &RenderContext<'_>) -> Vec<Attribute> {
+    let mut attrs = cx.authored_attributes(tab);
     attrs.retain(|a| !a.name.eq_ignore_ascii_case("selected"));
     let mut classes = vec![name];
     let own = tab.attrs().map(|a| a.owned().classes).unwrap_or_default();
@@ -87,8 +87,13 @@ fn panel_id(tab: &Node<'_>, button: &str) -> String {
 }
 
 /// The attributes of an ARIA panel: the generated ones keep their order.
-fn aria_panel(tab: &Node<'_>, button: &str, hidden: bool) -> Vec<Attribute> {
-    let mut rest = panel(tab, "tab-panel");
+fn aria_panel(
+    tab: &Node<'_>,
+    button: &str,
+    hidden: bool,
+    cx: &RenderContext<'_>,
+) -> Vec<Attribute> {
+    let mut rest = panel(tab, "tab-panel", cx);
     rest.retain(|a| a.name != "id");
     let [role, name] = unauthored(&rest, "tabpanel", "aria-labelledby", button);
     let mut attrs = vec![rest.remove(0)];
@@ -171,7 +176,7 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                 let title = self.title(tab, at);
                 Some(
                     Element::new("section")
-                        .with_attributes(panel(tab, "tabs-panel"))
+                        .with_attributes(panel(tab, "tabs-panel", self.cx))
                         .with_child(
                             Element::new("h3")
                                 .with_attribute("class", "tabs-label")
@@ -219,7 +224,7 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                     return None;
                 }
                 let label = self.label(tab, at);
-                let mut attrs = panel(tab, "tab-panel");
+                let mut attrs = panel(tab, "tab-panel", self.cx);
                 let generated = unauthored(&attrs, "group", "aria-label", &label);
                 attrs.extend(generated.into_iter().flatten());
                 Some(
@@ -264,8 +269,12 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                     return None;
                 }
                 let id = format!("{group}-{at}");
-                let panel =
-                    Element::new("div").with_attributes(aria_panel(tab, &id, at != selected));
+                let panel = Element::new("div").with_attributes(aria_panel(
+                    tab,
+                    &id,
+                    at != selected,
+                    self.cx,
+                ));
                 Some(panel.with_child(self.body(tab)).into())
             })
             .collect()

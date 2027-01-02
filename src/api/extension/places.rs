@@ -138,7 +138,7 @@ impl<R: PlaceRenderer> ArenaRenderer for InPlace<R> {
     }
 
     fn render_owned(&self, node: &owned::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
-        owned_output(node, |node, origin, places| {
+        owned_output(node, cx, |node, origin, places| {
             self.0.render(node, origin, places, cx)
         })
     }
@@ -147,6 +147,7 @@ impl<R: PlaceRenderer> ArenaRenderer for InPlace<R> {
 /// The output of a renderer for a node that stands in no tree of the render: its content is owned.
 pub(super) fn owned_output(
     node: &owned::Node,
+    cx: &RenderContext<'_>,
     render: impl for<'n, 'a> FnOnce(
         &'n Node<'a>,
         &NodeOrigin<'_, '_>,
@@ -162,6 +163,7 @@ pub(super) fn owned_output(
     let places = Places::default();
     let mut output = render(&node, &origin, &places)?;
     own(&mut output, &places.into_inner(), &origin);
+    cx.number_carriers(&node);
     Ok(output)
 }
 

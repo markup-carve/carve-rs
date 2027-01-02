@@ -208,8 +208,9 @@ impl PlaceRenderer for Term {
         } else {
             Element::new("span")
         };
-        element =
-            element.with_attributes(output_attrs(&origin.shell(node), cx, &["term"], &["href"]));
+        // Only the link of a claimed term writes a destination of its own.
+        let own: &[&str] = if href.is_some() { &["href"] } else { &[] };
+        element = element.with_attributes(output_attrs(&origin.shell(node), cx, &["term"], own));
         let content = slot(node, "text").unwrap_or_default();
         Ok(element.with_child(places.inlines(content)).into())
     }

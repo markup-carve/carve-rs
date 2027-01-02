@@ -96,7 +96,7 @@ impl<'r> Run<'r> {
 
     fn node<T: JsonTree>(&mut self, node: &T) {
         let kind = ty(node);
-        if self.parts.is_none() && self.omitted(node, kind) {
+        if self.omitted(node, kind) {
             return;
         }
         if kind == "footnote_ref" {
@@ -114,16 +114,14 @@ impl<'r> Run<'r> {
         }
     }
 
-    /// C2-H-165: inside a block degraded as a whole a note reference takes its C2-H-143 text, which is empty, and the
-    /// render leaves out index entries too. It writes no citation and no missing number there or in a refused link.
+    /// C2-H-143: a citation and a caption number without its number give no text. Inside a block degraded as a whole a
+    /// note and an index entry give none either (C2-H-165).
     fn omitted<T: JsonTree>(&self, node: &T, kind: &str) -> bool {
         match kind {
             "footnote_ref" | "inline_footnote" => self.block,
-            "citation_group" => self.label.is_some(),
-            "caption_number" => self.label.is_some() && node.field("n").is_none(),
-            "inline_extension" => {
-                self.block && self.label.is_some() && sv(node, "name") == Some("index")
-            }
+            "citation_group" => true,
+            "caption_number" => node.field("n").is_none(),
+            "inline_extension" => self.block && sv(node, "name") == Some("index"),
             _ => false,
         }
     }
@@ -147,11 +145,10 @@ impl<'r> Run<'r> {
             "xref" => Some(self.xref(node)),
             "mention" => Some(format!("@{}", sv(node, "target").unwrap_or(""))),
             "tag" => Some(format!("#{}", sv(node, "name").unwrap_or(""))),
-            "caption_number" => Some(
-                node.field("n")
-                    .and_then(|n| n.view().as_u64())
-                    .map_or_else(|| "#".into(), |number| number.to_string()),
-            ),
+            "caption_number" => node
+                .field("n")
+                .and_then(|n| n.view().as_u64())
+                .map(|number| number.to_string()),
             "abbreviation" => Some(sv(node, "key").unwrap_or("").into()),
             _ => None,
         }
@@ -208,7 +205,6 @@ fn inline_leaf<T: JsonTree>(node: &T) -> Option<String> {
                 .unwrap_or("")
                 .into(),
         ),
-        "citation_group" => Some(sv(node, "raw").unwrap_or("").into()),
         "non_breaking_space" => Some("\u{a0}".into()),
         "soft_break" | "hard_break" => Some(" ".into()),
         _ => None,

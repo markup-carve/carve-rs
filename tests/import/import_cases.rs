@@ -43,8 +43,6 @@ const HELD: &[(&str, &str)] = &[
     ("CC-9712", "children"),
     ("CC-9712", "diagnostic:import-attribute-dropped"),
     ("CC-9712", "diagnosticsComplete"),
-    // carve#8736: a generated import case.
-    ("CC-9800", "carve"),
 ];
 
 /// `(entry id, checked field)` of the import examples held.

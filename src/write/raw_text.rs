@@ -14,6 +14,11 @@ pub(super) fn is_text(node: V<'_>) -> bool {
     kind(node) == NodeKind::RawBlock && !opens_raw(s(node, "format").unwrap_or_default())
 }
 
+/// Whether the marker of a raw inline spells the format of `node`.
+pub(super) fn spells_format(node: V<'_>) -> bool {
+    is_fence_word(s(node, "format").unwrap_or_default(), true)
+}
+
 /// C2-W-117: loses each raw inline below `root` that reads back as a code span and a text, because no marker spells its
 /// format. A loss beside it can end the comparison in front of it. `is_written` tells whether the source holds a slot.
 pub(super) fn lose_unread_inlines<'t>(
@@ -28,10 +33,7 @@ pub(super) fn lose_unread_inlines<'t>(
         if lost.contains(&id(node)) {
             continue;
         }
-        if kind(node) == NodeKind::RawInline
-            && !is_fence_word(s(node, "format").unwrap_or_default(), true)
-            && !w.is_lost(node)
-        {
+        if kind(node) == NodeKind::RawInline && !spells_format(node) && !w.is_lost(node) {
             lose(w, node, None);
         }
         for_each_slot(node, false, &mut |nodes, slot, _| {

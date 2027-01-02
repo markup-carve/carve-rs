@@ -40,6 +40,7 @@ mod quote_behind_colon_8728;
 #[path = "../support/record.rs"]
 mod record;
 mod record_vocab;
+mod refused_text_and_reserved_keys_6263;
 mod render_diff_5660;
 mod render_diff_5715;
 mod render_diff_5725;

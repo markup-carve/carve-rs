@@ -45,21 +45,27 @@ impl<'r, 'a> Renderer<'r, 'a> {
         )
     }
 
-    pub(super) fn empty_after_degrade(&self, nodes: &[Node]) -> bool {
-        self.profile_row().is_some()
-            && !nodes.is_empty()
-            && nodes.iter().all(|node| {
-                if self.profile_allows(node, false) {
-                    return false;
-                }
-                let mut text = String::new();
-                self.degrade_cx().inline_plain(node, &mut text);
-                text.is_empty()
-            })
+    /// C2-H-019, C2-H-165: a paragraph of comments alone, or one whose content all leaves no text, writes nothing.
+    pub(super) fn writes_nothing(&self, nodes: &[Node<'a>]) -> bool {
+        self.only_comments(nodes)
+            || self.profile_row().is_some()
+                && !nodes.is_empty()
+                && nodes.iter().all(|node| self.leaves_no_text(node))
+    }
+
+    fn leaves_no_text(&self, node: &Node<'a>) -> bool {
+        let refused = self.refused_destination(node).is_some() && self.snippet_tail(node).is_none();
+        match node {
+            _ if !self.profile_allows(node, false) => {
+                self.degrade_cx().inline_plain(node).is_empty()
+            }
+            Node::Link(link) if refused => self.degrade_cx().inlines_of(link.children).is_empty(),
+            _ => false,
+        }
     }
 
     // C2-H-129, C2-H-165: a degraded node still reports when it leaves no text.
-    pub(super) fn report_empty_paragraph(&mut self, n: &Node) {
+    pub(super) fn report_empty_paragraph(&mut self, n: &Node<'a>) {
         if !self.profile_allows(n, true) {
             self.profile_loss(n, true);
         } else if let Node::Paragraph(p) = n {
@@ -67,9 +73,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    pub(super) fn report_comments(&mut self, children: &[Node]) {
+    pub(super) fn report_comments(&mut self, children: &[Node<'a>]) {
         for child in children {
-            if matches!(child, Node::CriticComment(_) | Node::Comment(_))
+            if let Some(href) = self.refused_destination(child) {
+                self.record_denied(href, child);
+            } else if !matches!(child, Node::SoftBreak(_) | Node::HardBreak(_))
                 && !self.profile_allows(child, false)
             {
                 self.profile_loss(child, false);
@@ -78,7 +86,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     // C2-H-165: containers omit empty degraded children, but still report them.
-    pub(super) fn report_suppressed(&mut self, children: &[Node]) {
+    pub(super) fn report_suppressed(&mut self, children: &[Node<'a>]) {
         // Without a profile row nothing is degraded, so nothing is reported.
         if self.profile.is_none() {
             return;
@@ -87,7 +95,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             if matches!(child, Node::Comment(_)) && !self.profile_allows(child, true) {
                 self.profile_loss(child, true);
             }
-            if matches!(child, Node::Paragraph(p) if self.only_comments(p.children)) {
+            if matches!(child, Node::Paragraph(p) if self.writes_nothing(p.children)) {
                 self.report_empty_paragraph(child);
             } else if visible(child) && self.degraded(child).is_some_and(|paras| paras.is_empty()) {
                 self.profile_loss(child, true);
@@ -195,8 +203,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     /// The paragraphs a block leaves under the profile: 0 when it writes
     /// nothing, `None` when it is written as itself (C2-H-165).
-    pub(super) fn paragraphs(&self, n: &Node) -> Option<usize> {
-        if !visible(n) || matches!(n, Node::Paragraph(p) if self.only_comments(p.children)) {
+    pub(super) fn paragraphs(&self, n: &Node<'a>) -> Option<usize> {
+        if !visible(n) || matches!(n, Node::Paragraph(p) if self.writes_nothing(p.children)) {
             return Some(0);
         }
         self.degraded(n).map(|paras| paras.len())
@@ -250,8 +258,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 return;
             }
         }
-        let mut s = String::new();
-        self.written_cx().inline_plain(n, &mut s);
+        let s = self.written_cx().inline_plain(n);
         self.report_derived();
         esc::text(&s, out);
     }
@@ -305,33 +312,6 @@ fn allows(row: &ProfileRow, ty: &str, block: bool) -> bool {
     allow.is_none_or(|a| a.contains(&ty))
 }
 
-fn inline_plain_leaf(n: &Node, out: &mut String, smart: bool) -> bool {
-    match n {
-        Node::Text(t) => out.push_str(t.value),
-        Node::Image(i) => {
-            out.push_str("[img: ");
-            out.push_str(i.alt.unwrap_or(""));
-            out.push(']');
-        }
-        Node::NonBreakingSpace(_) => out.push('\u{a0}'),
-        Node::HardBreak(_) | Node::SoftBreak(_) => out.push(' '),
-        Node::SmartPunctuation(s) => out.push_str(if smart { s.glyph } else { s.source }),
-        Node::FootnoteRef(r) => {
-            out.push_str("[^");
-            out.push_str(r.key);
-            out.push(']');
-        }
-        Node::Comment(_) => {}
-        Node::Code(c) => out.push_str(c.value),
-        Node::Math(m) => out.push_str(m.value),
-        Node::LiteralInline(l) => out.push_str(l.value),
-        Node::RawInline(r) => out.push_str(r.value),
-        Node::Autolink(a) => out.push_str(a.text.unwrap_or(a.href)),
-        _ => return false,
-    }
-    true
-}
-
 #[cfg(test)]
 fn code_spelling(value: &str, out: &mut String) {
     let runs: std::collections::HashSet<usize> = value
@@ -371,39 +351,13 @@ impl Degrade<'_> {
 
     /// The degraded text of an inline node (C2-H-165), unescaped. Smart punctuation is its source with smart
     /// typography off (C2-H-078, C2-H-143).
-    fn inline_plain(self, node: &Node, out: &mut String) {
-        let mut pending = vec![node];
-        while let Some(n) = pending.pop() {
-            if inline_plain_leaf(n, out, self.smart) {
-                continue;
-            }
-            match n {
-                Node::Xref(x) => crate::resolve::plain::xref_text(n, x, &self.xrefs, out),
-                Node::Symbol(s) => {
-                    out.push(':');
-                    out.push_str(s.name);
-                    out.push(':');
-                }
-                Node::Mention(m) => {
-                    out.push('@');
-                    out.push_str(m.target);
-                }
-                Node::Tag(t) => {
-                    out.push('#');
-                    out.push_str(t.name);
-                }
-                Node::Abbreviation(a) => out.push_str(a.key),
-                Node::CriticComment(_) => {}
-                Node::CitationGroup(c) => out.push_str(c.raw),
-                Node::CaptionNumber(c) => {
-                    out.push_str(&c.n.map_or_else(|| "#".to_string(), |n| n.to_string()));
-                }
-                other => {
-                    let shown = crate::resolve::plain::shown_children(other);
-                    pending.extend(shown.unwrap_or_default().iter().rev());
-                }
-            }
-        }
+    fn inline_plain(self, node: &Node) -> String {
+        let nodes = std::slice::from_ref(node);
+        self.inlines_of(nodes)
+    }
+
+    fn inlines_of(self, nodes: &[Node]) -> String {
+        crate::resolve::plain::text_of_degraded_link(nodes, self.smart, &self.xrefs)
     }
 }
 

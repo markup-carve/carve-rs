@@ -1087,8 +1087,6 @@ fn render_parts_source(
             Some(&mut details.losses),
         )
     } else {
-        // Key-value attributes come only from attribute blocks of the source.
-        let key_values = src.text().contains('{');
         html::render_source(
             &doc,
             Some(arena),
@@ -1096,7 +1094,6 @@ fn render_parts_source(
             src.text(),
             ordered,
             Some(&mut details.losses),
-            key_values,
         )
     };
     details.locate_losses(doc.children, None);
@@ -1339,6 +1336,9 @@ impl LossLocations {
         }
         if !loss.is_definition() {
             return loss.position(source);
+        }
+        if let Some(key) = loss.definition_key() {
+            return self.carriers.definition_value(loss, key, source);
         }
         let key = (loss.file.clone(), loss.pos?.start_offset);
         *self.definitions.entry(key).or_insert_with(|| loss.position(source))

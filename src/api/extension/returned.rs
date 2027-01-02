@@ -235,6 +235,19 @@ impl<'t> Returned<'t> {
         }
     }
 
+    /// The extension node in the copy.
+    pub(crate) fn node(&self) -> Option<&'t Node<'t>> {
+        self.copy.first()
+    }
+
+    /// The address in the copy of the node at `path` below the extension node.
+    pub(crate) fn address(&self, path: &str) -> Option<usize> {
+        match V::Node(self.node()?).lookup(path)? {
+            V::Node(node) => Some(std::ptr::from_ref(node).addr()),
+            _ => None,
+        }
+    }
+
     fn nodes(copy: &'t [Node<'t>]) -> Places<Key<'t>, V<'t>, 2> {
         let mut found = Places::new();
         for node in copy {

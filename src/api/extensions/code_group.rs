@@ -249,8 +249,10 @@ impl Look {
                     [Node::Paragraph(paragraph)] => cx.inlines(&paragraph.children),
                     _ => cx.blocks(caption),
                 };
+                let mut attributes = cx.attributes(panel.node);
+                attributes.retain(|attribute| attribute.name != "selected");
                 return Element::new("figure")
-                    .with_attributes(cx.attributes(&without_selected(panel.node)))
+                    .with_attributes(attributes)
                     .with_child(raw)
                     .with_child(Element::new("figcaption").with_child(content))
                     .into();

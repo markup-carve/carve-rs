@@ -1,5 +1,6 @@
 //! The pieces of a `style` attribute between its semicolons.
 
+use super::declarations::css_space;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -19,7 +20,7 @@ impl StylePiece<'_> {
     /// The piece as `name: value`, its comments as written and the name around them in lower case.
     pub fn spaced(&self) -> String {
         let Some(mut colon) = self.bare.find(':') else {
-            return self.text.trim().to_string();
+            return self.text.trim_matches(css_space).to_string();
         };
         let slice = |from: usize, to: usize| self.text.get(from..to).unwrap_or("");
         let mut name = String::new();
@@ -36,7 +37,11 @@ impl StylePiece<'_> {
         }
         name.push_str(&slice(from, colon).to_ascii_lowercase());
         let value = slice(colon + 1, self.text.len());
-        format!("{}: {}", name.trim(), value.trim())
+        format!(
+            "{}: {}",
+            name.trim_matches(css_space),
+            value.trim_matches(css_space)
+        )
     }
 }
 

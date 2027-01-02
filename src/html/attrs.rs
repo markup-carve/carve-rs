@@ -321,7 +321,7 @@ impl<'a> El<'a> {
             || url::dropped_name(key)
             || self.skip_keys.iter().any(|s| s.eq_ignore_ascii_case(key))
             || self.skip_semantic_keys.iter().any(|(k, _)| *k == key)
-            || RESERVED.iter().any(|r| r.eq_ignore_ascii_case(key))
+            || super::reserved(key)
     }
 
     fn classes(&self) -> Vec<&str> {

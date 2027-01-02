@@ -50,7 +50,7 @@ impl<'a> Renderer<'_, 'a> {
         if tag == "a" {
             el.element = Some("a");
         }
-        let _ = write!(out, "<{tag}{}>", el.write(self.filter()));
+        let _ = write!(out, "<{tag}{}>", el.write(self.filter_of(node)));
         if tag == "span" {
             out.push_str("<strong>");
         }

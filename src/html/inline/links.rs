@@ -71,7 +71,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let Some(href) = href else {
             return self.anchor(n, l, "", out, work);
         };
-        if self.opts.profile == Profile::Comment && !url::allowed(href, &self.opts.url_policy) {
+        if let Some(href) = self.refused_destination(n) {
             self.record_denied(href, n);
             esc::text(
                 &crate::resolve::plain::text_of_degraded_link(
@@ -133,6 +133,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     ) {
         let def = l.key.and_then(|k| self.link_definition(n, k));
         let merged = merge_def(def.and_then(|d| d.attrs), l.attrs);
+        let f = self.merged_filter(n, None, def.as_ref(), merged.as_ref());
         let merged = merged.as_ref().map(Merged::attrs);
         let lang = l
             .lang
@@ -158,7 +159,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         el.snippet = self.snippet_tail(n);
         out.push_str("<a");
-        el.write_into(self.filter(), out);
+        el.write_into(f, out);
         out.push('>');
         self.in_link += 1;
         let outer = self.snippets;
@@ -183,10 +184,24 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
+    /// The destination for which the `comment` profile writes a link as its text (C2-H-163). Inside link text none is
+    /// written that could fail (C2-H-081).
+    pub(in crate::html) fn refused_destination(&self, n: &Node<'a>) -> Option<&'a str> {
+        if self.opts.profile != Profile::Comment || self.in_link > 0 {
+            return None;
+        }
+        let href = match n {
+            Node::Link(link) => link.href?,
+            Node::Autolink(link) => link.href,
+            _ => return None,
+        };
+        (!url::allowed(href, &self.opts.url_policy)).then_some(href)
+    }
+
     fn autolink_html(&mut self, n: &'r Node<'a>, a: &ast::Autolink, out: &mut String) {
         let text = a.text.unwrap_or(a.href);
-        if self.opts.profile == Profile::Comment && !url::allowed(a.href, &self.opts.url_policy) {
-            self.record_denied(a.href, n);
+        if let Some(href) = self.refused_destination(n) {
+            self.record_denied(href, n);
             esc::text(text, out);
             return;
         }
@@ -204,7 +219,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             el.carriers.push(("data-carve-autolink", None));
         }
         out.push_str("<a");
-        el.write_into(self.filter(), out);
+        el.write_into(self.filter_of(n), out);
         out.push('>');
         esc::text(text, out);
         out.push_str("</a>");
@@ -215,10 +230,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
         &mut self,
         n: &'r Node<'a>,
         i: &'r ast::Image<'a>,
-        paragraph_attrs: Option<&Attrs<'a>>,
-        paragraph_lang: Option<&'a str>,
+        paragraph: Option<&'r Node<'a>>,
         out: &mut String,
     ) {
+        let (paragraph_attrs, paragraph_lang) = match paragraph {
+            Some(Node::Paragraph(p)) => (p.attrs, p.lang),
+            _ => (None, None),
+        };
         if let Some(d) = &i.long_description {
             self.long_desc.push(d);
         }
@@ -239,6 +257,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         };
         let def = i.key.and_then(|k| self.link_definition(n, k));
         let merged = merge_image_attrs(def.and_then(|d| d.attrs), paragraph_attrs, i.attrs);
+        let f = self.merged_filter(n, paragraph, def.as_ref(), merged.as_ref());
         let merged = merged.as_ref().map(Merged::attrs);
         // C2-H-141: the definition's language, as its attributes, under the image's and the paragraph's.
         let lang = i.lang.or(paragraph_lang).or_else(|| {
@@ -265,7 +284,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             push_definition_attrs(&mut el, def.as_ref());
         }
         out.push_str("<img");
-        el.write_into(self.filter(), out);
+        el.write_into(f, out);
         out.push('>');
     }
 }
@@ -355,19 +374,58 @@ fn push_bare_or_quoted(v: &str, out: &mut String) {
     out.push('"');
 }
 
-/// The attributes of a reference merged with its definition's.
-struct Merged<'a> {
-    id: Option<&'a str>,
-    classes: Vec<&'a str>,
-    key_values: Vec<(&'a str, &'a str)>,
+/// Whose attribute list a key of a reference stands in, and where in that list.
+#[derive(Clone, Copy)]
+pub(in crate::html) enum KeyOrigin {
+    Definition,
+    Paragraph(usize),
+    Own(usize),
 }
 
-impl Merged<'_> {
+/// The attributes of a reference merged with its definition's.
+#[derive(Default)]
+pub(in crate::html) struct Merged<'a> {
+    id: Option<&'a str>,
+    classes: Vec<&'a str>,
+    pub(in crate::html) key_values: Vec<(&'a str, &'a str)>,
+    /// The origin of each entry of `key_values`.
+    pub(in crate::html) origins: Vec<KeyOrigin>,
+}
+
+impl<'a> Merged<'a> {
     fn attrs(&self) -> Attrs<'_> {
         Attrs {
             id: self.id,
             classes: &self.classes,
             key_values: &self.key_values,
+        }
+    }
+
+    /// Adds the keys of `attrs` that `keep` admits behind the ones held.
+    fn push_keys(
+        &mut self,
+        attrs: &Attrs<'a>,
+        origin: fn(usize) -> KeyOrigin,
+        keep: impl Fn(&str) -> bool,
+    ) {
+        for (index, &(key, value)) in attrs.key_values.iter().enumerate() {
+            if keep(key) {
+                self.key_values.push((key, value));
+                self.origins.push(origin(index));
+            }
+        }
+    }
+
+    /// Drops the entries of `key`, which later attributes replace.
+    fn drop_key(&mut self, key: &str) {
+        let mut at = 0;
+        while let Some((old, _)) = self.key_values.get(at) {
+            if old.eq_ignore_ascii_case(key) {
+                self.key_values.remove(at);
+                self.origins.remove(at);
+            } else {
+                at += 1;
+            }
         }
     }
 }
@@ -379,32 +437,23 @@ fn definition_lang<'a>(lang: Option<&'a str>, own: &[Option<&Attrs<'_>>]) -> Opt
 
 /// C2-H-141: the definition's attributes, then the reference's.
 fn merge_def<'a>(def: Option<&Attrs<'a>>, own: Option<&Attrs<'a>>) -> Option<Merged<'a>> {
-    match (def, own) {
-        (None, None) => None,
-        // Gap HTML-011: the definition's keys that the reference does not
-        // replace come first, then the reference's keys, as the oracle does.
-        (Some(d), o) => {
-            let own = o.copied().unwrap_or_default();
-            let mut key_values: Vec<(&str, &str)> = d
-                .key_values
-                .iter()
-                .filter(|(k, _)| own.get(k).is_none())
-                .copied()
-                .collect();
-            key_values.extend(own.key_values);
-            let classes = d.classes.iter().chain(own.classes).copied().collect();
-            Some(Merged {
-                id: own.id.or(d.id),
-                classes,
-                key_values,
-            })
-        }
-        (None, Some(o)) => Some(Merged {
-            id: o.id,
-            classes: o.classes.to_vec(),
-            key_values: o.key_values.to_vec(),
-        }),
+    if def.is_none() && own.is_none() {
+        return None;
     }
+    let (def, own) = (
+        def.copied().unwrap_or_default(),
+        own.copied().unwrap_or_default(),
+    );
+    let mut merged = Merged {
+        id: own.id.or(def.id),
+        classes: def.classes.iter().chain(own.classes).copied().collect(),
+        ..Merged::default()
+    };
+    // Gap HTML-011: the definition's keys that the reference does not
+    // replace come first, then the reference's keys, as the oracle does.
+    merged.push_keys(&def, |_| KeyOrigin::Definition, |key| own.get(key).is_none());
+    merged.push_keys(&own, KeyOrigin::Own, |_| true);
+    Some(merged)
 }
 
 fn merge_image_attrs<'a>(
@@ -412,22 +461,24 @@ fn merge_image_attrs<'a>(
     paragraph: Option<&Attrs<'a>>,
     image: Option<&Attrs<'a>>,
 ) -> Option<Merged<'a>> {
-    let mut merged = Merged {
-        id: None,
-        classes: Vec::new(),
-        key_values: Vec::new(),
-    };
+    let mut merged = Merged::default();
+    let in_definition: fn(usize) -> KeyOrigin = |_| KeyOrigin::Definition;
+    let sources = [
+        (definition, in_definition),
+        (paragraph, KeyOrigin::Paragraph),
+        (image, KeyOrigin::Own),
+    ];
     let mut any = false;
-    for attrs in [definition, paragraph, image].into_iter().flatten() {
+    for (attrs, origin) in sources {
+        let Some(attrs) = attrs else { continue };
         any = true;
         merged.id = attrs.id.or(merged.id);
         merged.classes.extend(attrs.classes);
         // Gap HTML-011, as `merge_def`: a replaced key moves to where the later attributes write it.
-        for &(key, value) in attrs.key_values {
-            merged
-                .key_values
-                .retain(|(old, _)| !old.eq_ignore_ascii_case(key));
+        for (index, &(key, value)) in attrs.key_values.iter().enumerate() {
+            merged.drop_key(key);
             merged.key_values.push((key, value));
+            merged.origins.push(origin(index));
         }
     }
     any.then_some(merged)

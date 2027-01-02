@@ -23,6 +23,14 @@ pub fn is_key(text: &str) -> bool {
             .is_some_and(|b| grammar::KEY_START.has(b))
 }
 
+/// C2-I-030: a language tag is empty, or runs of ASCII letters and digits joined by single hyphens.
+fn is_language(tag: &str) -> bool {
+    tag.is_empty()
+        || tag
+            .split('-')
+            .all(|run| !run.is_empty() && run.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
 /// C2-I-032: an unquoted value has no space, tab, quote, backslash, pipe or closing brace.
 fn is_unquoted(value: &str) -> bool {
     !value.is_empty() && grammar::UNQUOTED_EXCLUDED.find(value.as_bytes()).is_none()
@@ -157,7 +165,7 @@ pub fn brace_block(node: V<'_>, extra: &BlockParts) -> String {
             format!("class={}", quoted(name, extra.pipes))
         });
     }
-    if let Some(lang) = s(node, "lang") {
+    if let Some(lang) = s(node, "lang").filter(|lang| is_language(lang)) {
         parts.push(format!(":{lang}"));
     }
     for (k, v) in &extra.keys {
