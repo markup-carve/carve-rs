@@ -160,7 +160,9 @@ impl Files {
             .collect();
         // A profile without includes would write these as text, so they stand in a note that nothing refers to.
         let others = if self.list.is_empty() && !others.is_empty() {
-            vec![json!({"type": "footnote", "key": "\0", "children": others})]
+            vec![
+                json!({"type": "footnote", "key": "\0", "namespace": "footnote", "children": others}),
+            ]
         } else {
             others
         };
