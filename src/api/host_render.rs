@@ -423,6 +423,7 @@ impl Carve {
     }
 
     /// The resolved view the registered transforms return for `tree`, `None` without a transform.
+    /// A failed transform is an error under `strict_losses`, as the caller returns no record.
     pub(super) fn transformed_view(
         &self,
         tree: &Tree,
@@ -452,11 +453,12 @@ impl Carve {
                     self.extensions.transform_owned(&mut resolved);
                 });
                 crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
-                return Ok(Tree::render_view(resolved, tree.top.clone()));
+                return Ok(Tree::lazy_view(resolved, tree.top.clone()));
             }
             let view = Tree::lazy_view(resolved, tree.top.clone());
             let apply = || self.extensions.transform(view, opts);
-            let mut view = crate::snippet::expand::transforming(&mut kept, apply).0;
+            let (mut view, mut failures) = crate::snippet::expand::transforming(&mut kept, apply);
+            limit(opts, &mut failures, &[], true)?;
             view.document.with_mut(|doc| {
                 crate::resolve::fragment::restore_internal_positions(doc, &positions);
             });
