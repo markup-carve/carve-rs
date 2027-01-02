@@ -22,6 +22,7 @@ mod common;
 mod error_table_7850;
 mod extension_factories_5626;
 mod format_refuses_includes_6524;
+mod glossary_ids_6533;
 #[path = "../support/holds.rs"]
 mod holds;
 mod host_callback_thread;
