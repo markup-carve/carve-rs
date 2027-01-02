@@ -74,6 +74,7 @@ pub(crate) fn render_with_details(
 }
 
 /// The HTML of a tree render, its losses and the records that name what each loss is about.
+#[derive(Default)]
 pub(crate) struct TreeParts {
     pub html: String,
     pub losses: Vec<&'static str>,
@@ -382,7 +383,7 @@ pub(crate) struct Renderer<'r, 'a> {
     abbreviation_definitions: HashMap<&'a str, &'a str>,
     hidden_heading_ids: HashSet<&'a str>,
     /// The headings that the profile degraded before the render of a diff fragment.
-    view_headings: Option<std::rc::Rc<HashSet<String>>>,
+    view_headings: Option<std::sync::Arc<HashSet<String>>>,
     xref_text: HashMap<String, String>,
     xref_forms: HashMap<String, (String, String)>,
     derived: DerivedBudget,

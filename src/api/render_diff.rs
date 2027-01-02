@@ -59,8 +59,8 @@ struct Diff<'a> {
     live_opts: &'a RenderOptions,
     old_tasks: profile::OldTasks,
     /// The whole-tree resolution the fragments of each side read.
-    old_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
-    next_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
+    old_facts: Option<std::sync::Arc<crate::resolve::fragment::Facts>>,
+    next_facts: Option<std::sync::Arc<crate::resolve::fragment::Facts>>,
     old_internal_positions: bool,
     next_internal_positions: bool,
     /// Blocks inside a container: headings there render without a section wrapper.
@@ -74,8 +74,8 @@ struct Diff<'a> {
     /// The nodes in the outermost changed pair of inline nodes, empty outside one.
     fingerprints: std::cell::RefCell<compare::Fingerprints>,
     /// The headings each side degraded, `None` without a profile.
-    old_hidden: Option<std::rc::Rc<HashSet<String>>>,
-    next_hidden: Option<std::rc::Rc<HashSet<String>>>,
+    old_hidden: Option<std::sync::Arc<HashSet<String>>>,
+    next_hidden: Option<std::sync::Arc<HashSet<String>>>,
 }
 /// Renders the change from `before` to `after` as a safe HTML fragment.
 /// The trees are left unchanged and ordinary render options apply.

@@ -3,7 +3,7 @@
 
 use carve::api::ast::{BlockExtension, BlockQuote, Node, Paragraph, Strong, Text};
 use carve::api::{
-    Carve, Channel, Entry, Error, Extension, ExtensionDeclaration, Output, RenderContext,
+    Carve, Channel, Element, Entry, Error, Extension, ExtensionDeclaration, Output, RenderContext,
     RenderOptions, Renderer, TreeReadOptions, decode_tree, extensions,
 };
 use serde_json::{Value, json};
@@ -267,19 +267,82 @@ fn a_node_that_reached_the_limit_is_called_again_beside_its_call() {
     assert_eq!((out.calls, out.count("<p>f</p>")), (1 + (LIMIT - 1) + 1, 2));
 }
 
-/// Each call adds 30 quotes, and the stack is the one of a main thread.
+/// The stack of a thread that Rust starts, also in a debug build.
+fn on_a_small_stack(run: impl FnOnce() + Send + 'static) {
+    let thread = std::thread::Builder::new().stack_size(2 << 20).spawn(run);
+    thread.unwrap().join().unwrap();
+}
+
 #[test]
-fn deep_content_in_each_call_keeps_the_stack() {
-    let run = || {
+fn deep_content_in_each_call_keeps_a_small_stack() {
+    on_a_small_stack(|| {
         let out = one(|node, cx, _| {
             let nested = (0..30).fold(node.clone(), |inner, _| quote(inner));
             cx.blocks(from_ref(&nested))
         });
         assert_eq!((out.calls, out.count("<blockquote>")), (LIMIT, 30 * LIMIT));
-    };
-    let kib = std::env::var("STACK_KIB").map_or(8192, |s| s.parse().unwrap());
-    let thread = std::thread::Builder::new().stack_size(kib << 10).spawn(run);
-    thread.unwrap().join().unwrap();
+        assert_eq!(out.losses.len(), 1, "{:?}", out.losses);
+    });
+}
+
+/// C2-X-084 admits 256 levels of output in each call. The callbacks stay on the thread of the caller.
+#[test]
+fn deep_output_in_each_call_keeps_a_small_stack() {
+    on_a_small_stack(|| {
+        let here = std::thread::current().id();
+        let out = one(move |node, cx, _| {
+            assert_eq!(std::thread::current().id(), here);
+            let id = cx.next_id("n");
+            let content = cx.blocks(from_ref(node));
+            let inner = Element::new("b")
+                .with_attribute("id", id)
+                .with_child(content);
+            (0..250)
+                .fold(inner, |inner, _| Element::new("div").with_child(inner))
+                .into()
+        });
+        assert_eq!((out.calls, out.count("<div>")), (LIMIT, 250 * LIMIT));
+        for n in 1..=LIMIT {
+            assert_eq!(out.count(&format!("id=\"n-{n}\"")), 1, "{n}");
+        }
+    });
+}
+
+#[test]
+fn a_loss_has_a_path_where_the_node_is_the_returned_one() {
+    let changed = one(|node, cx, _| {
+        let mut node = node.clone();
+        if let Node::BlockExtension(ext) = &mut node {
+            ext.lang = Some("fr".into());
+        }
+        cx.blocks(from_ref(&node))
+    });
+    assert_eq!(
+        (changed.calls, changed.losses),
+        (
+            LIMIT,
+            vec!["extension-renderer-failed /children/0".to_string()]
+        )
+    );
+    let fresh = one(|_, cx, _| cx.blocks(from_ref(&note("ex.note", Vec::new()))));
+    assert_eq!(
+        (fresh.calls, fresh.losses),
+        (LIMIT, vec!["extension-renderer-failed -".to_string()])
+    );
+}
+
+/// Nodes of their own at the limit: each is refused once.
+#[test]
+fn a_wide_content_at_the_limit_is_refused_node_by_node() {
+    let out = one(|_, cx, call| {
+        let width = if call == LIMIT { 3000 } else { 1 };
+        let nodes: Vec<Node> = (0..width).map(|_| note("ex.note", Vec::new())).collect();
+        cx.blocks(&nodes[..])
+    });
+    assert_eq!(
+        (out.calls, out.count("<p>f</p>"), out.losses.len()),
+        (LIMIT, 3000, 3000)
+    );
 }
 
 /// The renderer of a captioned fence gets a node without the caption, which is the same node.

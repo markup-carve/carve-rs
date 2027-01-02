@@ -7,7 +7,7 @@ use crate::resolve::fragment::Facts;
 use crate::view::JsonTree;
 use std::cell::Cell;
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::LazyLock;
 
 /// The accessible name of each task box of one tree, as the degraded tree
@@ -20,7 +20,7 @@ pub(super) struct TaskLabels(Vec<(String, String)>);
 pub(super) struct Profiled {
     pub(super) labels: TaskLabels,
     /// The headings that the profile degraded, `None` without a profile.
-    pub(super) hidden: Option<Rc<HashSet<String>>>,
+    pub(super) hidden: Option<Arc<HashSet<String>>>,
     /// The inline nodes that text stands for now.
     pub(super) lost: Vec<Value>,
 }
@@ -71,7 +71,7 @@ impl Carve {
         tree: &mut Value,
         source: &Tree,
         opts: &RenderOptions,
-        facts: Option<&Rc<Facts>>,
+        facts: Option<&Arc<Facts>>,
         internal_positions: bool,
     ) -> Result<Profiled, Error> {
         if opts.profile == crate::options::Profile::Full {
@@ -82,7 +82,7 @@ impl Carve {
             .map(|facts| facts.heading_ids().cloned().collect())
             .unwrap_or_default();
         let labels = Labels {
-            facts: facts.map(Rc::as_ref),
+            facts: facts.map(Arc::as_ref),
             display: opts.xref_display,
             budget: Cell::new(derived_budget(source)),
         };
@@ -108,7 +108,7 @@ impl Carve {
         let tasks = holds(tree, is_task);
         let lost =
             profile::apply(tree, opts.profile, text, &opts.url_policy, scope, &&targets).lost;
-        let hidden = Some(Rc::new(targets.hidden));
+        let hidden = Some(Arc::new(targets.hidden));
         let labels = if tasks {
             self.task_labels(tree, source, opts, hidden.as_ref(), internal_positions)?
         } else {
@@ -126,7 +126,7 @@ impl Carve {
         tree: &mut Value,
         source: &Tree,
         opts: &RenderOptions,
-        hidden: Option<&Rc<HashSet<String>>>,
+        hidden: Option<&Arc<HashSet<String>>>,
         internal_positions: bool,
     ) -> Result<TaskLabels, Error> {
         let authored = task_labels(&self.render_tree(source, opts)?);

@@ -10,7 +10,7 @@ use crate::options::Mode;
 use crate::resolve::view::Reading;
 use crate::snippet::expand::Kept;
 use serde_json::Value;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -61,6 +61,7 @@ impl Channel {
     }
 }
 
+mod deep_content;
 mod harness;
 mod hook;
 mod open_calls;
@@ -633,6 +634,8 @@ pub(crate) struct Host<'a> {
     opts: &'a RenderOptions,
     call: CallState<'a>,
     open: OpenCalls,
+    /// The content nodes that are written inside each other now.
+    nested: Cell<usize>,
     /// What a fragment rendered inside a callback stands in.
     enclosing: RefCell<crate::html::ext_output::Enclosing>,
     /// The declarations of the view, so a slot's extension nodes read back.
@@ -658,6 +661,7 @@ impl<'a> Host<'a> {
             opts,
             call: CallState::new(opts, None, used_ids),
             open: OpenCalls::default(),
+            nested: Cell::new(0),
             enclosing: RefCell::default(),
             declared: declared.filter(|d| d.is_array()),
             escape_opaque,

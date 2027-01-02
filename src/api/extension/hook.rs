@@ -43,7 +43,7 @@ impl crate::html::ExtensionHook for Host<'_> {
     }
 
     fn content(&self, content: &Content, kept: Option<&mut Kept>) -> crate::html::TreeParts {
-        Host::content(self, content, kept)
+        self.nested_content(content, kept)
     }
 
     fn render_owned<'n, 'a>(
@@ -55,9 +55,11 @@ impl crate::html::ExtensionHook for Host<'_> {
     ) -> Option<Result<Hooked<'n, 'a>, ()>> {
         let (name, version, identity) = match node {
             owned::Node::BlockExtension(e) => {
-                (e.name.as_str(), Some(e.version.as_str()), e.identity)
+                (e.name.as_str(), Some(e.version.as_str()), e.identity.get())
             }
-            owned::Node::InlineExtension(e) => (e.name.as_str(), e.version.as_deref(), e.identity),
+            owned::Node::InlineExtension(e) => {
+                (e.name.as_str(), e.version.as_deref(), e.identity.get())
+            }
             _ => return None,
         };
         let selected = self.selected(name, version)?;

@@ -22,7 +22,7 @@ fn write_struct(out: &mut String, n: &NodeDef, fam: Fam) {
     if has_identity(n) {
         out.push_str(match fam {
             Fam::Arena => "    #[serde(skip)]\n    pub(crate) identity: crate::ast::identity::LazyIdentity,\n",
-            Fam::Owned => "    pub(crate) identity: crate::ast::identity::Identity,\n",
+            Fam::Owned => "    pub(crate) identity: crate::ast::identity::OwnedIdentity,\n",
         });
     }
     let _ = writeln!(out, "}}\n");
@@ -71,7 +71,7 @@ fn write_wire_mirror(out: &mut String, n: &NodeDef) {
         let _ = writeln!(out, "    {}: {},", f.rust, field_type(f, Fam::Owned));
     }
     if has_identity(n) {
-        out.push_str("    #[serde(skip)]\n    identity: crate::ast::identity::Identity,\n");
+        out.push_str("    #[serde(skip)]\n    identity: crate::ast::identity::OwnedIdentity,\n");
     }
     let _ = writeln!(out, "}}\n\nsuper::wire::remote!({ty} => {ty}Wire);\n");
 }
@@ -336,7 +336,7 @@ fn write_conv(out: &mut String, n: &NodeDef) {
         let _ = writeln!(body, "            {}: {},", f.rust, to_arena_expr(f));
     }
     if has_identity(n) {
-        body.push_str("            identity: self.identity.into(),\n");
+        body.push_str("            identity: self.identity.get().into(),\n");
     }
     write_in_arena(
         out,
@@ -361,7 +361,7 @@ fn write_conv(out: &mut String, n: &NodeDef) {
         let _ = writeln!(out, "            {}: {},", f.rust, to_owned_expr(f));
     }
     if has_identity(n) {
-        out.push_str("            identity: self.identity.get(),\n");
+        out.push_str("            identity: self.identity.get().into(),\n");
     }
     let _ = writeln!(out, "        }}\n    }}\n}}\n");
 }

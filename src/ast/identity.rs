@@ -6,19 +6,35 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 
-/// The identity of an owned node. It says nothing about the content, so any two compare equal.
-#[derive(Clone, Copy)]
+/// The identity of an extension node.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Identity(usize);
 
 impl Identity {
-    pub(crate) const fn is(self, other: Self) -> bool {
-        self.0 == other.0
+    fn new() -> Self {
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
 }
 
-impl Default for Identity {
+/// The identity an owned node holds. It is no content of the node, so any two compare equal.
+#[derive(Clone)]
+pub(crate) struct OwnedIdentity(Identity);
+
+impl OwnedIdentity {
+    pub(crate) const fn get(&self) -> Identity {
+        self.0
+    }
+}
+
+impl Default for OwnedIdentity {
     fn default() -> Self {
-        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+        Self(Identity::new())
+    }
+}
+
+impl From<Identity> for OwnedIdentity {
+    fn from(identity: Identity) -> Self {
+        Self(identity)
     }
 }
 
@@ -32,7 +48,7 @@ impl LazyIdentity {
         if known != 0 {
             return Identity(known);
         }
-        let new = Identity::default();
+        let new = Identity::new();
         match self
             .0
             .compare_exchange(0, new.0, Ordering::Relaxed, Ordering::Relaxed)
@@ -65,4 +81,4 @@ macro_rules! no_content {
     )*};
 }
 
-no_content!(Identity, LazyIdentity);
+no_content!(OwnedIdentity, LazyIdentity);

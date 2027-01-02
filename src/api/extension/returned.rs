@@ -3,6 +3,7 @@
 
 use super::Content;
 use crate::ast::Node;
+use crate::ast::identity::Identity;
 use crate::view::{Arr, V};
 use crate::write::node::{for_each_slot, lists_equal, trees_equal};
 use std::collections::HashMap;
@@ -138,6 +139,14 @@ fn key(node: V<'_>) -> Key<'_> {
     }
 }
 
+fn identity(node: &Node<'_>) -> Option<Identity> {
+    match node {
+        Node::BlockExtension(ext) => Some(ext.identity.get()),
+        Node::InlineExtension(ext) => Some(ext.identity.get()),
+        _ => None,
+    }
+}
+
 enum Below<'t> {
     List(Arr<'t>),
     /// A node, and the list of it alone where it stands beside others.
@@ -243,8 +252,6 @@ impl<'t> Returned<'t> {
                     found.push(part / 3, key(node), path.to_string(), node);
                 }
             });
-            // The renderer can return the extension node itself. Any node below it goes first.
-            found.push(1, key(V::Node(node)), String::new(), V::Node(node));
         }
         found
     }
@@ -260,6 +267,16 @@ impl<'t> Returned<'t> {
         };
         let nodes = self.nodes.get_or_insert_with(|| Self::nodes(self.copy));
         nodes.find(&key, same)
+    }
+
+    /// Whether `node` is the extension node itself, with `changed` also where the renderer changed a clone of it.
+    fn is_root(&self, node: V<'t>, changed: bool) -> bool {
+        let (Some(root), V::Node(node)) = (self.copy.first(), node) else {
+            return false;
+        };
+        let same = identity(root).is_some_and(|id| Some(id) == identity(node));
+        let (root, node) = (V::Node(root), V::Node(node));
+        same && (changed || trees_equal(root, node) && same_indices(root, node))
     }
 
     /// The path of the list that `nodes` is an unchanged copy of. Equal nodes without a position can
@@ -314,6 +331,9 @@ impl<'t> Returned<'t> {
             let Some(node) = content.lookup(outer).filter(|v| v.ty().as_str().is_some()) else {
                 continue;
             };
+            if self.is_root(node, rest.is_empty()) {
+                return Some(rest.to_string());
+            }
             let place = known
                 .entry(outer)
                 .or_insert_with(|| self.find(node, false).map(str::to_string));

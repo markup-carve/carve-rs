@@ -78,7 +78,7 @@ pub(crate) trait ExtensionHook {
     }
 }
 
-pub(crate) type SharedNotes = std::rc::Rc<[String]>;
+pub(crate) type SharedNotes = std::sync::Arc<[String]>;
 
 /// The state of a render that the core render of a returned slot goes on with.
 #[derive(Clone, Default)]
