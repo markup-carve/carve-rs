@@ -49,3 +49,4 @@ mod strict_excess_cells_9004;
 mod strict_render_losses_8386;
 mod strict_span_losses_8930;
 mod url_policy_two_lists_6382;
+mod usage_and_loss_counts_6422;
