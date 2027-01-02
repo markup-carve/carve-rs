@@ -25,6 +25,8 @@ pub(super) struct PairForms<'t> {
     pub(super) is_fallback: bool,
     /// The losses of the groups before.
     reported: usize,
+    /// The characters that the last write of the group parsed itself.
+    pub(super) write_work: usize,
     /// The characters that the trials of the document parsed.
     pub(super) work: usize,
 }
@@ -223,26 +225,47 @@ pub(super) fn fits(
         (*id, fit)
     };
     let mut fits: AddrMap<_, _> = pairs.iter().map(fit).collect();
-    let look = |id: &usize| {
-        let (_, place) = places.0.get(id)?;
-        source.get(place.clone()).map(outline)
-    };
-    let looks: Vec<_> = pairs
-        .keys()
-        .filter_map(|id| Some((*id, look(id)?)))
-        .collect();
-    let is_lost = |(id, _): &&(usize, u64)| fits.get(id).is_some_and(|fit| !fit.is_whole());
-    let lost: HashSet<u64> = looks
-        .iter()
-        .filter(is_lost)
-        .map(|(_, look)| *look)
-        .collect();
-    for (id, look) in &looks {
-        if let Some(fit) = fits.get_mut(id) {
-            fit.is_like_whole &= !lost.contains(look);
+    for id in alike_lost(&fits, places, source) {
+        if let Some(fit) = fits.get_mut(&id) {
+            fit.is_like_whole = false;
         }
     }
     fits
+}
+
+/// The whole pairs in `fits` with the spelling of a lost one. Only pairs of one [`outline`] are compared in full.
+fn alike_lost(fits: &AddrMap<usize, Fit>, places: &Places<'_>, source: &str) -> Vec<usize> {
+    let spelled = |id: &usize| source.get(places.0.get(id)?.1.clone());
+    let all = (fits.iter()).filter_map(|(id, fit)| Some((*id, fit.is_whole(), spelled(id)?)));
+    let (whole, lost): (Vec<_>, Vec<_>) = all.partition(|(_, is_whole, _)| *is_whole);
+    let outlines = |pairs: &[(usize, bool, &str)]| -> HashSet<u64> {
+        pairs
+            .iter()
+            .map(|(.., spelling)| outline(spelling))
+            .collect()
+    };
+    let (whole_outlines, lost_outlines) = (outlines(&whole), outlines(&lost));
+    let lost = lost.iter().map(|(.., spelling)| *spelling);
+    let lost: HashSet<&str> = lost
+        .filter(|spelling| whole_outlines.contains(&outline(spelling)))
+        .collect();
+    let is_alike =
+        |spelling: &str| lost_outlines.contains(&outline(spelling)) && lost.contains(spelling);
+    let alike = whole.iter().filter(|(.., spelling)| is_alike(spelling));
+    alike.map(|(id, ..)| *id).collect()
+}
+
+/// The places of both delimiters of each pair.
+pub(super) fn delimiters(
+    pairs: &AddrMap<usize, Pair>,
+    places: &Places<'_>,
+) -> impl Iterator<Item = Range<usize>> {
+    let placed = pairs.iter().filter_map(|(id, pair)| {
+        let (_, place) = places.0.get(id)?;
+        let len = pair.delimiter();
+        Some([place.start..place.start + len, place.end - len..place.end])
+    });
+    placed.flatten()
 }
 
 fn same_attrs(node: V<'_>, found: V<'_>) -> bool {

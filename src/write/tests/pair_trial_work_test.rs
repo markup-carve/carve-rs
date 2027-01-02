@@ -45,6 +45,26 @@ fn pair_trials_stay_in_the_document_cap() {
     }
 }
 
+/// C2-W-133: a write that parses a long key on its own is part of the work of a trial.
+#[test]
+fn a_trial_reserves_the_parses_of_its_write() {
+    let image = json!({"type": "image", "src": "/u", "alt": "a", "refForm": "collapsed",
+        "key": "k".repeat(500)});
+    let mut tree = document(&[strong("a**}", "*}a")]);
+    if let Some(Value::Array(nodes)) = tree.pointer_mut("/children/0/children") {
+        nodes.push(image);
+    }
+    let (work, trials, _) = write(&tree, repair::WORK_FLOOR);
+    assert!(trials > 0);
+    for cap in (0..work * 4).step_by(7) {
+        let (spent, trials, _) = write(&tree, cap);
+        assert!(
+            trials == 0 || spent <= cap && trials <= cap / 4,
+            "{cap}: {trials} of {spent}"
+        );
+    }
+}
+
 /// A noted pair holds no text, so a deep tree costs no copy of its content for each level.
 #[test]
 fn a_noted_pair_is_small() {

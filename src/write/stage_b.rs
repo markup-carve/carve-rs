@@ -173,6 +173,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         reset_lines(self.w);
         blocks::write_blocks(self.w, self.group, "", 0, false);
         self.write_work = self.w.work_chars.saturating_sub(before);
+        self.w.pair_forms.write_work = self.write_work;
     }
 
     fn may_parse(&mut self) -> bool {

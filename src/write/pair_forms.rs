@@ -4,8 +4,9 @@
 use super::groups::{group_source, node_differences, write_group_rounds};
 use super::node::{N, children, for_each_slot, id};
 use super::pair_losses::KnownLosses;
+use super::pair_nodes::{Content, ReadNodes};
 use super::pair_places::{Places, Signs};
-use super::pair_spans::{Fit, Held, Pair, fits, seem_whole};
+use super::pair_spans::{Fit, Held, Pair, delimiters, fits, seem_whole};
 use super::repair::{SavedGroup, WORK_FACTOR};
 use super::source_places::opens_all_sources;
 use super::state::{Loss, Settlement, Writer};
@@ -52,6 +53,7 @@ struct Spelled<'t> {
     losses: Vec<Loss>,
     braces: AddrMap<usize, bool>,
     fits: AddrMap<usize, Fit>,
+    nodes: ReadNodes,
     /// The nodes that the parse misses, or adds below zero, by [`node_differences`].
     differences: HashMap<u64, i64>,
     settlement: Settlement,
@@ -64,6 +66,7 @@ impl Spelled<'_> {
         !refused
             && self.losses.len() <= other.losses.len()
             && self.changes() <= other.changes()
+            && self.nodes.hold_all_of(&other.nodes)
             && (self.differences.iter())
                 .all(|(node, count)| *count <= 0 || other.differences.get(node) >= Some(count))
             && (other.fits.iter()).all(|(pair, fit)| self.keeps(*pair, *fit))
@@ -150,9 +153,17 @@ fn trial_cap(w: &Writer<'_>, chars: usize) -> usize {
         .min(so_far.saturating_mul(WORK_FACTOR))
 }
 
+/// Whether the budget covers a write of the group in `w`, which can parse on its own, and the reads of it.
+fn covers_trial(w: &Writer<'_>) -> bool {
+    let chars: usize = w.lines.iter().map(|line| line.len() + 1).sum();
+    let reads = chars.saturating_mul(TRIAL_READS);
+    stage_b::budget_covers(w, reads.saturating_add(w.pair_forms.write_work))
+}
+
 impl<'t> Place<'t, '_> {
     fn settle(self, w: &mut Writer<'t>) {
-        let Some(mut best) = self.read(w, false) else {
+        let content = Content::of(self.group);
+        let Some(mut best) = self.read(w, &content, false) else {
             return;
         };
         let known = KnownLosses::of(&best.losses, self.group);
@@ -167,7 +178,7 @@ impl<'t> Place<'t, '_> {
             let mut switched = wrong;
             // The pairs that the other form does not mend keep theirs, and the rest is read without them.
             for _ in 0..2 {
-                let Some(trial) = self.spell(w, &best, &switched) else {
+                let Some(trial) = self.spell(w, &content, &best, &switched) else {
                     is_settled = false;
                     break;
                 };
@@ -219,9 +230,13 @@ impl<'t> Place<'t, '_> {
     fn spell(
         self,
         w: &mut Writer<'t>,
+        content: &Content,
         base: &Spelled<'t>,
         switched: &[usize],
     ) -> Option<Spelled<'t>> {
+        if !covers_trial(w) {
+            return None;
+        }
         SavedGroup::unwritten(w).restore(w, self.reported, self.group);
         w.pair_forms.braces.clone_from(&base.braces);
         for pair in switched {
@@ -236,12 +251,12 @@ impl<'t> Place<'t, '_> {
             self.reported,
             self.reads,
         );
-        self.read(w, true)
+        self.read(w, content, true)
     }
 
     /// Reads the spelling in `w` back as the document will hold it. With `is_switched` the reports of attributes that the
     /// parse holds go.
-    fn read(self, w: &mut Writer<'t>, is_switched: bool) -> Option<Spelled<'t>> {
+    fn read(self, w: &mut Writer<'t>, content: &Content, is_switched: bool) -> Option<Spelled<'t>> {
         let Written {
             mut saved,
             mut losses,
@@ -252,8 +267,12 @@ impl<'t> Place<'t, '_> {
         let source = self.finished(w, written.clone(), &losses);
         let places = places.moved(&written, &source);
         let text = source.clone();
-        let fits = (self.reads).read(w, source.clone(), |_, parsed| {
-            fits(&pairs, &places, parsed, &text)
+        let (fits, nodes) = (self.reads).read(w, source.clone(), |_, parsed| {
+            let delimiters = delimiters(&pairs, &places);
+            (
+                fits(&pairs, &places, parsed, &text),
+                content.read_in(children(parsed), &text, delimiters),
+            )
         });
         let left = without_kept_attrs(&losses, &fits);
         if is_switched && left.len() < losses.len() && self.finished(w, written, &left) == source {
@@ -263,6 +282,7 @@ impl<'t> Place<'t, '_> {
         }
         Some(Spelled {
             fits,
+            nodes,
             differences: node_differences(w, self.group, source, self.reads),
             settlement: w.settlement,
             braces: w.pair_forms.braces.clone(),
@@ -320,8 +340,7 @@ impl<'t> Place<'t, '_> {
     /// The spelling in `w` with the place of each pair. `None` past the budget, or where a write of the tree with the signs
     /// does not give its lines.
     fn written(self, w: &mut Writer<'t>) -> Option<Written<'t>> {
-        let chars: usize = w.lines.iter().map(|line| line.len() + 1).sum();
-        if !stage_b::budget_covers(w, chars.saturating_mul(TRIAL_READS)) {
+        if !covers_trial(w) {
             return None;
         }
         let plain = self.source(w);

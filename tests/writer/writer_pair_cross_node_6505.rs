@@ -424,3 +424,70 @@ fn a_form_that_closes_the_opener_of_another_strong_is_not_taken() -> Result<(), 
         &[(NODE, "/0/0/1"), (NODE, "/0/2/1"), (NODE, "/0/4/1")],
     )
 }
+
+/// The code span of the last raw value is none of the tree, so it does not make up for the one that braces would lose.
+#[test]
+fn a_raw_code_span_does_not_hide_a_lost_one() -> Result<(), Error> {
+    let ruby = |base: Value, annotation: &str| {
+        let pair = json!({"type": "ruby_pair", "base": [base], "annotation": [text(annotation)]});
+        json!({"type": "ruby", "pairs": [pair]})
+    };
+    let pair = strong(&[
+        cited("^"),
+        ruby(text("*}`"), "a"),
+        cited("`"),
+        ruby(cited("*"), "q"),
+        code("yz"),
+    ]);
+    let twin = block("paragraph", &json!([cited("`yz`")]));
+    check(
+        &[block("block_quote", &json!([pair, twin]))],
+        "> *^\\*}`(a)`*(q)`yz`*\n>\n> `yz`\n",
+        &[
+            (NODE, "/0/0/0/0"),
+            (NODE, "/0/0/0/1"),
+            (NODE, "/0/0/0/2"),
+            (NODE, "/0/0/0/3"),
+            (NODE, "/0/0/0/3/pairs/0/base/0"),
+            (NODE, "/0/1/0"),
+        ],
+    )
+}
+
+/// Two long strongs with the same ends and the same length are not one spelling.
+#[test]
+fn strongs_with_the_same_ends_take_their_own_forms() -> Result<(), Error> {
+    let (a, b) = ("a".repeat(32), "b".repeat(32));
+    let whole = block("strong", &json!([text(&format!("{a}x*yxyz{b}"))]));
+    let lost = block(
+        "strong",
+        &json!([cited(&format!("{a}**}}")), text(&format!("*}}{b}"))]),
+    );
+    check(
+        &[block("paragraph", &json!([whole, text(" and "), lost]))],
+        &format!("{{*{a}x*yxyz{b}*}} and *{a}**}}\\*}}{b}*\n"),
+        &[(NODE, "/0/2/0")],
+    )
+}
+
+/// A collapsed reference whose text is a private-use character of the tree.
+#[test]
+fn a_private_use_character_in_a_collapsed_reference_is_no_sign() -> Result<(), Error> {
+    let lost = block(
+        "strong",
+        &json!([cited("{% *} %} z"), code("y"), text("*a")]),
+    );
+    let link = json!({"type": "link", "href": "/u", "namespace": "link", "key": "\u{F0000}",
+        "refForm": "collapsed",
+        "children": [text("\u{F0000}")]});
+    let definition = json!({"type": "link_reference_definition", "namespace": "link",
+        "key": "\u{F0000}", "href": "/u"});
+    check(
+        &[
+            block("paragraph", &json!([lost, text(" "), link])),
+            definition,
+        ],
+        "{*{% *} %} z`y`*a*} [\u{F0000}][]\n\n[\u{F0000}]: /u\n",
+        &[(NODE, "/0/0/0")],
+    )
+}

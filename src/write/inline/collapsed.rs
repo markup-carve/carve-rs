@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-/// The spelling each content of a collapsed reference took, by node: every write of a nested reference asks again
+/// The spelling each content or alt text of a collapsed reference took, by node: every write of a nested reference asks again
 /// for each reference around it. Derived from the node and the content alone.
 #[derive(Clone, Default)]
 pub struct CollapsedForms {
@@ -242,9 +242,12 @@ pub(super) fn collapsed_alt(w: &mut Writer<'_>, node: V<'_>, alt: String) -> Str
     if s(node, "refForm") != Some("collapsed") || folds_to(&alt, key) {
         return alt;
     }
+    if let Some(known) = w.collapsed_forms.get(id(node), &alt) {
+        return known.clone().unwrap_or(alt);
+    }
     let keys = std::iter::once(key.to_string()).collect();
     // The key folds the spaces of the alt text away, so the alt text with the escapes of the key comes first.
-    [escaped_like(&alt, key), Some(key.to_string())]
+    let form = [escaped_like(&alt, key), Some(key.to_string())]
         .into_iter()
         .flatten()
         .find(|candidate| {
@@ -257,8 +260,9 @@ pub(super) fn collapsed_alt(w: &mut Writer<'_>, node: V<'_>, alt: String) -> Str
                         && s(img, "key") == Some(key)
                         && s(img, "alt") == Some(s(node, "alt").unwrap_or(""))
                 })
-        })
-        .unwrap_or(alt)
+        });
+    w.collapsed_forms.keep(id(node), &alt, form.as_ref());
+    form.unwrap_or(alt)
 }
 
 #[cfg(test)]

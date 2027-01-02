@@ -82,6 +82,7 @@ pub(crate) mod lost_declarations;
 mod lost_names;
 mod pair_forms;
 mod pair_losses;
+mod pair_nodes;
 mod pair_places;
 mod pair_spans;
 mod read_form;

@@ -58,7 +58,7 @@ impl<'t> Signs<'t> {
     }
 
     pub(super) fn without<'s>(&self, text: &'s str) -> Cow<'s, str> {
-        if !text.contains(|c| SIGNS.contains(&c)) {
+        if !text.contains(|c| self.pair(c).is_some()) {
             return text.into();
         }
         (text.chars().filter(|c| self.pair(*c).is_none()))
